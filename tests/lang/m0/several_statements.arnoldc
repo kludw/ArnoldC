@@ -1,0 +1,22 @@
+// Several statements in one main: strings and integers, blank lines,
+// tab and space indentation, an empty string, comments between statements.
+IT'S SHOWTIME
+TALK TO THE HAND "first"
+
+	TALK TO THE HAND 1
+    TALK TO THE HAND "second line"
+// a comment between statements
+TALK TO THE HAND ""
+
+
+TALK TO THE HAND -2
+TALK TO THE HAND "it's    spaced   out"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// first
+// 1
+// second line
+//
+// -2
+// it's    spaced   out
+// EXPECT-STDOUT-END

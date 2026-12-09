@@ -1,0 +1,5 @@
+// The last line needs no trailing newline (several legacy tests end so).
+// EXPECT-STDOUT: no final newline
+IT'S SHOWTIME
+TALK TO THE HAND "no final newline"
+YOU HAVE BEEN TERMINATED

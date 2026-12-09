@@ -1,0 +1,4 @@
+# expected: compile error (legacy intercept[ParsingException]).
+# No codes are listed on purpose: tests/runner.c accepts a clean compile
+# failure (exit status 1, no crash) that reports at least one error and no
+# E0199 ("not supported yet in this milestone"), so this file never changes.

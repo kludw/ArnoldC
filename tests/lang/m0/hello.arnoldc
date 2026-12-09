@@ -1,0 +1,5 @@
+// M0 exit criterion: `./arnoldc hello.arnoldc && ./hello` prints hello world.
+IT'S SHOWTIME
+TALK TO THE HAND "hello world"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: hello world

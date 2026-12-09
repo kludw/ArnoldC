@@ -1,0 +1,74 @@
+/* keywords.def - every Arnold phrase (single source of truth, §2).
+ *
+ *   X(TOK, "PHRASE", class, since, confidence, "doc")
+ *
+ * TOK         token-kind suffix: the lexer's enum gets TK_<TOK>.
+ * "PHRASE"    exact spelling. Words are separated by single spaces. Inside a
+ *             word an apostrophe between letters belongs to the word (I'LL).
+ *             Other punctuation (',' '!') is its own trie edge: "VISTA," is
+ *             the word VISTA followed by the edge ",". A leading '@' belongs
+ *             to the first word (@-literals: "@NO PROBLEMO" is the words
+ *             "@NO", "PROBLEMO"; the trie is only entered at '@' for these).
+ *             A single-word phrase (BULLSHIT, CHILL) is a SOFT keyword
+ *             (§4.1): keyword at statement start, identifier elsewhere.
+ * class       KC_* (see KeywordClass in lexer.h): the syntactic role.
+ * since       SINCE_T1 = ArnoldC 1.x legacy phrase (accepted by --std=t1);
+ *             SINCE_T2 = new in ArnoldC 2 (rejected by --std=t1). M0 has
+ *             only legacy phrases.
+ * confidence  CONF_V verified line, CONF_L likely, CONF_P paraphrase,
+ *             CONF_I invented (§5). Legacy phrases are kept verbatim from
+ *             1.x whatever their confidence; the quote audit is M9.
+ * "doc"       one-line description (docs, --list-keywords, typo suggestions).
+ *
+ * Order is significant only for docs; the trie does longest match.
+ * The 32 legacy phrases and the banner are exactly ArnoldParser.scala's.
+ */
+
+/* ---- program structure -------------------------------------------------- */
+X(ITS_SHOWTIME,              "IT'S SHOWTIME",                    KC_OPEN,    SINCE_T1, CONF_V, "begin main")
+X(YOU_HAVE_BEEN_TERMINATED,  "YOU HAVE BEEN TERMINATED",         KC_CLOSE,   SINCE_T1, CONF_V, "end main")
+X(LISTEN_TO_ME_VERY_CAREFULLY, "LISTEN TO ME VERY CAREFULLY",    KC_OPEN,    SINCE_T1, CONF_V, "declare method")
+X(I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE,
+                             "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE",
+                                                                 KC_CLAUSE,  SINCE_T1, CONF_V, "method parameter")
+X(GIVE_THESE_PEOPLE_AIR,     "GIVE THESE PEOPLE AIR",            KC_CLAUSE,  SINCE_T1, CONF_V, "non-void method (return type follows from 2.0)")
+X(ILL_BE_BACK,               "I'LL BE BACK",                     KC_STMT,    SINCE_T1, CONF_V, "return")
+X(HASTA_LA_VISTA_BABY,       "HASTA LA VISTA, BABY",             KC_CLOSE,   SINCE_T1, CONF_V, "end method declaration")
+
+/* ---- statements ------------------------------------------------------------ */
+X(HEY_CHRISTMAS_TREE,        "HEY CHRISTMAS TREE",               KC_STMT,    SINCE_T1, CONF_V, "declare variable")
+X(YOU_SET_US_UP,             "YOU SET US UP",                    KC_CLAUSE,  SINCE_T1, CONF_V, "variable initialiser")
+X(TALK_TO_THE_HAND,          "TALK TO THE HAND",                 KC_STMT,    SINCE_T1, CONF_V, "print line")
+X(GET_TO_THE_CHOPPER,        "GET TO THE CHOPPER",               KC_STMT,    SINCE_T1, CONF_V, "assign variable")
+X(HERE_IS_MY_INVITATION,     "HERE IS MY INVITATION",            KC_CLAUSE,  SINCE_T1, CONF_V, "first operand of an assignment chain")
+X(ENOUGH_TALK,               "ENOUGH TALK",                      KC_CLOSE,   SINCE_T1, CONF_V, "end assignment chain")
+X(DO_IT_NOW,                 "DO IT NOW",                        KC_STMT,    SINCE_T1, CONF_V, "call method")
+X(GET_YOUR_ASS_TO_MARS,      "GET YOUR ASS TO MARS",             KC_STMT,    SINCE_T1, CONF_V, "assign the result of the following call")
+X(I_WANT_TO_ASK_YOU_A_BUNCH_OF_QUESTIONS_AND_I_WANT_TO_HAVE_THEM_ANSWERED_IMMEDIATELY,
+                             "I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY",
+                                                                 KC_STMT,    SINCE_T1, CONF_V, "read an integer from stdin")
+
+/* ---- control flow ---------------------------------------------------------- */
+X(BECAUSE_IM_GOING_TO_SAY_PLEASE, "BECAUSE I'M GOING TO SAY PLEASE", KC_OPEN, SINCE_T1, CONF_V, "if")
+X(BULLSHIT,                  "BULLSHIT",                         KC_MID,     SINCE_T1, CONF_V, "else (soft keyword)")
+X(YOU_HAVE_NO_RESPECT_FOR_LOGIC, "YOU HAVE NO RESPECT FOR LOGIC", KC_CLOSE,  SINCE_T1, CONF_V, "end if")
+X(STICK_AROUND,              "STICK AROUND",                     KC_OPEN,    SINCE_T1, CONF_V, "while")
+X(CHILL,                     "CHILL",                            KC_CLOSE,   SINCE_T1, CONF_V, "end while (soft keyword)")
+
+/* ---- operators (legacy chain steps; infix from 2.0) ------------------------ */
+X(GET_UP,                    "GET UP",                           KC_BINOP,   SINCE_T1, CONF_L, "+")
+X(GET_DOWN,                  "GET DOWN",                         KC_BINOP,   SINCE_T1, CONF_V, "- (also prefix negate from 2.0)")
+X(YOURE_FIRED,               "YOU'RE FIRED",                     KC_BINOP,   SINCE_T1, CONF_V, "*")
+X(HE_HAD_TO_SPLIT,           "HE HAD TO SPLIT",                  KC_BINOP,   SINCE_T1, CONF_V, "/")
+X(I_LET_HIM_GO,              "I LET HIM GO",                     KC_BINOP,   SINCE_T1, CONF_V, "% (sign of the dividend)")
+X(YOU_ARE_NOT_YOU_YOU_ARE_ME, "YOU ARE NOT YOU YOU ARE ME",      KC_BINOP,   SINCE_T1, CONF_V, "==")
+X(LET_OFF_SOME_STEAM_BENNET, "LET OFF SOME STEAM BENNET",        KC_BINOP,   SINCE_T1, CONF_V, ">")
+X(KNOCK_KNOCK,               "KNOCK KNOCK",                      KC_BINOP,   SINCE_T1, CONF_V, "&& (short-circuit)")
+X(CONSIDER_THAT_A_DIVORCE,   "CONSIDER THAT A DIVORCE",          KC_BINOP,   SINCE_T1, CONF_V, "|| (short-circuit)")
+
+/* ---- @-literals ------------------------------------------------------------ */
+X(AT_NO_PROBLEMO,            "@NO PROBLEMO",                     KC_ATLIT,   SINCE_T1, CONF_V, "true (1)")
+X(AT_I_LIED,                 "@I LIED",                          KC_ATLIT,   SINCE_T1, CONF_V, "false (0)")
+
+/* ---- error banner (panic statement from 2.0) ------------------------------- */
+X(WHAT_THE_FUCK_DID_I_DO_WRONG, "WHAT THE FUCK DID I DO WRONG",  KC_BANNER,  SINCE_T1, CONF_V, "error banner; panic statement from 2.0")

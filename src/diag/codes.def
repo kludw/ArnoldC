@@ -1,0 +1,67 @@
+/* codes.def - every diagnostic the compiler can emit (single source of truth).
+ *
+ *   X(ID, SEVERITY, DEFAULT_ON, "flag-name", "short text")
+ *
+ * ID          E#### or W####. E and W share one number space (§7): a number
+ *             is used by at most one of them (hence no W0003, since E0003).
+ *             Ranges: 00xx lexical, 01xx syntax/blocks, 02xx names, 03xx types,
+ *             04xx operators/expressions, 05xx flow, 06xx modules/FFI/driver.
+ * SEVERITY    ERROR or WARNING (the default; -Werror promotes warnings).
+ * DEFAULT_ON  1 if enabled by default. Only meaningful for warnings; errors
+ *             are always on.
+ * flag-name   -W<flag-name> / -Wno-<flag-name> for warnings; "" for errors.
+ * short text  one-line summary (used by `arnoldc explain` and docs). The
+ *             reported message is supplied at the report site.
+ *
+ * Add new codes in numeric order. Never reuse or renumber a published code.
+ */
+
+/* ---- 00xx lexical -------------------------------------------------------- */
+X(W0001, WARNING, 1, "phrase-resplit",     "phrase re-split into identifiers in a legacy atom list")
+X(W0002, WARNING, 1, "missing-comma",      "phrase written without its punctuation (missing comma)")
+X(E0003, ERROR,   1, "",                   "non-ASCII byte outside a string literal or comment")
+X(W0004, WARNING, 1, "invalid-utf8",       "invalid UTF-8 in a string literal or comment")
+X(W0005, WARNING, 1, "legacy-literal-range","integer literal outside the 16-bit range the 1.x compiler kept")
+X(E0006, ERROR,   1, "",                   "unexpected character")
+X(E0007, ERROR,   1, "",                   "unterminated string literal")
+X(E0008, ERROR,   1, "",                   "malformed or out-of-range integer literal")
+X(E0009, ERROR,   1, "",                   "unknown @-literal or intrinsic")
+X(E0010, ERROR,   1, "",                   "invalid escape sequence in string literal")
+X(E0011, ERROR,   1, "",                   "phrase cannot be used as an identifier")
+
+/* ---- 01xx syntax and blocks ---------------------------------------------- */
+X(E0101, ERROR,   1, "",                   "syntax error: unexpected token")
+X(E0102, ERROR,   1, "",                   "expected end of line")
+X(E0103, ERROR,   1, "",                   "block was never closed")
+X(E0104, ERROR,   1, "",                   "mismatched block closer")
+X(E0105, ERROR,   1, "",                   "statement outside of IT'S SHOWTIME or a method")
+X(E0106, ERROR,   1, "",                   "expected an operand (number, variable, @NO PROBLEMO or @I LIED)")
+X(E0107, ERROR,   1, "",                   "expected an identifier")
+X(E0108, ERROR,   1, "",                   "empty program: expected IT'S SHOWTIME or LISTEN TO ME VERY CAREFULLY")
+X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
+
+/* ---- 02xx names ---------------------------------------------------------- */
+X(E0201, ERROR,   1, "",                   "DUPLICATE VARIABLE")
+X(E0202, ERROR,   1, "",                   "VARIABLE NOT DECLARED")
+X(E0203, ERROR,   1, "",                   "DUPLICATE METHOD")
+X(E0204, ERROR,   1, "",                   "MORE THAN ONE IT'S SHOWTIME")
+X(W0205, WARNING, 1, "value-shadows-function", "a value has the same name as a function")
+X(E0206, ERROR,   1, "",                   "METHOD NOT DECLARED")
+X(E0207, ERROR,   1, "",                   "wrong number of arguments")
+
+/* ---- 05xx flow ----------------------------------------------------------- */
+X(E0501, ERROR,   1, "",                   "typed function can fall off the end without returning a value")
+X(W0502, WARNING, 1, "implicit-return",    "legacy method falls off the end and returns 1")
+X(E0503, ERROR,   1, "",                   "return value misuse (value in a void method or none in a non-void one)")
+
+/* ---- 06xx modules, FFI, driver ------------------------------------------- */
+X(E0630, ERROR,   1, "",                   "cannot read input file")
+X(E0631, ERROR,   1, "",                   "cannot write output file")
+X(E0632, ERROR,   1, "",                   "output path would overwrite the input")
+X(E0633, ERROR,   1, "",                   "no C compiler found")
+X(E0634, ERROR,   1, "",                   "cannot create temporary directory")
+X(E0635, ERROR,   1, "",                   "runtime build failed")
+X(E0636, ERROR,   1, "",                   "cannot run program")
+X(E0637, ERROR,   1, "",                   "invalid command line")
+X(W0638, WARNING, 0, "runtime-cache",      "no writable runtime cache directory; building the runtime in the temp dir")
+X(E0699, ERROR,   1, "",                   "I'M A CYBORG, NOT PERFECT: internal compiler error")

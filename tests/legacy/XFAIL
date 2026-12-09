@@ -1,0 +1,127 @@
+# tests/legacy/XFAIL - legacy cases expected to fail at the current milestone.
+#
+# Format: one test per line, as <suite>/<slug> relative to this directory
+# (no .arnoldc extension). '#' starts a comment. tests/runner.c reports a
+# listed test that fails as XFAIL (ok) and a listed test that passes as XPASS
+# (reported loudly, not a failure at M0). A compiler crash is always a hard
+# failure, listed or not.
+#
+# M0 ("IT'S SHOWTIME") supports only IT'S SHOWTIME / TALK TO THE HAND with a
+# string or (possibly negative) integer literal / YOU HAVE BEEN TERMINATED.
+# Every case below uses something else (variables, chains, methods, branches,
+# loops, read-int) and is listed; the whole list is deleted at M1, whose exit
+# criterion is all 89 cases passing.
+#
+# The 8 compile-error (.diag) cases are listed too: each contains a construct
+# outside the M0 subset (HEY CHRISTMAS TREE, DO IT NOW, LISTEN TO ME VERY
+# CAREFULLY, GET TO THE CHOPPER), so M0 reports E0199 for part of the program
+# and the runner treats such a rejection as inconclusive (it does not test the
+# legacy error), i.e. a failure.
+#
+# Deliberately NOT listed (they pass at M0, with stdout checked byte for byte):
+#   the 4 output cases that use only the M0 subset:
+#       arithmetic/function_when_an_integer_is_printed
+#       arithmetic/evaluate_when_a_negative_integer_is_printed
+#       arithmetic/evaluate_when_a_string_is_printed
+#       arithmetic/evaluate_when_a_more_exotic_string_is_printed
+#
+# Entries apply to every dialect the runner is asked for (--dialects).
+#
+# 85 entries.
+
+# arithmetic
+arithmetic/detect_duplicate_variable_declarations
+arithmetic/detect_faulty_variable_names
+arithmetic/evaluate_using_different_arithmetic_operations
+arithmetic/evaluate_using_different_arithmetic_operations_vol2
+arithmetic/evaluate_using_different_arithmetic_operations_vol3
+arithmetic/evaluate_when_a_boolean_is_printed
+arithmetic/evaluate_when_a_negative_integer_is_declared_and_printed
+arithmetic/evaluate_when_an_integer_is_declared_and_printed
+arithmetic/evaluate_when_an_integer_is_decremented_and_printed
+arithmetic/evaluate_when_an_integer_is_decremented_with_a_negative_value
+arithmetic/evaluate_when_an_integer_is_incremented_and_printed
+arithmetic/evaluate_when_an_integer_is_incremented_with_a_negative_value
+arithmetic/evaluate_when_assigning_a_variable
+arithmetic/evaluate_when_assigning_multiple_variables
+arithmetic/evaluate_when_calculating_modulo_variables_vol1
+arithmetic/evaluate_when_calculating_modulo_variables_vol2
+arithmetic/evaluate_when_dividing_assigned_variables
+arithmetic/evaluate_when_dividing_variables
+arithmetic/evaluate_when_dividing_variables_with_different_signs
+arithmetic/evaluate_when_dividing_variables_with_one
+arithmetic/evaluate_when_multiplying_assigned_variables
+arithmetic/evaluate_when_multiplying_variables
+arithmetic/evaluate_when_multiplying_variables_with_different_signs
+arithmetic/evaluate_when_multiplying_variables_with_zero
+arithmetic/function_when_a_variable_is_declared
+
+# branch_statement
+branch_statement/function_using_assigning_variables_in_if_statements
+branch_statement/function_using_simple_if_else_statements
+branch_statement/function_using_simple_if_else_statements_vol2
+branch_statement/function_using_simple_if_statements
+branch_statement/function_using_simple_if_statements_vol2
+branch_statement/function_using_stub_while_statement
+branch_statement/function_using_stub_while_statement_vol2
+branch_statement/function_when_while_loop_executed_consequently
+branch_statement/function_when_while_loop_executed_once
+
+# feature
+feature/print_fibonacci_numbers_from_1_to_10
+feature/print_fibonacci_when_using_recursion
+feature/print_squares_from_1_to_10
+feature/printf_modulos_when_a_modulo_function_is_defined
+
+# input
+input/read_integer_from_input
+
+# logical
+logical/13_equals_13_equals_14_evaluates_false
+logical/13_equals_13_equals_true_evaluates_true
+logical/13_equals_14_equals_false_evaluates_true
+logical/1_equals_2_equals_3_evaluates_false
+logical/1_equals_2_evaluates_false
+logical/1_is_greater_than_2_evaluates_false
+logical/2_is_greater_than_1_evaluates_true
+logical/3_is_greater_than_3_evaluates_false
+logical/detect_faulty_logical_operations
+logical/false_and_false_evaluate_false
+logical/false_and_true_evaluate_false
+logical/false_equals_false_evaluates_true
+logical/false_or_false_evaluate_false
+logical/false_or_false_or_false_evaluates_false
+logical/false_or_true_and_false_evaluates_false
+logical/false_or_true_evaluate_true
+logical/true_and_false_evaluate_false
+logical/true_and_true_and_false_evaluates_false
+logical/true_and_true_and_true_and_true_and_false_evaluates_false
+logical/true_and_true_and_true_evaluates_true
+logical/true_and_true_evaluate_true
+logical/true_equals_false_evaluates_false
+logical/true_equals_true_equals_true_evaluates_true
+logical/true_or_false_evaluate_true
+logical/true_or_true_evaluate_true
+
+# method
+method/detect_calls_to_methods_that_are_not_declared
+method/detect_if_a_non_void_method_tries_to_return_a_without_a_parameter
+method/detect_if_void_method_tries_to_return_a_parameter
+method/detect_unclosed_main_method
+method/detect_unclosed_methods
+method/evalute_a_method_call_that_takes_an_argument
+method/evalute_a_plain_method_call
+method/evalute_a_return_statement_in_void_calls
+method/evalute_assignments_to_variables_from_method_calls
+method/evalute_method_calls_inside_method_calls
+method/evalute_method_other_than_main
+method/evalute_method_other_than_main2
+method/evalute_method_other_than_main3
+method/evalute_method_other_than_main4
+method/evalute_multiple_method_calls
+method/evalute_multiple_return_statemenents_in_void_calls
+method/evalute_multiple_return_statemenents_in_void_calls_permutation2
+method/evalute_multiple_return_statemenents_in_void_calls_permutation3
+method/evalute_multiple_return_statemenents_in_void_calls_with_unreachable_code
+method/evalute_non_void_method_calls_returning_from_branched_statements
+method/evalute_void_method_calls_returning_from_branched_statements

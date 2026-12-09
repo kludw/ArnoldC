@@ -1,0 +1,8 @@
+// CRLF line endings are accepted (1.x skipped the CR); the CR never reaches
+// the output.
+IT'S SHOWTIME
+TALK TO THE HAND "crlf line endings"
+TALK TO THE HAND 42
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: crlf line endings
+// EXPECT-STDOUT: 42

@@ -1,0 +1,88 @@
+/* source.h - source files, spans and line tables.
+ *
+ * Text is normalised on load: a leading UTF-8 BOM is stripped and every CRLF
+ * becomes LF (a lone CR is kept; the lexer treats it as whitespace). All Span
+ * offsets are byte offsets into the normalised text. The last line needs no
+ * trailing newline. Text is always NUL-terminated (text[len] == '\0').
+ */
+#ifndef ARNOLDC_FRONT_SOURCE_H
+#define ARNOLDC_FRONT_SOURCE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "util/arena.h"
+
+/* Half-open byte range [lo, hi) in file `file`. file == 0 means "no location"
+ * (command-line or driver diagnostics). */
+typedef struct Span {
+    uint32_t file; /* SourceFile.id, 1-based; 0 = none */
+    uint32_t lo;
+    uint32_t hi;
+} Span;
+
+typedef struct LineCol {
+    uint32_t line; /* 1-based */
+    uint32_t col;  /* 1-based, in code points (see util/utf8.h) */
+} LineCol;
+
+typedef struct SourceFile {
+    uint32_t id;         /* index + 1 in the SourceMap */
+    const char *path;    /* as given by the user (used in diagnostics) */
+    const char *text;    /* normalised, NUL-terminated */
+    uint32_t len;
+    uint32_t *line_starts; /* vec: offset of the first byte of each line */
+    uint32_t line_count;   /* >= 1; a final "\n" starts an (empty) last line */
+    bool had_bom;
+    bool had_crlf;
+} SourceFile;
+
+typedef struct SourceMap {
+    Arena *arena;
+    SourceFile **files; /* vec, files[id - 1] */
+} SourceMap;
+
+static inline Span span_make(uint32_t file, uint32_t lo, uint32_t hi) {
+    Span s;
+    s.file = file;
+    s.lo = lo;
+    s.hi = hi;
+    return s;
+}
+static inline Span span_none(void) { return span_make(0, 0, 0); }
+static inline bool span_is_none(Span s) { return s.file == 0; }
+/* Smallest span covering a and b (same file; a none-span yields the other). */
+static inline Span span_join(Span a, Span b) {
+    if (a.file == 0) return b;
+    if (b.file == 0) return a;
+    return span_make(a.file, a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi);
+}
+
+void source_map_init(SourceMap *sm, Arena *arena);
+/* Add an in-memory file (bytes are copied and normalised). Never fails.
+ * Sources larger than 4 GiB are not supported (asserted by the caller via
+ * source_load). */
+SourceFile *source_add(SourceMap *sm, const char *path, const char *bytes, size_t len);
+/* Read and add a file. Returns NULL and sets *err to an errno value on
+ * failure (EFBIG for files over UINT32_MAX - 1 bytes, EISDIR for directories).
+ * The caller reports the diagnostic (E0630). */
+SourceFile *source_load(SourceMap *sm, const char *path, int *err);
+/* id 1..count; NULL for 0 or out of range. */
+const SourceFile *source_get(const SourceMap *sm, uint32_t id);
+size_t source_count(const SourceMap *sm);
+
+/* Line/column of a byte offset (offset == len is valid: end of file). */
+LineCol source_line_col(const SourceFile *f, uint32_t offset);
+/* 1-based line containing offset. */
+uint32_t source_line_of(const SourceFile *f, uint32_t offset);
+/* Text of a 1-based line without its '\n'; *len_out receives its length.
+ * Returns NULL for an out-of-range line. */
+const char *source_line_text(const SourceFile *f, uint32_t line, size_t *len_out);
+/* The bytes a span covers. */
+static inline const char *span_text(const SourceFile *f, Span s, size_t *len_out) {
+    *len_out = s.hi - s.lo;
+    return f->text + s.lo;
+}
+
+#endif

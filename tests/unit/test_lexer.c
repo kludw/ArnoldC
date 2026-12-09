@@ -1,0 +1,979 @@
+/* test_lexer.c - unit tests for src/front/trie.c, src/front/lexer.c and the
+ * JSON diagnostic renderer (src/diag/json.c).
+ *
+ * Usage: test_lexer [DIR|FILE...]
+ * With no arguments the legacy corpus under tests/legacy/ is lexed when it
+ * exists (every .arnoldc there must lex without lexical errors unless it has a
+ * .diag sidecar). Extra arguments name more files or directories to lex. */
+#if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
+#undef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <dirent.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "compiler.h"
+#include "diag/diag.h"
+#include "front/lexer.h"
+#include "front/source.h"
+#include "front/trie.h"
+#include "util/strbuf.h"
+#include "util/utf8.h"
+#include "util/vec.h"
+
+typedef struct TestState {
+    int checks;
+    int failures;
+} TestState;
+
+#define CHECK(ts, cond)                                                              \
+    do {                                                                             \
+        (ts)->checks++;                                                              \
+        if (!(cond)) {                                                               \
+            (ts)->failures++;                                                        \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
+        }                                                                            \
+    } while (0)
+
+#define CHECK_STR(ts, got, want)                                                                 \
+    do {                                                                                         \
+        const char *g_ = (got), *w_ = (want);                                                    \
+        (ts)->checks++;                                                                          \
+        if (!g_ || strcmp(g_, w_) != 0) {                                                        \
+            (ts)->failures++;                                                                    \
+            fprintf(stderr, "%s:%d: CHECK_STR failed\n--- got ---\n%s\n--- want ---\n%s\n---\n", \
+                    __FILE__, __LINE__, g_ ? g_ : "(null)", w_);                                 \
+        }                                                                                        \
+    } while (0)
+
+/* --------------------------------------------------------------- helpers -- */
+
+static void new_compiler(Compiler *c) {
+    Options o;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    o.error_limit = 0;
+    compiler_init(c, &o);
+}
+
+static const SourceFile *add_src(Compiler *c, const char *text) {
+    return source_add(&c->sources, "t.arnoldc", text, strlen(text));
+}
+
+static const SourceFile *add_src_n(Compiler *c, const char *text, size_t n) {
+    return source_add(&c->sources, "t.arnoldc", text, n);
+}
+
+/* Lex everything (including the final EOF) into a vec. */
+static Token *lex_all(Compiler *c, const SourceFile *f) {
+    Lexer lx;
+    Token *v = NULL;
+    lexer_init(&lx, c, f);
+    for (;;) {
+        Token t = lexer_next(&lx);
+        vec_push(&c->arena, v, t);
+        if (t.kind == TK_EOF) break;
+        if (vec_len(v) > 100000) break; /* safety */
+    }
+    return v;
+}
+
+static size_t count_code(const Compiler *c, DiagCode code) {
+    size_t i, n = 0;
+    for (i = 0; i < vec_len(c->diag.diags); i++)
+        if (c->diag.diags[i]->code == code) n++;
+    return n;
+}
+
+static const Diagnostic *find_diag(const Compiler *c, DiagCode code) {
+    size_t i;
+    for (i = 0; i < vec_len(c->diag.diags); i++)
+        if (c->diag.diags[i]->code == code) return c->diag.diags[i];
+    return NULL;
+}
+
+/* Kinds of a token vec as a space-separated string of token_kind_name. */
+static const char *kinds(Compiler *c, const Token *v) {
+    StrBuf sb;
+    size_t i;
+    strbuf_init(&sb, &c->arena);
+    for (i = 0; i < vec_len(v); i++) {
+        if (i) strbuf_push(&sb, ' ');
+        strbuf_puts(&sb, token_kind_name(v[i].kind));
+    }
+    return strbuf_cstr(&sb);
+}
+
+static const char *lex_kinds(Compiler *c, const char *text) { return kinds(c, lex_all(c, add_src(c, text))); }
+
+static const char *dump(Compiler *c, const char *text) {
+    StrBuf sb;
+    strbuf_init(&sb, &c->arena);
+    lex_dump_tokens(c, add_src(c, text), &sb);
+    return strbuf_cstr(&sb);
+}
+
+/* ------------------------------------------------------------- keywords -- */
+
+static unsigned count_words(const char *p) {
+    unsigned n = 1;
+    for (; *p; p++)
+        if (*p == ' ') n++;
+    return n;
+}
+
+static unsigned count_edges(const char *p) {
+    unsigned n = 0;
+    while (*p) {
+        if (*p == ' ') {
+            p++;
+            continue;
+        }
+        n++;
+        if (*p == ',' || *p == '!') {
+            p++;
+            continue;
+        }
+        while (*p && *p != ' ' && *p != ',' && *p != '!') p++;
+    }
+    return n;
+}
+
+static void test_keyword_table(TestState *ts) {
+    Compiler c;
+    const Trie *t;
+    int k;
+    size_t n = 0;
+    new_compiler(&c);
+    t = trie_get(&c);
+    CHECK(ts, t == trie_get(&c)); /* built once */
+    for (k = TK_KW_FIRST_ + 1; k < TK_KW_LAST_; k++) {
+        const KeywordInfo *ki = keyword_info((TokenKind)k);
+        CHECK(ts, ki != NULL);
+        if (!ki) continue;
+        n++;
+        CHECK(ts, ki->kind == (TokenKind)k);
+        CHECK(ts, ki->nwords == count_words(ki->phrase));
+        if (ki->nwords != count_words(ki->phrase)) fprintf(stderr, "  nwords wrong for %s\n", ki->phrase);
+        CHECK(ts, trie_lookup_phrase(t, ki->phrase) == (TokenKind)k);
+        CHECK(ts, keyword_is_soft((TokenKind)k) == (ki->nwords == 1));
+        CHECK(ts, strcmp(token_kind_name((TokenKind)k), ki->name) == 0);
+        CHECK(ts, token_kind_describe((TokenKind)k)[0] == '`');
+        CHECK(ts, ki->since == SINCE_T1);
+    }
+    CHECK(ts, n == 33);
+    CHECK(ts, TK_KEYWORD_COUNT == 33);
+    CHECK(ts, keyword_info(TK_IDENT) == NULL);
+    CHECK(ts, keyword_is_soft(TK_BULLSHIT));
+    CHECK(ts, keyword_is_soft(TK_CHILL));
+    CHECK(ts, !keyword_is_soft(TK_GET_UP));
+    CHECK(ts, !keyword_is_soft(TK_IDENT));
+    CHECK_STR(ts, token_kind_name(TK_ITS_SHOWTIME), "ITS_SHOWTIME");
+    CHECK_STR(ts, token_kind_describe(TK_HASTA_LA_VISTA_BABY), "`HASTA LA VISTA, BABY`");
+    CHECK_STR(ts, token_kind_describe(TK_NEWLINE), "end of line");
+    CHECK_STR(ts, token_kind_name(TK_MINUS), "MINUS");
+    CHECK(ts, trie_lookup_phrase(t, "HASTA LA VISTA BABY") == TK_NONE);
+    CHECK(ts, trie_lookup_phrase(t, "GET") == TK_NONE);
+    CHECK(ts, trie_lookup_phrase(t, "GET TO THE") == TK_NONE);
+    CHECK(ts, trie_lookup_phrase(t, "") == TK_NONE);
+    CHECK(ts, trie_lookup_phrase(t, "get up") == TK_NONE);
+    CHECK(ts, trie_starts_phrase(t, intern_cstr(&c.strs, "GET")));
+    CHECK(ts, trie_starts_phrase(t, intern_cstr(&c.strs, "@NO")));
+    CHECK(ts, !trie_starts_phrase(t, intern_cstr(&c.strs, "NO")));
+    CHECK(ts, !trie_starts_phrase(t, intern_cstr(&c.strs, "VAR")));
+    CHECK(ts, trie_step(t, TRIE_NONE, intern_cstr(&c.strs, "GET")) == TRIE_NONE);
+    CHECK(ts, trie_terminal(t, TRIE_ROOT) == TK_NONE);
+    compiler_free(&c);
+}
+
+/* Every phrase lexes as its own token, alone, followed by an identifier, and
+ * inside a line; and the per-edge spans are right. */
+static void test_every_phrase(TestState *ts) {
+    int k;
+    for (k = TK_KW_FIRST_ + 1; k < TK_KW_LAST_; k++) {
+        Compiler c;
+        const KeywordInfo *ki = keyword_info((TokenKind)k);
+        char buf[256];
+        const SourceFile *f;
+        Token *v;
+        new_compiler(&c);
+        snprintf(buf, sizeof buf, "%s x\n", ki->phrase);
+        f = add_src(&c, buf);
+        v = lex_all(&c, f);
+        CHECK(ts, vec_len(v) == 4);
+        CHECK(ts, v[0].kind == (TokenKind)k);
+        if (v[0].kind != (TokenKind)k) fprintf(stderr, "  phrase %s lexed as %s\n", ki->phrase, token_kind_name(v[0].kind));
+        CHECK(ts, v[0].span.lo == 0 && v[0].span.hi == strlen(ki->phrase));
+        CHECK(ts, v[0].nwords == count_edges(ki->phrase));
+        CHECK(ts, v[0].word_spans != NULL);
+        CHECK(ts, (v[0].flags & TF_MISSING_PUNCT) == 0);
+        CHECK(ts, (v[0].flags & TF_LINE_START) && (v[0].flags & TF_SPACE_BEFORE));
+        if (v[0].word_spans) {
+            unsigned i;
+            StrBuf sb;
+            strbuf_init(&sb, &c.arena);
+            /* re-joining the edges with spaces (no space before ',') gives the phrase */
+            for (i = 0; i < v[0].nwords; i++) {
+                size_t n;
+                const char *s = span_text(f, v[0].word_spans[i], &n);
+                if (i && !(n == 1 && (s[0] == ',' || s[0] == '!'))) strbuf_push(&sb, ' ');
+                strbuf_append(&sb, s, n);
+            }
+            CHECK_STR(ts, strbuf_cstr(&sb), ki->phrase);
+        }
+        CHECK(ts, vec_len(v) == 4 && v[1].kind == TK_IDENT && strcmp(v[1].v.s, "x") == 0);
+        CHECK(ts, vec_len(v) == 4 && v[2].kind == TK_NEWLINE && v[3].kind == TK_EOF);
+        CHECK(ts, vec_len(c.diag.diags) == 0);
+        compiler_free(&c);
+    }
+}
+
+static void test_longest_match(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "YOU HAVE BEEN TERMINATED"), "YOU_HAVE_BEEN_TERMINATED NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "YOU HAVE NO RESPECT FOR LOGIC"), "YOU_HAVE_NO_RESPECT_FOR_LOGIC NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET UP x"), "GET_UP IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET DOWN x"), "GET_DOWN IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET TO THE CHOPPER x"), "GET_TO_THE_CHOPPER IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET YOUR ASS TO MARS x"), "GET_YOUR_ASS_TO_MARS IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET UP UP"), "GET_UP IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "I LET HIM GO 3"), "I_LET_HIM_GO INT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "I'LL BE BACK 3"), "ILL_BE_BACK INT NEWLINE EOF");
+    /* partial phrases fall back to identifiers, then rescan */
+    CHECK_STR(ts, lex_kinds(&c, "GET TO THE CHOP"), "IDENT IDENT IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "YOU SET US"), "IDENT IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "YOU ARE NOT YOU YOU SET US UP 1"),
+              "IDENT IDENT IDENT IDENT YOU_SET_US_UP INT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET GET UP"), "IDENT GET_UP NEWLINE EOF");
+    /* whole words only, case-sensitive */
+    CHECK_STR(ts, lex_kinds(&c, "GET UPx"), "IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GETUP"), "IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "get up"), "IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "GET_UP"), "IDENT NEWLINE EOF");
+    /* phrases do not span lines */
+    CHECK_STR(ts, lex_kinds(&c, "GET\nUP"), "IDENT NEWLINE IDENT NEWLINE EOF");
+    /* extra blanks between words are accepted */
+    CHECK_STR(ts, lex_kinds(&c, "TALK  TO\tTHE HAND 1"), "TALK_TO_THE_HAND INT NEWLINE EOF");
+    /* phrase immediately followed by a string */
+    CHECK_STR(ts, lex_kinds(&c, "TALK TO THE HAND\"x\""), "TALK_TO_THE_HAND STRING NEWLINE EOF");
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    compiler_free(&c);
+}
+
+static void test_get_identifier(TestState *ts) {
+    Compiler c;
+    Token *v;
+    new_compiler(&c);
+    v = lex_all(&c, add_src(&c, "HEY CHRISTMAS TREE GET\nTALK TO THE HAND GET\n"));
+    CHECK_STR(ts, kinds(&c, v), "HEY_CHRISTMAS_TREE IDENT NEWLINE TALK_TO_THE_HAND IDENT NEWLINE EOF");
+    CHECK(ts, v[1].v.s == intern_cstr(&c.strs, "GET"));
+    CHECK(ts, v[1].v.s == v[4].v.s);
+    CHECK(ts, v[1].span.lo == 19 && v[1].span.hi == 22);
+    CHECK(ts, v[1].word_spans == NULL && v[1].nwords == 1);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* identifiers: [A-Za-z_][A-Za-z0-9_]* */
+    v = lex_all(&c, add_src(&c, "_a1 var2 B_ x"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT IDENT IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, v[0].v.s, "_a1");
+    CHECK_STR(ts, v[2].v.s, "B_");
+    compiler_free(&c);
+}
+
+static void test_hasta_la_vista(TestState *ts) {
+    Compiler c;
+    Token *v;
+    const Diagnostic *d;
+    const SourceFile *f;
+    new_compiler(&c);
+    /* with the comma */
+    f = add_src(&c, "HASTA LA VISTA, BABY\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "HASTA_LA_VISTA_BABY NEWLINE EOF");
+    CHECK(ts, v[0].nwords == 5);
+    CHECK(ts, v[0].word_spans[3].lo == 14 && v[0].word_spans[3].hi == 15);
+    CHECK(ts, v[0].word_spans[4].lo == 16 && v[0].word_spans[4].hi == 20);
+    CHECK(ts, v[0].span.lo == 0 && v[0].span.hi == 20);
+    CHECK(ts, count_code(&c, DIAG_W0002) == 0);
+    /* no space after the comma */
+    v = lex_all(&c, add_src(&c, "HASTA LA VISTA,BABY\n"));
+    CHECK_STR(ts, kinds(&c, v), "HASTA_LA_VISTA_BABY NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_W0002) == 0);
+    /* without the comma: accepted with W0002 and a fix-it */
+    f = add_src(&c, "HASTA LA VISTA BABY\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "HASTA_LA_VISTA_BABY NEWLINE EOF");
+    CHECK(ts, v[0].nwords == 4);
+    CHECK(ts, v[0].flags & TF_MISSING_PUNCT);
+    CHECK(ts, v[0].word_spans[3].lo == 15 && v[0].word_spans[3].hi == 19);
+    CHECK(ts, count_code(&c, DIAG_W0002) == 1);
+    d = find_diag(&c, DIAG_W0002);
+    CHECK(ts, d && d->span.file == f->id && d->span.lo == 9 && d->span.hi == 14); /* VISTA */
+    CHECK(ts, d && vec_len(d->fixits) == 1);
+    if (d && vec_len(d->fixits) == 1) {
+        CHECK(ts, d->fixits[0].span.lo == 14 && d->fixits[0].span.hi == 14);
+        CHECK_STR(ts, d->fixits[0].replacement, ",");
+    }
+    CHECK(ts, !diag_has_errors(&c.diag));
+    /* a comma not followed by the rest: back off to identifiers */
+    v = lex_all(&c, add_src(&c, "HASTA LA VISTA, x\n"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT IDENT IDENT COMMA IDENT NEWLINE EOF");
+    v = lex_all(&c, add_src(&c, "HASTA LA VISTA\n"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT IDENT IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_W0002) == 1);
+    /* -Wno-missing-comma silences the warning but keeps the token */
+    compiler_free(&c);
+    {
+        Options o;
+        const char *w[] = {"no-missing-comma"};
+        options_init(&o);
+        o.wflags = w;
+        o.nwflags = 1;
+        compiler_init(&c, &o);
+        v = lex_all(&c, add_src(&c, "HASTA LA VISTA BABY\n"));
+        CHECK_STR(ts, kinds(&c, v), "HASTA_LA_VISTA_BABY NEWLINE EOF");
+        CHECK(ts, vec_len(c.diag.diags) == 0);
+        compiler_free(&c);
+    }
+}
+
+static void test_line_endings(TestState *ts) {
+    Compiler c;
+    Token *v;
+    const SourceFile *f;
+    LineCol lc;
+    new_compiler(&c);
+    /* CRLF */
+    f = add_src(&c, "IT'S SHOWTIME\r\nTALK TO THE HAND \"hi\"\r\nYOU HAVE BEEN TERMINATED\r\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "ITS_SHOWTIME NEWLINE TALK_TO_THE_HAND STRING NEWLINE YOU_HAVE_BEEN_TERMINATED NEWLINE EOF");
+    CHECK_STR(ts, v[3].v.s, "hi");
+    lc = source_line_col(f, v[5].span.lo);
+    CHECK(ts, lc.line == 3 && lc.col == 1);
+    /* lone CR is whitespace */
+    CHECK_STR(ts, lex_kinds(&c, "a\rb\n"), "IDENT IDENT NEWLINE EOF");
+    /* BOM */
+    f = add_src(&c, "\xEF\xBB\xBFIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "ITS_SHOWTIME NEWLINE YOU_HAVE_BEEN_TERMINATED NEWLINE EOF");
+    CHECK(ts, v[0].span.lo == 0);
+    CHECK(ts, count_code(&c, DIAG_E0003) == 0);
+    /* no final newline: a NEWLINE is still produced before EOF */
+    f = add_src(&c, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "ITS_SHOWTIME NEWLINE YOU_HAVE_BEEN_TERMINATED NEWLINE EOF");
+    CHECK(ts, v[3].span.lo == f->len && v[3].span.hi == f->len);
+    /* blank lines collapse; leading blank lines produce nothing */
+    CHECK_STR(ts, lex_kinds(&c, "\n\n  \n\ta\n\n\n \t\nb\n\n"), "IDENT NEWLINE IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, ""), "EOF");
+    CHECK_STR(ts, lex_kinds(&c, "\n\n"), "EOF");
+    CHECK_STR(ts, lex_kinds(&c, "// only a comment"), "EOF");
+    /* comments */
+    CHECK_STR(ts, lex_kinds(&c, "a // GET UP \"x\n// whole line\nb"), "IDENT NEWLINE IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "a / b"), "IDENT SLASH IDENT NEWLINE EOF");
+    /* NEWLINE suppressed inside ( [ { */
+    CHECK_STR(ts, lex_kinds(&c, "f(\n1,\n2\n)\nx [\n] {\n}\n"),
+              "IDENT LPAREN INT COMMA INT RPAREN NEWLINE IDENT LBRACKET RBRACKET LBRACE RBRACE NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, ")\n)\na\n"), "RPAREN NEWLINE RPAREN NEWLINE IDENT NEWLINE EOF");
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    compiler_free(&c);
+}
+
+static void test_word_spans(TestState *ts) {
+    Compiler c;
+    Token *v;
+    const SourceFile *f;
+    new_compiler(&c);
+    f = add_src(&c, "x\n  TALK  TO THE\tHAND y\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "IDENT NEWLINE TALK_TO_THE_HAND IDENT NEWLINE EOF");
+    CHECK(ts, v[2].nwords == 4);
+    CHECK(ts, v[2].word_spans[0].lo == 4 && v[2].word_spans[0].hi == 8);
+    CHECK(ts, v[2].word_spans[1].lo == 10 && v[2].word_spans[1].hi == 12);
+    CHECK(ts, v[2].word_spans[2].lo == 13 && v[2].word_spans[2].hi == 16);
+    CHECK(ts, v[2].word_spans[3].lo == 17 && v[2].word_spans[3].hi == 21);
+    CHECK(ts, v[2].span.lo == 4 && v[2].span.hi == 21);
+    CHECK(ts, v[2].span.file == f->id && v[2].word_spans[3].file == f->id);
+    CHECK(ts, v[2].flags & TF_LINE_START);
+    CHECK(ts, !(v[3].flags & TF_LINE_START) && (v[3].flags & TF_SPACE_BEFORE));
+    CHECK(ts, v[1].span.lo == 1 && v[1].span.hi == 2);
+    compiler_free(&c);
+}
+
+static void test_resplit(TestState *ts) {
+    Compiler c;
+    Token *v, *r;
+    size_t n;
+    const SourceFile *f;
+    new_compiler(&c);
+    /* GET UP -> two identifiers */
+    f = add_src(&c, "DO IT NOW f GET UP\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "DO_IT_NOW IDENT GET_UP NEWLINE EOF");
+    r = lex_resplit(&c, &v[2], &n);
+    CHECK(ts, n == 2);
+    CHECK(ts, r[0].kind == TK_IDENT && r[0].v.s == intern_cstr(&c.strs, "GET"));
+    CHECK(ts, r[1].kind == TK_IDENT && r[1].v.s == intern_cstr(&c.strs, "UP"));
+    CHECK(ts, (r[0].flags & TF_RESPLIT) && (r[1].flags & TF_RESPLIT));
+    CHECK(ts, (r[0].flags & TF_SPACE_BEFORE) && (r[1].flags & TF_SPACE_BEFORE));
+    CHECK(ts, r[0].span.lo == 12 && r[0].span.hi == 15 && r[1].span.lo == 16 && r[1].span.hi == 18);
+    CHECK(ts, r[0].word_spans == NULL && r[0].nwords == 1);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* a multi-word run like TRUE LIES: every word re-split */
+    v = lex_all(&c, add_src(&c, "YOU ARE NOT YOU YOU ARE ME\n"));
+    r = lex_resplit(&c, &v[0], &n);
+    CHECK(ts, n == 7);
+    CHECK(ts, n == 7 && r[6].kind == TK_IDENT && strcmp(r[6].v.s, "ME") == 0);
+    /* HASTA LA VISTA, BABY -> 4 identifiers and a comma */
+    v = lex_all(&c, add_src(&c, "HASTA LA VISTA, BABY\n"));
+    r = lex_resplit(&c, &v[0], &n);
+    CHECK(ts, n == 5);
+    CHECK(ts, n == 5 && r[3].kind == TK_COMMA && r[4].kind == TK_IDENT);
+    CHECK(ts, n == 5 && !(r[3].flags & TF_SPACE_BEFORE) && (r[4].flags & TF_SPACE_BEFORE));
+    /* soft keywords become identifiers */
+    v = lex_all(&c, add_src(&c, "TALK TO THE HAND CHILL\nBULLSHIT\n"));
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND CHILL NEWLINE BULLSHIT NEWLINE EOF");
+    CHECK(ts, keyword_is_soft(v[1].kind) && keyword_is_soft(v[3].kind));
+    r = lex_resplit(&c, &v[1], &n);
+    CHECK(ts, n == 1 && r[0].kind == TK_IDENT && strcmp(r[0].v.s, "CHILL") == 0);
+    r = lex_resplit(&c, &v[3], &n);
+    CHECK(ts, n == 1 && r[0].kind == TK_IDENT && strcmp(r[0].v.s, "BULLSHIT") == 0 && (r[0].flags & TF_LINE_START));
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* non-keyword tokens are returned unchanged */
+    r = lex_resplit(&c, &v[2], &n);
+    CHECK(ts, n == 1 && r[0].kind == TK_NEWLINE);
+    /* YOU'RE FIRED cannot be re-split: E0011 once */
+    v = lex_all(&c, add_src(&c, "YOU'RE FIRED\n"));
+    CHECK_STR(ts, kinds(&c, v), "YOURE_FIRED NEWLINE EOF");
+    r = lex_resplit(&c, &v[0], &n);
+    CHECK(ts, n == 2 && r[0].kind == TK_ERROR && r[1].kind == TK_IDENT);
+    CHECK(ts, count_code(&c, DIAG_E0011) == 1);
+    /* @NO PROBLEMO and BECAUSE I'M ... likewise, one error per token */
+    v = lex_all(&c, add_src(&c, "BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO\n"));
+    CHECK_STR(ts, kinds(&c, v), "BECAUSE_IM_GOING_TO_SAY_PLEASE AT_NO_PROBLEMO NEWLINE EOF");
+    r = lex_resplit(&c, &v[0], &n);
+    CHECK(ts, n == 6 && r[1].kind == TK_ERROR && r[0].kind == TK_IDENT);
+    r = lex_resplit(&c, &v[1], &n);
+    CHECK(ts, n == 2 && r[0].kind == TK_ERROR && r[1].kind == TK_IDENT);
+    CHECK(ts, count_code(&c, DIAG_E0011) == 3);
+    compiler_free(&c);
+}
+
+static void test_peek_push(TestState *ts) {
+    Compiler c;
+    Lexer lx;
+    Token t, *r;
+    const Token *p;
+    size_t n;
+    new_compiler(&c);
+    lexer_init(&lx, &c, add_src(&c, "DO IT NOW f GET UP 1\n"));
+    p = lexer_peek(&lx, 0);
+    CHECK(ts, p->kind == TK_DO_IT_NOW);
+    p = lexer_peek(&lx, 3);
+    CHECK(ts, p->kind == TK_INT);
+    p = lexer_peek(&lx, 2);
+    CHECK(ts, p->kind == TK_GET_UP);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_DO_IT_NOW);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_IDENT);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_GET_UP);
+    r = lex_resplit(&c, &t, &n);
+    lexer_push_front(&lx, r, n);
+    CHECK(ts, lexer_peek(&lx, 0)->kind == TK_IDENT && strcmp(lexer_peek(&lx, 0)->v.s, "GET") == 0);
+    CHECK(ts, lexer_peek(&lx, 1)->kind == TK_IDENT && strcmp(lexer_peek(&lx, 1)->v.s, "UP") == 0);
+    CHECK(ts, lexer_peek(&lx, 2)->kind == TK_INT);
+    CHECK(ts, lexer_peek(&lx, 3)->kind == TK_NEWLINE);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_IDENT && strcmp(t.v.s, "GET") == 0);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_IDENT && strcmp(t.v.s, "UP") == 0);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_INT && t.v.i == 1);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_NEWLINE);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_EOF);
+    t = lexer_next(&lx);
+    CHECK(ts, t.kind == TK_EOF); /* forever */
+    CHECK(ts, lexer_peek(&lx, 3)->kind == TK_EOF);
+    compiler_free(&c);
+}
+
+static void test_minus(TestState *ts) {
+    Compiler c;
+    Token *v;
+    new_compiler(&c);
+    v = lex_all(&c, add_src(&c, "a -1"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT MINUS INT NEWLINE EOF");
+    CHECK(ts, (v[1].flags & TF_SPACE_BEFORE) && (v[1].flags & TF_DIGIT_AFTER));
+    CHECK(ts, v[2].v.i == 1 && !(v[2].flags & TF_SPACE_BEFORE));
+    v = lex_all(&c, add_src(&c, "a - 1"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT MINUS INT NEWLINE EOF");
+    CHECK(ts, (v[1].flags & TF_SPACE_BEFORE) && !(v[1].flags & TF_DIGIT_AFTER));
+    v = lex_all(&c, add_src(&c, "a-1"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT MINUS INT NEWLINE EOF");
+    CHECK(ts, !(v[1].flags & TF_SPACE_BEFORE) && (v[1].flags & TF_DIGIT_AFTER));
+    v = lex_all(&c, add_src(&c, "TALK TO THE HAND -111"));
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND MINUS INT NEWLINE EOF");
+    CHECK(ts, (v[1].flags & TF_SPACE_BEFORE) && (v[1].flags & TF_DIGIT_AFTER) && v[2].v.i == 111);
+    v = lex_all(&c, add_src(&c, "-2147483648"));
+    CHECK(ts, v[0].kind == TK_MINUS && (v[0].flags & TF_LINE_START) && v[1].v.i == 2147483648u);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    compiler_free(&c);
+}
+
+static void test_symbols(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "( ) [ ] { } , . : ... + - * / % & | ^ ~ ! == != < <= > >= << >> && ||"),
+              "LPAREN RPAREN LBRACKET RBRACKET LBRACE RBRACE COMMA DOT COLON ELLIPSIS PLUS MINUS STAR SLASH PERCENT "
+              "AMP PIPE CARET TILDE BANG EQEQ NE LT LE GT GE SHL SHR ANDAND OROR NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "a..b"), "IDENT DOT DOT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "a<<=b"), "IDENT SHL ERROR IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0006) == 1);
+    compiler_free(&c);
+}
+
+static void test_integers(TestState *ts) {
+    Compiler c;
+    Token *v;
+    new_compiler(&c);
+    v = lex_all(&c, add_src(&c, "0 123 007 18446744073709551615"));
+    CHECK_STR(ts, kinds(&c, v), "INT INT INT INT NEWLINE EOF");
+    CHECK(ts, v[0].v.i == 0 && v[1].v.i == 123 && v[2].v.i == 7 && v[3].v.i == UINT64_MAX);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    v = lex_all(&c, add_src(&c, "18446744073709551616 x"));
+    CHECK_STR(ts, kinds(&c, v), "ERROR IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0008) == 1);
+    v = lex_all(&c, add_src(&c, "HEY CHRISTMAS TREE 1VAR"));
+    CHECK_STR(ts, kinds(&c, v), "HEY_CHRISTMAS_TREE ERROR NEWLINE EOF");
+    CHECK(ts, v[1].span.lo == 19 && v[1].span.hi == 23);
+    CHECK(ts, count_code(&c, DIAG_E0008) == 2);
+    v = lex_all(&c, add_src(&c, "0x1F 0b101 1_000 1.5 2e9 3.25e-3"));
+    CHECK_STR(ts, kinds(&c, v), "ERROR ERROR ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0199) == 6);
+    CHECK(ts, count_code(&c, DIAG_E0008) == 2);
+    compiler_free(&c);
+}
+
+static void test_strings(TestState *ts) {
+    Compiler c;
+    Token *v;
+    const Diagnostic *d;
+    const SourceFile *f;
+    new_compiler(&c);
+    /* bytes copied unchanged, including UTF-8 */
+    v = lex_all(&c, add_src(&c, "TALK TO THE HAND \"\xC3\xA4\xC3\xB6\xC3\xA4 hello, world!\"\n"));
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND STRING NEWLINE EOF");
+    CHECK_STR(ts, v[1].v.s, "\xC3\xA4\xC3\xB6\xC3\xA4 hello, world!");
+    CHECK(ts, intern_len(v[1].v.s) == 20);
+    CHECK(ts, v[1].span.lo == 17 && v[1].span.hi == 39);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* empty string */
+    v = lex_all(&c, add_src(&c, "\"\""));
+    CHECK(ts, v[0].kind == TK_STRING && intern_len(v[0].v.s) == 0);
+    /* escapes */
+    v = lex_all(&c, add_src(&c, "\"a\\nb\\t\\\"\\\\\\x41\\101\\0\\u00e4\\U0001F600\\?\\'\""));
+    CHECK(ts, v[0].kind == TK_STRING);
+    CHECK(ts, intern_len(v[0].v.s) == 17);
+    CHECK(ts, memcmp(v[0].v.s, "a\nb\t\"\\AA\0\xC3\xA4\xF0\x9F\x98\x80?'", 17) == 0);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* invalid escape: E0010, token still a string */
+    v = lex_all(&c, add_src(&c, "\"a\\qb\" x"));
+    CHECK_STR(ts, kinds(&c, v), "STRING IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0010) == 1);
+    d = find_diag(&c, DIAG_E0010);
+    CHECK(ts, d && d->span.lo == 2 && d->span.hi == 4);
+    v = lex_all(&c, add_src(&c, "\"\\x\" \"\\x100\" \"\\777\" \"\\u12\" \"\\uD800\""));
+    CHECK_STR(ts, kinds(&c, v), "STRING STRING STRING STRING STRING NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0010) == 6);
+    /* unterminated at end of file */
+    f = add_src(&c, "TALK TO THE HAND \"oops");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND ERROR NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0007) == 1);
+    d = find_diag(&c, DIAG_E0007);
+    CHECK(ts, d && d->span.lo == 17 && d->span.hi == 18);
+    CHECK(ts, d && vec_len(d->fixits) == 1 && d->fixits[0].span.lo == f->len);
+    /* 1.x allowed raw newlines inside a string literal */
+    v = lex_all(&c, add_src(&c, "TALK TO THE HAND \"two\nlines\"\nx\n"));
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND STRING NEWLINE IDENT NEWLINE EOF");
+    CHECK_STR(ts, v[1].v.s, "two\nlines");
+    /* unterminated across lines: the fix-it goes to the end of the first line */
+    f = add_src(&c, "TALK TO THE HAND \"oops\nYOU HAVE BEEN TERMINATED\n");
+    v = lex_all(&c, f);
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND ERROR NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0007) == 2);
+    d = c.diag.diags[vec_len(c.diag.diags) - 1];
+    CHECK(ts, d->code == DIAG_E0007 && vec_len(d->labels) == 1 && vec_len(d->fixits) == 1 &&
+                  d->fixits[0].span.lo == 22);
+    /* backslash at end of file */
+    v = lex_all(&c, add_src(&c, "\"abc\\"));
+    CHECK(ts, v[0].kind == TK_ERROR);
+    CHECK(ts, count_code(&c, DIAG_E0007) == 3);
+    compiler_free(&c);
+}
+
+static void test_utf8(TestState *ts) {
+    Compiler c;
+    Token *v;
+    const Diagnostic *d;
+    new_compiler(&c);
+    /* invalid UTF-8 (Latin-1) inside a literal: W0004, bytes pass through */
+    v = lex_all(&c, add_src(&c, "TALK TO THE HAND \"caf\xE9\"\n"));
+    CHECK_STR(ts, kinds(&c, v), "TALK_TO_THE_HAND STRING NEWLINE EOF");
+    CHECK(ts, intern_len(v[1].v.s) == 4 && (unsigned char)v[1].v.s[3] == 0xE9);
+    CHECK(ts, count_code(&c, DIAG_W0004) == 1);
+    d = find_diag(&c, DIAG_W0004);
+    CHECK(ts, d && d->span.lo == 21 && d->span.hi == 22);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    /* ... and inside a comment */
+    v = lex_all(&c, add_src(&c, "a // caf\xE9\nb\n"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT NEWLINE IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_W0004) == 2);
+    /* valid UTF-8 in a comment is fine */
+    v = lex_all(&c, add_src(&c, "a // \xC3\xA4\xC3\xB6\xC3\xA4\n"));
+    CHECK(ts, count_code(&c, DIAG_W0004) == 2);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    /* non-ASCII outside literals: E0003, one per run */
+    v = lex_all(&c, add_src(&c, "x \xC3\xA4\xC3\xB6\xC3\xA4 y\n"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT ERROR IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0003) == 1);
+    d = find_diag(&c, DIAG_E0003);
+    CHECK(ts, d && d->span.lo == 2 && d->span.hi == 4);
+    v = lex_all(&c, add_src(&c, "x\xE9y\n"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT ERROR IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0003) == 2);
+    compiler_free(&c);
+}
+
+static void test_errors(TestState *ts) {
+    Compiler c;
+    Token *v;
+    new_compiler(&c);
+    /* @-literals */
+    v = lex_all(&c, add_src(&c, "@NO PROBLEMO @I LIED"));
+    CHECK_STR(ts, kinds(&c, v), "AT_NO_PROBLEMO AT_I_LIED NEWLINE EOF");
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    v = lex_all(&c, add_src(&c, "@NO x @ @min @FOO NO PROBLEMO"));
+    CHECK_STR(ts, kinds(&c, v), "ERROR IDENT ERROR ERROR ERROR IDENT IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0009) == 4);
+    /* unexpected characters */
+    v = lex_all(&c, add_src(&c, "a = b; # $ ` \x01"));
+    CHECK_STR(ts, kinds(&c, v), "IDENT ERROR IDENT ERROR ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0006) == 6);
+    /* apostrophe words outside phrases */
+    v = lex_all(&c, add_src(&c, "IT'S\nDON'T x\nx'\n"));
+    CHECK_STR(ts, kinds(&c, v), "ERROR NEWLINE ERROR IDENT NEWLINE IDENT ERROR NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0006) == 9);
+    CHECK(ts, v[0].span.lo == 0 && v[0].span.hi == 4);
+    /* char literals are recognised (E0199 until M2); a lone `'` is E0006 */
+    {
+        size_t e0199 = count_code(&c, DIAG_E0199), e0006 = count_code(&c, DIAG_E0006);
+        v = lex_all(&c, add_src(&c, "'A' '\\n' '\\x41' '\xC3\xA4'\n'AB'\n'"));
+        CHECK_STR(ts, kinds(&c, v), "CHAR CHAR CHAR CHAR NEWLINE ERROR IDENT ERROR NEWLINE ERROR NEWLINE EOF");
+        CHECK(ts, count_code(&c, DIAG_E0199) == e0199 + 4);
+        CHECK(ts, count_code(&c, DIAG_E0006) == e0006 + 3);
+    }
+    /* NUL byte in the source */
+    v = lex_all(&c, add_src_n(&c, "a\0b", 3));
+    CHECK_STR(ts, kinds(&c, v), "IDENT ERROR IDENT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0006) == 13);
+    compiler_free(&c);
+}
+
+/* An unclosed ( [ { suppresses newlines only until a line that starts with a
+ * statement, block or banner phrase (finding: one stray `(` swallowed the
+ * rest of the file and produced a bogus E0103). */
+static void test_unbalanced_brackets(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "TALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n"),
+              "TALK_TO_THE_HAND LPAREN NEWLINE TALK_TO_THE_HAND STRING NEWLINE YOU_HAVE_BEEN_TERMINATED NEWLINE EOF");
+    /* ordinary wrapping inside brackets still joins lines */
+    CHECK_STR(ts, lex_kinds(&c, "f(a,\n b,\n BULLSHIT)\n"),
+              "IDENT LPAREN IDENT COMMA IDENT COMMA BULLSHIT RPAREN NEWLINE EOF");
+    {
+        Token *v = lex_all(&c, add_src(&c, "x [\n\nIT'S SHOWTIME\n"));
+        CHECK_STR(ts, kinds(&c, v), "IDENT LBRACKET NEWLINE ITS_SHOWTIME NEWLINE EOF");
+        CHECK(ts, vec_len(v) > 3 && (v[3].flags & TF_LINE_START) && v[2].span.lo == 3);
+    }
+    compiler_free(&c);
+}
+
+static void test_dump(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, dump(&c, "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nTALK TO THE HAND -42\n"
+                           "HASTA LA VISTA BABY\nYOU HAVE BEEN TERMINATED"),
+              "1:1-1:14 ITS_SHOWTIME \"IT'S SHOWTIME\" words=1:1,1:6\n"
+              "1:14-2:1 NEWLINE\n"
+              "2:1-2:17 TALK_TO_THE_HAND \"TALK TO THE HAND\" words=2:1,2:6,2:9,2:13\n"
+              "2:18-2:31 STRING \"hello world\"\n"
+              "2:31-3:1 NEWLINE\n"
+              "3:1-3:17 TALK_TO_THE_HAND \"TALK TO THE HAND\" words=3:1,3:6,3:9,3:13\n"
+              "3:18-3:19 MINUS space-before digit-after\n"
+              "3:19-3:21 INT 42\n"
+              "3:21-4:1 NEWLINE\n"
+              "4:1-4:20 HASTA_LA_VISTA_BABY \"HASTA LA VISTA, BABY\" words=4:1,4:7,4:10,4:16 missing-punct\n"
+              "4:20-5:1 NEWLINE\n"
+              "5:1-5:25 YOU_HAVE_BEEN_TERMINATED \"YOU HAVE BEEN TERMINATED\" words=5:1,5:5,5:10,5:15\n"
+              "5:25-5:25 NEWLINE\n"
+              "5:25-5:25 EOF\n");
+    CHECK_STR(ts, dump(&c, "x \"a\\n\xC3\xA4\" GET 7 @ ("),
+              "1:1-1:2 IDENT x\n"
+              "1:3-1:9 STRING \"a\\n\xC3\xA4\"\n"
+              "1:10-1:13 IDENT GET\n"
+              "1:14-1:15 INT 7\n"
+              "1:16-1:17 ERROR\n"
+              "1:18-1:19 LPAREN\n"
+              "1:19-1:19 NEWLINE\n"
+              "1:19-1:19 EOF\n");
+    compiler_free(&c);
+}
+
+static void test_json(TestState *ts) {
+    Compiler c;
+    StrBuf sb;
+    const Diagnostic *d;
+    const char *s;
+    new_compiler(&c);
+    lex_all(&c, add_src(&c, "IT'S SHOWTIME\nHASTA LA VISTA BABY\n"));
+    d = find_diag(&c, DIAG_W0002);
+    CHECK(ts, d != NULL);
+    if (!d) {
+        compiler_free(&c);
+        return;
+    }
+    strbuf_init(&sb, &c.arena);
+    diag_render_json(&c.diag, d, &sb);
+    s = strbuf_cstr(&sb);
+    CHECK(ts, strncmp(s, "{\"code\":\"W0002\",\"severity\":\"warning\",\"file\":\"t.arnoldc\",\"line\":2,\"col\":10,"
+                         "\"end\":{\"line\":2,\"col\":15},\"message\":\"`HASTA LA VISTA, BABY` is missing its `,`\"",
+                  138) == 0);
+    CHECK(ts, strstr(s, "\"notes\":[{\"kind\":\"help\",\"message\":\"write it as `HASTA LA VISTA, BABY`\","
+                        "\"file\":null,\"line\":0,\"col\":0}]") != NULL);
+    CHECK(ts, strstr(s, "\"fixits\":[{\"file\":\"t.arnoldc\",\"line\":2,\"col\":15,\"end\":{\"line\":2,\"col\":15},"
+                        "\"replacement\":\",\"}]}\n") != NULL);
+    CHECK(ts, strstr(s, "\"labels\":[{") != NULL);
+    CHECK(ts, strchr(s, '\n') == s + strlen(s) - 1); /* exactly one line */
+    if (ts->failures) fprintf(stderr, "json: %s", s);
+    /* escaping and a span-less diagnostic */
+    {
+        Diagnostic *d2 = diag_report(&c.diag, DIAG_E0630, span_none(), "cannot read \"a\\b\"\n\x01");
+        strbuf_clear(&sb);
+        diag_render_json(&c.diag, d2, &sb);
+        CHECK_STR(ts, strbuf_cstr(&sb),
+                  "{\"code\":\"E0630\",\"severity\":\"error\",\"file\":null,\"line\":0,\"col\":0,\"end\":null,"
+                  "\"message\":\"cannot read \\\"a\\\\b\\\"\\n\\u0001\",\"labels\":[],\"notes\":[],\"fixits\":[]}\n");
+    }
+    /* -Werror promotes the severity */
+    compiler_free(&c);
+    {
+        Options o;
+        const char *w[] = {"error"};
+        options_init(&o);
+        o.wflags = w;
+        o.nwflags = 1;
+        compiler_init(&c, &o);
+        lex_all(&c, add_src(&c, "HASTA LA VISTA BABY\n"));
+        d = find_diag(&c, DIAG_W0002);
+        strbuf_init(&sb, &c.arena);
+        if (d) diag_render_json(&c.diag, d, &sb);
+        CHECK(ts, d && strncmp(strbuf_cstr(&sb), "{\"code\":\"W0002\",\"severity\":\"error\",", 35) == 0);
+        CHECK(ts, diag_has_errors(&c.diag));
+    }
+    compiler_free(&c);
+}
+
+/* Human rendering of a lexer diagnostic, end to end (smoke test). */
+static void test_human_render(TestState *ts) {
+    Compiler c;
+    StrBuf sb;
+    const Diagnostic *d;
+    new_compiler(&c);
+    lex_all(&c, add_src(&c, "HASTA LA VISTA BABY\n"));
+    d = find_diag(&c, DIAG_W0002);
+    strbuf_init(&sb, &c.arena);
+    if (d) diag_render_human(&c.diag, d, &sb, false);
+    CHECK(ts, strstr(strbuf_cstr(&sb), "t.arnoldc:1:10: warning[W0002]: `HASTA LA VISTA, BABY` is missing its `,`") != NULL);
+    CHECK(ts, strstr(strbuf_cstr(&sb), "HASTA LA VISTA BABY") != NULL);
+    /* A message quoting raw bytes cannot send control sequences to the
+     * terminal; JSON output stays valid UTF-8. */
+    {
+        const char *src = "TALK TO THE HAND \"a\\\xff b\\\x1b[31mX\"\n";
+        size_t i;
+        lex_all(&c, add_src(&c, src));
+        CHECK(ts, count_code(&c, DIAG_E0010) == 2);
+        for (i = 0; i < vec_len(c.diag.diags); i++) {
+            const Diagnostic *e = c.diag.diags[i];
+            const char *out;
+            if (e->code != DIAG_E0010) continue;
+            strbuf_clear(&sb);
+            diag_render_human(&c.diag, e, &sb, false);
+            out = strbuf_cstr(&sb);
+            CHECK(ts, strchr(e->msg, '\x1b') == NULL && strchr(e->msg, '\xff') == NULL);
+            CHECK(ts, strstr(out, "followed by byte 0x") != NULL);
+            strbuf_clear(&sb);
+            diag_render_json(&c.diag, e, &sb);
+            CHECK(ts, utf8_valid(sb.data, sb.len, NULL));
+        }
+        strbuf_clear(&sb);
+        {
+            Diagnostic *e = diag_report(&c.diag, DIAG_E0630, span_none(), "raw \x1b[31m \xff \xc3\xa4");
+            diag_render_human(&c.diag, e, &sb, false);
+            CHECK(ts, strstr(strbuf_cstr(&sb), "raw \\x1B[31m \\xFF \xc3\xa4") != NULL);
+        }
+    }
+    compiler_free(&c);
+}
+
+/* Robustness: lex every byte value and random byte soup without crashing,
+ * always ending in EOF. */
+static void test_soup(TestState *ts) {
+    Compiler c;
+    char buf[512];
+    uint32_t seed = 12345;
+    int iter;
+    new_compiler(&c);
+    for (iter = 0; iter < 2000; iter++) {
+        size_t n = (size_t)(seed % sizeof buf), i;
+        const char *alphabet = "GET UP TALK TO THE HAND HASTA LA VISTA, BABY @NO PROBLEMO I'LL \"\\\n()-1x//\xC3\xA4\xE9";
+        size_t alen = strlen(alphabet);
+        Token *v;
+        for (i = 0; i < n; i++) {
+            seed = seed * 1103515245u + 12345u;
+            buf[i] = (iter & 1) ? (char)(seed >> 16) : alphabet[(seed >> 16) % alen];
+        }
+        v = lex_all(&c, add_src_n(&c, buf, n));
+        CHECK(ts, vec_len(v) > 0 && vec_last(v).kind == TK_EOF);
+        if (vec_len(v) > 1) CHECK(ts, v[vec_len(v) - 2].kind == TK_NEWLINE);
+        seed = seed * 1103515245u + 12345u;
+    }
+    compiler_free(&c);
+}
+
+/* ------------------------------------------------------- legacy corpus -- */
+
+static bool has_suffix(const char *s, const char *suf) {
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && strcmp(s + a - b, suf) == 0;
+}
+
+/* The only legacy files with lexical errors (`1VAR`: E0008, `RIGHT?`:
+ * E0006). Every other legacy file, .diag cases included, must lex cleanly. */
+static const char *const LEX_ERROR_CASES[] = {
+    "arithmetic/detect_faulty_variable_names.arnoldc",
+    "logical/detect_faulty_logical_operations.arnoldc",
+};
+#define LEGACY_COUNT 89
+
+static bool is_lex_error_case(const char *path) {
+    size_t i, n = strlen(path);
+    for (i = 0; i < sizeof LEX_ERROR_CASES / sizeof LEX_ERROR_CASES[0]; i++) {
+        size_t k = strlen(LEX_ERROR_CASES[i]);
+        if (n >= k && strcmp(path + n - k, LEX_ERROR_CASES[i]) == 0 && (n == k || path[n - k - 1] == '/'))
+            return true;
+    }
+    return false;
+}
+
+static void lex_corpus_file(TestState *ts, const char *path, int *nfiles) {
+    Compiler c;
+    int err = 0;
+    const SourceFile *f;
+    Token *v;
+    bool expect_errors;
+    size_t i;
+    new_compiler(&c);
+    f = source_load(&c.sources, path, &err);
+    CHECK(ts, f != NULL);
+    if (!f) {
+        compiler_free(&c);
+        return;
+    }
+    (*nfiles)++;
+    expect_errors = is_lex_error_case(path) || strstr(path, "_err") != NULL;
+    v = lex_all(&c, f);
+    CHECK(ts, vec_len(v) > 0 && vec_last(v).kind == TK_EOF);
+    if (expect_errors) {
+        /* ... and they really are lexical errors (no crash, no silence). */
+        CHECK(ts, diag_has_errors(&c.diag));
+    } else {
+        bool ok = vec_len(c.diag.diags) == 0;
+        for (i = 0; i < vec_len(v); i++)
+            if (v[i].kind == TK_ERROR) ok = false;
+        CHECK(ts, ok);
+        if (!ok) {
+            fprintf(stderr, "  lexical diagnostics in %s:\n", path);
+            c.diag.render.plain = true;
+            diag_flush(&c.diag, stderr);
+        }
+    }
+    compiler_free(&c);
+}
+
+static void lex_corpus(TestState *ts, const char *path, int *nfiles) {
+    struct stat st;
+    DIR *dir;
+    struct dirent *de;
+    if (stat(path, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) {
+        if (has_suffix(path, ".arnoldc")) lex_corpus_file(ts, path, nfiles);
+        return;
+    }
+    dir = opendir(path);
+    if (!dir) return;
+    while ((de = readdir(dir)) != NULL) {
+        char sub[4096];
+        if (de->d_name[0] == '.') continue;
+        snprintf(sub, sizeof sub, "%s/%s", path, de->d_name);
+        lex_corpus(ts, sub, nfiles);
+    }
+    closedir(dir);
+}
+
+int main(int argc, char **argv) {
+    TestState ts = {0, 0};
+    int nfiles = 0, i;
+    test_keyword_table(&ts);
+    test_every_phrase(&ts);
+    test_longest_match(&ts);
+    test_get_identifier(&ts);
+    test_hasta_la_vista(&ts);
+    test_line_endings(&ts);
+    test_word_spans(&ts);
+    test_resplit(&ts);
+    test_peek_push(&ts);
+    test_minus(&ts);
+    test_symbols(&ts);
+    test_integers(&ts);
+    test_strings(&ts);
+    test_utf8(&ts);
+    test_errors(&ts);
+    test_unbalanced_brackets(&ts);
+    test_dump(&ts);
+    test_json(&ts);
+    test_human_render(&ts);
+    test_soup(&ts);
+    if (argc > 1) {
+        for (i = 1; i < argc; i++) lex_corpus(&ts, argv[i], &nfiles);
+    } else {
+        /* Run from the repository root (make unit does). A missing corpus
+         * must fail, not pass with 0 files. */
+        lex_corpus(&ts, "tests/legacy", &nfiles);
+        CHECK(&ts, nfiles == LEGACY_COUNT);
+        if (nfiles != LEGACY_COUNT)
+            fprintf(stderr, "  expected %d legacy files under tests/legacy, lexed %d\n", LEGACY_COUNT, nfiles);
+    }
+    printf("test_lexer: %d checks, %d failures (%d corpus files lexed)\n", ts.checks, ts.failures, nfiles);
+    return ts.failures ? 1 : 0;
+}

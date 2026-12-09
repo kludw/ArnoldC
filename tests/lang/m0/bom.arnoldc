@@ -1,0 +1,5 @@
+﻿IT'S SHOWTIME
+TALK TO THE HAND "a leading UTF-8 BOM is skipped"
+YOU HAVE BEEN TERMINATED
+// The file starts with a UTF-8 byte order mark directly before IT'S SHOWTIME.
+// EXPECT-STDOUT: a leading UTF-8 BOM is skipped

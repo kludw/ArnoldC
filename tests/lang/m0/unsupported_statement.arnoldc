@@ -1,0 +1,8 @@
+// Anything outside the M0 subset (IT'S SHOWTIME / TALK TO THE HAND literal /
+// YOU HAVE BEEN TERMINATED) is a clean E0199 "not supported yet in this
+// milestone" error, never a crash. Replace this test when M1 lands.
+// EXPECT-ERROR E0199 @6:1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+TALK TO THE HAND "never printed"
+YOU HAVE BEEN TERMINATED

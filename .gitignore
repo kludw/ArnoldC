@@ -14,3 +14,22 @@ project/plugins/project/
 
 # Hidden file used in OS X in orgnaize icons
 .DS_Store
+
+# ArnoldC 2 (C compiler) build outputs
+/build/
+/build-asan/
+/build-ubsan/
+/arnoldc
+*.dSYM/
+*.o
+*.d
+
+# test temp outputs
+/tests/**/*.actual
+/tests/**/*.tmp
+/test-tmp/
+
+# outputs of `./arnoldc examples/*.arnoldc`
+/examples/hello
+/examples/*.out
+/examples/*.c

@@ -1,0 +1,126 @@
+# CI for the ArnoldC 2 C compiler (REWRITE_PLAN.md §8 M0, §9 item 10).
+#
+#   build-test  macOS arm64 (Apple clang) and Ubuntu x86-64 (gcc, clang):
+#               make, make unit, make test (unit tests + tests/runner.c over
+#               tests/legacy and tests/lang; legacy cases outside the current
+#               milestone are xfail, see tests/legacy/XFAIL).
+#   sanitizers  make asan / make ubsan: the compiler is rebuilt with the
+#               sanitizer into build-asan/ or build-ubsan/ and the whole suite
+#               runs against that binary.
+#   fuzz        nightly placeholder for the libFuzzer targets (Linux only:
+#               Apple clang ships without libFuzzer).
+#
+# CC is exported to every step, so it also selects the C compiler that
+# arnoldc itself drives for generated code (it probes --cc, $CC, cc, clang, gcc).
+
+name: CI
+
+on:
+  push:
+    branches: [master, "rewrite/**"]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *" # nightly, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }} / ${{ matrix.cc }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            cc: clang
+          - os: ubuntu-latest
+            cc: gcc
+          - os: ubuntu-latest
+            cc: clang
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          "$CC" --version
+          make --version | head -n 1
+          echo "JOBS=$(getconf _NPROCESSORS_ONLN)" >> "$GITHUB_ENV"
+
+      - name: Build (make)
+        run: make -j"$JOBS" CC="$CC"
+
+      - name: Unit tests (make unit)
+        run: make unit CC="$CC"
+
+      - name: End-to-end tests (make test)
+        run: make test CC="$CC" JOBS="$JOBS"
+
+      - name: Hello world smoke test (M0 exit criterion)
+        # Literally `./arnoldc hello.arnoldc && ./hello`, plus run, legacy -run
+        # and every --emit mode.
+        run: |
+          cp examples/hello.arnoldc "$RUNNER_TEMP/hello.arnoldc"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/arnoldc" hello.arnoldc && test "$(./hello)" = "hello world")
+          test "$(./arnoldc run examples/hello.arnoldc)" = "hello world"
+          test "$(./arnoldc -run examples/hello.arnoldc)" = "hello world"
+          for e in tokens ast lir c; do ./arnoldc --emit=$e examples/hello.arnoldc > /dev/null; done
+          ./arnoldc --emit=c examples/hello.arnoldc > "$RUNNER_TEMP/hello_gen.c"
+          "$CC" -std=c11 -Wall -Wextra -Wpedantic -Werror -c "$RUNNER_TEMP/hello_gen.c" -o "$RUNNER_TEMP/hello_gen.o"
+
+      - name: Legacy corpus still matches the Scala tests
+        # One-off port (tools/port_scala_tests.py); legacy-jvm/ is deleted at M1,
+        # after which this step skips itself.
+        if: matrix.os == 'ubuntu-latest' && matrix.cc == 'gcc' && hashFiles('legacy-jvm/src/test/scala/org/arnoldc/*.scala') != ''
+        run: python3 tools/port_scala_tests.py --check
+
+  sanitizers:
+    name: ${{ matrix.os }} / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-latest]
+        target: [asan, ubsan]
+    env:
+      CC: clang
+      # Leak checking is only supported on Linux; abort on the first UBSan report.
+      ASAN_OPTIONS: ${{ matrix.os == 'ubuntu-latest' && 'detect_leaks=1' || 'detect_leaks=0' }}
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          "$CC" --version
+          echo "JOBS=$(getconf _NPROCESSORS_ONLN)" >> "$GITHUB_ENV"
+
+      - name: Build with ${{ matrix.target }} and run the suite with that binary
+        run: make ${{ matrix.target }} CC="$CC" JOBS="$JOBS"
+
+  fuzz:
+    name: nightly fuzz (placeholder)
+    # libFuzzer needs upstream clang: Linux only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: clang --version
+
+      - name: Fuzz (stub until tests/fuzz/*.c land in M8)
+        run: make fuzz CC=clang

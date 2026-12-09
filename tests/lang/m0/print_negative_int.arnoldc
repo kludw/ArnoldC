@@ -1,0 +1,14 @@
+// TALK TO THE HAND with negative integer literals; `-` folds into the
+// literal, so -2147483648 is the smallest 32-bit value (plan 4.1).
+IT'S SHOWTIME
+TALK TO THE HAND -1
+TALK TO THE HAND -111
+TALK TO THE HAND -32768
+TALK TO THE HAND -2147483648
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// -1
+// -111
+// -32768
+// -2147483648
+// EXPECT-STDOUT-END

@@ -1,0 +1,13 @@
+// String bytes pass through unchanged: trigraph look-alikes, printf
+// conversions, comment markers and UTF-8 must not be interpreted by the
+// lexer, the C emitter or the runtime.
+IT'S SHOWTIME
+TALK TO THE HAND "??= ??( ??/ ??) ??' ??< ??! ??> ??-"
+TALK TO THE HAND "100% %s %d %n %%"
+TALK TO THE HAND "not // a comment /* nor this */"
+TALK TO THE HAND "!!! ??? äöü ✓ 漢字 @#0123=+-,."
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: ??= ??( ??/ ??) ??' ??< ??! ??> ??-
+// EXPECT-STDOUT: 100% %s %d %n %%
+// EXPECT-STDOUT: not // a comment /* nor this */
+// EXPECT-STDOUT: !!! ??? äöü ✓ 漢字 @#0123=+-,.

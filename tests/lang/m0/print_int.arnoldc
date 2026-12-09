@@ -1,0 +1,16 @@
+// TALK TO THE HAND with non-negative integer literals (true 32-bit values,
+// not the 16-bit truncation of the 1.x JVM build).
+IT'S SHOWTIME
+TALK TO THE HAND 0
+TALK TO THE HAND 7
+TALK TO THE HAND 123
+TALK TO THE HAND 32767
+TALK TO THE HAND 2147483647
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0
+// 7
+// 123
+// 32767
+// 2147483647
+// EXPECT-STDOUT-END
