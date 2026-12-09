@@ -1,0 +1,17 @@
+// Unbounded recursion overflows the stack: the runtime's handler reports it
+// and exits with status 1, like the JVM's StackOverflowError (§4.11). The
+// output so far is flushed.
+IT'S SHOWTIME
+TALK TO THE HAND "start"
+DO IT NOW down 1
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY down
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n
+BECAUSE I'M GOING TO SAY PLEASE n
+DO IT NOW down n
+YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: start
+// EXPECT-EXIT 1

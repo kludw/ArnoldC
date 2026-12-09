@@ -1,0 +1,5 @@
+// A literal outside i32 is E0008 (1.x crashed with NumberFormatException).
+IT'S SHOWTIME
+TALK TO THE HAND 2147483648
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0008 @3

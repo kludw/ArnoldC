@@ -1,0 +1,21 @@
+// Name errors are all reported in one run too (sema runs once parsing
+// succeeded): undeclared variable and method, duplicate variable, arity.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+TALK TO THE HAND nothere
+DO IT NOW missing
+HEY CHRISTMAS TREE x
+YOU SET US UP 2
+DO IT NOW f
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+LISTEN TO ME VERY CAREFULLY f
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
+TALK TO THE HAND alsonothere
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0202 @6
+// EXPECT-ERROR E0206 @7
+// EXPECT-ERROR E0201 @8
+// EXPECT-ERROR E0207 @10
+// EXPECT-ERROR E0202 @15

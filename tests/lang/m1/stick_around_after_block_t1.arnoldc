@@ -1,0 +1,18 @@
+// --std=t1: STICK AROUND right after the end of an if puts two stack-map
+// frames at one bytecode offset, which ASM 3.3.1 (1.x's class writer)
+// refused with an IllegalStateException: the jar could not compile it.
+// t1 reproduces the failure (W0506, exit 1); a statement in between, or
+// the default dialect, works.
+// FLAGS: --std=t1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a
+YOU SET US UP 0
+BECAUSE I'M GOING TO SAY PLEASE a
+TALK TO THE HAND a
+YOU HAVE NO RESPECT FOR LOGIC
+STICK AROUND a
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0506 @13
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: two stack-map frames at the same bytecode offset

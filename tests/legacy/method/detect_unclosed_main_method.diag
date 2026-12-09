@@ -1,4 +1,6 @@
-# expected: compile error (legacy intercept[ParsingException]).
-# No codes are listed on purpose: tests/runner.c accepts a clean compile
-# failure (exit status 1, no crash) that reports at least one error and no
-# E0199 ("not supported yet in this milestone"), so this file never changes.
+# expected: compile error (legacy intercept[ParsingException], MethodTest: detect unclosed main method; 1.x: parse error).
+# Each line: CODE @LINE:COL "message text" (tests/runner.c). Both dialects.
+# main is never closed (the method header comes before YOU HAVE BEEN TERMINATED):
+E0103 @1:1 "IT'S SHOWTIME"
+# and the method itself is never closed either:
+E0103 @2:1 "HASTA LA VISTA, BABY"

@@ -28,6 +28,7 @@ X(E0008, ERROR,   1, "",                   "malformed or out-of-range integer li
 X(E0009, ERROR,   1, "",                   "unknown @-literal or intrinsic")
 X(E0010, ERROR,   1, "",                   "invalid escape sequence in string literal")
 X(E0011, ERROR,   1, "",                   "phrase cannot be used as an identifier")
+X(E0012, ERROR,   1, "",                   "malformed identifier: names must start with a letter or `_` (e.g. `1VAR`)")
 
 /* ---- 01xx syntax and blocks ---------------------------------------------- */
 X(E0101, ERROR,   1, "",                   "syntax error: unexpected token")
@@ -38,6 +39,9 @@ X(E0105, ERROR,   1, "",                   "statement outside of IT'S SHOWTIME o
 X(E0106, ERROR,   1, "",                   "expected an operand (number, variable, @NO PROBLEMO or @I LIED)")
 X(E0107, ERROR,   1, "",                   "expected an identifier")
 X(E0108, ERROR,   1, "",                   "empty program: expected IT'S SHOWTIME or LISTEN TO ME VERY CAREFULLY")
+X(E0109, ERROR,   1, "",                   "not part of the 1.x language accepted by --std=t1")
+X(E0110, ERROR,   1, "",                   "unknown phrase (a run of words that is not an Arnold phrase; see the suggestion)")
+X(E0111, ERROR,   1, "",                   "blocks nested too deeply")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -47,12 +51,19 @@ X(E0203, ERROR,   1, "",                   "DUPLICATE METHOD")
 X(E0204, ERROR,   1, "",                   "MORE THAN ONE IT'S SHOWTIME")
 X(W0205, WARNING, 1, "value-shadows-function", "a value has the same name as a function")
 X(E0206, ERROR,   1, "",                   "METHOD NOT DECLARED")
-X(E0207, ERROR,   1, "",                   "wrong number of arguments")
+X(E0207, ERROR,   1, "",                   "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD")
+X(E0208, ERROR,   1, "",                   "a parenthesised call names a variable, not a method")
+
+/* ---- 03xx types ---------------------------------------------------------- */
+X(E0301, ERROR,   1, "",                   "CANNOT ASSIGN VALUE TO VARIABLE: the method IS A TYPE OF VOID")
 
 /* ---- 05xx flow ----------------------------------------------------------- */
 X(E0501, ERROR,   1, "",                   "typed function can fall off the end without returning a value")
 X(W0502, WARNING, 1, "implicit-return",    "legacy method falls off the end and returns 1")
 X(E0503, ERROR,   1, "",                   "return value misuse (value in a void method or none in a non-void one)")
+X(W0504, WARNING, 1, "missing-main",       "program has no IT'S SHOWTIME: the executable does nothing")
+X(W0505, WARNING, 1, "legacy-main-method", "program has no IT'S SHOWTIME: method `main` is the entry point, as in 1.x")
+X(W0506, WARNING, 1, "legacy-load-failure","--std=t1: the 1.x JVM could not run this program, so the executable exits 1 before running")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
 X(E0630, ERROR,   1, "",                   "cannot read input file")

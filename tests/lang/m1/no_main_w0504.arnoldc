@@ -1,0 +1,6 @@
+// A program with no IT'S SHOWTIME compiles (as in 1.x) with W0504, and
+// the executable does nothing.
+LISTEN TO ME VERY CAREFULLY unused
+TALK TO THE HAND "never"
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0504

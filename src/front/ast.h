@@ -1,28 +1,43 @@
 /* ast.h - tagged-union AST (§3.2), arena-allocated, every node with a Span.
  *
- * Designed for the WHOLE legacy language (1.x) so M1 extends rather than
- * rewrites it; later milestones add kinds (types, new statements, Pratt
- * expressions). The M0 parser produces only: DECL_MAIN, STMT_PRINT with one
- * EXPR_STRING or EXPR_INT argument. Everything else it reports as E0199
- * ("not supported yet in this milestone").
+ * Designed for the WHOLE legacy language (1.x) so later milestones extend
+ * rather than rewrite it (types, new statements and Pratt expressions arrive
+ * from M2). The M1 parser (parse.c + parse_legacy.c, see parse.h) produces
+ * every node kind below except EXPR_UNARY, EXPR_BINARY, ASSIGN_ONE_LINE,
+ * ASSIGN_COMPOUND, PRINT_NO_NEWLINE, PRINT_STDERR and TypeExpr (all M2+:
+ * E0199 in M1).
  *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
  *   LISTEN TO ME VERY CAREFULLY f / I NEED YOUR ... x /
  *     GIVE THESE PEOPLE AIR / ... / HASTA LA VISTA, BABY   DECL_FUNC (FuncDecl)
- *   HEY CHRISTMAS TREE x / YOU SET US UP 5              STMT_DECL
+ *   HEY CHRISTMAS TREE x / YOU SET US UP 5              STMT_DECL (init = atom)
+ *   HEY CHRISTMAS TREE x        (default dialect only)  STMT_DECL, init == NULL (zero)
  *   GET TO THE CHOPPER x / HERE IS MY INVITATION a /
  *     GET UP b / ... / ENOUGH TALK                       STMT_ASSIGN, form ASSIGN_CHAIN,
+ *                                                         target = EXPR_NAME,
  *                                                         value = EXPR_CHAIN
- *   TALK TO THE HAND "s" | operand                      STMT_PRINT (PRINT_LINE)
+ *   TALK TO THE HAND "s" | atom                         STMT_PRINT (PRINT_LINE, 1 arg)
  *   BECAUSE I'M GOING TO SAY PLEASE c / [BULLSHIT] /
- *     YOU HAVE NO RESPECT FOR LOGIC                      STMT_IF
- *   STICK AROUND c / ... / CHILL                        STMT_WHILE
+ *     YOU HAVE NO RESPECT FOR LOGIC                      STMT_IF (cond = atom)
+ *   STICK AROUND c / ... / CHILL                        STMT_WHILE (cond = atom)
  *   [GET YOUR ASS TO MARS r /] DO IT NOW f a b          STMT_CALL, call = EXPR_CALL (CALL_LEGACY)
+ *   [GET YOUR ASS TO MARS r /] DO IT NOW f(a, b)        STMT_CALL, call = EXPR_CALL (CALL_PAREN;
+ *                                                         default dialect only, atom args)
  *   [GET YOUR ASS TO MARS r /] DO IT NOW /
  *     I WANT TO ASK YOU ... IMMEDIATELY                   STMT_CALL, call = EXPR_READ_INT
- *   I'LL BE BACK [operand]                              STMT_RETURN
- *   operands: 42, -7, x, @NO PROBLEMO, @I LIED          EXPR_INT, EXPR_NAME, EXPR_BOOL
+ *   I'LL BE BACK [atom]                                 STMT_RETURN
+ *   atoms: 42, -7, x, @NO PROBLEMO, @I LIED              EXPR_INT, EXPR_NAME, EXPR_BOOL
+ *
+ * Spans: every Ident carries the span of its name word; every Expr its own
+ * text (an EXPR_INT `-7` includes the '-'); ChainStep has op_span (the
+ * phrase) and span (the whole step line); Stmt.span is the statement's first
+ * line. Re-split identifiers (lex_resplit) get the span of their word.
+ *
+ * ANNOTATIONS. Fields marked [sema] are NULL/0/false after parsing and are
+ * filled by sema_check (sema/sema.h documents the exact guarantees). The
+ * only parser-filled value field that sema rewrites is int_lit.value
+ * (16-bit truncation under --std=t1). Lowering reads annotations only.
  */
 #ifndef ARNOLDC_FRONT_AST_H
 #define ARNOLDC_FRONT_AST_H
@@ -37,7 +52,9 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-struct Type; /* sema/types.h (M1+) */
+struct Type;   /* sema/types.h (M2+; always NULL in M1: everything is `int`) */
+struct Symbol; /* sema/scope.h */
+struct Diagnostic; /* diag/diag.h */
 
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
@@ -131,11 +148,20 @@ typedef struct ChainStep {
 struct Expr {
     ExprKind kind;
     Span span;
-    struct Type *type; /* set by sema (M1+); NULL before */
+    struct Type *type; /* [sema] M2+; NULL in M1 (every value is the legacy i32 `int`) */
+    struct Symbol *sym;/* [sema] EXPR_NAME only: the resolved symbol. SYM_VAR/SYM_PARAM
+                          for operands, assignment and MARS targets; SYM_FUNC for
+                          the callee of an EXPR_CALL. NULL elsewhere. */
     union {
         struct {
             uint64_t magnitude; /* absolute value as written */
             bool negative;      /* '-' folded into the literal (legacy `-7`, §4.1) */
+            int64_t value;      /* effective value. Parser: the signed value
+                                   (-magnitude if negative); the parser has already
+                                   rejected anything outside [-2147483648, 2147483647]
+                                   (E0008). [sema] under --std=t1 rewrites it to the
+                                   1.x SIPUSH value (int16_t)(value & 0xFFFF), except
+                                   for -2147483648 (§1.1). Lowering emits exactly this. */
         } int_lit;
         struct {
             bool value;
@@ -162,8 +188,19 @@ struct Expr {
         } chain;
         struct {
             CallForm form;
-            Expr *callee;       /* EXPR_NAME for every legacy call */
-            Expr **args;        /* vec */
+            Expr *callee;       /* EXPR_NAME (always, in M1); callee->span = name word,
+                                   callee->sym = [sema] SYM_FUNC */
+            Expr **args;        /* vec of atoms (EXPR_INT / EXPR_NAME / EXPR_BOOL), in
+                                   source order; may be empty */
+            bool resplit;       /* CALL_LEGACY: some phrase in the callee/atom list was
+                                   re-split into identifiers (W0001 already reported) */
+            struct Diagnostic *resplit_diag; /* that W0001 (one per call; NULL if it
+                                   was suppressed). Sema adds its help and the
+                                   `f(a, b)` fix-it once it knows the paren form
+                                   would compile (no value named f in scope). */
+            Span args_span;     /* CALL_PAREN: `(` through `)`; CALL_LEGACY: first atom
+                                   through last (empty span right after the callee
+                                   when there are none) - for fix-its and arity labels */
         } call;
     };
 };
@@ -173,6 +210,10 @@ struct Expr {
 typedef struct Block {
     Stmt **stmts;     /* vec */
     Span span;        /* from the opener line to the closer (inclusive) */
+    uint32_t scope_id;/* [sema] id of the Scope its declarations live in (>= 1).
+                         Default dialect: a fresh scope per block (function body,
+                         then-branch, else-branch, while body). --std=t1: every
+                         block of a function shares the function body's scope. */
 } Block;
 
 typedef enum StmtKind {
@@ -205,15 +246,17 @@ struct Stmt {
         struct {
             Ident name;
             TypeExpr *type;     /* NULL: legacy/inferred */
-            Expr *init;         /* NULL: zero-initialised (2.0) */
-            Span init_span;     /* the YOU SET US UP line/phrase */
-            bool init_next_line;/* legacy two-line form */
+            Expr *init;         /* atom; NULL: no YOU SET US UP line, zero-initialised
+                                   (default dialect only; E0109 under --std=t1) */
+            Span init_span;     /* the YOU SET US UP phrase (none when init == NULL) */
+            bool init_next_line;/* legacy two-line form (always true in M1) */
+            struct Symbol *sym; /* [sema] the SYM_VAR this declares */
         } decl;
         struct {
             AssignForm form;
-            Expr *target;       /* EXPR_NAME in legacy code */
+            Expr *target;       /* EXPR_NAME in legacy code (sym: [sema] VAR/PARAM) */
             BinOp op;           /* ASSIGN_COMPOUND only */
-            Expr *value;
+            Expr *value;        /* ASSIGN_CHAIN: EXPR_CHAIN */
             Span end_span;      /* ENOUGH TALK (chain form) */
         } assign;
         struct {
@@ -234,12 +277,15 @@ struct Stmt {
             Span end_span;      /* CHILL */
         } while_;
         struct {
-            Expr *target;       /* GET YOUR ASS TO MARS target, NULL if absent */
-            Span mars_span;
-            Expr *call;         /* EXPR_CALL or EXPR_READ_INT */
+            Expr *target;       /* GET YOUR ASS TO MARS target (EXPR_NAME, sym: [sema]
+                                   VAR/PARAM), NULL if absent. A read-int without a
+                                   target reads and discards (1.x rejected it). */
+            Span mars_span;     /* GET YOUR ASS TO MARS phrase (none if absent) */
+            Expr *call;         /* EXPR_CALL or EXPR_READ_INT (span: the
+                                   I WANT TO ASK YOU ... IMMEDIATELY phrase) */
         } call;
         struct {
-            Expr *value;        /* NULL: bare I'LL BE BACK */
+            Expr *value;        /* atom; NULL: bare I'LL BE BACK */
         } ret;
     };
 };
@@ -250,6 +296,7 @@ typedef struct Param {
     Ident name;
     TypeExpr *type;   /* NULL: untyped legacy parameter (int) */
     Span span;        /* the I NEED YOUR CLOTHES ... line */
+    struct Symbol *sym; /* [sema] the SYM_PARAM */
 } Param;
 
 typedef struct FuncDecl {
@@ -261,7 +308,17 @@ typedef struct FuncDecl {
     bool legacy_header;   /* multi-line legacy header (implicit `return 1` rule) */
     Block body;
     Span open_span;       /* IT'S SHOWTIME / LISTEN TO ME VERY CAREFULLY */
-    Span close_span;      /* YOU HAVE BEEN TERMINATED / HASTA LA VISTA, BABY */
+    Span close_span;      /* YOU HAVE BEEN TERMINATED / HASTA LA VISTA, BABY
+                             (none if the block was never closed) */
+    /* [sema] */
+    struct Symbol *sym;   /* SYM_FUNC (DECL_FUNC); NULL for DECL_MAIN */
+    struct Symbol **locals; /* vec: every value symbol of this function, params
+                             first (in order), then every SYM_VAR in source order
+                             of its declaration. locals[i]->index == i, which is
+                             also the LIR LLocalId (lir.h). */
+    bool implicit_return; /* legacy quirk: returns_value and the end of the body
+                             is reachable, so it returns 1 there like the JVM's
+                             ICONST_1/IRETURN (W0502 reported) */
 } FuncDecl;
 
 typedef enum DeclKind {
@@ -280,6 +337,17 @@ struct Decl {
 typedef struct AstModule {
     const SourceFile *src;
     Decl **decls;         /* vec, in source order */
+    Decl *main;           /* [sema] the (single) DECL_MAIN, NULL if none (W0504) */
+    Decl *legacy_entry;   /* [sema] no DECL_MAIN, but a void DECL_FUNC named `main`:
+                             the entry point, called with 0 for each parameter
+                             (1.x gave every method named main the JVM
+                             signature main(String[]), so `java X` ran it; W0505) */
+    const char *load_failure; /* [sema] --std=t1 only: the 1.x JVM could not load
+                             or start this program (a stack-map frame the
+                             verifier rejects, no main method, ...): the
+                             executable prints this reason and exits 1 before
+                             running anything (W0506). NULL otherwise. */
+    Span load_failure_span;
 } AstModule;
 
 /* ---- constructors (zeroed, arena-allocated) -------------------------------- */

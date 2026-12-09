@@ -1,0 +1,9 @@
+// An unterminated string runs to the end of the file (1.x strings may span
+// lines), so the closers after it are part of the string: the only error is
+// E0007, not also E0103 "IT'S SHOWTIME was never closed" (one error per
+// broken construct, §7). The directive lines below are inside the string.
+IT'S SHOWTIME
+TALK TO THE HAND "abc
+TALK TO THE HAND 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0007 @6:18

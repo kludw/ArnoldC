@@ -1,7 +1,10 @@
 /* source.h - source files, spans and line tables.
  *
  * Text is normalised on load: a leading UTF-8 BOM is stripped and every CRLF
- * becomes LF (a lone CR is kept; the lexer treats it as whitespace). All Span
+ * becomes LF (a lone CR is kept; the lexer treats it as whitespace). The
+ * positions of the dropped CRs are remembered (source_lf_had_cr), because a
+ * string literal that spans lines keeps its original bytes: 1.x printed the
+ * CR of a CRLF inside a multi-line string. All Span
  * offsets are byte offsets into the normalised text. The last line needs no
  * trailing newline. Text is always NUL-terminated (text[len] == '\0').
  */
@@ -36,6 +39,8 @@ typedef struct SourceFile {
     uint32_t line_count;   /* >= 1; a final "\n" starts an (empty) last line */
     bool had_bom;
     bool had_crlf;
+    uint32_t *crlf_lf;   /* vec, ascending: offset (in text) of every '\n' that
+                            was preceded by a dropped '\r' */
 } SourceFile;
 
 typedef struct SourceMap {
@@ -71,6 +76,9 @@ SourceFile *source_load(SourceMap *sm, const char *path, int *err);
 /* id 1..count; NULL for 0 or out of range. */
 const SourceFile *source_get(const SourceMap *sm, uint32_t id);
 size_t source_count(const SourceMap *sm);
+
+/* Was the '\n' at text offset `lf` a CRLF in the file as read? */
+bool source_lf_had_cr(const SourceFile *f, uint32_t lf);
 
 /* Line/column of a byte offset (offset == len is valid: end of file). */
 LineCol source_line_col(const SourceFile *f, uint32_t offset);

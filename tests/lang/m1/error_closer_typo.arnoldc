@@ -1,0 +1,21 @@
+// A misspelt one-word closer or else (CHIL, BULLSHT) is E0110 with a
+// "did you mean" fix-it, and it still closes the loop / starts the else
+// branch, so the typo is the only error (no E0101, no E0103 cascade).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 2
+STICK AROUND x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION x
+GET DOWN 1
+ENOUGH TALK
+CHIL
+BECAUSE I'M GOING TO SAY PLEASE x
+TALK TO THE HAND 1
+BULLSHT
+TALK TO THE HAND 2
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0110 @12:1 "CHIL"
+// EXPECT-ERROR E0110 @15:1 "BULLSHT"

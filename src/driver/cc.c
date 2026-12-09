@@ -373,6 +373,11 @@ const char **cc_link_argv(Compiler *c, const CcInfo *cc, const char *c_path, con
     vec_push(&c->arena, v, "-fwrapv");
     vec_push(&c->arena, v, "-fno-strict-aliasing");
     vec_push(&c->arena, v, "-fno-delete-null-pointer-checks");
+    /* No tail calls: at -O1/-O2 a self-recursive method would otherwise
+     * become a loop, and unbounded recursion must still end in the
+     * stack-overflow panic with exit status 1, as 1.x's StackOverflowError
+     * did (§4.11 runtime, MIGRATION.md "Deliberately preserved"). */
+    vec_push(&c->arena, v, "-fno-optimize-sibling-calls");
     vec_push(&c->arena, v, arena_printf(&c->arena, "-O%d", c->opts.opt_level));
     if (c->opts.debug_info) vec_push(&c->arena, v, "-g");
     if (san && *san) vec_push(&c->arena, v, arena_printf(&c->arena, "-fsanitize=%s", san));

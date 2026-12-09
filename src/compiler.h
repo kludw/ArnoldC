@@ -25,7 +25,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m0"
+#define ARNOLDC_VERSION "2.0.0-m1"
 
 struct Trie;
 
@@ -91,6 +91,48 @@ typedef struct Compiler {
     const char *temp_dir;       /* driver_temp_dir() cache; NULL until created */
 } Compiler;
 
+/* Dialect switches (§1.1, §2 "Legacy strategy"). Every phase that behaves
+ * differently under --std=t1 asks compiler_dialect(c) for the specific
+ * switch instead of testing opts.std, so each divergence is greppable and
+ * documented in one place. M1 owners: [P] parser, [S] sema.
+ *                          default (t2)            --std=t1
+ *   block_scopes       [S] if/else/while bodies    one scope per function
+ *                          are scopes (E0201 on    (legacy DUPLICATE VARIABLE,
+ *                          shadowing a local of    use after the declaring
+ *                          the same function)      block resolves)
+ *   truncate_literals  [S] literals are i32        SIPUSH: (int16_t)(v & 0xFFFF),
+ *                                                  -2147483648 exempt
+ *   warn_literal_range [S] W0005 on a literal      no warning
+ *                          outside [-32768,32767]
+ *                          (not -2147483648, not
+ *                          CALL_PAREN arguments)
+ *   paren_calls        [P] DO IT NOW f(a, b)       E0109
+ *   resplit_fixit      [P] W0001 offers f(a, b)    W0001 without the fix-it
+ *   decl_without_init  [P] HEY CHRISTMAS TREE x    E0109 (1.x required the
+ *                          alone = 0               YOU SET US UP line)
+ */
+typedef struct Dialect {
+    bool t1;                 /* --std=t1 */
+    bool block_scopes;
+    bool truncate_literals;
+    bool warn_literal_range;
+    bool paren_calls;
+    bool resplit_fixit;
+    bool decl_without_init;
+} Dialect;
+
+static inline Dialect dialect_for(LangStd std) {
+    Dialect d;
+    d.t1 = std == STD_T1;
+    d.block_scopes = !d.t1;
+    d.truncate_literals = d.t1;
+    d.warn_literal_range = !d.t1;
+    d.paren_calls = !d.t1;
+    d.resplit_fixit = !d.t1;
+    d.decl_without_init = !d.t1;
+    return d;
+}
+
 /* Defaults: CMD_BUILD, EMIT_EXE, -O0, STD_T2, human diagnostics, error limit
  * 20, COLOR_AUTO, everything else zero/NULL. */
 void options_init(Options *o);
@@ -102,6 +144,8 @@ void options_init(Options *o);
 void compiler_init(Compiler *c, const Options *opts);
 /* Release all memory. c must not be used afterwards. */
 void compiler_free(Compiler *c);
+
+static inline Dialect compiler_dialect(const Compiler *c) { return dialect_for(c->opts.std); }
 
 /* Convenience: intern a C string / byte range in c->strs. */
 static inline StrId compiler_intern(Compiler *c, const char *s, size_t len) {

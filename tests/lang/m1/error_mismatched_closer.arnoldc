@@ -1,0 +1,9 @@
+// CHILL closing an if (E0104 names both ends). The if's own closer never
+// follows, so the parser recovers as if the fix-it (YOU HAVE NO RESPECT FOR
+// LOGIC) had been applied: one mistake, one error (no E0103 for the if).
+IT'S SHOWTIME
+BECAUSE I'M GOING TO SAY PLEASE 1
+TALK TO THE HAND 1
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0104 @7 "`CHILL` cannot close `BECAUSE I'M GOING TO SAY PLEASE` (opened at 5:1)"

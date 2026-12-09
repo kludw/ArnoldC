@@ -34,6 +34,7 @@ SourceFile *source_add(SourceMap *sm, const char *path, const char *bytes, size_
     for (; i < len; i++) {
         if (bytes[i] == '\r' && i + 1 < len && bytes[i + 1] == '\n') {
             f->had_crlf = true;
+            vec_push(a, f->crlf_lf, (uint32_t)w); /* the '\n' lands at text[w] */
             continue; /* drop the CR of a CRLF pair */
         }
         text[w++] = bytes[i];
@@ -100,6 +101,17 @@ SourceFile *source_load(SourceMap *sm, const char *path, int *err) {
     f = source_add(sm, path, buf, len);
     *err = 0;
     return f;
+}
+
+bool source_lf_had_cr(const SourceFile *f, uint32_t lf) {
+    size_t lo = 0, hi = vec_len(f->crlf_lf);
+    while (lo < hi) { /* binary search in the ascending offsets */
+        size_t mid = lo + (hi - lo) / 2;
+        if (f->crlf_lf[mid] == lf) return true;
+        if (f->crlf_lf[mid] < lf) lo = mid + 1;
+        else hi = mid;
+    }
+    return false;
 }
 
 const SourceFile *source_get(const SourceMap *sm, uint32_t id) {

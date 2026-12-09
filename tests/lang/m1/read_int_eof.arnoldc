@@ -1,0 +1,13 @@
+// End of input before any digit panics ("bad numeric input", exit 1);
+// the output so far is flushed.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a
+YOU SET US UP 0
+TALK TO THE HAND "before"
+GET YOUR ASS TO MARS a
+DO IT NOW
+I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1

@@ -1,0 +1,18 @@
+// Integer division by zero is always checked: it panics with
+// "HE HAD TO SPLIT BY ZERO" on stderr and exit status 1, like the JVM's
+// ArithmeticException, after flushing the output so far.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 10
+HEY CHRISTMAS TREE zero
+YOU SET US UP 0
+TALK TO THE HAND "before"
+GET TO THE CHOPPER x
+HERE IS MY INVITATION x
+HE HAD TO SPLIT zero
+ENOUGH TALK
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (

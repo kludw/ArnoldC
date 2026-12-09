@@ -1,0 +1,17 @@
+// A method whose every path calls itself (no base case at all) is a valid
+// program: it overflows the stack at run time and exits 1, like the JVM's
+// StackOverflowError. Its generated C must still be clean under -Werror,
+// although clang and gcc >= 12 have -Winfinite-recursion in -Wall (the
+// emitter disables that one warning; checked by the runner's --strict-c).
+IT'S SHOWTIME
+TALK TO THE HAND "start"
+DO IT NOW forever 1
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY forever
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n
+DO IT NOW forever n
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: start
+// EXPECT-EXIT 1

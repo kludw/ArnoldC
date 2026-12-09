@@ -1,0 +1,18 @@
+// --std=t1: a declaration in an if's then-branch fails 1.x's class load
+// even when nothing reads it afterwards: the frame written at the end of
+// the branch lists it as an int and the jump past the branch reaches that
+// frame without it (W0506, exit 1, no output). Declaring it before the if
+// is accepted (decl_up_front_t1.arnoldc).
+// FLAGS: --std=t1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a
+YOU SET US UP 1
+TALK TO THE HAND "never printed"
+BECAUSE I'M GOING TO SAY PLEASE a
+HEY CHRISTMAS TREE x
+YOU SET US UP 2
+TALK TO THE HAND x
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0506 @11
+// EXPECT-EXIT 1

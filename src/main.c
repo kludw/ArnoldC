@@ -1,10 +1,11 @@
-/* main.c - command line parsing and dispatch (§2 CLI, restricted to M0).
+/* main.c - command line parsing and dispatch (§2 CLI, restricted to M1).
  *
  *   arnoldc [build] FILE.arnoldc [-o OUT]
  *   arnoldc run FILE.arnoldc [-- ARGS...]
  *   arnoldc check FILE.arnoldc
  *   arnoldc -run FILE.arnoldc | -declaim FILE.arnoldc     (legacy jar syntax)
- *   arnoldc fmt | explain CODE | declaim FILE             (not in M0: E0199)
+ *   arnoldc declaim FILE.arnoldc                          (speech, or a .txt)
+ *   arnoldc fmt | explain CODE                            (not in M1: E0199)
  *
  * Exit status: 0 on success, 1 on any compile or command-line error, or the
  * program's own status for `run`.
@@ -23,7 +24,8 @@ static const char USAGE[] =
     "       arnoldc run FILE.arnoldc [-- ARGS...]   compile and run\n"
     "       arnoldc check FILE.arnoldc              check without building\n"
     "       arnoldc -run FILE.arnoldc               legacy: compile and run\n"
-    "       arnoldc -declaim FILE.arnoldc           legacy: declaim (not in this milestone)\n"
+    "       arnoldc declaim FILE.arnoldc            speak the program (FILE.aiff/.wav, else FILE.txt)\n"
+    "       arnoldc -declaim FILE.arnoldc           legacy spelling of declaim\n"
     "\n"
     "options:\n"
     "  -o FILE                  output path (default: FILE without .arnoldc, or FILE.out)\n"
@@ -40,7 +42,12 @@ static const char USAGE[] =
     "  -W<name> -Wno-<name> -Werror -Wall\n"
     "  --print-runtime          print the path of the compiled runtime object\n"
     "  --list-keywords          print every Arnold phrase\n"
-    "  --version, --help\n";
+    "  --version, --help\n"
+    "\n"
+    "environment:\n"
+    "  CC                       C compiler (see --cc)\n"
+    "  ARNOLDC_SANITIZE=LIST    build programs and their runtime with -fsanitize=LIST\n"
+    "  ARNOLDC_DECLAIM=say|espeak-ng|espeak|txt  force the declaim voice\n";
 
 typedef struct KeywordRow {
     const char *phrase;

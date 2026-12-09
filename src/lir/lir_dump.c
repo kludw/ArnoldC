@@ -7,8 +7,10 @@
  *
  * Functions are separated by a blank line. Instructions are indented by two
  * spaces and followed by "; line:col" of their span (padded to a fixed
- * column). Temps print as %tN, locals as $name, labels as LN, integer
- * constants as (<type> <value>), operators as (<op> <type> a [b]).
+ * column). Temps print as %tN, locals as $name ($name#k for the k-th
+ * redeclaration, LVar.dup), labels as LN, integer constants as
+ * (<type> <value>), operators as (<op> <type> a [b]), conversions as
+ * (conv <type> a).
  */
 #include "lir/lir.h"
 
@@ -70,7 +72,9 @@ static void dump_imm(StrBuf *out, LType t, uint64_t bits) {
 }
 
 static void dump_local_name(LDumper *d, const LFunc *f, LLocalId id) {
-    if (id < vec_len(f->locals) && f->locals[id].name)
+    if (id < vec_len(f->locals) && f->locals[id].name && f->locals[id].dup)
+        strbuf_printf(d->out, "$%s#%u", f->locals[id].name, (unsigned)f->locals[id].dup);
+    else if (id < vec_len(f->locals) && f->locals[id].name)
         strbuf_printf(d->out, "$%s", f->locals[id].name);
     else
         strbuf_printf(d->out, "$%u", (unsigned)id);
@@ -103,6 +107,11 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         dump_expr(d, f, e->bin.a);
         strbuf_push(d->out, ' ');
         dump_expr(d, f, e->bin.b);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_CONV:
+        strbuf_printf(d->out, "(conv %s ", ltype_name(e->type));
+        dump_expr(d, f, e->conv.a);
         strbuf_push(d->out, ')');
         break;
     }
@@ -178,7 +187,8 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
         strbuf_push(d->out, ')');
         break;
     case LS_READ_INT:
-        strbuf_printf(d->out, "read_int %%t%u", (unsigned)s->read_int.dst);
+        if (s->read_int.dst) strbuf_printf(d->out, "read_int %%t%u", (unsigned)s->read_int.dst);
+        else strbuf_puts(d->out, "read_int (discard)");
         break;
     case LS_LABEL:
         strbuf_printf(d->out, "L%u:", (unsigned)s->label);
@@ -236,5 +246,13 @@ void lir_dump(const LProgram *p, StrBuf *out) {
     for (i = 0; i < vec_len(p->funcs); i++) {
         if (i) strbuf_push(out, '\n');
         dump_func(&d, p->funcs[i]);
+    }
+    /* program-level annotations (only when present, so ordinary dumps are
+     * unchanged): the 1.x entry method and the --std=t1 load failure */
+    if (p->legacy_entry) strbuf_printf(out, "\nentry %s\n", func_display_name(p->legacy_entry));
+    if (p->load_failure) {
+        strbuf_puts(out, "\nload-failure \"");
+        strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_SHOW);
+        strbuf_puts(out, "\"\n");
     }
 }

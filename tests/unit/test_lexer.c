@@ -556,11 +556,11 @@ static void test_integers(TestState *ts) {
     v = lex_all(&c, add_src(&c, "HEY CHRISTMAS TREE 1VAR"));
     CHECK_STR(ts, kinds(&c, v), "HEY_CHRISTMAS_TREE ERROR NEWLINE EOF");
     CHECK(ts, v[1].span.lo == 19 && v[1].span.hi == 23);
-    CHECK(ts, count_code(&c, DIAG_E0008) == 2);
+    CHECK(ts, count_code(&c, DIAG_E0008) == 1 && count_code(&c, DIAG_E0012) == 1);
     v = lex_all(&c, add_src(&c, "0x1F 0b101 1_000 1.5 2e9 3.25e-3"));
     CHECK_STR(ts, kinds(&c, v), "ERROR ERROR ERROR ERROR ERROR ERROR NEWLINE EOF");
     CHECK(ts, count_code(&c, DIAG_E0199) == 6);
-    CHECK(ts, count_code(&c, DIAG_E0008) == 2);
+    CHECK(ts, count_code(&c, DIAG_E0008) == 1 && count_code(&c, DIAG_E0012) == 1);
     compiler_free(&c);
 }
 
@@ -868,7 +868,7 @@ static bool has_suffix(const char *s, const char *suf) {
     return a >= b && strcmp(s + a - b, suf) == 0;
 }
 
-/* The only legacy files with lexical errors (`1VAR`: E0008, `RIGHT?`:
+/* The only legacy files with lexical errors (`1VAR`: E0012, `RIGHT?`:
  * E0006). Every other legacy file, .diag cases included, must lex cleanly. */
 static const char *const LEX_ERROR_CASES[] = {
     "arithmetic/detect_faulty_variable_names.arnoldc",

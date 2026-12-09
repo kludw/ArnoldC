@@ -27,6 +27,8 @@
 #include "front/lexer.h"
 #include "front/parse.h"
 #include "lir/lir.h"
+#include "sema/sema.h"
+#include "tools/declaim.h"
 #include "util/path.h"
 #include "util/vec.h"
 
@@ -122,6 +124,7 @@ bool driver_compile_to_c(Compiler *c, const SourceFile *src, StrBuf *c_out) {
     AstModule *m = parse_module(c, src);
     LProgram *p;
     if (diag_has_errors(&c->diag)) return false;
+    if (!sema_check(c, m) || diag_has_errors(&c->diag)) return false;
     p = lower_program(c, m);
     if (diag_has_errors(&c->diag)) return false;
     if (!emit_c_program(c, p, c_out)) return false;
@@ -303,6 +306,7 @@ static int compile_file(Compiler *c, bool *keep_temp) {
         return diag_has_errors(&c->diag) ? 1 : 0;
     }
     if (diag_has_errors(&c->diag)) return 1;
+    if (!sema_check(c, m) || diag_has_errors(&c->diag)) return 1;
     p = lower_program(c, m);
     if (o->emit == EMIT_LIR) {
         lir_dump(p, &sb);
@@ -381,7 +385,7 @@ int driver_run(Compiler *c) {
     case CMD_PRINT_RUNTIME: status = print_runtime(c, &keep_temp); break;
     case CMD_FMT: status = not_in_this_milestone(c, "fmt"); break;
     case CMD_EXPLAIN: status = not_in_this_milestone(c, "explain"); break;
-    case CMD_DECLAIM: status = not_in_this_milestone(c, "declaim"); break;
+    case CMD_DECLAIM: status = declaim_command(c); break;
     case CMD_LIST_KEYWORDS:
     case CMD_HELP:
     case CMD_VERSION:

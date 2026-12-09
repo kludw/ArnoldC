@@ -1,0 +1,14 @@
+// --std=t1, block skipped: the same class-load failure as when the block
+// is taken (the verifier rejects the frame, not a particular run): W0506,
+// exit status 1, no output.
+// FLAGS: --std=t1
+IT'S SHOWTIME
+BECAUSE I'M GOING TO SAY PLEASE @I LIED
+HEY CHRISTMAS TREE x
+YOU SET US UP 7
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0506 @6
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: ArnoldC 1.x could not run this program: VerifyError

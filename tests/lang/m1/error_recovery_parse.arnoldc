@@ -1,0 +1,22 @@
+// Parser recovery (§7): each broken construct is reported once, the parser
+// resynchronises at the next line that starts a construct (the steps of
+// the misspelt chain are skipped), and one run shows every syntax error.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+GET TO THE CHOPPA x
+HERE IS MY INVITATION 2
+GET UP 3
+ENOUGH TALK
+TALK TO THE HAND
+HEY CHRISTMAS TREE
+YOU SET US UP 3
+TALK TO THE HAND x
+STICK AROUND x
+BULLSHIT
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0110 @7
+// EXPECT-ERROR E0106 @11
+// EXPECT-ERROR E0107 @12
+// EXPECT-ERROR E0101 @16

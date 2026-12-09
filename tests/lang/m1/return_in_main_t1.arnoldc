@@ -1,0 +1,13 @@
+// --std=t1: a bare I'LL BE BACK in IT'S SHOWTIME is E0109. 1.x's ReturnNode
+// asked the symbol table for the current method, which in main is the class
+// (file) name, and failed with `METHOD: return_in_main_t1 NOT DECLARED!`.
+// The default dialect ends the program there (return_in_main.arnoldc).
+// FLAGS: --std=t1
+IT'S SHOWTIME
+TALK TO THE HAND "one"
+BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+I'LL BE BACK
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "two"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @9 "is not part of ArnoldC 1.x"

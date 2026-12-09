@@ -69,6 +69,8 @@ static const char *ar_panic_text(int kind) {
     case AR_PANIC_OOM: return "out of memory";
     case AR_PANIC_ZERO_STEP: return "TWO WEEKS with a zero step";
     case AR_PANIC_SIGNAL: return "segmentation fault (null dereference or stack overflow)";
+    case AR_PANIC_MOD_ZERO: return "I LET HIM GO BY ZERO";
+    case AR_PANIC_LEGACY_LOAD: return "ArnoldC 1.x could not run this program";
     default: return "runtime error";
     }
 }

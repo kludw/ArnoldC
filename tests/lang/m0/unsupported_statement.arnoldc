@@ -1,8 +1,15 @@
-// Anything outside the M0 subset (IT'S SHOWTIME / TALK TO THE HAND literal /
-// YOU HAVE BEEN TERMINATED) is a clean E0199 "not supported yet in this
-// milestone" error, never a crash. Replace this test when M1 lands.
-// EXPECT-ERROR E0199 @6:1
+// Syntax from later milestones (here: M2's same-line initialiser,
+// compound assignment and multi-argument print) is a clean E0199 "not
+// supported yet in this milestone" error per construct, never a crash, and
+// parsing goes on after each one. (At M0 this test used a plain legacy
+// declaration, which M1 now supports.)
 IT'S SHOWTIME
-HEY CHRISTMAS TREE x
-TALK TO THE HAND "never printed"
+HEY CHRISTMAS TREE x YOU SET US UP 5
+HEY CHRISTMAS TREE y
+YOU SET US UP 1
+GET TO THE CHOPPER y GET UP 1
+TALK TO THE HAND "y", y
 YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0199 @7
+// EXPECT-ERROR E0199 @10
+// EXPECT-ERROR E0199 @11

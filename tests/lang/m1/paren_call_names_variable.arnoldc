@@ -1,0 +1,15 @@
+// DO IT NOW f(a) uses lexical lookup: a variable named f hides the method,
+// and variables are not callable (E0208). The legacy form still works.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE f
+YOU SET US UP 1
+DO IT NOW f f
+DO IT NOW f(f)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
+TALK TO THE HAND a
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0205
+// EXPECT-ERROR E0208 @7

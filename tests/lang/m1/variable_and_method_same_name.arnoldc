@@ -1,0 +1,29 @@
+// Methods and variables live in separate namespaces (§4.4): a legacy call
+// looks up the function first, so `DO IT NOW square 7` still calls the
+// method next to a variable named square. W0205 points out the clash.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE square
+YOU SET US UP 3
+GET YOUR ASS TO MARS square
+DO IT NOW square square
+TALK TO THE HAND square
+GET YOUR ASS TO MARS square
+DO IT NOW square 7
+TALK TO THE HAND square
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY square
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE square
+GIVE THESE PEOPLE AIR
+GET TO THE CHOPPER square
+HERE IS MY INVITATION square
+YOU'RE FIRED square
+ENOUGH TALK
+I'LL BE BACK square
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0205 @5
+// EXPECT-WARNING W0205 @16
+// EXPECT-STDOUT-BEGIN
+// 9
+// 49
+// EXPECT-STDOUT-END

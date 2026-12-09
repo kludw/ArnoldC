@@ -269,6 +269,7 @@ static void test_cc_probe(TestState *ts) {
     const char **argv;
     size_t i, n;
     bool has_wrapv = false, has_std = false, has_lm = false, has_redecl = false, has_g = false, has_o2 = false;
+    bool has_notail = false;
     new_compiler(&c);
     CHECK(ts, cc_probe(&c, &cc));
     CHECK(ts, cc.path && cc.path[0] == '/');
@@ -286,11 +287,13 @@ static void test_cc_probe(TestState *ts) {
         if (strcmp(argv[n], "-lm") == 0) has_lm = true;
         if (strcmp(argv[n], "-g") == 0) has_g = true;
         if (strcmp(argv[n], "-O2") == 0) has_o2 = true;
+        if (strcmp(argv[n], "-fno-optimize-sibling-calls") == 0) has_notail = true;
         if (strcmp(argv[n], cc.family == CC_CLANG ? "-Wno-incompatible-library-redeclaration"
                                                   : "-Wno-builtin-declaration-mismatch") == 0)
             has_redecl = true;
     }
     CHECK(ts, has_wrapv && has_std && has_lm && has_g && has_o2 && has_redecl);
+    CHECK(ts, has_notail); /* unbounded recursion must overflow, not loop */
     CHECK_STR(ts, argv[0], cc.path);
     CHECK(ts, n >= 3 && strcmp(argv[n - 2], "-o") == 0 && strcmp(argv[n - 1], "./x") == 0);
     /* User-derived paths never look like options or bare program names. */
@@ -724,13 +727,15 @@ static void test_driver_run(TestState *ts, const char *dir) {
     CHECK(ts, has_diag(&c, DIAG_E0630));
     compiler_free(&c);
 
-    /* M0 has no declaim: a clean E0199. */
+    /* declaim (M1): with ARNOLDC_DECLAIM=txt it writes <stem>.txt next to
+     * the input; a missing input is E0630 like every other command. */
     options_init(&o);
     o.command = CMD_DECLAIM;
-    o.input_path = hello;
+    o.input_path = path_join(&a, dir, "missing.arnoldc");
     st = run_driver(&o, &c);
     CHECK(ts, st == 1);
-    CHECK(ts, has_diag(&c, DIAG_E0199));
+    CHECK(ts, has_diag(&c, DIAG_E0630));
+    CHECK(ts, !has_diag(&c, DIAG_E0199));
     compiler_free(&c);
 
     /* --emit=c to a file. */

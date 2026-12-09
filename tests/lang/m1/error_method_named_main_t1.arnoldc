@@ -1,0 +1,15 @@
+// --std=t1: IT'S SHOWTIME and a method named `main` were both the JVM
+// method main(String[]) in 1.x, a duplicate the JVM rejected when loading
+// the class (exit 1, no output), so t1 reports E0203 like any duplicate
+// method. The default dialect mangles the user method like any other name
+// (names_c_keywords_as_methods.arnoldc).
+// FLAGS: --std=t1
+IT'S SHOWTIME
+TALK TO THE HAND "entry"
+DO IT NOW main
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY main
+TALK TO THE HAND "user main"
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0203 @12:29 "DUPLICATE METHOD: main"

@@ -1,0 +1,31 @@
+// --std=t1: the same program with the variable declared at the top of main
+// is a class the 1.x JVM verified, so it runs (no W0506). A statement
+// separates the if from the loop (stick_around_after_block_t1.arnoldc).
+// FLAGS: --std=t1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a
+YOU SET US UP 1
+HEY CHRISTMAS TREE x
+YOU SET US UP 0
+TALK TO THE HAND "printed"
+BECAUSE I'M GOING TO SAY PLEASE a
+GET TO THE CHOPPER x
+HERE IS MY INVITATION 2
+ENOUGH TALK
+TALK TO THE HAND x
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "between the if and the loop"
+STICK AROUND a
+GET TO THE CHOPPER a
+HERE IS MY INVITATION a
+YOU ARE NOT YOU YOU ARE ME 5
+ENOUGH TALK
+CHILL
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// printed
+// 2
+// between the if and the loop
+// 2
+// EXPECT-STDOUT-END

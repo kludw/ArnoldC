@@ -14,14 +14,27 @@ Although the one-liners of Arnold Schwarzenegger are fairly well known the true 
 
 ## Quick Start
 
-	wget http://lhartikk.github.io/ArnoldC.jar
-	echo -e "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nYOU HAVE BEEN TERMINATED" > hello.arnoldc
-	java -jar ArnoldC.jar hello.arnoldc
-	java hello
+ArnoldC is now compiled by `arnoldc`, a dependency-free C11 compiler that turns your one-liners into C and hands them to the system `cc`. All it needs is a C compiler (clang or gcc) and `make`. No JVM. No excuses.
 
-To create some "audible" output you can try the -declaim option:
+	make
+	printf "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nYOU HAVE BEEN TERMINATED\n" > hello.arnoldc
+	./arnoldc hello.arnoldc
+	./hello
 
-	java -jar ArnoldC.jar -declaim hello.arnoldc
+Or compile and run in one go (the jar's `-run` still works too):
+
+	./arnoldc run hello.arnoldc
+	./arnoldc -run hello.arnoldc
+
+To create some "audible" output you can try the -declaim option. It speaks through `say` on macOS (`hello.aiff`) or `espeak-ng` on Linux (`hello.wav`), and writes the speech as `hello.txt` when neither is around:
+
+	./arnoldc -declaim hello.arnoldc
+
+`make install` puts `arnoldc` in `/usr/local/bin`; `./arnoldc --help` lists the options. Every program that ran on the old `ArnoldC.jar` compiles unchanged; the handful of places where the JVM did something accidental (16-bit literals, read-int losing input, ...) are listed in [docs/MIGRATION.md](docs/MIGRATION.md), and `--std=t1` brings back the old behaviour where that is possible.
+
+## ArnoldC 2 is in progress
+
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language. The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 

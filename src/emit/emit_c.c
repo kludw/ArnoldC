@@ -80,8 +80,14 @@ static const char *func_c_name(Emitter *E, const LFunc *f) {
     return mangle_global(&E->c->arena, E->p->module_path, f->name ? f->name : "");
 }
 
+/* v_<name> for the first local of a name; a_l<id>_<name> for later
+ * same-named locals (sibling block scopes, LVar.dup > 0) and a_l<id> for
+ * unnamed ones. After "a_l" + digits nothing else generated can follow. */
 static const char *local_c_name(Emitter *E, const LFunc *f, LLocalId id) {
-    if (id < vec_len(f->locals) && f->locals[id].name) return mangle_local(&E->c->arena, f->locals[id].name);
+    if (id < vec_len(f->locals) && f->locals[id].name) {
+        if (f->locals[id].dup == 0) return mangle_local(&E->c->arena, f->locals[id].name);
+        return arena_printf(&E->c->arena, "a_l%u_%s", (unsigned)id, f->locals[id].name);
+    }
     return arena_printf(&E->c->arena, "a_l%u", (unsigned)id);
 }
 
@@ -111,6 +117,17 @@ static void emit_imm(Emitter *E, LType t, uint64_t bits) {
 }
 
 static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e);
+
+/* A truth value: bool as is, anything else as `(x != 0)`. */
+static void emit_truth(Emitter *E, const LFunc *f, const LExpr *e) {
+    if (e && e->type == LT_BOOL) {
+        emit_expr(E, f, e);
+        return;
+    }
+    strbuf_push(E->out, '(');
+    emit_expr(E, f, e);
+    strbuf_puts(E->out, " != 0)");
+}
 
 static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
     LType t = e->type;
@@ -158,8 +175,16 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
         emit_expr(E, f, e->bin.b);
         strbuf_puts(E->out, "))");
         return;
-    case BIN_EQ: case BIN_NE: case BIN_LT: case BIN_LE: case BIN_GT: case BIN_GE:
     case BIN_LAND: case BIN_LOR:
+        /* Integer operands (legacy KNOCK KNOCK over ints) are tested with
+         * `!= 0`: clang's -Wconstant-logical-operand rejects `x && 5`. */
+        strbuf_push(E->out, '(');
+        emit_truth(E, f, e->bin.a);
+        strbuf_printf(E->out, " %s ", sym);
+        emit_truth(E, f, e->bin.b);
+        strbuf_push(E->out, ')');
+        return;
+    case BIN_EQ: case BIN_NE: case BIN_LT: case BIN_LE: case BIN_GT: case BIN_GE:
         break;
     case BIN_NONE: case BIN_COUNT_:
         ice(E, span_none(), "invalid binary operator");
@@ -219,6 +244,17 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         }
     case LE_BINARY:
         emit_binary(E, f, e);
+        return;
+    case LE_CONV:
+        if (e->type == LT_BOOL) {
+            strbuf_puts(E->out, "((");
+            emit_expr(E, f, e->conv.a);
+            strbuf_puts(E->out, ") != 0)");
+        } else {
+            strbuf_printf(E->out, "((%s)(", ltype_c_name(e->type));
+            emit_expr(E, f, e->conv.a);
+            strbuf_puts(E->out, "))");
+        }
         return;
     }
 }
@@ -294,7 +330,10 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         strbuf_puts(E->out, ");\n");
         return;
     case LS_READ_INT:
-        strbuf_printf(E->out, "    a_t%u = ar_read_int(__FILE__, __LINE__);\n", (unsigned)s->read_int.dst);
+        if (s->read_int.dst)
+            strbuf_printf(E->out, "    a_t%u = ar_read_int(__FILE__, __LINE__);\n", (unsigned)s->read_int.dst);
+        else
+            strbuf_puts(E->out, "    (void)ar_read_int(__FILE__, __LINE__);\n");
         return;
     case LS_LABEL:
         strbuf_printf(E->out, "a_L%u:;\n", (unsigned)s->label);
@@ -383,6 +422,16 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     strbuf_append(out, api_text, api_len);
     if (api_len == 0 || api_text[api_len - 1] != '\n') strbuf_push(out, '\n');
     strbuf_puts(out, "\n/* ---- program ---- */\n\n");
+    /* A method that always calls itself is a valid program (it ends with
+     * the runtime's stack-overflow panic, like 1.x's StackOverflowError),
+     * so the C compiler's -Winfinite-recursion must not reject it under
+     * -Werror (§9 item 8). Only compilers known to have the warning are
+     * told about it, so the pragma itself never warns. */
+    strbuf_puts(out, "#if defined(__clang__)\n"
+                     "#pragma clang diagnostic ignored \"-Winfinite-recursion\"\n"
+                     "#elif defined(__GNUC__) && __GNUC__ >= 12\n"
+                     "#pragma GCC diagnostic ignored \"-Winfinite-recursion\"\n"
+                     "#endif\n\n");
 
     for (i = 0; i < vec_len(p->funcs); i++) {
         emit_signature(&E, p->funcs[i]);
@@ -392,9 +441,23 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     for (i = 0; i < vec_len(p->funcs); i++) emit_func(&E, p->funcs[i]);
 
     if (p->main) line_directive(&E, p->main->span);
+    else if (p->legacy_entry) line_directive(&E, p->legacy_entry->span);
     strbuf_puts(out, "int main(int argc, char **argv) {\n");
     strbuf_puts(out, "    ar_rt_init(argc, argv);\n");
-    if (p->main) strbuf_printf(out, "    %s();\n", MANGLE_MAIN_FUNC);
+    if (p->load_failure) {
+        /* --std=t1: the 1.x JVM could not load or start this program */
+        if (!span_is_none(p->load_failure_span)) line_directive(&E, p->load_failure_span);
+        strbuf_puts(out, "    ar_panic(AR_PANIC_LEGACY_LOAD, __FILE__, __LINE__, \"");
+        strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_C);
+        strbuf_puts(out, "\");\n");
+    } else if (p->main) {
+        strbuf_printf(out, "    %s();\n", MANGLE_MAIN_FUNC);
+    } else if (p->legacy_entry) {
+        /* no IT'S SHOWTIME: the method `main` is the entry point (1.x) */
+        strbuf_printf(out, "    (void)%s(", func_c_name(&E, p->legacy_entry));
+        for (i = 0; i < p->legacy_entry->nparams; i++) strbuf_puts(out, i ? ", 0" : "0");
+        strbuf_puts(out, ");\n");
+    }
     strbuf_puts(out, "    return 0;\n}\n");
     return E.ok;
 }

@@ -1,0 +1,19 @@
+// --std=t1: function-wide scoping, so a use after the declaring block
+// compiles (E0202 in the default dialect) - but 1.x's class never loaded.
+// ConditionNode wrote the stack-map frame at the end of the then-branch
+// after generating it, listing x as an int, and the IFEQ that skips the
+// branch reaches that frame with x unset (here: slot 0 still holding main's
+// String[] argument), so the JVM verifier rejected the class before main
+// ran, whether or not the branch would have been taken. t1 reproduces that
+// statically: W0506, and the program exits 1 without output (§1.1).
+// FLAGS: --std=t1
+IT'S SHOWTIME
+BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+HEY CHRISTMAS TREE x
+YOU SET US UP 7
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0506 @11
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: ArnoldC 1.x could not run this program: VerifyError

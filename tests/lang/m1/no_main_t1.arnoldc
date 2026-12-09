@@ -1,0 +1,11 @@
+// --std=t1: a program without IT'S SHOWTIME (and no method `main`) compiled
+// in 1.x, but `java X` / -run failed with "Main method not found": exit
+// status 1. t1 reproduces that (W0504); the default dialect's executable
+// does nothing and exits 0 (no_main_w0504.arnoldc).
+// FLAGS: --std=t1
+LISTEN TO ME VERY CAREFULLY unused
+TALK TO THE HAND "never"
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0504
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: Main method not found

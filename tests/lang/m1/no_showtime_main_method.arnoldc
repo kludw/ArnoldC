@@ -1,0 +1,17 @@
+// No IT'S SHOWTIME, but a void method named `main`: 1.x gave every method
+// named main the JVM signature main(String[]), so `java X` ran it. It is
+// the entry point here too (W0505), in both dialects
+// (no_showtime_main_method_t1.arnoldc).
+LISTEN TO ME VERY CAREFULLY helper
+TALK TO THE HAND "helper"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY main
+TALK TO THE HAND "hi from main method"
+DO IT NOW helper
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0505 @9:29
+// EXPECT-STDOUT-BEGIN
+// hi from main method
+// helper
+// EXPECT-STDOUT-END

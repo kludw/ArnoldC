@@ -1,0 +1,10 @@
+// METHOD: nope NOT DECLARED! (E0206), also when a variable has the name
+// (methods and variables are separate namespaces).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE alsonope
+YOU SET US UP 0
+DO IT NOW nope 1
+DO IT NOW alsonope
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0206 @6
+// EXPECT-ERROR E0206 @7

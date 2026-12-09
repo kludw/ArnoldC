@@ -3,7 +3,7 @@
  * main.c parses the command line into an Options, calls compiler_init, then
  * driver_run, then diag_flush and compiler_free. The driver:
  *   - loads the input (E0630 on failure),
- *   - lexes/parses/lowers/emits (stopping after the phase --emit asks for and
+ *   - lexes/parses/checks (sema_check)/lowers/emits (stopping after the phase --emit asks for and
  *     writing its dump to -o or stdout),
  *   - for executables: probes cc, gets the cached runtime, writes the .c into
  *     a private temp dir (mkdtemp), compiles+links to the output path, keeps

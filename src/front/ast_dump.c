@@ -113,6 +113,7 @@ static void dump_expr(Dumper *d, const Expr *e) {
         break;
     case EXPR_CALL:
         strbuf_puts(d->out, e->call.form == CALL_LEGACY ? "(call legacy " : "(call paren ");
+        if (e->call.resplit) strbuf_puts(d->out, "resplit ");
         dump_expr(d, e->call.callee);
         for (i = 0; i < vec_len(e->call.args); i++) {
             strbuf_push(d->out, ' ');

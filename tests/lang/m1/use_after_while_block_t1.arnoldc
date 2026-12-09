@@ -1,0 +1,21 @@
+// --std=t1: a variable declared in a loop body resolves after the loop, but
+// in 1.x the frame at the loop's end (F_SAME of the frame written before
+// the body) does not list it, so reading it there was a VerifyError when
+// the class loaded: W0506, exit status 1, no output.
+// FLAGS: --std=t1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n
+YOU SET US UP 3
+STICK AROUND n
+HEY CHRISTMAS TREE last
+YOU SET US UP n
+GET TO THE CHOPPER n
+HERE IS MY INVITATION n
+GET DOWN 1
+ENOUGH TALK
+CHILL
+TALK TO THE HAND last
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0506 @17:18
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: VerifyError: `last` is read here on a path where it is unassigned

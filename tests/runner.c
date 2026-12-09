@@ -12,12 +12,11 @@
  *   1. compile:  COMPILER FILE -o TMP/prog [--compiler-arg...] [FLAGS...]
  *                [--diag-format=json when diagnostics are checked]
  *   2. if a compile failure is expected (.diag sidecar or EXPECT-ERROR), the
- *      compiler must exit with status 1 and the expected diagnostics (if
- *      any are listed) must be reported; nothing is run. A .diag sidecar
- *      that lists no codes (the ported legacy error cases) requires at least
- *      one error and no E0199 ("not supported yet in this milestone"): a
- *      program that was partly skipped as unsupported does not test the
- *      expected error, so that is a FAIL (XFAIL when listed);
+ *      compiler must exit with status 1, every expected error must be
+ *      reported and no other error may be; nothing is run. A .diag sidecar
+ *      must list at least one error code (since M1 the ported legacy error
+ *      cases assert the legacy error they test, so a program rejected for
+ *      some other reason, such as E0199, is a FAIL);
  *   3. otherwise the compiler must exit 0, and TMP/prog runs with ARGS, with
  *      the test's stdin (or /dev/null); its stdout must match byte for byte
  *      and its exit status must match (default 0).
@@ -33,14 +32,20 @@
  *   every test below a `legacy` directory runs once per dialect: `default`
  *   adds no flag, any other name adds --std=NAME. Such tests are reported as
  *   `PATH [NAME]`. An XFAIL entry applies to every dialect of its test (§9
- *   item 1: the ported cases run in both dialects).
+ *   item 1: the ported cases run in both dialects). A `.dialects` sidecar
+ *   (dialect names separated by blanks, commas or newlines; `#` comments)
+ *   restricts its test to those of the LIST dialects it names: the frozen
+ *   jar goldens of a §1.1 row that only --std=t1 reproduces say `t1`
+ *   (tools/freeze_jar_goldens.sh). Without --dialects it is ignored.
  *
  * Expectations come from sidecar files next to FILE.arnoldc (the ported
  * legacy suite) and from inline directives in `//` comment lines (tests/lang):
  *
  *   sidecars   .in    stdin bytes            .out   expected stdout bytes
  *              .exit  expected exit status   .diag  expected compile failure;
- *              each non-comment .diag line is `CODE [@LINE[:COL]]`
+ *              each non-comment .diag line is `CODE [@LINE[:COL]] ["TEXT"]`
+ *              (at least one E code; TEXT: the message must contain it)
+ *              .dialects  the --dialects a legacy-dir test runs in (above)
  *   directives // STDIN: text            stdin line (text + "\n")
  *              // STDIN-NO-EOL: text     stdin bytes without a newline
  *              // ARGS: a b c            program arguments
@@ -51,8 +56,12 @@
  *              // ...                   line is an expected stdout line,
  *              // EXPECT-STDOUT-END      up to the END marker
  *              // EXPECT-EXIT n          expected program exit status
- *              // EXPECT-ERROR CODE [@LINE[:COL]]    compile must fail with it
- *              // EXPECT-WARNING [CODE [@LINE[:COL]]] compile must warn
+ *              // EXPECT-STDERR-CONTAINS: text   the program's stderr must
+ *                                        contain text (repeatable; panics)
+ *              // EXPECT-ERROR CODE [@LINE[:COL]] ["TEXT"]  compile must fail with it
+ *              // EXPECT-WARNING [CODE [@LINE[:COL]] ["TEXT"]] compile must warn
+ *   A quoted TEXT (no `"` or `\` inside) must occur in the diagnostic's
+ *   message, so the legacy wording (§7) is asserted, not just the code.
  *              // XFAIL[: reason]        expected to fail at this milestone
  *   One space after a directive's colon is dropped; the rest of the line is
  *   taken byte for byte (a trailing CR is ignored). With no stdout
@@ -566,7 +575,38 @@ static bool in_legacy_dir(const char *path) {
     }
 }
 
-/* --dialects: every legacy test becomes one test per dialect. */
+/* The `.dialects` sidecar of a test: false if there is none, else whether
+ * `name` is listed in it. */
+static bool sidecar_allows_dialect(const char *test_path, const char *name, bool *has_sidecar) {
+    size_t plen = strlen(test_path) - (ends_with(test_path, ".arnoldc") ? strlen(".arnoldc") : 0);
+    Buf path = {0}, text = {0};
+    bool found = false;
+    size_t pos = 0;
+    buf_printf(&path, "%.*s.dialects", (int)plen, test_path);
+    *has_sidecar = read_file(path.data, &text);
+    free(path.data);
+    if (!*has_sidecar) return false;
+    while (pos < text.len) {
+        size_t end = pos, a;
+        if (text.data[pos] == '#') {
+            while (pos < text.len && text.data[pos] != '\n') pos++;
+            continue;
+        }
+        if (strchr(" \t\r\n,", text.data[pos])) {
+            pos++;
+            continue;
+        }
+        a = pos;
+        while (end < text.len && !strchr(" \t\r\n,#", text.data[end])) end++;
+        if (end - a == strlen(name) && memcmp(text.data + a, name, end - a) == 0) found = true;
+        pos = end;
+    }
+    free(text.data);
+    return found;
+}
+
+/* --dialects: every legacy test becomes one test per dialect (restricted by
+ * its `.dialects` sidecar, if any). */
 static void expand_dialects(Runner *r) {
     Test *old = r->tests;
     size_t n = r->ntests, i, d;
@@ -581,6 +621,8 @@ static void expand_dialects(Runner *r) {
         }
         for (d = 0; d < r->ndialects; d++) {
             Test *t;
+            bool has_sidecar = false;
+            if (!sidecar_allows_dialect(old[i].path, r->dialects[d], &has_sidecar) && has_sidecar) continue;
             add_test(r, old[i].path);
             t = &r->tests[r->ntests - 1];
             t->xfail = old[i].xfail;
@@ -639,6 +681,7 @@ typedef struct Expect {
     char code[16];   /* "" = any code (bare EXPECT-WARNING) */
     bool error;      /* EXPECT-ERROR vs EXPECT-WARNING */
     unsigned line, col; /* 0 = any */
+    char *text;      /* NULL = any message, else a required substring */
     bool matched;
 } Expect;
 
@@ -648,6 +691,8 @@ typedef struct Spec {
     Buf out;
     bool has_out;
     int exit_code;
+    char **stderr_needles; /* EXPECT-STDERR-CONTAINS */
+    size_t nstderr_needles;
     char **args;
     size_t nargs;
     char **flags;
@@ -712,7 +757,18 @@ static bool parse_expect(const char *s, size_t n, bool error, bool allow_bare, S
         }
     }
     while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
-    if (i != n) return false;
+    if (i < n && s[i] == '"') {
+        size_t k = i + 1;
+        while (k < n && s[k] != '"' && s[k] != '\\') k++;
+        if (k >= n || s[k] != '"' || k == i + 1) return false;
+        e.text = xstrndup(s + i + 1, k - i - 1);
+        i = k + 1;
+        while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    }
+    if (i != n) {
+        free(e.text);
+        return false;
+    }
     sp->expects = xrealloc(sp->expects, (sp->nexpects + 1) * sizeof *sp->expects);
     sp->expects[sp->nexpects++] = e;
     if (error) sp->expect_fail = true;
@@ -843,6 +899,12 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
             buf_add(&sp->out, t, tl);
             buf_addc(&sp->out, '\n');
             sp->has_out = true;
+        } else if (starts_with_word(b, bl, "EXPECT-STDERR-CONTAINS:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            if (tl == 0)
+                buf_printf(&sp->error, "line %u: empty EXPECT-STDERR-CONTAINS\n", lineno);
+            else
+                push_str(&sp->stderr_needles, &sp->nstderr_needles, xstrndup(t, tl));
         } else if (starts_with_word(b, bl, "EXPECT-EXIT", &after)) {
             if (!parse_int(b + after, bl - after, &sp->exit_code))
                 buf_printf(&sp->error, "line %u: malformed EXPECT-EXIT (want `// EXPECT-EXIT n`)\n", lineno);
@@ -889,7 +951,15 @@ static void parse_diag_sidecar(const char *text, size_t len, const char *path, S
         while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r')) b--;
         if (a == b) continue;
         if (!parse_expect(text + a, b - a, text[a] != 'W', false, sp))
-            buf_printf(&sp->error, "%s:%u: malformed line (want `E0123 [@line[:col]]`)\n", path, lineno);
+            buf_printf(&sp->error, "%s:%u: malformed line (want `E0123 [@line[:col]] [\"text\"]`)\n", path,
+                       lineno);
+    }
+    {
+        size_t i;
+        bool any_error = false;
+        for (i = 0; i < sp->nexpects; i++) any_error = any_error || sp->expects[i].error;
+        if (!any_error)
+            buf_printf(&sp->error, "%s: lists no error code (each .diag must assert the error it tests)\n", path);
     }
 }
 
@@ -1105,6 +1175,7 @@ static void describe_expect(Buf *b, const Expect *e) {
         buf_printf(b, " @%u", e->line);
         if (e->col) buf_printf(b, ":%u", e->col);
     }
+    if (e->text) buf_printf(b, " \"%s\"", e->text);
 }
 
 static void describe_diag(Buf *b, const Diag *d) {
@@ -1120,11 +1191,12 @@ static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg)
     bool ok = true;
     int pass;
     /* Most specific expectations first, so `E0199` cannot steal the
-     * diagnostic that `E0199 @5:1` needs. */
-    for (pass = 0; pass < 4; pass++) {
+     * diagnostic that `E0199 @5:1` needs (a message text counts as more
+     * specific at the same position level). */
+    for (pass = 0; pass < 8; pass++) {
         for (i = 0; i < sp->nexpects; i++) {
             Expect *e = &sp->expects[i];
-            int spec = e->col ? 0 : e->line ? 1 : e->code[0] ? 2 : 3;
+            int spec = (e->col ? 0 : e->line ? 1 : e->code[0] ? 2 : 3) * 2 + (e->text ? 0 : 1);
             if (spec != pass) continue;
             for (k = 0; k < nd; k++) {
                 Diag *d = &ds[k];
@@ -1133,6 +1205,7 @@ static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg)
                 if (!e->code[0] && d->error) continue;
                 if (e->line && e->line != d->line) continue;
                 if (e->col && e->col != d->col) continue;
+                if (e->text && (!d->msg || !mem_find(d->msg, d->msg_len, e->text))) continue;
                 d->used = true;
                 e->matched = true;
                 break;
@@ -1196,26 +1269,6 @@ static void describe_mismatch(Buf *msg, const char *what, const Buf *want, const
 }
 
 typedef enum Verdict { V_OK, V_FAIL, V_CRASH } Verdict;
-
-/* For a .diag case without codes: NULL if the rejection is conclusive, else
- * why not. Inconclusive: no error diagnostic at all, or any E0199 ("not
- * supported yet in this milestone"), because then part of the program was
- * never checked and any other error may be a side effect of skipping it. */
-static const char *inconclusive_rejection(const Buf *cerr) {
-    Diag *ds = NULL;
-    size_t nd = parse_json_diags(cerr, &ds), k;
-    bool any_error = false, unsupported = false;
-    for (k = 0; k < nd; k++) {
-        if (!ds[k].error) continue;
-        any_error = true;
-        if (strcmp(ds[k].code, "E0199") == 0) unsupported = true;
-    }
-    free(ds);
-    if (unsupported)
-        return "rejected with E0199 (not supported yet in this milestone): the expected compile error is not tested";
-    if (!any_error) return "exit status 1 without any error diagnostic";
-    return NULL;
-}
 
 static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *xfail_directive, Buf *msg) {
     const char *path = t->path;
@@ -1305,14 +1358,7 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
             else buf_printf(msg, "compiler exited with status %d, expected 1 (compile error)\n", o.exit_code);
             ok = false;
         }
-        if (ok && sp.nexpects && !check_diags(&sp, &cerr, true, msg)) ok = false;
-        if (ok && !sp.nexpects) {
-            const char *why = inconclusive_rejection(&cerr);
-            if (why) {
-                buf_printf(msg, "%s\n", why);
-                ok = false;
-            }
-        }
+        if (ok && !check_diags(&sp, &cerr, true, msg)) ok = false;
         if (!ok) {
             buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
             return V_FAIL;
@@ -1410,6 +1456,12 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         if (!o.timed_out && (pout.len != sp.out.len || (pout.len && memcmp(pout.data, sp.out.data, pout.len) != 0))) {
             describe_mismatch(msg, "stdout", &sp.out, &pout);
             ok = false;
+        }
+        for (i = 0; !o.timed_out && i < sp.nstderr_needles; i++) {
+            if (!mem_find(perr.data, perr.len, sp.stderr_needles[i])) {
+                buf_printf(msg, "program stderr does not contain `%s`\n", sp.stderr_needles[i]);
+                ok = false;
+            }
         }
         if (!ok) {
             if (perr.len) {

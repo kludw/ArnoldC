@@ -473,7 +473,8 @@ static Token lex_number(Lexer *lx) {
         } else {
             size_t n;
             const char *s = span_text(lx->src, tok.span, &n);
-            d = diag_report(&lx->c->diag, DIAG_E0008, tok.span, "invalid integer literal `%.*s`", (int)n, s);
+            d = diag_report(&lx->c->diag, DIAG_E0012, tok.span, "malformed identifier `%.*s`", (int)n, s);
+            diag_primary_label(&lx->c->diag, d, "names cannot start with a digit");
             diag_help(&lx->c->diag, d, "names must start with a letter or `_`; numbers contain only digits");
         }
         return tok;
@@ -526,6 +527,9 @@ static Token lex_string(Lexer *lx) {
         }
         if (ch == '\n' && first_nl == UINT32_MAX) first_nl = i;
         if (ch != '\\') {
+            /* a line break inside the literal keeps the file's own bytes:
+             * CRLF stays CRLF, as in 1.x (Source.mkString kept the CR) */
+            if (ch == '\n' && lx->src->had_crlf && source_lf_had_cr(lx->src, i)) strbuf_push(&sb, '\r');
             strbuf_push(&sb, (char)ch);
             i++;
             continue;

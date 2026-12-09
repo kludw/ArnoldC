@@ -1,0 +1,9 @@
+// A backslash right before the end of a line inside a string: E0010 and
+// E0007, and nothing more (the string swallowed the rest of the file, so
+// IT'S SHOWTIME is not also reported as never closed).
+IT'S SHOWTIME
+TALK TO THE HAND "abc\
+TALK TO THE HAND undeclared
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0010 @5:22
+// EXPECT-ERROR E0007 @5:18

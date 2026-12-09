@@ -1,4 +1,6 @@
-# expected: compile error (legacy intercept[ParsingException]).
-# No codes are listed on purpose: tests/runner.c accepts a clean compile
-# failure (exit status 1, no crash) that reports at least one error and no
-# E0199 ("not supported yet in this milestone"), so this file never changes.
+# expected: compile error (legacy intercept[ParsingException], LogicalTest: detect faulty logical operations; 1.x: parse error at line 2).
+# Each line: CODE @LINE:COL "message text" (tests/runner.c). Both dialects.
+# `RIGHT? WRONG! VAR` is not a statement (the lexer stops at `?`):
+E0006 @2:6
+# and the chain lacks HERE IS MY INVITATION:
+E0101 @5:1 "HERE IS MY INVITATION"

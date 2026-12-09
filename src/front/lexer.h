@@ -37,7 +37,7 @@
  *
  * Lexical errors/warnings are reported by the lexer itself into c->diag:
  * E0003 (non-ASCII outside literals/comments), E0006, E0007, E0008, E0009,
- * E0010, W0002 (missing comma, token still produced with TF_MISSING_PUNCT),
+ * E0010, E0012 (digits running into letters: `1VAR`), W0002 (missing comma, token still produced with TF_MISSING_PUNCT),
  * W0004 (invalid UTF-8 in a literal or comment). `//` comments are skipped.
  */
 #ifndef ARNOLDC_FRONT_LEXER_H

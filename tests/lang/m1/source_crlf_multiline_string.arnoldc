@@ -1,0 +1,10 @@
+// A string literal that spans lines in a CRLF file keeps the CR of the
+// line break, as 1.x did (it read the file with Source.mkString and
+// printed the literal as written). CRLF outside strings is still just a
+// line break, and an LF inside a string stays LF. Expected bytes: .out.
+IT'S SHOWTIME
+TALK TO THE HAND "a
+b"
+TALK TO THE HAND "c
+d"
+YOU HAVE BEEN TERMINATED

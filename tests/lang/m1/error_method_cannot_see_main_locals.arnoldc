@@ -1,0 +1,12 @@
+// Methods never see main's locals (1.x let them read main's JVM slots;
+// §1.1): VARIABLE: secret NOT DECLARED!
+IT'S SHOWTIME
+HEY CHRISTMAS TREE secret
+YOU SET US UP 42
+DO IT NOW peek
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY peek
+TALK TO THE HAND secret
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0202 @10

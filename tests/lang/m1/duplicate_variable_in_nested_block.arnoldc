@@ -1,0 +1,11 @@
+// Default dialect: M1 does not allow a block to redeclare a name that is
+// visible from an enclosing scope of the same function (E0201).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+BECAUSE I'M GOING TO SAY PLEASE x
+HEY CHRISTMAS TREE x
+YOU SET US UP 2
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0201 @7

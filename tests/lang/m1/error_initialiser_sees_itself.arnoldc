@@ -1,0 +1,8 @@
+// The initialiser is resolved before the name is declared, so
+// HEY CHRISTMAS TREE x / YOU SET US UP x is VARIABLE: x NOT DECLARED!
+// (1.x read an unassigned slot here).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0202 @6

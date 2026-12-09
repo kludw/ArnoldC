@@ -1,0 +1,46 @@
+# tools/jar_edge/INDEX.tsv - hand-written 1.x programs for tools/freeze_jar_goldens.sh.
+# Pure 1.x syntax (no comments: the jar cannot parse them). NAME.in is stdin.
+# class: both     = golden checked in the default dialect and under --std=t1
+#        t1       = a §1.1 row that only --std=t1 reproduces: golden checked under t1 only
+#        excluded = a §1.1 row that is "Same as default" (or a probe of gen_legacy's
+#                   jar-safety assumptions): the jar's behaviour is recorded, not checked
+# name	class	description
+large_literals	t1	16-bit SIPUSH truncation of literals in every statement form (§1.1 row 1)
+large_literals_in_conditions	t1	truncated literals as if/while conditions: 65536 is 0 (false); a statement separates the if from the loop (ASM same-offset frames)
+c_keyword_names	both	variables, parameters and methods named like C keywords and libc symbols
+method_named_main	excluded	a method named main: 1.x special-cases the name in its symbol table (record only)
+variable_and_method_same_name	both	separate namespaces: DO IT NOW square square next to a variable square
+chill_bullshit_names	both	CHILL and BULLSHIT as variable and parameter names
+phrase_atom_lists	both	phrase-like atom lists: DO IT NOW f GET UP, KNOCK KNOCK, DO IT NOW GET UP x, f a -1
+use_after_if_taken	t1	variable declared in a taken if branch, read after the block (§1.1 scoping row)
+use_after_if_skipped	t1	variable declared in a skipped if branch, read after the block (§1.1 scoping row)
+use_after_while_taken	t1	variable declared in a while body that ran, read after the loop
+use_after_while_skipped	t1	variable declared in a while body that never ran, read after the loop
+use_after_if_assigned_later	t1	declared in a skipped branch, assigned after the block, then read
+decl_in_branch_then_label	t1	declared in an if branch and never read, followed by another if (a later stack-map frame lists it)
+same_name_both_branches	t1	the same name declared in both branches (1.x: DUPLICATE VARIABLE)
+multi_read_lines	excluded	two reads, one value per line (1.x Scanner buffering, §1.1 read row)
+multi_read_one_line	excluded	two reads from one line
+read_no_trailing_newline	both	one read, input without a final newline
+read_plus_sign	both	one read of +5 after blanks
+read_eof	both	one read at end of input: exit 1 after the output so far
+read_bad_input	both	one read of 12x: exit 1
+read_grouping	excluded	one read of 1,234 (Scanner accepted locale grouping, §1.1 read row)
+read_out_of_range	both	one read of 2147483648: exit 1
+division_by_zero	both	division by zero: output so far, then exit 1
+modulo_by_zero	both	modulo by zero in a method: exit 1
+int_min_division	both	INT_MIN / -1 and INT_MIN % -1, built from 16-bit literals; truncating / and %
+wrapping	both	32-bit wrapping of * + -
+logic_values	both	comparisons and logical operators on ints yield 0/1
+implicit_return	both	a non-void method falling off its end returns 1
+return_in_main	excluded	a bare return in main: 1.x rejected it at compile time (METHOD: <class> NOT DECLARED!); E0109 under --std=t1, accepted by default (record only)
+negative_zero	both	the literal -0
+deep_recursion	both	unbounded recursion: StackOverflowError (exit 1) / stack-overflow panic
+duplicate_method	excluded	two methods with one name: 1.x failed at class load; E0203 now (§1.1)
+two_mains	excluded	two IT'S SHOWTIME blocks: E0204 now (§1.1)
+method_reads_main_local	excluded	a method reading main's local through the shared slot: E0202 now (§1.1)
+probe_while_after_if	excluded	generator assumption probe: STICK AROUND directly after an if (ASM frame at the same offset)
+probe_early_return_unanchored	excluded	generator assumption probe: return inside the first if of a method with locals
+crlf_source	both	CRLF line endings
+no_final_newline	both	last line without a newline
+latin1_string	excluded	Latin-1 bytes in a string (the JVM decoded with the platform charset, §1.1)

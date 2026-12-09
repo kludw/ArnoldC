@@ -6,6 +6,10 @@
 #   make test-legacy  runner over tests/legacy only
 #   make test-lex   --emit=tokens over every tests/legacy file (M0 exit criterion)
 #   make asan|ubsan build into build-asan/ or build-ubsan/ and run the suite
+#   make gen-test N=10000 [SEED=s]   N random legacy programs from tests/gen/gen_legacy.c,
+#                   compiled with ./arnoldc and checked against their self-computed
+#                   stdout and exit status (default dialect; GEN_FLAGS=--ext by default)
+#   make gen-test-t1 N=10000         the same with --std=t1 programs (16-bit literals)
 #   make install    install arnoldc into $(DESTDIR)$(PREFIX)/bin
 #   make clean
 #
@@ -63,15 +67,19 @@ ABS_BIN = $(abspath $(BIN))
 ABS_RUNNER = $(abspath $(RUNNER))
 
 # M0 exit criterion: the lexer tokenises all LEGACY_COUNT legacy files. Only
-# these two stop with a lexical error (`1VAR`: E0008, `RIGHT?`: E0006); every
+# these two stop with a lexical error (`1VAR`: E0012, `RIGHT?`: E0006); every
 # other file, including the other .diag cases, must lex with no diagnostics.
 LEGACY_COUNT := 89
 LEX_ERROR_CASES := tests/legacy/arithmetic/detect_faulty_variable_names.arnoldc \
                    tests/legacy/logical/detect_faulty_logical_operations.arnoldc
 
-DEPS := $(OBJS:.o=.d) $(GEN_EMBED_O:.o=.d) $(UNIT_BINS:=.d) $(RUNNER).d
+# tests/gen/gen_legacy.c: self-checking generator of legacy programs (§8 M1).
+GEN_LEGACY := $(BUILD)/tools/gen_legacy
+GEN_DIR := $(BUILD)/gen-test
 
-.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean
+DEPS := $(OBJS:.o=.d) $(GEN_EMBED_O:.o=.d) $(UNIT_BINS:=.d) $(RUNNER).d $(GEN_LEGACY).d
+
+.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1
 
 all: $(BIN)
 
@@ -119,13 +127,14 @@ test-legacy: $(BIN) $(RUNNER)
 	$(ABS_RUNNER) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests/legacy
 
 # The lexer must tokenise every legacy file, and there must be exactly
-# LEGACY_COUNT of them. Files outside LEX_ERROR_CASES must lex with no
+# LEGACY_COUNT of them (the ported Scala cases; the frozen jar goldens under
+# tests/legacy/jar/, written by tools/freeze_jar_goldens.sh, are not counted). Files outside LEX_ERROR_CASES must lex with no
 # diagnostics at all (exit 0, empty stderr); the LEX_ERROR_CASES must stop with
 # a clean lexical error (exit 1). Anything else - a signal, another status, an
 # internal compiler error or a sanitizer report - fails the target.
 test-lex: $(BIN)
 	@n=0; bad=0; diag=0; err=$(abspath $(BUILD))/test-lex.err; \
-	for f in `find tests/legacy -name '*.arnoldc' | sort`; do \
+	for f in `find tests/legacy -path tests/legacy/jar -prune -o -name '*.arnoldc' -print | sort`; do \
 	  n=`expr $$n + 1`; \
 	  $(ABS_BIN) --emit=tokens --plain --color=never "$$f" >/dev/null 2>$$err; st=$$?; \
 	  if grep -q -e 'E0699' -e 'Sanitizer' -e 'runtime error:' $$err; then st=99; fi; \
@@ -144,6 +153,37 @@ test-lex: $(BIN)
 	if [ $$n -ne $(LEGACY_COUNT) ]; then echo "test-lex: FAIL expected $(LEGACY_COUNT) legacy files under tests/legacy, found $$n"; exit 1; fi; \
 	if [ $$diag -ne $(words $(LEX_ERROR_CASES)) ]; then echo "test-lex: FAIL expected $(words $(LEX_ERROR_CASES)) lexical-error cases, found $$diag"; exit 1; fi; \
 	test $$bad -eq 0
+
+# ---- generated legacy programs (§8 M1 exit: 10,000 must match) ------------------
+# gen_legacy writes DIR/pNNNNNN.arnoldc with .out/.in/.exit sidecars, which the
+# runner checks like any other test (plus the --strict-c hygiene compile).
+# N programs (default 1000), SEED (default 1). GEN_FLAGS adds generator flags:
+# the default --ext also exercises the default dialect's own forms
+# (DO IT NOW f(a, b), declarations without YOU SET US UP, several reads, ...);
+# GEN_FLAGS= keeps the programs pure 1.x. gen-test-t1 generates --t1 programs
+# (full-range literals, SIPUSH truncation) and compiles them with --std=t1.
+# The programs and their runtime are built with -fsanitize=$(GEN_SANITIZE)
+# (ARNOLDC_SANITIZE; empty to skip) and halt on the first report, so a UBSan
+# finding in generated C fails the test (M1 exit: UBSan-clean generated C).
+N ?= 1000
+SEED ?= 1
+GEN_FLAGS ?= --ext
+GEN_SANITIZE ?= undefined
+GEN_ENV = ARNOLDC_SANITIZE='$(GEN_SANITIZE)' UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+
+$(GEN_LEGACY): tests/gen/gen_legacy.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -o $@ tests/gen/gen_legacy.c
+
+gen-test: $(BIN) $(RUNNER) $(GEN_LEGACY)
+	rm -rf $(GEN_DIR)/default
+	$(abspath $(GEN_LEGACY)) --seed $(SEED) --count $(N) --out $(GEN_DIR)/default $(GEN_FLAGS)
+	$(GEN_ENV) $(ABS_RUNNER) --arnoldc $(ABS_BIN) --jobs $(JOBS) --strict-c '$(CC)' $(GEN_DIR)/default
+
+gen-test-t1: $(BIN) $(RUNNER) $(GEN_LEGACY)
+	rm -rf $(GEN_DIR)/t1
+	$(abspath $(GEN_LEGACY)) --seed $(SEED) --count $(N) --out $(GEN_DIR)/t1 --t1
+	$(GEN_ENV) $(ABS_RUNNER) --arnoldc $(ABS_BIN) --jobs $(JOBS) --strict-c '$(CC)' --compiler-arg --std=t1 $(GEN_DIR)/t1
 
 # ---- sanitizer builds -----------------------------------------------------------
 asan:

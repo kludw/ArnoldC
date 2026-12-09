@@ -1,4 +1,3 @@
-# expected: compile error (legacy intercept[ParsingException]).
-# No codes are listed on purpose: tests/runner.c accepts a clean compile
-# failure (exit status 1, no crash) that reports at least one error and no
-# E0199 ("not supported yet in this milestone"), so this file never changes.
+# expected: compile error (legacy intercept[ParsingException], ArithmeticTest: detect duplicate variable declarations).
+# Each line: CODE @LINE:COL "message text" (tests/runner.c). Both dialects.
+E0201 @4:20 "DUPLICATE VARIABLE: VAR"

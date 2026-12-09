@@ -1,0 +1,38 @@
+// Legacy names that are C keywords or libc symbols work as variables
+// (§8 M1: int, double, default, main, exit, printf), through the mangler.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE int
+YOU SET US UP 1
+HEY CHRISTMAS TREE double
+YOU SET US UP 2
+HEY CHRISTMAS TREE default
+YOU SET US UP 3
+HEY CHRISTMAS TREE main
+YOU SET US UP 4
+HEY CHRISTMAS TREE exit
+YOU SET US UP 5
+HEY CHRISTMAS TREE printf
+YOU SET US UP 6
+HEY CHRISTMAS TREE return
+YOU SET US UP 7
+HEY CHRISTMAS TREE NULL
+YOU SET US UP 8
+GET TO THE CHOPPER printf
+HERE IS MY INVITATION int
+GET UP double
+GET UP default
+GET UP main
+GET UP exit
+GET UP printf
+GET UP return
+GET UP NULL
+ENOUGH TALK
+TALK TO THE HAND printf
+TALK TO THE HAND main
+TALK TO THE HAND exit
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 36
+// 4
+// 5
+// EXPECT-STDOUT-END

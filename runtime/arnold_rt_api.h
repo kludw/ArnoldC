@@ -6,7 +6,7 @@
  *   1. the freestanding headers <stdint.h> <stddef.h> <stdbool.h> <stdarg.h>;
  *   2. the AR_* attribute macros;
  *   3. static inline arithmetic helpers with defined semantics:
- *        ar_div_<t>, ar_mod_<t>  checked: division by zero panics; INT_MIN / -1
+ *        ar_div_<t>, ar_mod_<t>  checked: a zero divisor panics; INT_MIN / -1
  *                                == INT_MIN, INT_MIN % -1 == 0; % takes the
  *                                dividend's sign (C99+ truncation, as the JVM)
  *        ar_shl_<t>, ar_shr_<t>  count masked to the bit width, computed in the
@@ -63,6 +63,9 @@ enum {
     AR_PANIC_OOM,           /* out of memory */
     AR_PANIC_ZERO_STEP,     /* TWO WEEKS ... BY 0 at run time */
     AR_PANIC_SIGNAL,        /* SIGSEGV/SIGBUS: null dereference or stack overflow */
+    AR_PANIC_MOD_ZERO,      /* "I LET HIM GO BY ZERO" (modulo by zero) */
+    AR_PANIC_LEGACY_LOAD,   /* --std=t1: the 1.x JVM could not load or start the
+                               program (msg says why); raised before any statement */
     AR_PANIC_KIND_COUNT_
 };
 
@@ -107,7 +110,7 @@ int *ar_errno_location(void);
         return (T)(a / b);                                                              \
     }                                                                                   \
     static inline AR_UNUSED T ar_mod_##N(T a, T b, const char *file, int line) {                 \
-        if (b == 0) ar_panic(AR_PANIC_DIV_ZERO, file, line, (const char *)0);          \
+        if (b == 0) ar_panic(AR_PANIC_MOD_ZERO, file, line, (const char *)0);          \
         if (b == -1) return (T)0;                                                       \
         return (T)(a % b);                                                              \
     }                                                                                   \
@@ -133,7 +136,7 @@ int *ar_errno_location(void);
         return (T)(a / b);                                                              \
     }                                                                                   \
     static inline AR_UNUSED T ar_mod_##N(T a, T b, const char *file, int line) {                 \
-        if (b == 0) ar_panic(AR_PANIC_DIV_ZERO, file, line, (const char *)0);          \
+        if (b == 0) ar_panic(AR_PANIC_MOD_ZERO, file, line, (const char *)0);          \
         return (T)(a % b);                                                              \
     }                                                                                   \
     static inline AR_UNUSED T ar_shl_##N(T a, uint64_t n) {                                       \
