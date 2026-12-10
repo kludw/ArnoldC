@@ -1,0 +1,25 @@
+// Recovery after an expression error at the end of a line (§7): only that
+// line is skipped. A misspelt block opener on the next line (also one whose
+// `I'M` the lexer rejected) is reported with its suggestion and still opens
+// its block (no spurious E0104 at its closer); a stray line gets E0101.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a YOU SET US UP 3
+TALK TO THE HAND a GET UP
+STICK AROUN a
+HE'LL LIVE a
+CHILL
+TALK TO THE HAND IF IT BLEEDS a WE CAN KILL IT 1
+x GET UP 1
+GET TO THE CHOPPER a LET OFF SOME STEAM BENNET 1
+BECAUSE I'M GOING TO SAY PLAESE a
+TALK TO THE HAND 1,
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0112 @8:26
+// EXPECT-ERROR E0110 @9:1 "STICK AROUN"
+// EXPECT-ERROR E0116 @12:49
+// EXPECT-ERROR E0101 @13:1
+// EXPECT-ERROR E0115 @14:22
+// EXPECT-ERROR E0006 @15:10
+// EXPECT-ERROR E0112 @16:20

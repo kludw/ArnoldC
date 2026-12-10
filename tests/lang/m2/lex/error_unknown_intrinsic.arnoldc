@@ -1,0 +1,5 @@
+// `@` + a lowercase name is an intrinsic; an unknown one is E0009 (§4.1).
+IT'S SHOWTIME
+TALK TO THE HAND @mni(i8)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0009 @3:18

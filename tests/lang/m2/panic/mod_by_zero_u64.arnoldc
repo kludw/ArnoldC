@@ -1,0 +1,14 @@
+// Integer modulo by zero panics at every width (here u64), with the position
+// of the operator (§7): `WHAT THE FUCK DID I DO WRONG: I LET HIM GO BY ZERO (file:line:col)`,
+// exit status 1, after flushing the output so far.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: u64 YOU SET US UP 7
+HEY CHRISTMAS TREE zero: u64
+TALK TO THE HAND "before"
+TALK TO THE HAND x I LET HIM GO zero
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: I LET HIM GO BY ZERO (
+// EXPECT-STDERR-CONTAINS: mod_by_zero_u64.arnoldc:8:20)

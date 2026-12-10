@@ -1,11 +1,34 @@
 /* ast.h - tagged-union AST (§3.2), arena-allocated, every node with a Span.
  *
  * Designed for the WHOLE legacy language (1.x) so later milestones extend
- * rather than rewrite it (types, new statements and Pratt expressions arrive
- * from M2). The M1 parser (parse.c + parse_legacy.c, see parse.h) produces
- * every node kind below except EXPR_UNARY, EXPR_BINARY, ASSIGN_ONE_LINE,
- * ASSIGN_COMPOUND, PRINT_NO_NEWLINE, PRINT_STDERR and TypeExpr (all M2+:
- * E0199 in M1).
+ * rather than rewrite it. The M1 parser (parse.c + parse_legacy.c, see
+ * parse.h) produces the legacy shapes listed below. M2 adds (parser:
+ * parse_expr.c / parse_type.c, grammar in parse_expr.h): EXPR_UNARY,
+ * EXPR_BINARY, EXPR_TERNARY, EXPR_CAST, EXPR_INTRINSIC, char/hex/binary
+ * literals (IntLitForm), parenthesis bookkeeping (Expr.parens), TypeExpr,
+ * ASSIGN_ONE_LINE / ASSIGN_COMPOUND / ASSIGN_INC / ASSIGN_DEC,
+ * PRINT_NO_NEWLINE / PRINT_STDERR with several arguments, typed and
+ * same-line declarations, and else-if (if_.is_else_if). EXPR_CONV is
+ * created by sema only (implicit conversions made explicit).
+ *
+ * M2 shapes -> node:
+ *   HEY CHRISTMAS TREE y: i64 YOU SET US UP e           STMT_DECL type, init (init_next_line false)
+ *   HEY CHRISTMAS TREE y: i64                           STMT_DECL type, init NULL (zero)
+ *   HEY CHRISTMAS TREE y YOU SET US UP e                STMT_DECL type NULL (inferred), init
+ *   GET TO THE CHOPPER x HERE IS MY INVITATION e        STMT_ASSIGN ASSIGN_ONE_LINE, value = e
+ *   GET TO THE CHOPPER x GET UP e   (or `x + e`)        STMT_ASSIGN ASSIGN_COMPOUND, op, op_span
+ *   IT'S TURBO TIME x / HE'LL LIVE x                    STMT_ASSIGN ASSIGN_INC / ASSIGN_DEC,
+ *                                                         value NULL, op BIN_ADD / BIN_SUB
+ *   TALK TO THE HAND a, b, c                            STMT_PRINT PRINT_LINE, args a b c
+ *   WHISPER TO THE HAND a, b                            STMT_PRINT PRINT_NO_NEWLINE
+ *   DILLON! YOU SON OF A BITCH a, b                     STMT_PRINT PRINT_STDERR (newline)
+ *   BECAUSE ... c1 / ... / BULLSHIT BECAUSE ... c2 /
+ *     ... / BULLSHIT / ... / YOU HAVE NO RESPECT ...     STMT_IF c1; has_else; else_block holds
+ *                                                         exactly one STMT_IF c2 with
+ *                                                         is_else_if (which owns the final
+ *                                                         BULLSHIT part); every if of the
+ *                                                         chain has the same end_span
+ *   SHUT UP text / // text                              no node (comments)
  *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
@@ -52,7 +75,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-struct Type;   /* sema/types.h (M2+; always NULL in M1: everything is `int`) */
+struct Type;   /* sema/types.h: hash-consed, compare by pointer */
 struct Symbol; /* sema/scope.h */
 struct Diagnostic; /* diag/diag.h */
 
@@ -81,8 +104,15 @@ typedef enum BinOp {
     BIN_LAND,   /* KNOCK KNOCK (short-circuit) */
     BIN_LOR,    /* CONSIDER THAT A DIVORCE (short-circuit) */
     /* 2.0 (M2) */
-    BIN_NE, BIN_LT, BIN_LE, BIN_GE,
-    BIN_BITAND, BIN_BITOR, BIN_BITXOR, BIN_SHL, BIN_SHR,
+    BIN_NE,     /* IT'S NOT A TUMOR / != */
+    BIN_LT,     /* YOU HIT LIKE A VEGETARIAN / < */
+    BIN_LE,     /* I'M AN OBSOLETE DESIGN / <= */
+    BIN_GE,     /* I'M OLD NOT OBSOLETE / >= */
+    BIN_BITAND, /* THEY WERE ALL BAD / & */
+    BIN_BITOR,  /* COOL PARTY / | */
+    BIN_BITXOR, /* ONLY THEIR MOTHER CAN TELL THEM APART / ^ */
+    BIN_SHL,    /* WHAT A HOTHEAD / << */
+    BIN_SHR,    /* EVERYBODY CHILL / >> */
     BIN_COUNT_
 } BinOp;
 
@@ -96,8 +126,9 @@ typedef enum UnaryOp {
     UN_COUNT_
 } UnaryOp;
 
-/* Operator role of a token: BIN_NONE if it is not a binary operator phrase
- * or symbol. Implemented in ast.c. */
+/* Operator role of a token: BIN_NONE if it is not an infix operator phrase
+ * or symbol (generated from front/operators.def; see front/operators.h for
+ * precedence, prefix roles and the phrase/symbol spellings). ast.c. */
 BinOp binop_from_token(TokenKind k);
 const char *binop_name(BinOp op);     /* "add", "sub", ... (dumps) */
 const char *binop_c_symbol(BinOp op); /* "+", "==", "&&", ... */
@@ -106,22 +137,30 @@ const char *unop_name(UnaryOp op);
 /* ---- type expressions (M2+; legacy code never writes types) ---------------- */
 
 typedef enum TypeExprKind {
-    TYPEX_NAME        /* i32, int, MyStruct (more kinds from M2/M4) */
+    TYPEX_NAME        /* i8 ... usize, int, bool (M2), and the alias phrases;
+                         user type names from M5; *T, [N]T, []T, fn from M4/M5 */
 } TypeExprKind;
 
 struct TypeExpr {
     TypeExprKind kind;
-    Span span;
+    Span span;          /* the name word, or the whole alias phrase */
     union {
-        Ident name;
+        Ident name;     /* TYPEX_NAME: the name as written (`i64`, `int`), or for
+                           an alias phrase the canonical name from its
+                           keywords.def doc (`BIG MISTAKE` -> "i64"), with
+                           name.span = the phrase */
     };
+    TokenKind alias;    /* the KC_TYPE phrase token (TK_BIG_MISTAKE, ...), or
+                           TK_NONE when spelled as a name */
+    const struct Type *type; /* [sema] the resolved type; NULL if the name is
+                           unknown (E0305 reported) */
 };
 
 /* ---- expressions ---------------------------------------------------------- */
 
 typedef enum ExprKind {
     EXPR_ERROR,     /* placeholder after a reported error */
-    EXPR_INT,       /* int_lit */
+    EXPR_INT,       /* int_lit (decimal, hex, binary and char literals) */
     EXPR_BOOL,      /* bool_lit: @NO PROBLEMO / @I LIED */
     EXPR_STRING,    /* str_lit */
     EXPR_NAME,      /* name: variable reference (or callee) */
@@ -129,8 +168,39 @@ typedef enum ExprKind {
     EXPR_BINARY,    /* binary (one-line expressions, M2+) */
     EXPR_CHAIN,     /* chain: legacy GET TO THE CHOPPER chain (assignment RHS only) */
     EXPR_CALL,      /* call */
-    EXPR_READ_INT   /* legacy read-int (no payload) */
+    EXPR_READ_INT,  /* legacy read-int (no payload) */
+    /* M2 */
+    EXPR_TERNARY,   /* ternary: IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b */
+    EXPR_CAST,      /* cast: I'M A COP YOU IDIOT(T, e) */
+    EXPR_INTRINSIC, /* intrinsic: @min(T), @max(T) */
+    EXPR_CONV       /* conv: [sema only] implicit conversion of conv.operand to
+                       Expr.type (never produced by the parser) */
 } ExprKind;
+
+/* How an integer literal was written (dumps, messages, fmt). */
+typedef enum IntLitForm {
+    INTLIT_DEC,     /* 42, 1_000 */
+    INTLIT_HEX,     /* 0xFF */
+    INTLIT_BIN,     /* 0b1010 */
+    INTLIT_CHAR     /* 'A' (typed u8, NOT an untyped constant, §4.1) */
+} IntLitForm;
+
+typedef enum IntrinsicKind {
+    INTR_UNKNOWN,   /* E0009 reported by the parser */
+    INTR_MIN,       /* @min(T): smallest value of integer type T (a constant of type T) */
+    INTR_MAX        /* @max(T): largest value of integer type T */
+} IntrinsicKind;
+
+/* [sema] compile-time value of an expression. */
+typedef struct ExprConst {
+    bool known;     /* the value is known at compile time (every literal, every
+                       @min/@max, and every operator/conversion whose operands
+                       are known and which cannot panic); lowering may emit
+                       lir_int(type, bits) instead of evaluating the tree */
+    uint64_t bits;  /* the value AT Expr.type: two's complement, truncated to
+                       the type's width, then sign-extended (signed types) or
+                       zero-extended (unsigned, bool 0/1) to 64 bits */
+} ExprConst;
 
 typedef enum CallForm {
     CALL_LEGACY,    /* DO IT NOW f a b   - space-separated atoms, function namespace first */
@@ -147,21 +217,42 @@ typedef struct ChainStep {
 
 struct Expr {
     ExprKind kind;
-    Span span;
-    struct Type *type; /* [sema] M2+; NULL in M1 (every value is the legacy i32 `int`) */
+    Span span;         /* the expression's own text WITHOUT surrounding parentheses */
+    uint8_t parens;    /* M2: pairs of parentheses written directly around this
+                          expression (`((a))` = 2, saturating at 255). The parser
+                          uses it for E0402/E0405/W0406/E0408/W0407/W0411, which
+                          only fire for UNparenthesised operands. */
+    Span paren_span;   /* outermost `(` through `)` when parens > 0, else span_none() */
+    const struct Type *type; /* [sema] the expression's type (sema.h S1): never
+                          NULL and never untyped after a successful sema_check */
+    ExprConst cv;      /* [sema] compile-time value, see ExprConst */
     struct Symbol *sym;/* [sema] EXPR_NAME only: the resolved symbol. SYM_VAR/SYM_PARAM
                           for operands, assignment and MARS targets; SYM_FUNC for
                           the callee of an EXPR_CALL. NULL elsewhere. */
     union {
         struct {
-            uint64_t magnitude; /* absolute value as written */
-            bool negative;      /* '-' folded into the literal (legacy `-7`, §4.1) */
-            int64_t value;      /* effective value. Parser: the signed value
-                                   (-magnitude if negative); the parser has already
-                                   rejected anything outside [-2147483648, 2147483647]
-                                   (E0008). [sema] under --std=t1 rewrites it to the
-                                   1.x SIPUSH value (int16_t)(value & 0xFFFF), except
-                                   for -2147483648 (§1.1). Lowering emits exactly this. */
+            uint64_t magnitude; /* absolute value as written (0..UINT64_MAX) */
+            bool negative;      /* '-' folded into the literal: legacy `-7` atoms
+                                   and, from M2, unary minus (`-`/`GET DOWN`)
+                                   applied directly to an unparenthesised literal
+                                   (§4.1), so `-2147483648` is one literal */
+            IntLitForm form;    /* M2 */
+            bool legacy;        /* M2: the literal is the WHOLE operand of a 1.x
+                                   statement slot (two-line YOU SET US UP, chain
+                                   init/step, single TALK TO THE HAND operand,
+                                   if/while condition, I'LL BE BACK, legacy call
+                                   atoms): W0005 / --std=t1 truncation apply to it
+                                   (decision (d)); all other literals follow the
+                                   M2 untyped-constant rules (E0310/W0311) */
+            int64_t value;      /* legacy literals: the effective i32 value. Parser:
+                                   -magnitude if negative; the parser has already
+                                   rejected legacy literals outside [-2147483648,
+                                   2147483647] (E0008). [sema] under --std=t1
+                                   rewrites it to the 1.x SIPUSH value
+                                   (int16_t)(value & 0xFFFF), except for
+                                   -2147483648 (§1.1). Non-legacy literals: unused
+                                   (0); use magnitude/negative, and after sema
+                                   Expr.cv, which is authoritative for lowering. */
         } int_lit;
         struct {
             bool value;
@@ -172,16 +263,43 @@ struct Expr {
         } str_lit;
         Ident name;
         struct {
-            UnaryOp op;
-            Span op_span;
+            UnaryOp op;         /* UN_NEG / UN_NOT / UN_BITNOT in M2 */
+            Span op_span;       /* the phrase or symbol */
             Expr *operand;
         } unary;
         struct {
             BinOp op;
-            Span op_span;
+            Span op_span;       /* the phrase or symbol (panic column of / and %) */
             Expr *lhs;
             Expr *rhs;
         } binary;
+        struct {
+            Expr *cond;         /* Expr.span runs from IF IT BLEEDS to the end of else_ */
+            Expr *then_;
+            Expr *else_;        /* parsed at the lowest precedence: extends to the
+                                   end of the enclosing expression (§4.4) */
+            Span if_span;       /* IF IT BLEEDS */
+            Span then_span;     /* WE CAN KILL IT */
+            Span else_span;     /* BULLSHIT */
+        } ternary;
+        struct {
+            TypeExpr *to;       /* Expr.span runs from I'M A COP YOU IDIOT to `)` */
+            Expr *operand;
+            Span kw_span;       /* I'M A COP YOU IDIOT */
+        } cast;
+        struct {
+            IntrinsicKind which;
+            StrId name;         /* "min" (without '@') */
+            Span name_span;     /* `@min` */
+            TypeExpr *type_arg; /* @min/@max: the type argument */
+            Expr **args;        /* vec: value arguments (none for @min/@max) */
+        } intrinsic;
+        struct {
+            Expr *operand;      /* converted to Expr.type: integer->integer is
+                                   C modulo conversion, integer->bool is != 0,
+                                   bool->integer is 0/1 (the same rules as an
+                                   explicit cast); Expr.span = operand's span */
+        } conv;
         struct {
             Expr *init;         /* HERE IS MY INVITATION operand */
             ChainStep *steps;   /* vec, folded strictly top to bottom */
@@ -230,7 +348,10 @@ typedef enum StmtKind {
 typedef enum AssignForm {
     ASSIGN_CHAIN,     /* legacy multi-line chain; value is EXPR_CHAIN */
     ASSIGN_ONE_LINE,  /* GET TO THE CHOPPER x HERE IS MY INVITATION expr (M2) */
-    ASSIGN_COMPOUND   /* GET TO THE CHOPPER x GET UP expr (M2); op set */
+    ASSIGN_COMPOUND,  /* GET TO THE CHOPPER x GET UP expr (M2); op set (arithmetic,
+                         bitwise or shift only: E0115 otherwise) */
+    ASSIGN_INC,       /* IT'S TURBO TIME x (M2): op BIN_ADD, value NULL (+1) */
+    ASSIGN_DEC        /* HE'LL LIVE x (M2): op BIN_SUB, value NULL (-1) */
 } AssignForm;
 
 typedef enum PrintKind {
@@ -245,31 +366,47 @@ struct Stmt {
     union {
         struct {
             Ident name;
-            TypeExpr *type;     /* NULL: legacy/inferred */
-            Expr *init;         /* atom; NULL: no YOU SET US UP line, zero-initialised
-                                   (default dialect only; E0109 under --std=t1) */
+            TypeExpr *type;     /* `: T` (M2); NULL: legacy/inferred (§4.2 inference:
+                                   the init's type, untyped constants and @-literals
+                                   infer `int`; no init and no type: `int`) */
+            Expr *init;         /* NULL: no initialiser, zero-initialised (default
+                                   dialect only; E0109 under --std=t1). Two-line form:
+                                   an atom (t1) or any expression (default); same-line
+                                   form (M2): any expression */
             Span init_span;     /* the YOU SET US UP phrase (none when init == NULL) */
-            bool init_next_line;/* legacy two-line form (always true in M1) */
+            bool init_next_line;/* legacy two-line form; false for the same-line form */
+            Span colon_span;    /* M2: the `:` before the type (none if untyped) */
             struct Symbol *sym; /* [sema] the SYM_VAR this declares */
         } decl;
         struct {
             AssignForm form;
-            Expr *target;       /* EXPR_NAME in legacy code (sym: [sema] VAR/PARAM) */
-            BinOp op;           /* ASSIGN_COMPOUND only */
-            Expr *value;        /* ASSIGN_CHAIN: EXPR_CHAIN */
+            Expr *target;       /* EXPR_NAME in M2 (sym: [sema] VAR/PARAM); M4 adds
+                                   deref/index/member lvalues */
+            BinOp op;           /* ASSIGN_COMPOUND / ASSIGN_INC / ASSIGN_DEC */
+            Span op_span;       /* M2: the compound operator, or the IT'S TURBO TIME /
+                                   HE'LL LIVE phrase; HERE IS MY INVITATION for
+                                   ASSIGN_ONE_LINE */
+            Expr *value;        /* ASSIGN_CHAIN: EXPR_CHAIN; ONE_LINE / COMPOUND: the
+                                   right-hand side; INC / DEC: NULL */
             Span end_span;      /* ENOUGH TALK (chain form) */
         } assign;
         struct {
             PrintKind kind;
-            Expr **args;        /* vec; exactly one in legacy code */
+            Expr **args;        /* vec, >= 1; exactly one in legacy code. Each is an
+                                   EXPR_STRING (adjacent literals already joined) or
+                                   a value expression; printed in order with no
+                                   separator (§4.11) */
         } print;
         struct {
             Expr *cond;
             Block then_block;
             bool has_else;
-            Span else_span;     /* BULLSHIT */
-            Block else_block;
-            Span end_span;      /* YOU HAVE NO RESPECT FOR LOGIC */
+            Span else_span;     /* BULLSHIT, or the BULLSHIT BECAUSE I'M GOING TO SAY
+                                   PLEASE phrase when the else part is an else-if */
+            Block else_block;   /* for an else-if: exactly one STMT_IF with is_else_if */
+            Span end_span;      /* YOU HAVE NO RESPECT FOR LOGIC (shared by the chain) */
+            bool is_else_if;    /* M2: this if is the `BULLSHIT BECAUSE ...` arm of the
+                                   enclosing if (its Stmt.span starts at that phrase) */
         } if_;
         struct {
             Expr *cond;

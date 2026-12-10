@@ -1,0 +1,17 @@
+(module "assignment_forms.arnoldc"
+  (main @5:1
+    (decl @6:1 x (type int) (int 2))
+    (assign @7:1 one-line (name x) (binary add (name x) (binary mul (int 3) (int 4))))
+    (assign @8:1 compound-mul (name x) (binary add (int 2) (int 1)))
+    (assign @9:1 chain (name x) (chain (name x) (add (int 3)) (mul (int 4))))
+    (assign @14:1 inc (name x))
+    (assign @15:1 dec (name x))
+    (if @16:1 (binary eq (name x) (int 0))
+      (then
+        (print @17:1 (string "zero")))
+      (else @18:1
+        (if @18:1 else-if (binary lt (name x) (int 0))
+          (then
+            (print @19:1 (string "negative")))
+          (else @20:1
+            (print @21:1 (name x))))))))

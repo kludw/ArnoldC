@@ -1,0 +1,21 @@
+// Constant expressions with no target type - print arguments, conditions
+// and the operands of a comparison of two constants - take the first of
+// int, i64, u64 that holds every literal (one rule, whatever the operator):
+// `2147483648 == 2147483648` compares exactly instead of E0310 at i32.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+TALK TO THE HAND 3000000000 + 0, " ", 4000000000 GET UP 4000000000
+TALK TO THE HAND 2147483648 == 2147483648, " ", 18446744073709551615 > 1, " ", 1 < 2
+TALK TO THE HAND -3000000000 < 3000000000, " ", (5000000000) != 5000000000
+BECAUSE I'M GOING TO SAY PLEASE 3000000000 GET UP 1
+TALK TO THE HAND "wide condition"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND NOT TO BE (4294967296), " ", (4294967296) KNOCK KNOCK 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 3000000000 8000000000
+// 1 1 1
+// 1 0
+// wide condition
+// 0 1
+// EXPECT-STDOUT-END

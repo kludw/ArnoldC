@@ -1,0 +1,15 @@
+// Untyped constants print as int; a constant that does not fit int prints
+// as i64 if it fits there, else as u64 (src/sema/sema.h, print arguments).
+// @NO PROBLEMO / @I LIED print 1 / 0, char literals (u8) print their code.
+IT'S SHOWTIME
+TALK TO THE HAND "int ", 2147483647, " ", -2147483648
+TALK TO THE HAND "i64 ", 2147483648, " ", 4294967296, " ", -9223372036854775808
+TALK TO THE HAND "u64 ", 9223372036854775808, " ", 18446744073709551615, " ", 0xFFFF_FFFF_FFFF_FFFF
+TALK TO THE HAND "bool ", @NO PROBLEMO, @I LIED, " char ", 'A', " ", '\n', " ", '\xff'
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// int 2147483647 -2147483648
+// i64 2147483648 4294967296 -9223372036854775808
+// u64 9223372036854775808 18446744073709551615 18446744073709551615
+// bool 10 char 65 10 255
+// EXPECT-STDOUT-END

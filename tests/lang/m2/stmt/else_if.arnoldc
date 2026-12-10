@@ -1,0 +1,47 @@
+// Else-if (§4.5): BULLSHIT BECAUSE I'M GOING TO SAY PLEASE cond on one line;
+// the whole chain ends at one YOU HAVE NO RESPECT FOR LOGIC. Arms are tried
+// in order, the first true one runs, the final BULLSHIT is optional; chains
+// nest. A bare BULLSHIT is still the plain else.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: u8 YOU SET US UP 0
+STICK AROUND i YOU HIT LIKE A VEGETARIAN 6
+    BECAUSE I'M GOING TO SAY PLEASE i == 0
+        TALK TO THE HAND i, " zero"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i == 1
+        TALK TO THE HAND i, " one"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i I LET HIM GO 2 YOU ARE NOT YOU YOU ARE ME 0
+        TALK TO THE HAND i, " even"
+        BECAUSE I'M GOING TO SAY PLEASE i > 3
+            TALK TO THE HAND "  big"
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i > 1
+            TALK TO THE HAND "  small"
+        YOU HAVE NO RESPECT FOR LOGIC
+    BULLSHIT
+        TALK TO THE HAND i, " odd"
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME i
+CHILL
+BECAUSE I'M GOING TO SAY PLEASE @I LIED
+    TALK TO THE HAND "never"
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i == 6
+    TALK TO THE HAND "no else needed"
+YOU HAVE NO RESPECT FOR LOGIC
+BECAUSE I'M GOING TO SAY PLEASE @I LIED
+    TALK TO THE HAND "never"
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @I LIED
+    TALK TO THE HAND "never"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 zero
+// 1 one
+// 2 even
+//   small
+// 3 odd
+// 4 even
+//   big
+// 5 odd
+// no else needed
+// done
+// EXPECT-STDOUT-END

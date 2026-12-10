@@ -470,6 +470,17 @@ static void test_diag(TestState *ts) {
               "      |                        this is `i64`\n"
               "   = note: `score` declared here: score.arnoldc:9:20\n"
               "   = help: parse it: `str.parse_int(\"42\")`\n");
+    /* primary LEFT of a labelled secondary (W0406's layout): the inline text
+     * is the rightmost mark's, the primary's hangs from its own connector */
+    d = diag_report(&e, DIAG_E0101, span_make(g->id, base + 23, base + 28), "left primary");
+    diag_primary_label(&e, d, "this is `i64`");
+    diag_label(&e, d, span_make(g->id, base + 51, base + 55), "this is `str`");
+    CHECK_STR(ts, render_one(&e, d, false),
+              "score.arnoldc:14:24: error[E0101]: left primary\n"
+              "   14 |     GET TO THE CHOPPER score HERE IS MY INVITATION \"42\"\n"
+              "      |                        ^^^^^                       ---- this is `str`\n"
+              "      |                        |\n"
+              "      |                        this is `i64`\n");
 
     /* label on another line, empty span at end of line, tabs, no file */
     d = diag_report(&e, DIAG_E0103, span_make(f->id, 14, 30), "TALK TO THE HAND never ends");

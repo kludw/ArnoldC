@@ -1,11 +1,20 @@
-// Default dialect: M1 does not allow a block to redeclare a name that is
-// visible from an enclosing scope of the same function (E0201).
+// Default dialect: a block may redeclare a name that is visible from an
+// enclosing scope of the same function. M1 rejected this (E0201); since M2
+// it is shadowing with warning W0209 (decision (b), docs/MIGRATION.md), and
+// the inner x is a new variable. --std=t1 keeps DUPLICATE VARIABLE
+// (tests/lang/m2/stmt/shadowing_t1.arnoldc).
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x
 YOU SET US UP 1
 BECAUSE I'M GOING TO SAY PLEASE x
 HEY CHRISTMAS TREE x
 YOU SET US UP 2
+TALK TO THE HAND x
 YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND x
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0201 @7
+// EXPECT-WARNING W0209 @10
+// EXPECT-STDOUT-BEGIN
+// 2
+// 1
+// EXPECT-STDOUT-END

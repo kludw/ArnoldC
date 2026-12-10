@@ -3,7 +3,8 @@
  * Usage:
  *   runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter S]...
  *          [--timeout SECS] [--compiler-arg ARG]... [--strict-c CC] [--keep]
- *          [--dialects LIST] [--verbose] [DIR | FILE.arnoldc]...
+ *          [--dialects LIST] [--update-goldens] [--verbose]
+ *          [DIR | FILE.arnoldc]...
  *
  * Every *.arnoldc below the given directories (default: tests/legacy and
  * tests/lang) is a test. Each test runs in its own worker process
@@ -46,6 +47,16 @@
  *              each non-comment .diag line is `CODE [@LINE[:COL]] ["TEXT"]`
  *              (at least one E code; TEXT: the message must contain it)
  *              .dialects  the --dialects a legacy-dir test runs in (above)
+ *              .tokens .ast .lir  front-end goldens (§9 item 4): the
+ *                     stdout of `COMPILER --emit=KIND --plain --color=never
+ *                     FILE [--compiler-arg...] [FLAGS...] [--std=...]` must
+ *                     equal the sidecar byte for byte (checked before the
+ *                     compile step; the emit may exit 0 or 1, but a crash,
+ *                     an internal compiler error or a sanitizer report is a
+ *                     CRASH). With --update-goldens the runner instead
+ *                     rewrites every EXISTING golden sidecar with the actual
+ *                     output (`touch t.ast` first to create a new one; review
+ *                     the diff by eye) and still runs the rest of the test.
  *   directives // STDIN: text            stdin line (text + "\n")
  *              // STDIN-NO-EOL: text     stdin bytes without a newline
  *              // ARGS: a b c            program arguments
@@ -58,8 +69,22 @@
  *              // EXPECT-EXIT n          expected program exit status
  *              // EXPECT-STDERR-CONTAINS: text   the program's stderr must
  *                                        contain text (repeatable; panics)
+ *              // EXPECT-STDERR: text    expected stderr line (text + "\n");
+ *              // EXPECT-STDERR-NO-EOL: text   bytes without a newline;
+ *              // EXPECT-STDERR-BEGIN ... // EXPECT-STDERR-END   block, as
+ *                                        for stdout. Any of these makes the
+ *                                        program's stderr an exact match
+ *                                        (without them stderr is unchecked
+ *                                        except for EXPECT-STDERR-CONTAINS)
  *              // EXPECT-ERROR CODE [@LINE[:COL]] ["TEXT"]  compile must fail with it
  *              // EXPECT-WARNING [CODE [@LINE[:COL]] ["TEXT"]] compile must warn
+ *              // EXPECT-NO-OTHER-WARNINGS   every warning the compiler
+ *                                        reports must match an
+ *                                        EXPECT-WARNING (none: the compile
+ *                                        must be warning-free). Always on
+ *                                        for tests below a `legacy`
+ *                                        directory (decision (d): 1.x
+ *                                        programs keep their diagnostics)
  *   A quoted TEXT (no `"` or `\` inside) must occur in the diagnostic's
  *   message, so the legacy wording (§7) is asserted, not just the code.
  *              // XFAIL[: reason]        expected to fail at this milestone
@@ -401,6 +426,7 @@ typedef struct Runner {
     int timeout_secs;
     bool verbose;
     bool keep;
+    bool update_goldens;   /* --update-goldens: rewrite .tokens/.ast/.lir sidecars */
 
     Test *tests;
     size_t ntests, tests_cap;
@@ -693,6 +719,8 @@ typedef struct Spec {
     int exit_code;
     char **stderr_needles; /* EXPECT-STDERR-CONTAINS */
     size_t nstderr_needles;
+    Buf err;               /* EXPECT-STDERR*: exact program stderr */
+    bool has_err;
     char **args;
     size_t nargs;
     char **flags;
@@ -700,6 +728,7 @@ typedef struct Spec {
     bool expect_fail;
     Expect *expects;
     size_t nexpects;
+    bool strict_warnings; /* EXPECT-NO-OTHER-WARNINGS, or a legacy-dir test */
     bool xfail;
     Buf error;          /* malformed test file */
 } Spec;
@@ -834,6 +863,8 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
     unsigned lineno = 0;
     bool in_block = false;
     unsigned block_line = 0;
+    Buf *block_buf = NULL;          /* &sp->out or &sp->err */
+    const char *block_end = NULL;   /* "EXPECT-STDOUT-END" / "EXPECT-STDERR-END" */
     if (len >= 3 && (unsigned char)src[0] == 0xEF && (unsigned char)src[1] == 0xBB && (unsigned char)src[2] == 0xBF)
         pos = 3;
     while (pos < len) {
@@ -848,8 +879,8 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
 
         if (!comment_body(line, n, &b, &bl)) {
             if (in_block) {
-                buf_printf(&sp->error, "line %u: EXPECT-STDOUT-BEGIN block (line %u) interrupted by a non-comment line\n",
-                           lineno, block_line);
+                buf_printf(&sp->error, "line %u: %.*s-BEGIN block (line %u) interrupted by a non-comment line\n",
+                           lineno, (int)(strlen(block_end) - 4), block_end, block_line);
                 in_block = false;
             }
             continue;
@@ -859,12 +890,12 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
             size_t k = 0;
             while (k < bl && (b[k] == ' ' || b[k] == '\t')) k++;
             if (in_block) {
-                if (bl - k >= strlen("EXPECT-STDOUT-END") && memcmp(b + k, "EXPECT-STDOUT-END", 17) == 0) {
+                if (bl - k >= strlen(block_end) && memcmp(b + k, block_end, strlen(block_end)) == 0) {
                     in_block = false;
                 } else {
                     rest_text(b, bl, 0, &t, &tl);
-                    buf_add(&sp->out, t, tl);
-                    buf_addc(&sp->out, '\n');
+                    buf_add(block_buf, t, tl);
+                    buf_addc(block_buf, '\n');
                 }
                 continue;
             }
@@ -891,6 +922,8 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
         } else if (starts_with_word(b, bl, "EXPECT-STDOUT-BEGIN", &after)) {
             in_block = true;
             block_line = lineno;
+            block_buf = &sp->out;
+            block_end = "EXPECT-STDOUT-END";
             sp->has_out = true;
         } else if (starts_with_word(b, bl, "EXPECT-STDOUT-END", &after)) {
             buf_printf(&sp->error, "line %u: EXPECT-STDOUT-END without EXPECT-STDOUT-BEGIN\n", lineno);
@@ -905,6 +938,23 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
                 buf_printf(&sp->error, "line %u: empty EXPECT-STDERR-CONTAINS\n", lineno);
             else
                 push_str(&sp->stderr_needles, &sp->nstderr_needles, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "EXPECT-STDERR-NO-EOL:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            buf_add(&sp->err, t, tl);
+            sp->has_err = true;
+        } else if (starts_with_word(b, bl, "EXPECT-STDERR-BEGIN", &after)) {
+            in_block = true;
+            block_line = lineno;
+            block_buf = &sp->err;
+            block_end = "EXPECT-STDERR-END";
+            sp->has_err = true;
+        } else if (starts_with_word(b, bl, "EXPECT-STDERR-END", &after)) {
+            buf_printf(&sp->error, "line %u: EXPECT-STDERR-END without EXPECT-STDERR-BEGIN\n", lineno);
+        } else if (starts_with_word(b, bl, "EXPECT-STDERR:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            buf_add(&sp->err, t, tl);
+            buf_addc(&sp->err, '\n');
+            sp->has_err = true;
         } else if (starts_with_word(b, bl, "EXPECT-EXIT", &after)) {
             if (!parse_int(b + after, bl - after, &sp->exit_code))
                 buf_printf(&sp->error, "line %u: malformed EXPECT-EXIT (want `// EXPECT-EXIT n`)\n", lineno);
@@ -917,6 +967,9 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
                 buf_printf(&sp->error,
                            "line %u: malformed EXPECT-WARNING (want `// EXPECT-WARNING [W0123 [@line:col]]`)\n",
                            lineno);
+        } else if (starts_with_word(b, bl, "EXPECT-NO-OTHER-WARNINGS", &after) &&
+                   is_bare_or_colon(b + after, bl - after)) {
+            sp->strict_warnings = true;
         } else if (starts_with_word(b, bl, "XFAIL", &after) && is_bare_or_colon(b + after, bl - after)) {
             sp->xfail = true;
         } else if ((bl >= 7 && memcmp(b, "EXPECT-", 7) == 0) ||
@@ -927,8 +980,8 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
         }
     }
     if (in_block)
-        buf_printf(&sp->error, "line %u: EXPECT-STDOUT-BEGIN block is never closed with EXPECT-STDOUT-END\n",
-                   block_line);
+        buf_printf(&sp->error, "line %u: %.*s-BEGIN block is never closed with %s\n", block_line,
+                   (int)(strlen(block_end) - 4), block_end, block_end);
 }
 
 static void parse_diag_sidecar(const char *text, size_t len, const char *path, Spec *sp) {
@@ -1184,7 +1237,8 @@ static void describe_diag(Buf *b, const Diag *d) {
 }
 
 /* Returns true when every expectation is met (and, if strict_errors, no
- * unexpected error was reported). Problems are appended to msg. */
+ * unexpected error was reported; if sp->strict_warnings, no unexpected
+ * warning either). Problems are appended to msg. */
 static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg) {
     Diag *ds = NULL;
     size_t nd = parse_json_diags(cerr, &ds), i, k;
@@ -1220,9 +1274,9 @@ static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg)
             buf_addc(msg, '\n');
         }
     }
-    if (strict_errors) {
+    if (strict_errors || sp->strict_warnings) {
         for (k = 0; k < nd; k++) {
-            if (!ds[k].used && ds[k].error) {
+            if (!ds[k].used && ((ds[k].error && strict_errors) || (!ds[k].error && sp->strict_warnings))) {
                 ok = false;
                 buf_adds(msg, "unexpected diagnostic: ");
                 describe_diag(msg, &ds[k]);
@@ -1270,6 +1324,86 @@ static void describe_mismatch(Buf *msg, const char *what, const Buf *want, const
 
 typedef enum Verdict { V_OK, V_FAIL, V_CRASH } Verdict;
 
+/* Front-end goldens: for each existing FILE.{tokens,ast,lir} sidecar, the
+ * stdout of `--emit=KIND` must match it (or, with --update-goldens, is
+ * written to it). */
+static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, const Spec *sp, Buf *msg) {
+    static const char *const kinds[] = {"tokens", "ast", "lir"};
+    char *base = xstrndup(t->path, strlen(t->path) - (ends_with(t->path, ".arnoldc") ? strlen(".arnoldc") : 0));
+    Verdict v = V_OK;
+    size_t k;
+    for (k = 0; k < sizeof kinds / sizeof kinds[0] && v == V_OK; k++) {
+        Buf name = {0}, want = {0}, got = {0}, gerr = {0}, emit = {0};
+        char **argv = NULL;
+        size_t argc = 0, i;
+        char *g_out = path_join2(dir, "golden.stdout"), *g_err = path_join2(dir, "golden.stderr");
+        ProcOutcome o;
+        buf_printf(&name, "%s.%s", base, kinds[k]);
+        if (!read_file(name.data, &want)) {
+            free(name.data);
+            free(g_out);
+            free(g_err);
+            continue;
+        }
+        buf_printf(&emit, "--emit=%s", kinds[k]);
+        push_str(&argv, &argc, (char *)r->compiler);
+        push_str(&argv, &argc, emit.data);
+        push_str(&argv, &argc, "--plain");
+        push_str(&argv, &argc, "--color=never");
+        push_str(&argv, &argc, (char *)t->path);
+        for (i = 0; i < r->ncompiler_args; i++) push_str(&argv, &argc, r->compiler_args[i]);
+        for (i = 0; i < sp->nflags; i++) push_str(&argv, &argc, sp->flags[i]);
+        if (t->std) {
+            Buf f = {0};
+            buf_printf(&f, "--std=%s", t->std);
+            push_str(&argv, &argc, f.data);
+        }
+        push_str(&argv, &argc, NULL);
+        o = run_proc(r, argv, NULL, g_out, g_err);
+        read_file(g_out, &got);
+        read_file(g_err, &gerr);
+        if (!o.spawned || o.interrupted) {
+            buf_printf(msg, "%s golden: cannot run the compiler\n", kinds[k]);
+            v = V_FAIL;
+        } else if (o.timed_out || o.signaled || sanitizer_report(&gerr) || reports_ice(&gerr)) {
+            buf_printf(msg, "--emit=%s crashed (%s)\n", kinds[k],
+                       o.timed_out ? "timeout" : o.signaled ? signal_name(o.sig) : "sanitizer report or ICE");
+            buf_add_lines(msg, "  | ", gerr.data, gerr.len, MAX_STDERR_LINES);
+            v = V_CRASH;
+        } else if (o.exit_code != 0 && o.exit_code != 1) {
+            buf_printf(msg, "--emit=%s exited with status %d\n", kinds[k], o.exit_code);
+            buf_add_lines(msg, "  | ", gerr.data, gerr.len, MAX_STDERR_LINES);
+            v = V_FAIL;
+        } else if (r->update_goldens) {
+            if (got.len != want.len || (got.len && memcmp(got.data, want.data, got.len) != 0)) {
+                if (!write_file(name.data, got.data ? got.data : "", got.len)) {
+                    buf_printf(msg, "cannot write %s: %s\n", name.data, strerror(errno));
+                    v = V_FAIL;
+                } else {
+                    fprintf(stderr, "runner: updated %s\n", name.data);
+                }
+            }
+        } else if (got.len != want.len || (got.len && memcmp(got.data, want.data, got.len) != 0)) {
+            Buf what = {0};
+            buf_printf(&what, "--emit=%s golden %s", kinds[k], name.data);
+            describe_mismatch(msg, what.data, &want, &got);
+            buf_printf(msg, "  (regenerate with `make update-goldens` and review the diff)\n");
+            if (gerr.len) buf_add_lines(msg, "  | ", gerr.data, gerr.len, MAX_STDERR_LINES);
+            free(what.data);
+            v = V_FAIL;
+        }
+        free(name.data);
+        free(want.data);
+        free(got.data);
+        free(gerr.data);
+        free(argv);
+        free(g_out);
+        free(g_err);
+    }
+    free(base);
+    return v;
+}
+
 static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *xfail_directive, Buf *msg) {
     const char *path = t->path;
     Buf src = {0}, cout = {0}, cerr = {0}, pout = {0}, perr = {0};
@@ -1289,6 +1423,9 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         return V_FAIL;
     }
     load_spec(path, &src, &sp);
+    /* decision (d): a 1.x program keeps its exact diagnostics, so a ported
+     * legacy case may not gain a warning nobody expected */
+    if (in_legacy_dir(path)) sp.strict_warnings = true;
     *xfail_directive = sp.xfail;
     if (sp.error.len) {
         buf_adds(msg, "malformed test:\n");
@@ -1296,8 +1433,14 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         return V_FAIL;
     }
 
+    /* ---- front-end goldens (.tokens / .ast / .lir sidecars) ---- */
+    {
+        Verdict gv = check_goldens(r, t, dir, &sp, msg);
+        if (gv != V_OK) return gv;
+    }
+
     /* ---- compile ---- */
-    json = sp.nexpects > 0 || sp.expect_fail;
+    json = sp.nexpects > 0 || sp.expect_fail || sp.strict_warnings;
     push_str(&argv, &argc, (char *)r->compiler);
     push_str(&argv, &argc, (char *)path);
     push_str(&argv, &argc, "-o");
@@ -1370,7 +1513,7 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
         return V_FAIL;
     }
-    if (sp.nexpects && !check_diags(&sp, &cerr, false, msg)) {
+    if ((sp.nexpects || sp.strict_warnings) && !check_diags(&sp, &cerr, false, msg)) {
         buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
         return V_FAIL;
     }
@@ -1455,6 +1598,11 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         }
         if (!o.timed_out && (pout.len != sp.out.len || (pout.len && memcmp(pout.data, sp.out.data, pout.len) != 0))) {
             describe_mismatch(msg, "stdout", &sp.out, &pout);
+            ok = false;
+        }
+        if (!o.timed_out && sp.has_err &&
+            (perr.len != sp.err.len || (perr.len && memcmp(perr.data, sp.err.data, perr.len) != 0))) {
+            describe_mismatch(msg, "stderr", &sp.err, &perr);
             ok = false;
         }
         for (i = 0; !o.timed_out && i < sp.nstderr_needles; i++) {
@@ -1631,7 +1779,7 @@ static void run_all(Runner *r, size_t *order, size_t n) {
 static void usage(FILE *f) {
     fputs("usage: runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter SUBSTR]...\n"
           "              [--timeout SECS] [--compiler-arg ARG]... [--strict-c CC] [--keep]\n"
-          "              [--dialects default,t1] [-v | --verbose]\n"
+          "              [--dialects default,t1] [--update-goldens] [-v | --verbose]\n"
           "              [DIR | FILE.arnoldc]...\n"
           "Runs every *.arnoldc test below the given directories (default: tests/legacy tests/lang).\n",
           f);
@@ -1699,6 +1847,8 @@ int main(int argc, char **argv) {
             r.verbose = true;
         } else if (strcmp(arg, "--keep") == 0) {
             r.keep = true;
+        } else if (strcmp(arg, "--update-goldens") == 0) {
+            r.update_goldens = true;
         } else if (TAKES_VALUE("--arnoldc") || TAKES_VALUE("--compiler")) {
             if (!val) goto missing;
             r.compiler = val;

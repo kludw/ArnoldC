@@ -1,0 +1,38 @@
+// KNOCK KNOCK / CONSIDER THAT A DIVORCE (&& ||) short-circuit: the right
+// operand is not evaluated when the left decides, so a division by zero
+// there never runs; the ternary evaluates only the branch it picks. Integer
+// operands use C truthiness; the result is bool. Mixing && and || without
+// parentheses compiles with W0406 and uses C precedence (&& binds tighter).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE zero: i32 YOU SET US UP 0
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 10
+TALK TO THE HAND @I LIED KNOCK KNOCK x / zero
+TALK TO THE HAND @NO PROBLEMO CONSIDER THAT A DIVORCE x % zero
+TALK TO THE HAND zero && x / zero
+TALK TO THE HAND x || x / zero
+TALK TO THE HAND IF IT BLEEDS zero WE CAN KILL IT x / zero BULLSHIT 7
+TALK TO THE HAND IF IT BLEEDS x WE CAN KILL IT 8 BULLSHIT x / zero
+TALK TO THE HAND x && 5, " ", x && zero, " ", zero || zero, " ", x || zero
+TALK TO THE HAND !x, " ", NOT TO BE zero, " ", !!x, " ", NOT TO BE NOT TO BE zero
+TALK TO THE HAND x && zero || x
+TALK TO THE HAND x || zero && zero
+TALK TO THE HAND (x || zero) && zero
+HEY CHRISTMAS TREE b: u64 YOU SET US UP 0x100000000
+TALK TO THE HAND b && @NO PROBLEMO, " ", I'M A COP YOU IDIOT(u32, b) || zero
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0406 @17
+// EXPECT-WARNING W0406 @18
+// EXPECT-STDOUT-BEGIN
+// 0
+// 1
+// 0
+// 1
+// 7
+// 8
+// 1 0 0 1
+// 0 1 1 0
+// 1
+// 1
+// 0
+// 1 0
+// EXPECT-STDOUT-END

@@ -1,0 +1,30 @@
+// E0303: operators not defined for their operand types: arithmetic and ordering
+// on bools alone (next to an integer a bool widens), shifts, negation and ~ on
+// bool, @min/@max of bool, ++ on a bool, and any operator on a string literal.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: bool YOU SET US UP @NO PROBLEMO
+HEY CHRISTMAS TREE f: bool YOU SET US UP @I LIED
+TALK TO THE HAND t GET UP f
+TALK TO THE HAND TONIGHT HELL FREEZES OVER t
+TALK TO THE HAND -t
+TALK TO THE HAND t < f
+TALK TO THE HAND @min(bool)
+IT'S TURBO TIME t
+TALK TO THE HAND "s" GET UP 1
+TALK TO THE HAND t << 1
+TALK TO THE HAND 1 << t
+TALK TO THE HAND t YOU'RE FIRED f
+HE'LL LIVE f
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0303 @8
+// EXPECT-ERROR E0303 @9
+// EXPECT-ERROR E0303 @10
+// EXPECT-ERROR E0303 @11
+// EXPECT-ERROR E0303 @12
+// EXPECT-ERROR E0303 @13
+// EXPECT-ERROR E0303 @14
+// EXPECT-ERROR E0303 @15
+// EXPECT-ERROR E0303 @16
+// EXPECT-ERROR E0303 @17
+// EXPECT-ERROR E0303 @18

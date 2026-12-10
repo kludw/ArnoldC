@@ -25,9 +25,10 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m1"
+#define ARNOLDC_VERSION "2.0.0-m2"
 
 struct Trie;
+struct TypeTable;
 
 typedef enum Command {
     CMD_BUILD,          /* arnoldc [build] file.arnoldc [-o out] */
@@ -88,6 +89,7 @@ typedef struct Compiler {
     SourceMap sources;
     DiagEngine diag;
     const struct Trie *trie;    /* keyword trie, built lazily by trie_get() */
+    struct TypeTable *types;    /* type table, built lazily by types_get() (sema/types.h) */
     const char *temp_dir;       /* driver_temp_dir() cache; NULL until created */
 } Compiler;
 
@@ -97,9 +99,16 @@ typedef struct Compiler {
  * documented in one place. M1 owners: [P] parser, [S] sema.
  *                          default (t2)            --std=t1
  *   block_scopes       [S] if/else/while bodies    one scope per function
- *                          are scopes (E0201 on    (legacy DUPLICATE VARIABLE,
- *                          shadowing a local of    use after the declaring
- *                          the same function)      block resolves)
+ *                          are scopes. M2:         (legacy DUPLICATE VARIABLE,
+ *                          redeclaring a name of   use after the declaring
+ *                          an ENCLOSING block or   block resolves; unchanged
+ *                          a parameter from a      in M2)
+ *                          nested block shadows
+ *                          it with W0209; the same
+ *                          scope (the function
+ *                          body's top level shares
+ *                          the parameters' scope)
+ *                          stays E0201
  *   truncate_literals  [S] literals are i32        SIPUSH: (int16_t)(v & 0xFFFF),
  *                                                  -2147483648 exempt
  *   warn_literal_range [S] W0005 on a literal      no warning
@@ -110,6 +119,18 @@ typedef struct Compiler {
  *   resplit_fixit      [P] W0001 offers f(a, b)    W0001 without the fix-it
  *   decl_without_init  [P] HEY CHRISTMAS TREE x    E0109 (1.x required the
  *                          alone = 0               YOU SET US UP line)
+ *   new_syntax         [P] M2+ syntax: every       E0109 "not part of the 1.x
+ *                          SINCE_T2 phrase acting  language" (once per
+ *                          as a keyword, symbol    construct); legacy operand
+ *                          operators, parentheses, slots take atoms only
+ *                          full expressions in     (parse_atom), so 1.x
+ *                          legacy slots, typed and programs parse exactly as
+ *                          same-line declarations, in M1. A SINCE_T2 phrase
+ *                          one-line/compound       inside a legacy atom list
+ *                          assignment, else-if,    is still re-split (W0001),
+ *                          multi-argument and new  in both dialects.
+ *                          print forms, SHUT UP,
+ *                          char/hex/binary literals
  */
 typedef struct Dialect {
     bool t1;                 /* --std=t1 */
@@ -119,6 +140,7 @@ typedef struct Dialect {
     bool paren_calls;
     bool resplit_fixit;
     bool decl_without_init;
+    bool new_syntax;         /* M2 */
 } Dialect;
 
 static inline Dialect dialect_for(LangStd std) {
@@ -130,6 +152,7 @@ static inline Dialect dialect_for(LangStd std) {
     d.paren_calls = !d.t1;
     d.resplit_fixit = !d.t1;
     d.decl_without_init = !d.t1;
+    d.new_syntax = !d.t1;
     return d;
 }
 

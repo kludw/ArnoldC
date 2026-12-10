@@ -6,6 +6,9 @@
  *   3. flow (flow.c)           implicit `return 1` + W0502, per function
  *                              right after its body (so its warning follows
  *                              the body's own diagnostics)
+ *   4. t1 load (flow.c)        --std=t1 without errors: the 1.x verdict
+ * Types (M2): the TypeTable is the Compiler's (types_get), shared with
+ * lowering through Expr.type / Symbol.type.
  */
 #include <string.h>
 
@@ -26,6 +29,14 @@ bool sema_check(Compiler *c, AstModule *m) {
     s.c = c;
     s.m = m;
     s.d = compiler_dialect(c);
+    s.tt = types_get(c);
+    s.t_int = type_scalar(s.tt, TY_I32);
+    s.t_bool = type_scalar(s.tt, TY_BOOL);
+    s.t_poison = type_scalar(s.tt, TY_POISON);
+    s.t_uint = type_scalar(s.tt, TY_UNTYPED_INT);
+    s.t_ubool = type_scalar(s.tt, TY_UNTYPED_BOOL);
+    s.t_ustr = type_scalar(s.tt, TY_UNTYPED_STR);
+    s.t1_guard = s.d.t1 && c->diag.error_count == 0;
     map_init(&s.funcs, &c->arena);
     s.module_scope = scope_new(&c->arena, SCOPE_MODULE, NULL, 0);
     s.next_scope_id = 1;

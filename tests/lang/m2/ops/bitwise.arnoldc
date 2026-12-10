@@ -1,0 +1,24 @@
+// Bitwise operators in both spellings, at several widths, and on bool
+// (bool & | ^ bool is bool). & binds tighter than ^, which binds tighter than |.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: u8 YOU SET US UP 0xF0
+HEY CHRISTMAS TREE b: u8 YOU SET US UP 0b1010_1010
+TALK TO THE HAND a & b, " ", a | b, " ", a ^ b, " ", ~a
+TALK TO THE HAND a THEY WERE ALL BAD b, " ", a COOL PARTY b, " ", a ONLY THEIR MOTHER CAN TELL THEM APART b, " ", TONIGHT HELL FREEZES OVER a
+HEY CHRISTMAS TREE x: i16 YOU SET US UP -1
+TALK TO THE HAND x & 0x7FFF, " ", x ^ 0x5555, " ", ~x, " ", x | 0
+HEY CHRISTMAS TREE t: bool YOU SET US UP @NO PROBLEMO
+HEY CHRISTMAS TREE f: TRUE LIES YOU SET US UP @I LIED
+TALK TO THE HAND t & f, " ", t | f, " ", t ^ t, " ", t ^ f, " ", f COOL PARTY @NO PROBLEMO
+TALK TO THE HAND a & b | 1, " ", a | b & 1, " ", a ^ b & 0x0F, " ", (a | b) & 0x0F
+HEY CHRISTMAS TREE q: u64 YOU SET US UP 0xFFFF_FFFF_0000_0000
+TALK TO THE HAND q & 0xFFFF_0000_FFFF_0000, " ", ~q, " ", q ^ 18446744073709551615
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 160 250 90 15
+// 160 250 90 15
+// 32767 -21846 0 -1
+// 0 1 0 1 1
+// 161 240 250 10
+// 18446462598732840960 4294967295 4294967295
+// EXPECT-STDOUT-END

@@ -10,6 +10,12 @@
 #                   compiled with ./arnoldc and checked against their self-computed
 #                   stdout and exit status (default dialect; GEN_FLAGS=--ext by default)
 #   make gen-test-t1 N=10000         the same with --std=t1 programs (16-bit literals)
+#   make gen-expr N=100000 [SEED=s]  N random typed expressions (tests/gen/gen_expr.c)
+#                   compiled with ./arnoldc and checked against a C oracle built
+#                   with $(CC) -fwrapv (M2 exit); gen-expr-self checks only the
+#                   generator against its oracle (no ./arnoldc needed)
+#   make update-goldens  rewrite every existing .tokens/.ast/.lir golden sidecar
+#                   under tests/ from the current compiler (review the diff!)
 #   make install    install arnoldc into $(DESTDIR)$(PREFIX)/bin
 #   make clean
 #
@@ -203,4 +209,42 @@ install: $(BIN)
 clean:
 	rm -rf build build-asan build-ubsan arnoldc arnoldc.dSYM
 
--include $(DEPS)
+# ---- M2: differential expression testing and front-end goldens -----------------
+# tests/gen/gen_expr.c generates N random typed expressions (PER_PROG per
+# program, so N=100000 is 200 programs), each both as ArnoldC (phrase and
+# symbol spellings) and as an explicit C oracle, compiles the oracle with
+# $(CC) -fwrapv and the ArnoldC with ./arnoldc (programs built with
+# -fsanitize=$(GEN_SANITIZE); --strict-c re-checks the generated C with
+# -Wall -Wextra -Wpedantic -Werror -O2), and compares stdout and stderr. On a
+# mismatch it prints the failing expression's ArnoldC and C text and the
+# command that regenerates that one program; a quarter of the programs end in a
+# deliberate division by zero whose panic line (file:line:col) must match.
+# GEN_EXPR_FLAGS: --no-untyped-sub, --no-panics,
+# --no-stmts, --no-ctrl, --keep, --max-show M.
+GEN_EXPR := $(BUILD)/tools/gen_expr
+GEN_EXPR_DIR := $(BUILD)/gen-expr
+PER_PROG ?= 500
+GEN_EXPR_FLAGS ?=
+
+$(GEN_EXPR): tests/gen/gen_expr.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -o $@ tests/gen/gen_expr.c
+
+gen-expr: $(BIN) $(GEN_EXPR)
+	rm -rf $(GEN_EXPR_DIR)
+	$(GEN_ENV) $(abspath $(GEN_EXPR)) --seed $(SEED) --count $(N) --per-prog $(PER_PROG) --jobs $(JOBS) \
+	  --out $(GEN_EXPR_DIR) --arnoldc $(ABS_BIN) --cc '$(CC)' --strict-c $(GEN_EXPR_FLAGS)
+
+gen-expr-self: $(GEN_EXPR)
+	rm -rf $(GEN_EXPR_DIR)-self
+	$(abspath $(GEN_EXPR)) --seed $(SEED) --count $(N) --per-prog $(PER_PROG) --jobs $(JOBS) \
+	  --out $(GEN_EXPR_DIR)-self --cc '$(CC)' $(GEN_EXPR_FLAGS)
+
+# Front-end goldens are .tokens/.ast/.lir sidecars next to a test (tests/runner.c);
+# `touch tests/lang/m2/golden/x.ast` creates a new one for this target to fill.
+update-goldens: $(BIN) $(RUNNER)
+	$(ABS_RUNNER) --arnoldc $(ABS_BIN) --jobs $(JOBS) --update-goldens tests/lang
+
+.PHONY: gen-expr gen-expr-self update-goldens
+
+-include $(DEPS) $(GEN_EXPR).d

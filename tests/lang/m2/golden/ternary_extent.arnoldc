@@ -1,0 +1,17 @@
+// AST golden: the ternary's else branch extends to the end of the enclosing
+// expression (§4.4): `IF IT BLEEDS c WE CAN KILL IT 1 BULLSHIT 2 GET UP 1` is
+// c ? 1 : (2 + 1); parentheses end it early; a nested ternary in the else
+// branch takes the rest of the line too.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE c: bool YOU SET US UP @I LIED
+HEY CHRISTMAS TREE y: int
+GET TO THE CHOPPER y HERE IS MY INVITATION IF IT BLEEDS c WE CAN KILL IT 1 BULLSHIT 2 GET UP 1
+TALK TO THE HAND y
+TALK TO THE HAND (IF IT BLEEDS c WE CAN KILL IT 1 BULLSHIT 2) GET UP 1
+TALK TO THE HAND IF IT BLEEDS c WE CAN KILL IT 1 BULLSHIT IF IT BLEEDS c WE CAN KILL IT 2 BULLSHIT 3 YOU'RE FIRED 2
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 3
+// 3
+// 6
+// EXPECT-STDOUT-END

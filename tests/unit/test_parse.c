@@ -11,7 +11,9 @@
  *   - §4.1: soft BULLSHIT / CHILL, atom-list re-splitting with W0001 and its
  *     fix-it (default dialect only), negative-literal atoms, E0011, E0107,
  *     E0008, and the --std=t1 rejections (E0109);
- *   - M2+ syntax: exactly one E0199 per construct, with recovery;
+ *   - M3+ syntax: exactly one E0199 per construct, with recovery (the M2
+ *     syntax is tested in test_parse_expr.c, which also checks that every
+ *     ArnoldC 2 form is one E0109 under --std=t1);
  *   - block-stack errors (E0103 naming the opener and what was found,
  *     E0104 naming both ends), syntax errors, multiple independent errors,
  *     error limit, deep nesting;
@@ -690,7 +692,7 @@ static void test_resplit(TestState *ts) {
     compiler_free(&fx.c);
 }
 
-/* ---- M2+ syntax: one E0199 each, with recovery ------------------------------------------ */
+/* ---- M3+ syntax: one E0199 each, with recovery ------------------------------------------ */
 
 static size_t count_prints(const Block *b) {
     size_t i, n = 0;
@@ -705,66 +707,40 @@ static size_t count_prints(const Block *b) {
 
 typedef struct UnsupportedCase {
     const char *src;
-    unsigned line, col; /* expected E0199 position */
+    DiagCode code;      /* E0199, or the error that replaced it in M2 */
+    unsigned line, col; /* expected diagnostic position */
     size_t nprints;     /* TALK TO THE HAND statements that must still be parsed */
 } UnsupportedCase;
 
 static void test_unsupported(TestState *ts) {
     static const UnsupportedCase cases[] = {
-        /* same-line initialiser, typed declaration (the YOU SET US UP line is skipped) */
-        {"IT'S SHOWTIME\nHEY CHRISTMAS TREE x YOU SET US UP 5\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
-         2, 22, 1},
-        {"IT'S SHOWTIME\nHEY CHRISTMAS TREE x: i32\nYOU SET US UP 5\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
-         2, 21, 1},
-        /* one-line and compound assignment (the rest of the chain is skipped) */
-        {"IT'S SHOWTIME\nGET TO THE CHOPPER x HERE IS MY INVITATION 1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
-         2, 22, 1},
-        {"IT'S SHOWTIME\nGET TO THE CHOPPER x GET UP 1\nGET UP 2\nENOUGH TALK\nTALK TO THE HAND \"a\"\n"
-         "YOU HAVE BEEN TERMINATED\n",
-         2, 22, 1},
-        /* symbol operators in a chain step */
-        {"IT'S SHOWTIME\nGET TO THE CHOPPER x\nHERE IS MY INVITATION 1\n+ 2\nENOUGH TALK\nTALK TO THE HAND \"a\"\n"
-         "YOU HAVE BEEN TERMINATED\n",
-         4, 1, 1},
-        /* expressions after an operand */
-        {"IT'S SHOWTIME\nTALK TO THE HAND 1 GET UP 2\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 20, 1},
-        {"IT'S SHOWTIME\nI'LL BE BACK x + 1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 16, 1},
-        {"IT'S SHOWTIME\nBECAUSE I'M GOING TO SAY PLEASE x LET OFF SOME STEAM BENNET 3\nTALK TO THE HAND \"a\"\n"
-         "YOU HAVE NO RESPECT FOR LOGIC\nYOU HAVE BEEN TERMINATED\n",
-         2, 35, 1},
-        {"IT'S SHOWTIME\nTALK TO THE HAND - 1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18, 1},
-        {"IT'S SHOWTIME\nTALK TO THE HAND GET DOWN x\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18, 1},
-        {"IT'S SHOWTIME\nDO IT NOW f(a GET UP 1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 15, 1},
-        /* several print operands, adjacent strings, char literals */
-        {"IT'S SHOWTIME\nTALK TO THE HAND 1, 2\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 19, 1},
-        {"IT'S SHOWTIME\nTALK TO THE HAND \"x\" \"y\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 22, 1},
-        {"IT'S SHOWTIME\nTALK TO THE HAND 'A'\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18, 1},
-        /* an unclosed `(` does not swallow the following lines (no bogus E0103) */
-        {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18, 1},
-        /* else-if */
-        {"IT'S SHOWTIME\nBECAUSE I'M GOING TO SAY PLEASE x\nBULLSHIT BECAUSE I'M GOING TO SAY PLEASE y\n"
-         "TALK TO THE HAND \"a\"\nYOU HAVE NO RESPECT FOR LOGIC\nYOU HAVE BEEN TERMINATED\n",
-         3, 10, 1},
+        /* an unclosed `(` does not swallow the following lines (no bogus
+         * E0103): in M2 it is an expression missing its operand */
+        {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 19, 1},
+        {"IT'S SHOWTIME\nTALK TO THE HAND (1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0113, 2, 20, 1},
+        /* calls inside expressions (M3) */
+        {"IT'S SHOWTIME\nTALK TO THE HAND f(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 19, 1},
         /* typed headers */
-        {"LISTEN TO ME VERY CAREFULLY f(a: i64)\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 1, 30, 1},
+        {"LISTEN TO ME VERY CAREFULLY f(a: i64)\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", DIAG_E0199, 1, 30, 1},
         {"LISTEN TO ME VERY CAREFULLY f\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a: i32\n"
          "TALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
-         2, 53, 1},
-        {"LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR i64\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 2,
-         23, 1},
-        {"IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1, 1},
+         DIAG_E0199, 2, 53, 1},
+        {"LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR i64\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
+         DIAG_E0199, 2, 23, 1},
+        {"IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 1,
+         1},
         /* the 2.0 panic statement */
         {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
-         2, 1, 1},
+         DIAG_E0199, 2, 1, 1},
     };
     size_t i;
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         Fixture fx;
         size_t nprint = 0, k;
         fx_parse(&fx, "hello.arnoldc", cases[i].src, strlen(cases[i].src));
-        if (!(ndiags(&fx) == 1 && diag_is(&fx, 0, DIAG_E0199, cases[i].line, cases[i].col)))
+        if (!(ndiags(&fx) == 1 && diag_is(&fx, 0, cases[i].code, cases[i].line, cases[i].col)))
             fprintf(stderr, "unsupported case %zu:\n%s\n", i, cases[i].src);
-        expect_one_diag(ts, &fx, DIAG_E0199, cases[i].line, cases[i].col);
+        expect_one_diag(ts, &fx, cases[i].code, cases[i].line, cases[i].col);
         for (k = 0; k < vec_len(fx.m->decls); k++) nprint += count_prints(&fx.m->decls[k]->func.body);
         if (nprint != cases[i].nprints) fprintf(stderr, "case %zu: %zu prints\n", i, nprint);
         CHECK(ts, nprint == cases[i].nprints);
@@ -1357,8 +1333,9 @@ static const char FAKE_RT[] =
     "void ar_print_i64(int64_t v) { printf(\"%lld\", (long long)v); }\n"
     "void ar_print_u64(uint64_t v) { printf(\"%llu\", (unsigned long long)v); }\n"
     "void ar_print_newline(void) { putchar('\\n'); }\n"
-    "int32_t ar_read_int(const char *file, int line) { (void)file; (void)line; return 0; }\n"
-    "void ar_panic(int kind, const char *file, int line, const char *msg) {\n"
+    "int32_t ar_read_int(const char *file, int line, int col) { (void)file; (void)line; (void)col; return 0; }\n"
+    "void ar_panic(int kind, const char *file, int line, int col, const char *msg) {\n"
+    "    (void)col;\n"
     "    fflush(stdout); fprintf(stderr, \"panic %d %s:%d %s\\n\", kind, file, line, msg ? msg : \"\"); exit(1);\n"
     "}\n";
 

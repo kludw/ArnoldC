@@ -1,0 +1,12 @@
+// --std=t1 keeps 1.x's one symbol table per method: redeclaring a name in a
+// nested block is DUPLICATE VARIABLE (E0201), not shadowing.
+// FLAGS: --std=t1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+BECAUSE I'M GOING TO SAY PLEASE x
+HEY CHRISTMAS TREE x
+YOU SET US UP 2
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0201 @8 "DUPLICATE VARIABLE: x"

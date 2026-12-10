@@ -1,5 +1,8 @@
-/* parse_internal.h - state and helpers shared by parse.c and parse_legacy.c.
- * Private to the parser (see parse.h for the grammar and the file split).
+/* parse_internal.h - state and helpers shared by the parser files: parse.c
+ * (top level, blocks, statements), parse_legacy.c (1.x shapes: atoms,
+ * chains, calls, atom lists), parse_expr.c (the Pratt expression parser,
+ * M2) and parse_type.c (types, M2). Private to the parser (see parse.h for
+ * the M1 grammar and parse_expr.h for the M2 grammar).
  */
 #ifndef ARNOLDC_FRONT_PARSE_INTERNAL_H
 #define ARNOLDC_FRONT_PARSE_INTERNAL_H
@@ -10,6 +13,7 @@
 #include "front/ast.h"
 #include "front/lexer.h"
 #include "front/parse.h"
+#include "front/parse_expr.h"
 
 /* One open block on the BlockStack (§7): {opener, span, expected closer}. */
 typedef struct BlockFrame {
@@ -35,6 +39,10 @@ typedef struct Parser {
     bool eof_swallowed; /* a token the lexer already reported (an unterminated
                            string) ran to the end of the file: the blocks left
                            open there are not reported again (E0103) */
+    Span last_span;     /* span of the most recently consumed token (where
+                           "expected ... after this" diagnostics point) */
+    unsigned expr_nesting; /* parse_expr.c: current recursion depth */
+    bool expr_too_deep; /* parse_expr.c: E0111 reported for this expression */
 } Parser;
 
 /* ---- token helpers (parse.c) ------------------------------------------------ */
@@ -44,11 +52,22 @@ const Token *p_peek_at(Parser *p, unsigned k);
 TokenKind p_kind(Parser *p);
 Token p_advance(Parser *p);
 static inline bool p_kind_at_eol(TokenKind k) { return k == TK_NEWLINE || k == TK_EOF; }
-/* TK_ERROR / TK_CHAR: the lexer already reported this token. */
-static inline bool already_reported_tok(const Token *t) { return t->kind == TK_ERROR || t->kind == TK_CHAR; }
+/* TK_ERROR: the lexer already reported this token. (In M1 a TK_CHAR was
+ * reported too; from M2 it is a valid character literal.) */
+static inline bool already_reported_tok(const Token *t) { return t->kind == TK_ERROR; }
 bool p_at_eol(Parser *p);
 /* Consume the rest of the current line including its NEWLINE. */
 void p_skip_line(Parser *p);
+/* p_peek, except that a soft keyword (CHILL, BULLSHIT) starting a physical
+ * line inside an unclosed bracket first ends the logical line before it
+ * (lexer_break_line_before_peek). Call it where a closing `)` (or other
+ * in-bracket token) was expected and is missing, before reporting, so the
+ * error says "found end of line" and the soft keyword is parsed as the next
+ * statement instead of being skipped with the broken one. */
+const Token *p_peek_bracket_recover(Parser *p);
+/* Skip NEWLINE tokens and whole-line `SHUT UP` comments (a comment line is
+ * a blank line, exactly like a `//` line; under --std=t1 each one is E0109
+ * and then skipped). Call at the start of a line. */
 void p_skip_newlines(Parser *p);
 /* Empty span just after `s` (where something missing was expected). */
 Span p_after(Span s);
@@ -61,15 +80,36 @@ const char *p_describe(Parser *p, const Token *t);
 /* Is `k` a multi-word keyword phrase other than an @-literal (a token that
  * an atom list re-splits)? */
 bool p_is_phrase(TokenKind k);
-/* Symbol operators and operator phrases (expression syntax: E0199 in M1). */
+/* Symbol operators and operator phrases of any role (infix or prefix). */
 bool p_is_operator(TokenKind k);
+/* Can `k` start an expression (operand or prefix operator)? parse_expr.c. */
+bool p_can_start_expr(TokenKind k);
+/* Spelling of a token kind for messages and fix-its, without backticks:
+ * the phrase of a keyword ("GET UP") or the symbol ("+"). */
+const char *p_spelling(TokenKind k);
+/* The source text of a span as one line for a message (span_one_line:
+ * line breaks and `//` comments become one space; arena, NUL-terminated). */
+const char *p_span_str(Parser *p, Span s);
+/* The same, shortened for a diagnostic message: text longer than
+ * P_SHORT_TEXT bytes keeps its start and end around " ... ", so a message
+ * quoting an expression stays bounded however long the line is. */
+#define P_SHORT_TEXT 60u
+const char *p_span_str_short(Parser *p, Span s);
+/* An expression's span including the parentheses written around it. */
+static inline Span p_outer_span(const Expr *e) { return e->parens ? e->paren_span : e->span; }
 
 /* E0102 unless the current token ends the line; consumes through NEWLINE.
  * `after` describes what came before ("the `TALK TO THE HAND` operand").
- * Tokens that continue the line as an expression (an operator, `(`, ...)
- * get E0199 instead, since they are M2+ syntax. Returns true if the line
- * ended cleanly. */
+ * A `SHUT UP` comment may end the line (default dialect; E0109 under
+ * --std=t1). Under --std=t1, tokens that continue the line as an expression
+ * (an operator, `(`, ...) get E0109 instead, since they are ArnoldC 2
+ * syntax. Returns true if the line ended cleanly. */
 bool p_expect_eol(Parser *p, const char *after);
+/* E0109 "<what> is not part of ArnoldC 1.x (--std=t1)" at `span`. */
+void p_t1_reject(Parser *p, Span span, const char *what);
+/* W0413 (-Wsymbols, off by default) when `t` is a C symbol operator whose
+ * Arnold phrase is `phrase` (fix-it: the phrase). parse_expr.c. */
+void p_symbol_warning(Parser *p, const Token *t, TokenKind phrase);
 
 Stmt *p_error_stmt(Parser *p, Span span);
 Expr *p_error_expr(Parser *p, Span span);
@@ -100,14 +140,20 @@ void p_unsupported(Parser *p, Span span, const char *what, const char *milestone
 
 /* Phrase typo at the start of a line (§7). If the current line starts with
  * a run of ALL-CAPS words that is close to a phrase in keywords.def, report
- * E0110 (unless the lexer already reported an error on the line) and
- * replace those words by a synthesised token of the suggested phrase, so
- * parsing continues as if it had been spelled correctly; returns true. A
- * line that the lexer already broke (TK_ERROR) and that is followed by a
- * `YOU SET US UP` line is treated as a declaration of its last name (the
- * legacy `RIGHT? WRONG! VAR` test). Otherwise nothing is consumed and it
- * returns false. */
+ * E0110 and replace those words by a synthesised token of the suggested
+ * phrase, so parsing continues as if it had been spelled correctly; returns
+ * true. The run may contain apostrophe words that are not phrases (`IT'S
+ * SHOWTME`, `BECAUSE I'M GOING TO SAY PLEAZE`): the lexer already reported
+ * those (E0006 with the suggestion and its fix-it), so the parser only
+ * recovers, without a second error. Any other lexical error on the line
+ * disables the suggestion. Otherwise nothing is consumed and it returns
+ * false. */
 bool p_try_phrase_typo(Parser *p);
+/* The same at any position of a line (the run of words starts at the
+ * current token), accepting only suggestions for which `accept` is true
+ * (NULL: any phrase). Used for misspelt top-level openers and, inside
+ * expressions, misspelt operator phrases (`a GET UPP b`). */
+bool p_phrase_typo_if(Parser *p, bool (*accept)(TokenKind));
 
 /* Single-name slot (§4.1): IDENT, or BULLSHIT / CHILL as names. A
  * multi-word phrase keeps its phrase meaning and is E0107. `after` is the
@@ -119,14 +165,33 @@ bool p_parse_name(Parser *p, TokenKind after, Span after_span, Ident *out);
 
 /* atom := INT | '-'INT | name | @NO PROBLEMO | @I LIED. `context` names the
  * slot for messages ("after `GET UP`"); `ctx_span` is the phrase before the
- * operand (for "missing operand" spans). Returns NULL after reporting. */
+ * operand (for "missing operand" spans). Returns NULL after reporting.
+ * Under --std=t1 every ArnoldC 2 operand form (`(`, prefix operators,
+ * character, hexadecimal and binary literals, `_` separators, intrinsics,
+ * the ternary, casts) is E0109. Integer atoms are legacy literals. */
 Expr *parse_atom(Parser *p, const char *context, Span ctx_span);
 /* Integer literal from an INT token (optionally negated by a preceding '-'
- * token span), range-checked (E0008). NULL after reporting. */
+ * token span). A plain decimal literal is a legacy literal: range-checked to
+ * i32 (E0008) and marked int_lit.legacy; a hexadecimal, binary or `_`
+ * literal (default dialect only) follows the ArnoldC 2 rules (sema).
+ * NULL after reporting. */
 Expr *parse_int_literal(Parser *p, bool negative, Span minus_span);
+/* A legacy literal check for an operand that is a lone, unparenthesised,
+ * plain decimal EXPR_INT (the only literal 1.x had): marks it
+ * int_lit.legacy, range-checks it to i32 (E0008, M1 wording) and sets
+ * int_lit.value. Any other expression (character, hexadecimal, binary or
+ * `_` literals included) is left alone. Returns false after reporting
+ * E0008. */
+bool p_finish_legacy_literal(Parser *p, Expr *e);
+/* EXPR_NAME from an IDENT or soft-keyword token; EXPR_BOOL from an
+ * @-literal token. */
+Expr *p_name_expr(Parser *p, const Token *t);
+Expr *p_bool_expr(Parser *p, const Token *t);
 
-/* GET TO THE CHOPPER x / HERE IS MY INVITATION a / <op> b ... / ENOUGH TALK */
-Stmt *parse_chain_assign(Parser *p);
+/* Chain mode of GET TO THE CHOPPER (the cursor is at the end of the
+ * `GET TO THE CHOPPER x` line; `s` is the STMT_ASSIGN with its target):
+ * HERE IS MY INVITATION a / <op> b ... / ENOUGH TALK. */
+Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s);
 /* [GET YOUR ASS TO MARS r /] DO IT NOW (callee atoms | callee(atoms) | / read-int) */
 Stmt *parse_call_stmt(Parser *p);
 /* Space-separated atoms up to the end of the line, re-splitting phrases

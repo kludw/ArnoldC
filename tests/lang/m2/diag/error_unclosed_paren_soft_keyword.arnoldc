@@ -1,0 +1,21 @@
+// E0113 recovery: an unclosed `(` whose next line starts with a soft keyword
+// (CHILL closing a loop, BULLSHIT starting an else) ends the broken line
+// there, like a line that starts with a statement phrase. The soft keyword
+// still closes or continues its block: no spurious E0103 for the loop or if,
+// and the error says "found end of line" at the end of the broken line.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: int YOU SET US UP 1
+STICK AROUND x
+TALK TO THE HAND (2
+CHILL
+BECAUSE I'M GOING TO SAY PLEASE x
+TALK TO THE HAND I'M A COP YOU IDIOT(i8, 5
+BULLSHIT
+TALK TO THE HAND (x + 1
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0113 @10:20 "found end of line"
+// EXPECT-ERROR E0113 @13:43 "found end of line"
+// EXPECT-ERROR E0113 @15:24 "found end of line"

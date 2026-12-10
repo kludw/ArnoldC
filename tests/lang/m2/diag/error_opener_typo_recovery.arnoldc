@@ -1,0 +1,12 @@
+// A typo in a block opener that the lexer rejects (`IT'S SHOWTME`: the
+// apostrophe makes it no identifier) is reported once with a suggestion, and
+// the parser still reads main: the syntax error on line 9 is reported too,
+// and nothing is "outside of IT'S SHOWTIME" (gap (c) from M1).
+IT'S SHOWTME
+TALK TO THE HAND "x"
+HEY CHRISTMAS TREE y: u8 YOU SET US UP 1
+TALK TO THE HAND y
+TALK TO THE HAND (1 + 2
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0006 @5
+// EXPECT-ERROR E0113 @9

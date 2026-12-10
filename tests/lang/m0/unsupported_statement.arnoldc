@@ -1,15 +1,22 @@
-// Syntax from later milestones (here: M2's same-line initialiser,
-// compound assignment and multi-argument print) is a clean E0199 "not
+// Syntax from later milestones (here: M4's address-of and dereference, M3's
+// float literals and calls inside expressions) is a clean E0199 "not
 // supported yet in this milestone" error per construct, never a crash, and
 // parsing goes on after each one. (At M0 this test used a plain legacy
-// declaration, which M1 now supports.)
+// declaration, which M1 supports; at M1 it used M2's same-line initialiser,
+// compound assignment and multi-argument print.)
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x YOU SET US UP 5
-HEY CHRISTMAS TREE y
-YOU SET US UP 1
-GET TO THE CHOPPER y GET UP 1
-TALK TO THE HAND "y", y
+TALK TO THE HAND &x
+TALK TO THE HAND 2.5
+GET TO THE CHOPPER x HERE IS MY INVITATION m(1) GET UP 1
+TALK TO THE HAND "x", x
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @7
+
+LISTEN TO ME VERY CAREFULLY m
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
+GIVE THESE PEOPLE AIR
+I'LL BE BACK a
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0199 @9
 // EXPECT-ERROR E0199 @10
 // EXPECT-ERROR E0199 @11

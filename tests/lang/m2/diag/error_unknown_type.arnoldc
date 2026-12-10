@@ -1,0 +1,13 @@
+// E0305: an unknown type name in a declaration, a cast and @max (type names
+// are case-sensitive: `Int` is not `int`).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: int8 YOU SET US UP 1
+TALK TO THE HAND I'M A COP YOU IDIOT(Int, 1)
+TALK TO THE HAND @max(word)
+HEY CHRISTMAS TREE y: u128
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0305 @5:23
+// EXPECT-ERROR E0305 @6:38
+// EXPECT-ERROR E0305 @7:23
+// EXPECT-ERROR E0305 @8:23

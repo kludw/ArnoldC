@@ -1,16 +1,27 @@
-/* parse.c - recursive-descent parser: top level, blocks, statements (M1).
+/* parse.c - recursive-descent parser: top level, blocks, statements.
  *
- * The full M1 grammar and the lexical rules the parser applies are in
- * parse.h; the 1.x-only shapes (atoms, chains, calls, atom lists) live in
- * parse_legacy.c. This file holds:
+ * The M1 grammar and the lexical rules the parser applies are in parse.h,
+ * the M2 statement and expression grammar in parse_expr.h; the 1.x-only
+ * shapes (atoms, chains, calls, atom lists) live in parse_legacy.c, the
+ * Pratt expression parser in parse_expr.c and types in parse_type.c. This
+ * file holds:
  *   - the token helpers and recovery shared through parse_internal.h;
  *   - the top level (IT'S SHOWTIME, LISTEN TO ME VERY CAREFULLY with its
  *     multi-line legacy header);
  *   - the BlockStack {opener, span, expected closer} that yields the
  *     unclosed-block (E0103) and mismatched-closer (E0104) messages of §7;
- *   - statement dispatch and the simple statements (HEY CHRISTMAS TREE,
- *     TALK TO THE HAND, if/else, while, I'LL BE BACK);
+ *   - statement dispatch and the statements: HEY CHRISTMAS TREE (typed,
+ *     same-line, two-line), TALK TO THE HAND / WHISPER TO THE HAND /
+ *     DILLON! YOU SON OF A BITCH, if / else-if / else, while, I'LL BE BACK,
+ *     GET TO THE CHOPPER (dispatching on the token after the target:
+ *     chain mode, one-line, compound, E0115), IT'S TURBO TIME / HE'LL LIVE,
+ *     and `SHUT UP` comments;
  *   - single-name slots (parse_name) and phrase-typo recovery (E0110).
+ *
+ * Dialects: under --std=t1 (Dialect.new_syntax false) every ArnoldC 2
+ * form is E0109, reported once per construct, and legacy operand slots
+ * take atoms only, so a 1.x program parses to exactly its M1 AST in both
+ * dialects (a lone literal in a 1.x slot is marked int_lit.legacy).
  *
  * Recovery (§7): one error per broken construct. After an error the parser
  * skips the rest of the line and the continuation lines that cannot start
@@ -34,6 +45,7 @@ const Token *p_peek_at(Parser *p, unsigned k) { return lexer_peek(&p->lx, k); }
 TokenKind p_kind(Parser *p) { return lexer_peek(&p->lx, 0)->kind; }
 Token p_advance(Parser *p) {
     Token t = lexer_next(&p->lx);
+    if (t.kind != TK_NEWLINE && t.kind != TK_EOF) p->last_span = t.span;
     /* an error token (an unterminated string) that ran across line breaks
      * to the end of the file swallowed whatever closers followed it */
     if (already_reported_tok(&t) && t.span.file == p->src->id && t.span.hi >= p->src->len && t.span.hi > t.span.lo &&
@@ -48,8 +60,31 @@ void p_skip_line(Parser *p) {
     if (p_kind(p) == TK_NEWLINE) p_advance(p);
 }
 
+const Token *p_peek_bracket_recover(Parser *p) {
+    const Token *t = p_peek(p);
+    if (keyword_is_soft(t->kind) && (t->flags & TF_NL_BEFORE)) {
+        lexer_break_line_before_peek(&p->lx);
+        t = p_peek(p);
+    }
+    return t;
+}
+
 void p_skip_newlines(Parser *p) {
-    while (p_kind(p) == TK_NEWLINE) p_advance(p);
+    for (;;) {
+        const Token *t = p_peek(p);
+        if (t->kind == TK_NEWLINE) {
+            p_advance(p);
+            continue;
+        }
+        if (t->kind == TK_SHUT_UP && (t->flags & TF_LINE_START)) {
+            /* a whole-line comment (the lexer consumed its text) */
+            Token c = p_advance(p);
+            if (!p->dialect.new_syntax) p_t1_reject(p, c.span, "the `SHUT UP` comment (use `//`)");
+            p_skip_line(p);
+            continue;
+        }
+        return;
+    }
 }
 
 Span p_after(Span s) { return span_make(s.file, s.hi, s.hi); }
@@ -87,9 +122,7 @@ static KeywordClass kw_class(TokenKind k) {
 
 bool p_is_phrase(TokenKind k) { return tk_is_keyword(k) && !keyword_is_soft(k) && kw_class(k) != KC_ATLIT; }
 
-bool p_is_operator(TokenKind k) {
-    return (k >= TK_PLUS && k <= TK_OROR) || (tk_is_keyword(k) && kw_class(k) == KC_BINOP);
-}
+bool p_is_operator(TokenKind k) { return op_infix(k) != NULL || op_prefix(k) != NULL; }
 
 const char *p_describe(Parser *p, const Token *t) {
     Arena *a = &p->c->arena;
@@ -110,30 +143,56 @@ const char *p_describe(Parser *p, const Token *t) {
     }
 }
 
-static bool already_reported(TokenKind k) { return k == TK_ERROR || k == TK_CHAR; }
+static bool already_reported(TokenKind k) { return k == TK_ERROR; }
 
 Stmt *p_error_stmt(Parser *p, Span span) { return ast_new_stmt(&p->c->arena, STMT_ERROR, span); }
 Expr *p_error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
 
-#define M1_NOTE "this milestone (M1) accepts the ArnoldC 1.x language; expressions, types and the new phrases arrive from M2"
+#define MILESTONE_NOTE                                                                                  \
+    "this milestone (M2) accepts ArnoldC 1.x plus expressions over typed integers and booleans; functions with " \
+    "types, floats, pointers, aggregates and the remaining statements arrive from M3"
 
 void p_unsupported(Parser *p, Span span, const char *what, const char *milestone) {
     Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, span, "%s are not supported yet in this milestone", what);
     diag_primary_label(&p->c->diag, d, "not supported yet (planned for %s)", milestone);
-    diag_note(&p->c->diag, d, span_none(), M1_NOTE);
+    diag_note(&p->c->diag, d, span_none(), MILESTONE_NOTE);
+}
+
+void p_t1_reject(Parser *p, Span span, const char *what) {
+    DiagEngine *e = &p->c->diag;
+    Diagnostic *d = diag_report(e, DIAG_E0109, span, "%s is not part of ArnoldC 1.x (--std=t1)", what);
+    diag_primary_label(e, d, "ArnoldC 2 syntax");
+    diag_help(e, d, "compile without --std=t1 to use ArnoldC 2");
+}
+
+/* Tokens that continue a line as an expression (E0109 after a 1.x operand
+ * under --std=t1). */
+static bool continues_expression(TokenKind k) {
+    return p_is_operator(k) || k == TK_LPAREN || k == TK_LBRACKET || k == TK_DOT || k == TK_IF_IT_BLEEDS ||
+           k == TK_WE_CAN_KILL_IT || k == TK_IM_A_COP_YOU_IDIOT;
 }
 
 bool p_expect_eol(Parser *p, const char *after) {
     const Token *t = p_peek(p);
+    if (t->kind == TK_SHUT_UP) {
+        /* a comment after a complete statement (the lexer consumed its text,
+         * so the line ends right after it) */
+        Token c = p_advance(p);
+        if (!p->dialect.new_syntax) {
+            p_t1_reject(p, c.span, "the `SHUT UP` comment (use `//`)");
+            p_skip_line(p);
+            return true;
+        }
+        t = p_peek(p);
+    }
     if (p_kind_at_eol(t->kind)) {
         if (t->kind == TK_NEWLINE) p_advance(p);
         return true;
     }
     if (already_reported(t->kind)) {
         /* reported by the lexer */
-    } else if (p_is_operator(t->kind) || t->kind == TK_LPAREN || t->kind == TK_LBRACKET || t->kind == TK_DOT) {
-        p_unsupported(p, t->span, arena_printf(&p->c->arena, "expressions (%s after %s)", p_describe(p, t), after),
-                      "M2");
+    } else if (!p->dialect.new_syntax && continues_expression(t->kind)) {
+        p_t1_reject(p, t->span, arena_printf(&p->c->arena, "an expression (%s after %s)", p_describe(p, t), after));
     } else {
         Diagnostic *d = diag_report(&p->c->diag, DIAG_E0102, t->span, "expected end of line after %s, found %s",
                                     after, p_describe(p, t));
@@ -180,10 +239,22 @@ void p_recover(Parser *p) {
     p_skip_orphans(p);
 }
 
+/* A line the statement parser should see after an error rather than have
+ * skipped as a continuation of the broken construct: continuation lines
+ * (chain steps, ENOUGH TALK, YOU SET US UP, a read-int) begin with a
+ * phrase, never with a word, a number or a lexer-rejected word. A word
+ * there may be a misspelt phrase (`STICK AROUN a`, `IT'S SHOWTME`), which
+ * the statement path reports with a suggestion and recovers (§7: a typo
+ * must not hide the block it opens), or a stray line that gets its own
+ * E0101. */
+static bool starts_own_line(TokenKind k) { return k == TK_IDENT || k == TK_INT || k == TK_ERROR; }
+
 void p_skip_orphans(Parser *p) {
     for (;;) {
+        TokenKind k;
         p_skip_newlines(p);
-        if (p_starts_construct(p_kind(p))) return;
+        k = p_kind(p);
+        if (p_starts_construct(k) || starts_own_line(k)) return;
         p_skip_line(p);
     }
 }
@@ -227,14 +298,17 @@ void p_report_unclosed(Parser *p, TokenKind opener, Span open_span, TokenKind cl
     diag_help(e, d, "add `%s` to close the block", p_phrase(closer));
 }
 
+/* BULLSHIT, or the one-line else-if phrase: both end an if's then-part. */
+static bool is_else_token(TokenKind k) { return k == TK_BULLSHIT || k == TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE; }
+
 /* Does a frame below the innermost one accept `k` (as its closer, as its
- * BULLSHIT, or - for function frames - as any function closer)? */
+ * BULLSHIT / else-if, or - for function frames - as any function closer)? */
 static bool enclosing_accepts(Parser *p, TokenKind k) {
     size_t n = vec_len(p->blocks), i;
     for (i = 0; i + 1 < n; i++) {
         const BlockFrame *f = &p->blocks[i];
         if (f->closer == k) return true;
-        if (k == TK_BULLSHIT && f->mid == TK_BULLSHIT) return true;
+        if (is_else_token(k) && f->mid == TK_BULLSHIT) return true;
         if (is_function_closer(k) && is_function_closer(f->closer)) return true;
     }
     return false;
@@ -428,28 +502,31 @@ static BlockEnd parse_block_stmts(Parser *p, Block *b) {
         t = p_peek(p);
         k = t->kind;
         if (k == f->closer) return BE_CLOSER;
-        if (f->mid != TK_NONE && k == f->mid) return BE_MID;
+        /* BULLSHIT, or the one-line else-if phrase, ends an if's then-part */
+        if (f->mid == TK_BULLSHIT && is_else_token(k)) return BE_MID;
         if (k == TK_EOF || is_toplevel_opener(k)) {
             p_report_unclosed(p, f->opener, f->span, f->closer, t);
             return BE_UNWIND;
         }
-        if (is_block_closer(k) || k == TK_BULLSHIT) {
+        if (is_block_closer(k) || is_else_token(k)) {
             LineCol lc = p_line_col(p, f->span);
             Diagnostic *d;
             if (enclosing_accepts(p, k)) {
                 p_report_unclosed(p, f->opener, f->span, f->closer, t);
                 return BE_UNWIND;
             }
-            if (k == TK_BULLSHIT) {
+            if (is_else_token(k)) {
+                const char *what = k == TK_BULLSHIT ? "a second `BULLSHIT`" : "an else-if after `BULLSHIT`";
                 if (f->opener == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
-                    d = diag_report(e, DIAG_E0101, t->span,
-                                    "a second `BULLSHIT` for the `%s` opened at %u:%u", p_phrase(f->opener),
-                                    (unsigned)lc.line, (unsigned)lc.col);
+                    d = diag_report(e, DIAG_E0101, t->span, "%s for the `%s` opened at %u:%u", what,
+                                    p_phrase(f->opener), (unsigned)lc.line, (unsigned)lc.col);
                     diag_primary_label(e, d, "the else branch has already started");
                     diag_label(e, d, f->span, "this `%s`", p_phrase(f->opener));
+                    if (k != TK_BULLSHIT)
+                        diag_help(e, d, "every else-if comes before the final `BULLSHIT` of its chain");
                 } else {
                     d = diag_report(e, DIAG_E0101, t->span,
-                                    "unexpected `BULLSHIT`: no `BECAUSE I'M GOING TO SAY PLEASE` is open");
+                                    "unexpected `%s`: no `BECAUSE I'M GOING TO SAY PLEASE` is open", p_phrase(k));
                     diag_primary_label(e, d, "else without if");
                 }
                 p_skip_line(p);
@@ -559,41 +636,76 @@ static bool line_has_lex_error(const Token *toks) {
     return false;
 }
 
-bool p_try_phrase_typo(Parser *p) {
+/* An apostrophe word the lexer rejected (`IT'S` in `IT'S SHOWTME`, E0006):
+ * ALL-CAPS letters with apostrophes between them. */
+static bool apostrophe_word_error(Parser *p, const Token *t) {
+    size_t len, i;
+    const char *text;
+    bool apos = false;
+    if (t->kind != TK_ERROR || t->span.file != p->src->id) return false;
+    text = span_text(p->src, t->span, &len);
+    if (len < 3 || text[0] < 'A' || text[0] > 'Z' || text[len - 1] < 'A' || text[len - 1] > 'Z') return false;
+    for (i = 0; i < len; i++) {
+        if (text[i] == '\'') {
+            apos = true;
+            continue;
+        }
+        if (text[i] < 'A' || text[i] > 'Z') return false;
+    }
+    return apos;
+}
+
+bool p_phrase_typo_if(Parser *p, bool (*accept)(TokenKind)) {
     Token *toks;
     SuggestWord words[TYPO_MAX_WORDS];
     size_t nwords = 0, i;
     PhraseSuggestion sug;
     Token synth;
     Span words_span;
-    Diagnostic *d;
+    bool lexer_reported = false, other_error = false;
     DiagEngine *e = &p->c->diag;
 
-    if (p_kind(p) != TK_IDENT) return false;
+    if (p_kind(p) != TK_IDENT && !apostrophe_word_error(p, p_peek(p))) return false;
     toks = take_line(p);
-    if (!line_has_lex_error(toks)) {
-        for (i = 0; i < vec_len(toks) && nwords < TYPO_MAX_WORDS; i++) {
-            size_t len;
-            const char *text;
-            if (toks[i].kind != TK_IDENT) break;
-            text = span_text(p->src, toks[i].span, &len);
-            if (!all_caps_word(text, len)) break;
-            words[nwords].text = text;
-            words[nwords].len = len;
-            nwords++;
+    for (i = 0; i < vec_len(toks) && nwords < TYPO_MAX_WORDS; i++) {
+        size_t len;
+        const char *text = span_text(p->src, toks[i].span, &len);
+        if (apostrophe_word_error(p, &toks[i])) {
+            lexer_reported = true;
+        } else if (toks[i].kind != TK_IDENT || !all_caps_word(text, len)) {
+            break;
         }
+        words[nwords].text = text;
+        words[nwords].len = len;
+        nwords++;
     }
-    if (nwords == 0 || !suggest_phrase(words, nwords, p->dialect.t1, &sug) || sug.words_used == 0 ||
-        sug.words_used > nwords) {
+    for (; i < vec_len(toks); i++)
+        if (already_reported(toks[i].kind)) other_error = true;
+    if (nwords == 0 || other_error || !suggest_phrase(words, nwords, p->dialect.t1, &sug) || sug.words_used == 0 ||
+        sug.words_used > nwords || (accept && !accept(sug.kind))) {
         lexer_push_front(&p->lx, toks, vec_len(toks)); /* untouched */
         return false;
     }
+    /* the apostrophe words of a used prefix were reported by the lexer, but
+     * one after the replaced prefix is still an error of its own */
+    lexer_reported = false;
+    for (i = 0; i < sug.words_used; i++)
+        if (toks[i].kind == TK_ERROR) lexer_reported = true;
+    for (i = sug.words_used; i < vec_len(toks); i++)
+        if (already_reported(toks[i].kind)) {
+            lexer_push_front(&p->lx, toks, vec_len(toks));
+            return false;
+        }
     words_span = span_join(toks[0].span, toks[sug.words_used - 1].span);
-    d = diag_report(e, DIAG_E0110, words_span, "unknown phrase `%.*s`",
-                    (int)(words_span.hi - words_span.lo), p->src->text + words_span.lo);
-    diag_primary_label(e, d, "did you mean `%s`?", p_phrase(sug.kind));
-    diag_help(e, d, "did you mean `%s`?", p_phrase(sug.kind));
-    diag_fixit(e, d, words_span, p_phrase(sug.kind));
+    if (!lexer_reported) {
+        /* a lexer-rejected apostrophe word already has its error, with this
+         * suggestion and fix-it (lexer.h): only recover */
+        Diagnostic *d = diag_report(e, DIAG_E0110, words_span, "unknown phrase `%.*s`",
+                                    (int)(words_span.hi - words_span.lo), p->src->text + words_span.lo);
+        diag_primary_label(e, d, "did you mean `%s`?", p_phrase(sug.kind));
+        diag_help(e, d, "did you mean `%s`?", p_phrase(sug.kind));
+        diag_fixit(e, d, words_span, p_phrase(sug.kind));
+    }
 
     memset(&synth, 0, sizeof synth);
     synth.kind = sug.kind;
@@ -605,6 +717,8 @@ bool p_try_phrase_typo(Parser *p) {
     lexer_push_front(&p->lx, &synth, 1);
     return true;
 }
+
+bool p_try_phrase_typo(Parser *p) { return p_phrase_typo_if(p, NULL); }
 
 /* The most recent error reported inside `line` (a lexer error), or NULL. */
 static Diagnostic *lex_error_on_line(Parser *p, Span line) {
@@ -659,7 +773,17 @@ void p_unknown_line(Parser *p, const char *expected) {
 
 /* ---- statements -------------------------------------------------------------------- */
 
-/* HEY CHRISTMAS TREE name EOL [YOU SET US UP atom EOL] */
+/* The operand of a 1.x statement slot (parse_legacy_slot), or, for the
+ * ArnoldC 2 forms, a full expression; NULL after reporting. */
+static Expr *operand_or_null(Parser *p, const char *ctx, Span ctx_span, bool legacy) {
+    Expr *v;
+    if (legacy) return parse_legacy_slot(p, ctx, ctx_span);
+    v = parse_expr(p, ctx);
+    return v->kind == EXPR_ERROR ? NULL : v;
+}
+
+/* HEY CHRISTMAS TREE name [':' type]
+ *   ( YOU SET US UP expr EOL | EOL [YOU SET US UP init EOL] ) */
 static Stmt *parse_decl(Parser *p) {
     Token kw = p_advance(p);
     Ident name;
@@ -674,27 +798,62 @@ static Stmt *parse_decl(Parser *p) {
     s = ast_new_stmt(&p->c->arena, STMT_DECL, span_join(kw.span, name.span));
     s->decl.name = name;
     t = p_peek(p);
-    if (!p_kind_at_eol(t->kind)) {
-        if (t->kind == TK_YOU_SET_US_UP)
-            p_unsupported(p, t->span, "same-line initialisers (`HEY CHRISTMAS TREE x YOU SET US UP 5`)", "M2");
-        else if (t->kind == TK_COLON)
-            p_unsupported(p, t->span, "typed declarations (`HEY CHRISTMAS TREE x: i32`)", "M2");
-        else {
-            p_expect_eol(p, "the variable name");
-            p_skip_orphans(p);
+    if (t->kind == TK_COLON) {
+        Token colon;
+        if (!p->dialect.new_syntax) {
+            p_t1_reject(p, t->span, "a typed declaration (`HEY CHRISTMAS TREE x: i32`)");
+            p_recover(p);
             return p_error_stmt(p, s->span);
         }
-        p_recover(p);
+        colon = p_advance(p);
+        s->decl.colon_span = colon.span;
+        s->decl.type = parse_type(p);
+        if (!s->decl.type) {
+            p_recover(p);
+            return p_error_stmt(p, s->span);
+        }
+        s->span = span_join(s->span, s->decl.type->span);
+        t = p_peek(p);
+    }
+    if (t->kind == TK_YOU_SET_US_UP) {
+        /* same-line initialiser (M2): an ArnoldC 2 form, so its literals
+         * follow the untyped-constant rules, not the 1.x ones */
+        Token init;
+        Expr *v;
+        if (!p->dialect.new_syntax) {
+            p_t1_reject(p, t->span, "a same-line initialiser (`HEY CHRISTMAS TREE x YOU SET US UP 5`)");
+            p_recover(p);
+            return p_error_stmt(p, s->span);
+        }
+        init = p_advance(p);
+        s->decl.init_span = init.span;
+        s->decl.init_next_line = false;
+        v = operand_or_null(p, "after `YOU SET US UP`", init.span, false);
+        if (!v) {
+            s->decl.init = p_error_expr(p, init.span);
+            p_skip_line(p);
+            return s;
+        }
+        s->decl.init = v;
+        p_expect_eol(p, "the initial value");
+        return s;
+    }
+    if (!p_kind_at_eol(t->kind) && t->kind != TK_SHUT_UP) {
+        p_expect_eol(p, s->decl.type ? "the type" : "the variable name");
+        p_skip_orphans(p);
         return p_error_stmt(p, s->span);
     }
-    if (t->kind == TK_NEWLINE) p_advance(p);
+    p_expect_eol(p, s->decl.type ? "the type" : "the variable name");
+    p_skip_newlines(p); /* `SHUT UP` comment lines */
     p_try_phrase_typo(p);
     if (p_kind(p) == TK_YOU_SET_US_UP) {
+        /* the legacy two-line form; a lone literal there keeps the 1.x
+         * rules unless the declaration is typed (not a 1.x form) */
         Token init = p_advance(p);
         Expr *v;
         s->decl.init_span = init.span;
         s->decl.init_next_line = true;
-        v = parse_atom(p, "after `YOU SET US UP`", init.span);
+        v = operand_or_null(p, "after `YOU SET US UP`", init.span, s->decl.type == NULL);
         if (!v) {
             s->decl.init = p_error_expr(p, init.span);
             p_skip_line(p);
@@ -717,40 +876,43 @@ static Stmt *parse_decl(Parser *p) {
     return s;
 }
 
-/* TALK TO THE HAND (STRING | atom) EOL */
-static Stmt *parse_print(Parser *p) {
-    Token kw = p_advance(p);
+/* --std=t1: TALK TO THE HAND (STRING | atom) EOL, exactly as in M1. */
+static Stmt *parse_print_t1(Parser *p, const Token *kw, Stmt *s) {
     const Token *t = p_peek(p);
-    Expr *e = NULL;
-    Stmt *s;
-
+    Expr *e;
     if (t->kind == TK_STRING) {
         Token st = p_advance(p);
+        size_t len;
+        const char *raw = span_text(p->src, st.span, &len);
+        const char *bs = memchr(raw, '\\', len);
+        if (bs) {
+            /* 1.x's String rule excluded the backslash: escapes are new */
+            uint32_t at = st.span.lo + (uint32_t)(bs - raw);
+            p_t1_reject(p, span_make(st.span.file, at, at + (at + 1 < st.span.hi ? 2u : 1u)),
+                        "an escape sequence in a string literal");
+            p_skip_line(p);
+            return p_error_stmt(p, st.span);
+        }
         e = ast_new_expr(&p->c->arena, EXPR_STRING, st.span);
         e->str_lit.bytes = st.v.s;
         e->str_lit.len = st.v.s ? intern_len(st.v.s) : 0;
     } else {
-        e = parse_atom(p, "after `TALK TO THE HAND`", kw.span);
+        e = parse_atom(p, "after `TALK TO THE HAND`", kw->span);
         if (!e) {
             p_recover(p);
-            return p_error_stmt(p, kw.span);
+            return p_error_stmt(p, kw->span);
         }
     }
-    s = ast_new_stmt(&p->c->arena, STMT_PRINT, span_join(kw.span, e->span));
-    s->print.kind = PRINT_LINE;
+    s->span = span_join(kw->span, e->span);
     vec_push(&p->c->arena, s->print.args, e);
-
     t = p_peek(p);
     if (t->kind == TK_STRING && e->kind == EXPR_STRING) {
-        Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, t->span,
-                                    "adjacent string literal concatenation is not supported yet in this milestone");
-        diag_primary_label(&p->c->diag, d, "not supported yet (planned for M2)");
-        diag_help(&p->c->diag, d, "write the text as one string literal");
+        p_t1_reject(p, t->span, "adjacent string literal concatenation");
         p_skip_line(p);
         return p_error_stmt(p, s->span);
     }
     if (t->kind == TK_COMMA) {
-        p_unsupported(p, t->span, "multiple arguments in `TALK TO THE HAND`", "M2");
+        p_t1_reject(p, t->span, "printing several values with one `TALK TO THE HAND`");
         p_skip_line(p);
         return p_error_stmt(p, s->span);
     }
@@ -758,70 +920,147 @@ static Stmt *parse_print(Parser *p) {
     return s;
 }
 
-/* BECAUSE I'M GOING TO SAY PLEASE atom EOL stmt* [BULLSHIT EOL stmt*]
- * YOU HAVE NO RESPECT FOR LOGIC EOL */
+/* (TALK TO THE HAND | WHISPER TO THE HAND | DILLON! YOU SON OF A BITCH)
+ * arg (',' arg)* EOL; a single TALK TO THE HAND operand is a 1.x slot. */
+static Stmt *parse_print(Parser *p) {
+    Token kw = p_advance(p);
+    Stmt *s = ast_new_stmt(&p->c->arena, STMT_PRINT, kw.span);
+    const char *after = arena_printf(&p->c->arena, "after `%s`", p_phrase(kw.kind));
+    s->print.kind = kw.kind == TK_TALK_TO_THE_HAND     ? PRINT_LINE
+                    : kw.kind == TK_WHISPER_TO_THE_HAND ? PRINT_NO_NEWLINE
+                                                        : PRINT_STDERR;
+    if (!p->dialect.new_syntax) {
+        if (s->print.kind != PRINT_LINE) {
+            p_t1_reject(p, kw.span, arena_printf(&p->c->arena, "`%s`", p_phrase(kw.kind)));
+            p_recover(p);
+            return p_error_stmt(p, kw.span);
+        }
+        return parse_print_t1(p, &kw, s);
+    }
+    for (;;) {
+        const Token *t = p_peek(p);
+        Expr *a;
+        if (vec_len(s->print.args) == 0 && s->print.kind == PRINT_LINE && t->kind != TK_STRING &&
+            !p_can_start_expr(t->kind) && !op_infix(t->kind)) {
+            a = parse_atom(p, after, kw.span); /* E0106, as in 1.x */
+        } else {
+            a = parse_expr(p, vec_len(s->print.args) == 0 ? after : "after `,`");
+            if (a->kind == EXPR_ERROR) a = NULL;
+        }
+        if (!a) {
+            p_recover(p);
+            return p_error_stmt(p, s->span);
+        }
+        vec_push(&p->c->arena, s->print.args, a);
+        s->span = span_join(s->span, p_outer_span(a));
+        if (p_kind(p) != TK_COMMA) break;
+        p_advance(p);
+    }
+    if (s->print.kind == PRINT_LINE && vec_len(s->print.args) == 1 && !p_finish_legacy_literal(p, s->print.args[0])) {
+        p_recover(p);
+        return p_error_stmt(p, s->span);
+    }
+    if (!p_expect_eol(p, vec_len(s->print.args) == 1 ? "the `TALK TO THE HAND` operand" : "the last value"))
+        return p_error_stmt(p, s->span);
+    return s;
+}
+
+static bool is_word_token(const Token *t) { return t->kind == TK_IDENT || t->kind == TK_ERROR; }
+static bool is_if_opener(TokenKind k) { return k == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE; }
+
+/* The condition after `kw` (if, else-if, while): a 1.x slot. On error the
+ * line is skipped and an EXPR_ERROR stands in (the body still follows). */
+static Expr *parse_cond(Parser *p, Stmt *s, const Token *kw, const char *eol_after) {
+    Expr *cond = parse_legacy_slot(p, arena_printf(&p->c->arena, "after `%s`", p_phrase(kw->kind)), kw->span);
+    if (!cond) {
+        p_skip_line(p);
+        return p_error_expr(p, kw->span);
+    }
+    s->span = span_join(kw->span, p_outer_span(cond));
+    p_expect_eol(p, eol_after);
+    return cond;
+}
+
+/* BECAUSE I'M GOING TO SAY PLEASE cond EOL stmt*
+ * (BULLSHIT BECAUSE I'M GOING TO SAY PLEASE cond EOL stmt*)*
+ * [BULLSHIT EOL stmt*] YOU HAVE NO RESPECT FOR LOGIC EOL
+ * Each else-if is an STMT_IF (is_else_if) alone in the else_block of the
+ * previous one; the whole chain is one BlockFrame and every if of it gets
+ * the closer's end_span. */
 static Stmt *parse_if(Parser *p) {
     Token kw = p_advance(p);
-    Stmt *s;
-    Expr *cond;
+    Stmt *s, *cur;
+    Stmt **chain = NULL; /* the attached ifs of the chain, outermost first */
     BlockEnd end;
-    Span last;
+    Span cur_open, end_span;
+    size_t i;
     if (vec_len(p->blocks) > MAX_BLOCK_DEPTH) return skip_too_deep(p, &kw);
     s = ast_new_stmt(&p->c->arena, STMT_IF, kw.span);
-    cond = parse_atom(p, "after `BECAUSE I'M GOING TO SAY PLEASE`", kw.span);
-    if (!cond) {
-        cond = p_error_expr(p, kw.span);
-        p_skip_line(p); /* the body still follows */
-    } else {
-        s->span = span_join(kw.span, cond->span);
-        p_expect_eol(p, "the condition");
-    }
-    s->if_.cond = cond;
+    s->if_.cond = parse_cond(p, s, &kw, "the condition");
     push_frame(p, kw.kind, kw.span);
-    end = parse_block_stmts(p, &s->if_.then_block);
-    last = kw.span;
-    if (end == BE_MID) {
+    vec_push(&p->c->arena, chain, s);
+    cur = s;
+    cur_open = kw.span;
+    end = parse_block_stmts(p, &cur->if_.then_block);
+    while (end == BE_MID) {
         Token el = p_advance(p);
-        s->if_.has_else = true;
-        s->if_.else_span = el.span;
-        s->if_.then_block.span = span_join(kw.span, el.span);
-        if (p_kind(p) == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
-            p_unsupported(p, p_peek(p)->span, "else-if chains (`BULLSHIT BECAUSE I'M GOING TO SAY PLEASE`)", "M2");
-            p_skip_line(p);
-        } else {
-            p_expect_eol(p, "`BULLSHIT`");
+        if (el.kind == TK_BULLSHIT && is_word_token(p_peek(p))) {
+            /* `BULLSHIT BECAUSE I'M GOING TO SAY PLEAZE c`: a misspelt
+             * else-if (the typo is reported, as is any lexer error on it) */
+            p_phrase_typo_if(p, is_if_opener);
+            if (p_kind(p) == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
+                Token rest = p_advance(p);
+                el.kind = TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE;
+                el.span = span_join(el.span, rest.span);
+            }
         }
+        cur->if_.has_else = true;
+        cur->if_.else_span = el.span;
+        cur->if_.then_block.span = span_join(cur_open, el.span);
+        if (el.kind == TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
+            Stmt *arm = ast_new_stmt(&p->c->arena, STMT_IF, el.span);
+            arm->if_.is_else_if = true;
+            if (!p->dialect.new_syntax)
+                p_t1_reject(p, el.span, "the one-line else-if `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE`");
+            arm->if_.cond = parse_cond(p, arm, &el, "the condition");
+            /* every arm nests one level deeper in the AST, but the arms do not
+             * nest in the source: every pass walks a chain iteratively, so
+             * a chain of any length is fine and only real block nesting
+             * counts towards E0111 */
+            vec_push(&p->c->arena, cur->if_.else_block.stmts, arm);
+            vec_push(&p->c->arena, chain, arm);
+            cur = arm;
+            cur_open = el.span;
+            end = parse_block_stmts(p, &arm->if_.then_block);
+            continue;
+        }
+        p_expect_eol(p, "`BULLSHIT`");
         vec_last(p->blocks).mid = TK_NONE;
-        end = parse_block_stmts(p, &s->if_.else_block);
-        last = el.span;
+        end = parse_block_stmts(p, &cur->if_.else_block);
+        break;
     }
-    s->if_.end_span = finish_block(p, end);
-    if (s->if_.has_else) {
-        s->if_.else_block.span = span_join(last, s->if_.end_span);
-    } else {
-        s->if_.then_block.span = span_join(kw.span, s->if_.end_span);
+    end_span = finish_block(p, end);
+    for (i = 0; i < vec_len(chain); i++) {
+        Stmt *c = chain[i];
+        Span open = i == 0 ? kw.span : c->span;
+        c->if_.end_span = end_span;
+        if (c->if_.has_else)
+            c->if_.else_block.span = span_join(c->if_.else_span, end_span);
+        else
+            c->if_.then_block.span = span_join(open, end_span);
     }
     (void)vec_pop(p->blocks);
     return s;
 }
 
-/* STICK AROUND atom EOL stmt* CHILL EOL */
+/* STICK AROUND cond EOL stmt* CHILL EOL */
 static Stmt *parse_while(Parser *p) {
     Token kw = p_advance(p);
     Stmt *s;
-    Expr *cond;
     BlockEnd end;
     if (vec_len(p->blocks) > MAX_BLOCK_DEPTH) return skip_too_deep(p, &kw);
     s = ast_new_stmt(&p->c->arena, STMT_WHILE, kw.span);
-    cond = parse_atom(p, "after `STICK AROUND`", kw.span);
-    if (!cond) {
-        cond = p_error_expr(p, kw.span);
-        p_skip_line(p);
-    } else {
-        s->span = span_join(kw.span, cond->span);
-        p_expect_eol(p, "the loop condition");
-    }
-    s->while_.cond = cond;
+    s->while_.cond = parse_cond(p, s, &kw, "the loop condition");
     push_frame(p, kw.kind, kw.span);
     end = parse_block_stmts(p, &s->while_.body);
     s->while_.end_span = finish_block(p, end);
@@ -830,29 +1069,255 @@ static Stmt *parse_while(Parser *p) {
     return s;
 }
 
-/* I'LL BE BACK [atom] EOL */
+/* I'LL BE BACK [expr] EOL */
 static Stmt *parse_return(Parser *p) {
     Token kw = p_advance(p);
     Stmt *s = ast_new_stmt(&p->c->arena, STMT_RETURN, kw.span);
     Expr *v;
-    if (p_at_eol(p)) {
+    if (p_at_eol(p) || p_kind(p) == TK_SHUT_UP) {
         p_expect_eol(p, "`I'LL BE BACK`");
         return s;
     }
-    v = parse_atom(p, "after `I'LL BE BACK`", kw.span);
+    v = parse_legacy_slot(p, "after `I'LL BE BACK`", kw.span);
     if (!v) {
         p_recover(p);
         return p_error_stmt(p, kw.span);
     }
     s->ret.value = v;
-    s->span = span_join(kw.span, v->span);
+    s->span = span_join(kw.span, p_outer_span(v));
     if (!p_expect_eol(p, "the return value")) return p_error_stmt(p, s->span);
+    return s;
+}
+
+/* An assignment target (M2: a name). `*p`, `a[i]` and `s.f` are E0199
+ * (M4/M5). Returns NULL after reporting (nothing skipped). */
+static Expr *parse_lvalue(Parser *p, const Token *kw) {
+    Ident name;
+    Expr *target;
+    const Token *t = p_peek(p);
+    if (p->dialect.new_syntax && t->kind == TK_STAR) {
+        p_unsupported(p, t->span, "assignments through a pointer (`*p`)", "M4");
+        return NULL;
+    }
+    if (!p_parse_name(p, kw->kind, kw->span, &name)) return NULL;
+    target = ast_new_expr(&p->c->arena, EXPR_NAME, name.span);
+    target->name = name;
+    t = p_peek(p);
+    if (p->dialect.new_syntax && (t->kind == TK_LBRACKET || t->kind == TK_DOT)) {
+        p_unsupported(p, t->span,
+                      t->kind == TK_LBRACKET ? "assignments to an element (`a[i]`)" : "assignments to a member (`s.f`)",
+                      t->kind == TK_LBRACKET ? "M4" : "M5");
+        return NULL;
+    }
+    return target;
+}
+
+/* Does `x op= (a rhs_op b)` differ from the chain reading `(x op a) rhs_op b`
+ * when both operators have the same precedence? Only re-association of +/-
+ * over + and of an operator with itself for * & | ^ is exact (two's
+ * complement wrapping); - / % << >> on the left, and * over / or %, are not. */
+static bool same_prec_regroups(BinOp op, BinOp rhs_op) {
+    if (op == BIN_ADD) return rhs_op != BIN_ADD && rhs_op != BIN_SUB;
+    if (op == BIN_MUL || op == BIN_BITAND || op == BIN_BITOR || op == BIN_BITXOR) return rhs_op != op;
+    return true;
+}
+
+/* W0411: the right-hand side of a compound assignment is one expression, so
+ * `x YOU'RE FIRED c GET UP 1` is x *= (c + 1), not the chain-style
+ * (x * c) + 1. Fires for an unparenthesised operator of lower precedence
+ * than the compound one (§4.4), and for one of equal precedence that does
+ * not re-associate (`x GET DOWN 3 GET DOWN 1` is x - (3 - 1)), whose result
+ * differs from the chain reading just the same. */
+static void check_compound_rhs(Parser *p, const Stmt *s, const Token *op_tok, const OpInfo *op) {
+    DiagEngine *e = &p->c->diag;
+    const Expr *v = s->assign.value;
+    const char *x = s->assign.target->name.name;
+    const char *sym = p_spelling(op_tok->kind);
+    Diagnostic *d;
+    Span vs = p_outer_span(v);
+    bool ternary = false;
+    if (v->parens != 0) return;
+    if (v->kind == EXPR_BINARY) {
+        OpPrec vp = binop_prec(v->binary.op);
+        if (vp > op->prec || (vp == op->prec && !same_prec_regroups(op->bin, v->binary.op))) return;
+        d = diag_report(e, DIAG_W0411, v->binary.op_span,
+                        "the right-hand side of a compound `%s` is one expression: this is `%s %s (%s)`", sym, x, sym,
+                        p_span_str_short(p, vs));
+        if (vp == op->prec)
+            diag_primary_label(e, d, "same precedence as `%s`, but grouped first", sym);
+        else
+            diag_primary_label(e, d, "lower precedence than `%s`", sym);
+    } else if (v->kind == EXPR_TERNARY) {
+        ternary = true;
+        d = diag_report(e, DIAG_W0411, v->ternary.if_span,
+                        "the right-hand side of a compound `%s` is one expression: this is `%s %s (%s)`", sym, x, sym,
+                        p_span_str_short(p, vs));
+        diag_primary_label(e, d, "the whole ternary is the right-hand side");
+    } else {
+        return;
+    }
+    diag_label(e, d, op_tok->span, "applies to the whole right-hand side");
+    if (ternary) {
+        /* a ternary cannot follow `x OP` unparenthesised (E0408), so there is
+         * no other one-line reading to offer */
+        diag_help(e, d, "add parentheses to make this explicit");
+    } else {
+        diag_help(e, d,
+                  "add parentheses to make this explicit; to apply C precedence to the whole line instead, use "
+                  "the one-line form `GET TO THE CHOPPER %s HERE IS MY INVITATION %s %s %s`",
+                  x, x, sym, p_span_str_short(p, vs));
+    }
+    diag_fixit(e, d, span_make(vs.file, vs.lo, vs.lo), "(");
+    diag_fixit(e, d, span_make(vs.file, vs.hi, vs.hi), ")");
+}
+
+static bool accept_assign_op(TokenKind k) { return k == TK_HERE_IS_MY_INVITATION || op_infix(k) != NULL; }
+
+/* The one-line form after the target: HERE IS MY INVITATION expr EOL (the
+ * current token is HERE IS MY INVITATION). */
+static Stmt *parse_assign_rest(Parser *p, Stmt *s) {
+    const Token *t = p_peek(p);
+    Token ot;
+    Expr *v;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, t->span, "a one-line assignment (`GET TO THE CHOPPER x HERE IS MY INVITATION ...`)");
+        p_skip_line(p);
+        p_skip_chain_rest(p);
+        return p_error_stmt(p, s->span);
+    }
+    ot = p_advance(p);
+    v = parse_expr(p, "after `HERE IS MY INVITATION`");
+    if (v->kind == EXPR_ERROR) {
+        p_recover(p);
+        return p_error_stmt(p, s->span);
+    }
+    s->assign.form = ASSIGN_ONE_LINE;
+    s->assign.op_span = ot.span;
+    s->assign.value = v;
+    s->span = span_join(s->span, p_outer_span(v));
+    if (!p_expect_eol(p, "the assigned value")) return p_error_stmt(p, s->span);
+    return s;
+}
+
+/* GET TO THE CHOPPER lvalue
+ *   ( EOL chain | HERE IS MY INVITATION expr EOL | cop expr EOL | badop: E0115 )
+ * One token of lookahead after the target decides (§4.4, parse_expr.h). */
+static Stmt *parse_assign(Parser *p) {
+    Token kw = p_advance(p);
+    DiagEngine *e = &p->c->diag;
+    Expr *target = parse_lvalue(p, &kw), *v;
+    Stmt *s;
+    const Token *t;
+    const OpInfo *op;
+    Token ot;
+    if (!target) {
+        p_skip_line(p);
+        p_skip_chain_rest(p);
+        return p_error_stmt(p, kw.span);
+    }
+    s = ast_new_stmt(&p->c->arena, STMT_ASSIGN, span_join(kw.span, target->span));
+    s->assign.target = target;
+    t = p_peek(p);
+    if (p_kind_at_eol(t->kind) || t->kind == TK_SHUT_UP) return parse_chain_body(p, &kw, s);
+
+    if (t->kind == TK_HERE_IS_MY_INVITATION) return parse_assign_rest(p, s);
+
+    if (is_word_token(t)) {
+        /* `GET TO THE CHOPPER a WHAT A HOTHED 2` (§7 phrase typos): reported,
+         * then parsed as the phrase it was close to */
+        bool fixed = p_phrase_typo_if(p, accept_assign_op);
+        t = p_peek(p); /* the token buffer was rebuilt either way */
+        if (fixed && t->kind == TK_HERE_IS_MY_INVITATION) return parse_assign_rest(p, s);
+    }
+    op = op_infix(t->kind);
+    if (!op) {
+        if (!p->dialect.new_syntax) {
+            p_expect_eol(p, "the variable name");
+        } else if (!already_reported_tok(t)) {
+            Diagnostic *d = diag_report(e, DIAG_E0101, t->span,
+                                        "expected end of line, `HERE IS MY INVITATION` or a compound assignment "
+                                        "operator after `GET TO THE CHOPPER %s`, found %s",
+                                        target->name.name, p_describe(p, t));
+            diag_primary_label(e, d, "unexpected here");
+            diag_help(e, d, "`GET TO THE CHOPPER x HERE IS MY INVITATION value` assigns; `GET TO THE CHOPPER x GET "
+                            "UP value` adds; a chain starts with `GET TO THE CHOPPER x` alone on its line");
+        }
+        p_skip_line(p);
+        p_skip_chain_rest(p);
+        return p_error_stmt(p, s->span);
+    }
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, t->span, "a compound assignment (`GET TO THE CHOPPER x GET UP 1`)");
+        p_skip_line(p);
+        p_skip_chain_rest(p);
+        return p_error_stmt(p, s->span);
+    }
+    ot = p_advance(p);
+    if (!binop_compound_ok(op->bin)) {
+        const char *x = target->name.name;
+        Diagnostic *d = diag_report(e, DIAG_E0115, ot.span, "`%s` cannot be used as a compound assignment",
+                                    p_spelling(ot.kind));
+        diag_primary_label(e, d, "a %s operator", binop_class(op->bin) == OPC_LOGICAL ? "logical" : "comparison");
+        diag_note(e, d, span_none(),
+                  "compound assignment exists only for the arithmetic, bitwise and shift operators");
+        {
+            /* the rest of the line, as written */
+            const char *text = p->src->text;
+            uint32_t end = ot.span.lo;
+            while (end < p->src->len && text[end] != '\n') end++;
+            while (end > ot.span.lo && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r')) end--;
+            diag_help(e, d, "to assign the result, use the one-line form: `GET TO THE CHOPPER %s HERE IS MY INVITATION %s %s`",
+                      x, x, p_span_str(p, span_make(ot.span.file, ot.span.lo, end)));
+        }
+        diag_fixit(e, d, span_make(ot.span.file, ot.span.lo, ot.span.lo),
+                   arena_printf(&p->c->arena, "HERE IS MY INVITATION %s ", x));
+        p_recover(p);
+        return p_error_stmt(p, s->span);
+    }
+    p_symbol_warning(p, &ot, binop_phrase(op->bin));
+    v = parse_expr(p, arena_printf(&p->c->arena, "after `%s`", p_spelling(ot.kind)));
+    if (v->kind == EXPR_ERROR) {
+        p_recover(p);
+        return p_error_stmt(p, s->span);
+    }
+    s->assign.form = ASSIGN_COMPOUND;
+    s->assign.op = op->bin;
+    s->assign.op_span = ot.span;
+    s->assign.value = v;
+    s->span = span_join(s->span, p_outer_span(v));
+    check_compound_rhs(p, s, &ot, op);
+    if (!p_expect_eol(p, "the right-hand side")) return p_error_stmt(p, s->span);
+    return s;
+}
+
+/* IT'S TURBO TIME lvalue EOL / HE'LL LIVE lvalue EOL */
+static Stmt *parse_incdec(Parser *p) {
+    Token kw = p_advance(p);
+    Expr *target;
+    Stmt *s;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, arena_printf(&p->c->arena, "`%s`", p_phrase(kw.kind)));
+        p_recover(p);
+        return p_error_stmt(p, kw.span);
+    }
+    target = parse_lvalue(p, &kw);
+    if (!target) {
+        p_recover(p);
+        return p_error_stmt(p, kw.span);
+    }
+    s = ast_new_stmt(&p->c->arena, STMT_ASSIGN, span_join(kw.span, target->span));
+    s->assign.form = kw.kind == TK_ITS_TURBO_TIME ? ASSIGN_INC : ASSIGN_DEC;
+    s->assign.op = kw.kind == TK_ITS_TURBO_TIME ? BIN_ADD : BIN_SUB;
+    s->assign.op_span = kw.span;
+    s->assign.target = target;
+    if (!p_expect_eol(p, "the variable name")) return p_error_stmt(p, s->span);
     return s;
 }
 
 /* One statement inside a block; the current token is not a closer of this
  * or an enclosing block. Returns the statement, or NULL when nothing is to
- * be recorded (a phrase typo was rewritten: the caller re-dispatches). */
+ * be recorded (a phrase typo was rewritten, or a comment was skipped: the
+ * caller re-dispatches). */
 static Stmt *parse_stmt(Parser *p) {
     const Token *t = p_peek(p);
     Span span = t->span;
@@ -862,9 +1327,14 @@ static Stmt *parse_stmt(Parser *p) {
     case TK_HEY_CHRISTMAS_TREE:
         return parse_decl(p);
     case TK_TALK_TO_THE_HAND:
+    case TK_WHISPER_TO_THE_HAND:
+    case TK_DILLON_YOU_SON_OF_A_BITCH:
         return parse_print(p);
     case TK_GET_TO_THE_CHOPPER:
-        return parse_chain_assign(p);
+        return parse_assign(p);
+    case TK_ITS_TURBO_TIME:
+    case TK_HELL_LIVE:
+        return parse_incdec(p);
     case TK_BECAUSE_IM_GOING_TO_SAY_PLEASE:
         return parse_if(p);
     case TK_STICK_AROUND:
@@ -874,6 +1344,13 @@ static Stmt *parse_stmt(Parser *p) {
         return parse_call_stmt(p);
     case TK_ILL_BE_BACK:
         return parse_return(p);
+    case TK_SHUT_UP: {
+        /* a comment line (normally skipped by p_skip_newlines already) */
+        Token c = p_advance(p);
+        if (!p->dialect.new_syntax) p_t1_reject(p, c.span, "the `SHUT UP` comment (use `//`)");
+        p_skip_line(p);
+        return NULL;
+    }
     case TK_WHAT_THE_FUCK_DID_I_DO_WRONG:
         p_unsupported(p, span, "panic statements (`WHAT THE FUCK DID I DO WRONG`)", "M7");
         break;
@@ -894,8 +1371,10 @@ static Stmt *parse_stmt(Parser *p) {
         diag_primary_label(e, d, "not a statement");
         break;
     case TK_ERROR:
-    case TK_CHAR:
-        break; /* reported by the lexer */
+        /* reported by the lexer; a rejected apostrophe word may still be a
+         * phrase typo to recover from (`I'LL BE BAK x`) */
+        if (p_try_phrase_typo(p)) return NULL;
+        break;
     default:
         if (tk_is_keyword(t->kind) && (kw_class(t->kind) == KC_BINOP || t->kind == TK_HERE_IS_MY_INVITATION)) {
             d = diag_report(e, DIAG_E0101, span, "`%s` is only valid inside a `GET TO THE CHOPPER` chain",
@@ -1031,6 +1510,8 @@ static void parse_method(Parser *p) {
     decl->span = f->body.span;
 }
 
+static bool is_toplevel_opener_kind(TokenKind k) { return is_toplevel_opener(k); }
+
 AstModule *parse_module(Compiler *c, const SourceFile *src) {
     Parser p;
     bool saw_anything = false;
@@ -1064,6 +1545,11 @@ AstModule *parse_module(Compiler *c, const SourceFile *src) {
             parse_method(&p);
             continue;
         }
+        /* a misspelt top-level opener, even one the lexer broke (`IT'S
+         * SHOWTME`) or inside a body being skipped, is recovered so the
+         * block that follows is parsed rather than skipped */
+        if (p_phrase_typo_if(&p, is_toplevel_opener_kind)) continue;
+        t = p_peek(&p); /* the token buffer may have been rebuilt */
         if (lost) {
             if (is_function_closer(k)) lost = false;
             p_skip_line(&p);
@@ -1074,7 +1560,7 @@ AstModule *parse_module(Compiler *c, const SourceFile *src) {
             lost = true;
             continue;
         }
-        if (is_block_closer(k) || k == TK_ENOUGH_TALK || k == TK_BULLSHIT) {
+        if (is_block_closer(k) || k == TK_ENOUGH_TALK || is_else_token(k)) {
             d = diag_report(e, DIAG_E0104, t->span, "`%s` does not close any open block", p_phrase(k));
             diag_primary_label(e, d, "no matching opener");
             p_skip_line(&p);

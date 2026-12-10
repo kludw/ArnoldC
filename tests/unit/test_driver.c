@@ -506,7 +506,7 @@ static const char RT_PROGRAM[] =
     "    ar_rt_init(argc, argv);\n"
     "    if (argc < 2) return 2;\n"
     "    if (streq(argv[1], \"print\")) {\n"
-    "        int *p = (int *)ar_alloc(10, sizeof(int), __FILE__, __LINE__);\n"
+    "        int *p = (int *)ar_alloc(10, sizeof(int), __FILE__, __LINE__, 0);\n"
     "        ar_print_str(\"hello world\", 11); ar_print_newline();\n"
     "        ar_print_i64(INT64_MIN); ar_print_newline();\n"
     "        ar_print_i64(-42); ar_print_newline();\n"
@@ -520,14 +520,14 @@ static const char RT_PROGRAM[] =
     "    }\n"
     "    if (streq(argv[1], \"read\")) {\n"
     "        int i, n = num(argv[2]);\n"
-    "        for (i = 0; i < n; i++) { ar_print_i64(ar_read_int(\"in.arnoldc\", 3)); ar_print_newline(); }\n"
+    "        for (i = 0; i < n; i++) { ar_print_i64(ar_read_int(\"in.arnoldc\", 3, 0)); ar_print_newline(); }\n"
     "        return 0;\n"
     "    }\n"
     "    if (streq(argv[1], \"div\")) {\n"
     "        volatile int32_t z = 0;\n"
     "        ar_print_str(\"before\", 6);\n"
     "#line 22 \"score.arnoldc\"\n"
-    "        return ar_div_i32(1, z, __FILE__, __LINE__);\n"
+    "        return ar_div_i32(1, z, __FILE__, __LINE__, 31);\n"
     "    }\n"
     "    if (streq(argv[1], \"null\")) {\n"
     "        volatile int *volatile p = 0;\n"
@@ -536,8 +536,8 @@ static const char RT_PROGRAM[] =
     "        return 0;\n"
     "    }\n"
     "    if (streq(argv[1], \"stack\")) return deep(1);\n"
-    "    if (streq(argv[1], \"oom\")) { ar_alloc(SIZE_MAX, 16, \"big.arnoldc\", 5); return 0; }\n"
-    "    if (streq(argv[1], \"panic\")) ar_panic(AR_PANIC_EXPLICIT, \"p.arnoldc\", 9, \"I'll be back\");\n"
+    "    if (streq(argv[1], \"oom\")) { ar_alloc(SIZE_MAX, 16, \"big.arnoldc\", 5, 0); return 0; }\n"
+    "    if (streq(argv[1], \"panic\")) ar_panic(AR_PANIC_EXPLICIT, \"p.arnoldc\", 9, 0, \"I'll be back\");\n"
     "    return 3;\n"
     "}\n";
 
@@ -614,7 +614,7 @@ static void test_runtime_program(TestState *ts, const char *dir) {
     r = RUN("./rtprog div");
     CHECK(ts, r.exited && r.exit_code == 1);
     CHECK_STR(ts, r.out, "before");
-    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (score.arnoldc:22)\n");
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (score.arnoldc:22:31)\n");
     r = RUN("./rtprog panic");
     CHECK(ts, r.exited && r.exit_code == 1);
     CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: I'll be back (p.arnoldc:9)\n");
@@ -888,8 +888,8 @@ static void test_cli(TestState *ts, const char *dir) {
     r = CLI("cp hello.arnoldc rt.arnoldc && XDG_CACHE_HOME=\"$PWD/xdg-cold\" '%s' --plain run rt.arnoldc", bin);
     CHECK(ts, r.exited && r.exit_code == 0);
     CHECK_STR(ts, r.out, "hello world\n");
-    r = CLI("cp hello.arnoldc arnold_rt.o.arnoldc && XDG_CACHE_HOME= HOME=/nonexistent-home "
-            "'%s' --plain run rt.arnoldc && XDG_CACHE_HOME= HOME=/nonexistent-home '%s' --plain run arnold_rt.o.arnoldc",
+    r = CLI("cp hello.arnoldc arnold_rt.o.arnoldc && XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" "
+            "'%s' --plain run rt.arnoldc && XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" '%s' --plain run arnold_rt.o.arnoldc",
             bin, bin);
     CHECK(ts, r.exited && r.exit_code == 0);
     CHECK_STR(ts, r.out, "hello world\nhello world\n");
@@ -899,17 +899,20 @@ static void test_cli(TestState *ts, const char *dir) {
     CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]"));
     CHECK(ts, r.err && !strstr(r.err, "E0699"));
 
+    /* HOME below a regular file (hello.arnoldc/home) can never be created,
+     * not even by root (ENOTDIR), so these cases have no cache however the
+     * suite is run (a root container can create /nonexistent). */
     /* Without a writable cache the runtime is built in the temp dir silently
      * (W0638 is off by default), so -Werror does not fail a good program;
      * when W0638 is enabled and promoted, nothing is built or run. */
-    r = CLI("rm -f nocache && XDG_CACHE_HOME= HOME=/nonexistent '%s' --plain -Werror hello.arnoldc -o nocache "
+    r = CLI("rm -f nocache && XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" '%s' --plain -Werror hello.arnoldc -o nocache "
             "&& ./nocache", bin);
     CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
     CHECK_STR(ts, r.out, "hello world\n");
-    r = CLI("XDG_CACHE_HOME= HOME=/nonexistent '%s' --plain -Werror -Wruntime-cache hello.arnoldc -o nocache2", bin);
+    r = CLI("XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" '%s' --plain -Werror -Wruntime-cache hello.arnoldc -o nocache2", bin);
     CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[W0638]"));
     CHECK(ts, !path_exists(path_join(a, cli, "nocache2")));
-    r = CLI("XDG_CACHE_HOME= HOME=/nonexistent '%s' --plain -Werror -Wruntime-cache run hello.arnoldc", bin);
+    r = CLI("XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" '%s' --plain -Werror -Wruntime-cache run hello.arnoldc", bin);
     CHECK(ts, r.exited && r.exit_code == 1 && r.out && r.out[0] == '\0');
 
     /* Planned flags (§2) are "not supported yet" (E0199), values consumed. */

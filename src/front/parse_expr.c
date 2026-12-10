@@ -1,0 +1,821 @@
+/* parse_expr.c - the Pratt expression parser (§4.4; grammar in parse_expr.h).
+ *
+ * Binding powers come from the operator table (operators.def through
+ * operators.h: op_infix / op_prefix / op_left_bp / op_right_bp); this file
+ * has no precedence table of its own. The loop is the classic one:
+ *
+ *     lhs = nud(min_bp)
+ *     while (op = op_infix(peek)) and op_left_bp(op) >= min_bp:
+ *         advance; rhs = pratt(op_right_bp(op)); lhs = binary(op, lhs, rhs)
+ *
+ * nud handles literals, names, parentheses, prefix operators (with unary
+ * minus folded into an integer literal: `-2147483648` is one literal), the
+ * ternary IF IT BLEEDS ... WE CAN KILL IT ... BULLSHIT ... (its else branch
+ * at the lowest binding power, so it extends to the end of the enclosing
+ * expression), the delimited cast I'M A COP YOU IDIOT(T, e) and the
+ * intrinsics @min(T) / @max(T).
+ *
+ * Operator guidance is reported here as soon as a node is built, and only
+ * for UNparenthesised operands (Expr.parens == 0): E0402 chained
+ * comparisons, E0405 bitwise mixed with a comparison (with a parenthesising
+ * fix-it), W0406 && mixed with ||, E0408 an unparenthesised ternary operand
+ * (fix-it), E0403 an operator phrase in a role it does not have, and W0413
+ * (-Wsymbols, off by default) for a C symbol operator.
+ *
+ * Errors: every failure is reported once and returns an EXPR_ERROR node
+ * (never NULL); the caller then skips the rest of the line.
+ */
+#include <string.h>
+
+#include "compiler.h"
+#include "front/parse_internal.h"
+#include "util/vec.h"
+
+/* The milestone this parser implements; operator rows above it are E0199
+ * (operators.def: prefix `&` and `*` are M4). */
+#define PARSER_MILESTONE 2
+
+/* ---- small helpers ----------------------------------------------------------------- */
+
+const char *p_spelling(TokenKind k) {
+    const KeywordInfo *ki = keyword_info(k);
+    switch (k) {
+    case TK_PLUS: return "+";
+    case TK_MINUS: return "-";
+    case TK_STAR: return "*";
+    case TK_SLASH: return "/";
+    case TK_PERCENT: return "%";
+    case TK_AMP: return "&";
+    case TK_PIPE: return "|";
+    case TK_CARET: return "^";
+    case TK_TILDE: return "~";
+    case TK_BANG: return "!";
+    case TK_EQEQ: return "==";
+    case TK_NE: return "!=";
+    case TK_LT: return "<";
+    case TK_LE: return "<=";
+    case TK_GT: return ">";
+    case TK_GE: return ">=";
+    case TK_SHL: return "<<";
+    case TK_SHR: return ">>";
+    case TK_ANDAND: return "&&";
+    case TK_OROR: return "||";
+    case TK_LPAREN: return "(";
+    case TK_RPAREN: return ")";
+    case TK_COMMA: return ",";
+    default: break;
+    }
+    return ki ? ki->phrase : token_kind_name(k);
+}
+
+const char *p_span_str(Parser *p, Span s) {
+    if (s.file != p->src->id || s.hi < s.lo) return "";
+    return span_one_line(&p->c->arena, p->src, s);
+}
+
+const char *p_span_str_short(Parser *p, Span s) {
+    size_t len, keep = (P_SHORT_TEXT - 5u) / 2u;
+    const char *text;
+    if (s.file != p->src->id || s.hi < s.lo) return "";
+    text = span_one_line(&p->c->arena, p->src, s);
+    len = strlen(text);
+    if (len <= P_SHORT_TEXT) return text;
+    return arena_printf(&p->c->arena, "%.*s ... %.*s", (int)keep, text, (int)keep, text + len - keep);
+}
+
+bool p_can_start_expr(TokenKind k) {
+    switch (k) {
+    case TK_INT:
+    case TK_CHAR:
+    case TK_STRING:
+    case TK_IDENT:
+    case TK_BULLSHIT:
+    case TK_CHILL:
+    case TK_AT_NO_PROBLEMO:
+    case TK_AT_I_LIED:
+    case TK_LPAREN:
+    case TK_IF_IT_BLEEDS:
+    case TK_IM_A_COP_YOU_IDIOT:
+    case TK_INTRINSIC:
+        return true;
+    default:
+        return op_prefix(k) != NULL;
+    }
+}
+
+static Expr *error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
+
+/* "after `GET UP`" for an operand context given as a token kind, or the
+ * caller's text. */
+static const char *ctx_text(Parser *p, const char *ctx, TokenKind ctx_tok) {
+    if (ctx) return ctx;
+    if (ctx_tok == TK_NONE) return "here";
+    return arena_printf(&p->c->arena, "after `%s`", p_spelling(ctx_tok));
+}
+
+static Span at_or_after(Parser *p, const Token *t) {
+    return p_kind_at_eol(t->kind) ? p_after(p->last_span) : t->span;
+}
+
+/* W0413 (-Wsymbols, off by default): a C symbol where the Arnold phrase
+ * `phrase` could be written. The fix-it adds a blank on each side of the
+ * phrase that does not already have one (`a-1` becomes `a GET DOWN 1`). */
+void p_symbol_warning(Parser *p, const Token *t, TokenKind phrase) {
+    DiagEngine *e = &p->c->diag;
+    Diagnostic *d;
+    const char *text = p->src->text;
+    bool space_before, space_after;
+    if (tk_is_keyword(t->kind) || phrase == TK_NONE || !diag_is_enabled(e, DIAG_W0413)) return;
+    d = diag_report(e, DIAG_W0413, t->span, "C symbol `%s` used instead of its Arnold phrase `%s`",
+                    p_spelling(t->kind), p_spelling(phrase));
+    if (!d) return;
+    diag_primary_label(e, d, "say `%s`", p_spelling(phrase));
+    diag_help(e, d, "`arnoldc fmt --arnold` rewrites every symbol operator as its phrase");
+    space_before = t->span.lo == 0 || text[t->span.lo - 1] == ' ' || text[t->span.lo - 1] == '\t' ||
+                   text[t->span.lo - 1] == '\n';
+    space_after = t->span.hi >= p->src->len || text[t->span.hi] == ' ' || text[t->span.hi] == '\t' ||
+                  text[t->span.hi] == '\n' || text[t->span.hi] == '\r';
+    diag_fixit(e, d, t->span,
+               arena_printf(&p->c->arena, "%s%s%s", space_before ? "" : " ", p_spelling(phrase),
+                            space_after ? "" : " "));
+}
+
+/* E0112 at the current token (or right after the previous one at end of
+ * line). Nothing is consumed. */
+static Expr *expected_expr(Parser *p, const char *ctx, TokenKind ctx_tok) {
+    const Token *t = p_peek(p);
+    DiagEngine *e = &p->c->diag;
+    Diagnostic *d;
+    Span at = at_or_after(p, t);
+    if (already_reported_tok(t)) return error_expr(p, t->span);
+    d = diag_report(e, DIAG_E0112, at, "expected an expression %s, found %s", ctx_text(p, ctx, ctx_tok),
+                    p_describe(p, t));
+    diag_primary_label(e, d, "expected a value here");
+    if (tk_is_keyword(t->kind)) {
+        const KeywordInfo *ki = keyword_info(t->kind);
+        if (ki->cls == KC_TYPE)
+            diag_note(e, d, span_none(), "`%s` is a type (`%s`), not a value", ki->phrase, ki->doc);
+        else if (t->kind == TK_WE_CAN_KILL_IT)
+            diag_note(e, d, span_none(), "`WE CAN KILL IT` belongs to a ternary: `IF IT BLEEDS c WE CAN KILL IT a "
+                                         "BULLSHIT b`");
+        else if (!keyword_is_soft(t->kind) && ki->cls != KC_ATLIT)
+            diag_note(e, d, span_none(), "`%s` is an Arnold phrase, not a value", ki->phrase);
+    }
+    return error_expr(p, at);
+}
+
+/* E0199 for syntax of a later milestone, at `span`. */
+static Expr *later(Parser *p, Span span, const char *what, const char *milestone) {
+    p_unsupported(p, span, what, milestone);
+    return error_expr(p, span);
+}
+
+/* ---- literals and names --------------------------------------------------------------- */
+
+static IntLitForm form_of(const Token *t) {
+    if (t->radix == 16) return INTLIT_HEX;
+    if (t->radix == 2) return INTLIT_BIN;
+    return INTLIT_DEC;
+}
+
+/* A (non-legacy) integer literal; '-' folded in when `negative`. */
+static Expr *int_expr(Parser *p, const Token *it, bool negative, Span minus_span) {
+    Span span = negative ? span_join(minus_span, it->span) : it->span;
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_INT, span);
+    e->int_lit.magnitude = it->v.i;
+    e->int_lit.negative = negative;
+    e->int_lit.form = form_of(it);
+    return e;
+}
+
+static Expr *char_expr(Parser *p, const Token *ct) {
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_INT, ct->span);
+    e->int_lit.magnitude = ct->v.i;
+    e->int_lit.form = INTLIT_CHAR;
+    return e;
+}
+
+/* STRING+ : adjacent literals are concatenated (§4.1). */
+static Expr *string_expr(Parser *p) {
+    Token first = p_advance(p);
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_STRING, first.span);
+    if (p_kind(p) != TK_STRING) {
+        e->str_lit.bytes = first.v.s;
+        e->str_lit.len = first.v.s ? intern_len(first.v.s) : 0;
+        return e;
+    }
+    {
+        StrBuf sb;
+        strbuf_init(&sb, &p->c->arena);
+        if (first.v.s) strbuf_append(&sb, first.v.s, intern_len(first.v.s));
+        while (p_kind(p) == TK_STRING) {
+            Token next = p_advance(p);
+            if (next.v.s) strbuf_append(&sb, next.v.s, intern_len(next.v.s));
+            e->span = span_join(e->span, next.span);
+        }
+        e->str_lit.bytes = compiler_intern(p->c, sb.data ? sb.data : "", sb.len);
+        e->str_lit.len = sb.len;
+    }
+    return e;
+}
+
+/* ---- the Pratt core ------------------------------------------------------------------- */
+
+/* Every expression node is one level of recursion in sema and lowering, and
+ * every nesting (parentheses, prefix operators, ternary parts) one in the
+ * parser: both are bounded, like nested blocks (E0111), so a pathological
+ * line cannot overflow the stack. Real expressions stay far below. */
+#define MAX_EXPR_DEPTH 1000
+
+/* `depth` receives the height of the returned tree (a leaf is 1). */
+static Expr *pratt(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth);
+
+static unsigned max2(unsigned a, unsigned b) { return a > b ? a : b; }
+
+/* E0111 once per expression statement; returns the error node. */
+static Expr *too_deep(Parser *p, Span at) {
+    if (!p->expr_too_deep) {
+        DiagEngine *de = &p->c->diag;
+        Diagnostic *d = diag_report(de, DIAG_E0111, at, "expression nested too deeply (more than %u levels)",
+                                    (unsigned)MAX_EXPR_DEPTH);
+        diag_primary_label(de, d, "nested too deeply here");
+        diag_help(de, d, "split the expression with intermediate variables");
+        p->expr_too_deep = true;
+    }
+    return error_expr(p, at);
+}
+
+static bool is_unparen_binary(const Expr *e) { return e->kind == EXPR_BINARY && e->parens == 0; }
+
+static bool is_comparison(const Expr *e) {
+    OpClass k;
+    if (!is_unparen_binary(e)) return false;
+    k = binop_class(e->binary.op);
+    return k == OPC_REL || k == OPC_EQ;
+}
+
+/* Text of [lo, hi) of the source, shortened for a message. */
+static const char *text_between(Parser *p, uint32_t lo, uint32_t hi) {
+    return p_span_str_short(p, span_make(p->src->id, lo, hi));
+}
+
+/* The phrase of a binary node as written (phrase or symbol). */
+static const char *op_written(Parser *p, const Expr *e) { return p_span_str_short(p, e->binary.op_span); }
+
+/* Insert "(" before `s` and ")" after it. */
+static void fixit_parens(Parser *p, Diagnostic *d, Span s) {
+    diag_fixit(&p->c->diag, d, span_make(s.file, s.lo, s.lo), "(");
+    diag_fixit(&p->c->diag, d, span_make(s.file, s.hi, s.hi), ")");
+}
+
+/* The operator checks below run on every binary node the parser builds, so
+ * on malformed input they may fire at many nodes of one long line: each one
+ * asks the engine first (nothing is built for a suppressed diagnostic, e.g.
+ * past --error-limit) and quotes source text through p_span_str_short, so
+ * the cost per reported diagnostic is bounded. */
+
+/* E0402: a comparison whose (unparenthesised) operand is a comparison. */
+static void check_chained_comparison(Parser *p, const Expr *e) {
+    DiagEngine *de = &p->c->diag;
+    const Expr *l = e->binary.lhs, *r = e->binary.rhs;
+    const Expr *inner = is_comparison(l) ? l : is_comparison(r) ? r : NULL;
+    Diagnostic *d;
+    Span all = p_outer_span(e);
+    if (!inner || !diag_will_report(de, DIAG_E0402)) return;
+    d = diag_report(de, DIAG_E0402, e->binary.op_span, "comparisons cannot be chained: `%s`",
+                    p_span_str_short(p, all));
+    diag_primary_label(de, d, "this compares the result of another comparison");
+    diag_label(de, d, inner->binary.op_span, "the other comparison");
+    if (inner == l) {
+        /* (x A y) B z: x A y KNOCK KNOCK y B z */
+        const Expr *y = inner->binary.rhs;
+        diag_help(de, d, "to test both, join two comparisons: `%s KNOCK KNOCK %s %s %s`",
+                  p_span_str_short(p, p_outer_span(l)), p_span_str_short(p, p_outer_span(y)), op_written(p, e),
+                  p_span_str_short(p, p_outer_span(r)));
+    } else {
+        /* x A (y B z): x A y KNOCK KNOCK y B z */
+        const Expr *y = inner->binary.lhs;
+        diag_help(de, d, "to test both, join two comparisons: `%s %s %s KNOCK KNOCK %s`",
+                  p_span_str_short(p, p_outer_span(l)), op_written(p, e), p_span_str_short(p, p_outer_span(y)),
+                  p_span_str_short(p, p_outer_span(r)));
+    }
+    diag_note(de, d, span_none(), "to compare the result of a comparison, parenthesise it");
+}
+
+/* E0405: a bitwise operator with an unparenthesised comparison operand. */
+static void check_bitwise_comparison(Parser *p, const Expr *e) {
+    DiagEngine *de = &p->c->diag;
+    const Expr *l = e->binary.lhs, *r = e->binary.rhs;
+    Diagnostic *d;
+    Span all = p_outer_span(e);
+    Span meant;
+    const char *meant_text, *c_text;
+    const Expr *cmp;
+    bool lc = is_comparison(l), rc = is_comparison(r);
+    if ((!lc && !rc) || !diag_will_report(de, DIAG_E0405)) return;
+    if (lc && rc) {
+        /* (x == y) & (z == w): C's grouping is the only sensible one; the
+         * fix makes it explicit */
+        c_text = arena_printf(&p->c->arena, "(%s) %s (%s)", p_span_str_short(p, p_outer_span(l)), op_written(p, e),
+                              p_span_str_short(p, p_outer_span(r)));
+        d = diag_report(de, DIAG_E0405, e->binary.op_span,
+                        "bitwise `%s` mixed with the comparisons `%s` and `%s` without parentheses", op_written(p, e),
+                        op_written(p, l), op_written(p, r));
+        diag_primary_label(de, d, "bitwise operator");
+        diag_label(de, d, l->binary.op_span, "comparison");
+        diag_label(de, d, r->binary.op_span, "comparison");
+        diag_note(de, d, span_none(), "C's precedence groups this as `%s`", c_text);
+        diag_help(de, d, "parenthesise both comparisons: `%s`", c_text);
+        fixit_parens(p, d, p_outer_span(l));
+        fixit_parens(p, d, p_outer_span(r));
+        return;
+    }
+    if (rc) {
+        /* L & (x == y), meant (L & x) == y */
+        cmp = r;
+        meant = span_join(p_outer_span(l), p_outer_span(r->binary.lhs));
+        c_text = arena_printf(&p->c->arena, "%s(%s)", text_between(p, all.lo, p_outer_span(r).lo),
+                              p_span_str_short(p, p_outer_span(r)));
+    } else {
+        /* (x == y) & R, meant x == (y & R) */
+        cmp = l;
+        meant = span_join(p_outer_span(l->binary.rhs), p_outer_span(r));
+        c_text = arena_printf(&p->c->arena, "(%s)%s", p_span_str_short(p, p_outer_span(l)),
+                              text_between(p, p_outer_span(l).hi, all.hi));
+    }
+    meant_text = arena_printf(&p->c->arena, "%s(%s)%s", text_between(p, all.lo, meant.lo), p_span_str_short(p, meant),
+                              text_between(p, meant.hi, all.hi));
+    d = diag_report(de, DIAG_E0405, e->binary.op_span,
+                    "bitwise `%s` mixed with the comparison `%s` without parentheses", op_written(p, e),
+                    op_written(p, cmp));
+    diag_primary_label(de, d, "bitwise operator");
+    diag_label(de, d, cmp->binary.op_span, "comparison");
+    diag_note(de, d, span_none(), "C's precedence groups this as `%s`, which is rarely what was meant", c_text);
+    diag_help(de, d, "add parentheses: `%s` (or `%s` if C's grouping is intended)", meant_text, c_text);
+    fixit_parens(p, d, meant);
+}
+
+/* W0406: && and || mixed without parentheses. */
+static void check_logical_mix(Parser *p, const Expr *e) {
+    DiagEngine *de = &p->c->diag;
+    BinOp other = e->binary.op == BIN_LAND ? BIN_LOR : BIN_LAND;
+    const Expr *l = e->binary.lhs, *r = e->binary.rhs;
+    const Expr *inner = (is_unparen_binary(l) && l->binary.op == other)   ? l
+                        : (is_unparen_binary(r) && r->binary.op == other) ? r
+                                                                          : NULL;
+    const Expr *and_part;
+    Diagnostic *d;
+    if (!inner || !diag_will_report(de, DIAG_W0406)) return;
+    and_part = e->binary.op == BIN_LAND ? e : inner;
+    d = diag_report(de, DIAG_W0406, inner->binary.op_span,
+                    "`%s` and `%s` mixed without parentheses", op_written(p, inner), op_written(p, e));
+    diag_primary_label(de, d, "this binds more tightly");
+    diag_label(de, d, e->binary.op_span, "than this");
+    diag_help(de, d, "add parentheses to make the grouping explicit: `(%s)`",
+              p_span_str_short(p, p_outer_span(and_part)));
+    fixit_parens(p, d, p_outer_span(and_part));
+}
+
+static Expr *binary_expr(Parser *p, const OpInfo *op, Span op_span, Expr *lhs, Expr *rhs) {
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_BINARY, span_join(p_outer_span(lhs), p_outer_span(rhs)));
+    OpClass k = binop_class(op->bin);
+    e->binary.op = op->bin;
+    e->binary.op_span = op_span;
+    e->binary.lhs = lhs;
+    e->binary.rhs = rhs;
+    if (k == OPC_REL || k == OPC_EQ)
+        check_chained_comparison(p, e);
+    else if (k == OPC_BITWISE)
+        check_bitwise_comparison(p, e);
+    else if (k == OPC_LOGICAL)
+        check_logical_mix(p, e);
+    return e;
+}
+
+/* E0199 for postfix syntax after an operand (calls M3, index M4, member M5). */
+static Expr *postfix(Parser *p, Expr *e) {
+    const Token *t = p_peek(p);
+    switch (t->kind) {
+    case TK_LPAREN:
+        return later(p, t->span, "calls inside expressions (`f(a, b)`)", "M3");
+    case TK_LBRACKET:
+        return later(p, t->span, "indexing and slicing (`a[i]`)", "M4");
+    case TK_DOT:
+        return later(p, t->span, "member access (`s.f`)", "M5");
+    default:
+        return e;
+    }
+}
+
+static Expr *paren_expr(Parser *p, unsigned *depth) {
+    Token lp = p_advance(p);
+    DiagEngine *de = &p->c->diag;
+    Expr *e = pratt(p, OP_LOWEST_BP, "inside `(`", TK_NONE, depth);
+    const Token *t;
+    if (e->kind == EXPR_ERROR) return e;
+    t = p_peek(p);
+    if (t->kind != TK_RPAREN) {
+        t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            LineCol lc = p_line_col(p, lp.span);
+            Diagnostic *d = diag_report(de, DIAG_E0113, at_or_after(p, t),
+                                        "expected `)` to close the `(` at %u:%u, found %s", (unsigned)lc.line,
+                                        (unsigned)lc.col, p_describe(p, t));
+            diag_primary_label(de, d, "expected `)`");
+            diag_label(de, d, lp.span, "`(` opened here");
+            diag_fixit(de, d, p_after(p_outer_span(e)), ")");
+        }
+        return error_expr(p, lp.span);
+    }
+    {
+        Token rp = p_advance(p);
+        if (e->parens < 255) e->parens++;
+        e->paren_span = span_join(lp.span, rp.span);
+    }
+    return e;
+}
+
+static bool word_token(const Token *t) { return t->kind == TK_IDENT || t->kind == TK_ERROR; }
+static bool accept_then_kw(TokenKind k) { return k == TK_WE_CAN_KILL_IT; }
+
+/* IF IT BLEEDS cond WE CAN KILL IT then BULLSHIT else */
+static Expr *ternary_expr(Parser *p, unsigned min_bp, unsigned *depth) {
+    Token kw = p_advance(p);
+    DiagEngine *de = &p->c->diag;
+    Expr *cond, *then_, *else_, *e;
+    Token then_kw, else_kw;
+    const Token *t;
+    Diagnostic *d;
+    unsigned dc = 0, dt = 0, dl = 0;
+
+    cond = pratt(p, OP_LOWEST_BP, NULL, kw.kind, &dc);
+    if (cond->kind == EXPR_ERROR) return cond;
+    t = p_peek(p);
+    if (t->kind != TK_WE_CAN_KILL_IT && word_token(t)) {
+        /* `WE CAN KIL IT`: a misspelt separator (§7 phrase typos) */
+        p_phrase_typo_if(p, accept_then_kw);
+        t = p_peek(p);
+    }
+    if (t->kind != TK_WE_CAN_KILL_IT) {
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0116, at_or_after(p, t),
+                            "incomplete ternary: expected `WE CAN KILL IT` after the condition, found %s",
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `WE CAN KILL IT` here");
+            diag_label(de, d, kw.span, "ternary starts here");
+            diag_help(de, d, "a ternary is written `IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b`");
+        }
+        return error_expr(p, kw.span);
+    }
+    then_kw = p_advance(p);
+    then_ = pratt(p, OP_LOWEST_BP, NULL, then_kw.kind, &dt);
+    if (then_->kind == EXPR_ERROR) return then_;
+    t = p_peek(p);
+    if (t->kind != TK_BULLSHIT) {
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0116, at_or_after(p, t),
+                            "incomplete ternary: expected `BULLSHIT` before the else value, found %s",
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `BULLSHIT` here");
+            diag_label(de, d, kw.span, "ternary starts here");
+            diag_help(de, d, "a ternary is written `IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b`");
+        }
+        return error_expr(p, kw.span);
+    }
+    else_kw = p_advance(p);
+    /* the else branch extends to the end of the enclosing expression */
+    else_ = pratt(p, OP_LOWEST_BP, NULL, TK_BULLSHIT, &dl);
+    if (else_->kind == EXPR_ERROR) return else_;
+    *depth = 1 + max2(dc, max2(dt, dl));
+
+    e = ast_new_expr(&p->c->arena, EXPR_TERNARY, span_join(kw.span, p_outer_span(else_)));
+    e->ternary.cond = cond;
+    e->ternary.then_ = then_;
+    e->ternary.else_ = else_;
+    e->ternary.if_span = kw.span;
+    e->ternary.then_span = then_kw.span;
+    e->ternary.else_span = else_kw.span;
+    if (min_bp > OP_LOWEST_BP) {
+        d = diag_report(de, DIAG_E0408, e->span, "a ternary used as an operand must be parenthesised");
+        diag_primary_label(de, d, "its `BULLSHIT` branch runs to the end of the expression");
+        diag_help(de, d, "write `(%s)`", p_span_str_short(p, e->span));
+        fixit_parens(p, d, e->span);
+    }
+    return e;
+}
+
+/* I'M A COP YOU IDIOT ( type , expr ) */
+static Expr *cast_expr(Parser *p, unsigned *depth) {
+    Token kw = p_advance(p);
+    DiagEngine *de = &p->c->diag;
+    const Token *t = p_peek(p);
+    Token lp;
+    TypeExpr *ty;
+    Expr *operand, *e;
+    Diagnostic *d;
+    if (t->kind != TK_LPAREN) {
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `I'M A COP YOU IDIOT`, found %s",
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `(`");
+            diag_help(de, d, "a cast is written `I'M A COP YOU IDIOT(T, value)`");
+        }
+        return error_expr(p, kw.span);
+    }
+    lp = p_advance(p);
+    ty = parse_type(p);
+    if (!ty) return error_expr(p, kw.span);
+    t = p_peek(p);
+    if (t->kind != TK_COMMA) {
+        t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `,` after the target type of the cast, found %s",
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `,`");
+            diag_help(de, d, "a cast is written `I'M A COP YOU IDIOT(T, value)`");
+        }
+        return error_expr(p, kw.span);
+    }
+    p_advance(p);
+    operand = pratt(p, OP_LOWEST_BP, "in the cast", TK_NONE, depth);
+    if (operand->kind == EXPR_ERROR) return operand;
+    (*depth)++;
+    t = p_peek(p);
+    if (t->kind != TK_RPAREN) {
+        t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0113, at_or_after(p, t), "expected `)` to close the cast, found %s",
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `)`");
+            diag_label(de, d, lp.span, "`(` opened here");
+            diag_fixit(de, d, p_after(p_outer_span(operand)), ")");
+        }
+        return error_expr(p, kw.span);
+    }
+    {
+        Token rp = p_advance(p);
+        e = ast_new_expr(&p->c->arena, EXPR_CAST, span_join(kw.span, rp.span));
+    }
+    e->cast.to = ty;
+    e->cast.operand = operand;
+    e->cast.kw_span = kw.span;
+    return e;
+}
+
+/* Intrinsics of later milestones (§4.1): E0199 rather than "unknown". */
+static const struct {
+    const char *name;
+    const char *milestone;
+} later_intrinsics[] = {
+    {"align_of", "M5"}, {"offset_of", "M5"}, {"va_arg", "M6"}, {"va_rest", "M6"}, {"os", "M6"},
+    {"arch", "M6"},     {"debug", "M6"},     {"export", "M6"}, {"link", "M6"},    {"inline", "M6"},
+    {"noreturn", "M6"}, {"packed", "M5"},    {"align", "M5"},
+};
+
+/* @min(T) / @max(T) */
+static Expr *intrinsic_expr(Parser *p) {
+    Token it = p_advance(p);
+    DiagEngine *de = &p->c->diag;
+    const char *name = it.v.s ? it.v.s : "";
+    IntrinsicKind which = INTR_UNKNOWN;
+    const Token *t;
+    Token lp;
+    TypeExpr *ty;
+    Expr *e;
+    Diagnostic *d;
+    size_t i;
+
+    if (strcmp(name, "min") == 0) which = INTR_MIN;
+    else if (strcmp(name, "max") == 0) which = INTR_MAX;
+    if (which == INTR_UNKNOWN) {
+        for (i = 0; i < sizeof later_intrinsics / sizeof later_intrinsics[0]; i++)
+            if (strcmp(name, later_intrinsics[i].name) == 0)
+                return later(p, it.span, arena_printf(&p->c->arena, "intrinsics like `@%s`", name),
+                             later_intrinsics[i].milestone);
+        d = diag_report(de, DIAG_E0009, it.span, "unknown intrinsic `@%s`", name);
+        diag_primary_label(de, d, "no such intrinsic");
+        diag_help(de, d, "the intrinsics of this milestone are `@min(T)` and `@max(T)`");
+        return error_expr(p, it.span);
+    }
+    t = p_peek(p);
+    if (t->kind != TK_LPAREN) {
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `@%s`, found %s", name,
+                            p_describe(p, t));
+            diag_primary_label(de, d, "expected `(`");
+            diag_help(de, d, "write `@%s(T)` with an integer type T", name);
+        }
+        return error_expr(p, it.span);
+    }
+    lp = p_advance(p);
+    ty = parse_type(p);
+    if (!ty) return error_expr(p, it.span);
+    t = p_peek(p);
+    if (t->kind != TK_RPAREN) {
+        t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0113, at_or_after(p, t), "expected `)` after the type argument of `@%s`, found %s",
+                            name, p_describe(p, t));
+            diag_primary_label(de, d, "expected `)`");
+            diag_label(de, d, lp.span, "`(` opened here");
+        }
+        return error_expr(p, it.span);
+    }
+    {
+        Token rp = p_advance(p);
+        e = ast_new_expr(&p->c->arena, EXPR_INTRINSIC, span_join(it.span, rp.span));
+    }
+    e->intrinsic.which = which;
+    e->intrinsic.name = it.v.s;
+    e->intrinsic.name_span = it.span;
+    e->intrinsic.type_arg = ty;
+    return e;
+}
+
+static Expr *prefix_expr(Parser *p, const OpInfo *op, unsigned *depth) {
+    Token ot = p_advance(p);
+    Expr *operand, *e;
+    if (op->milestone > PARSER_MILESTONE) {
+        return later(p, ot.span,
+                     op->un == UN_ADDR   ? "address-of operators (prefix `&`)"
+                     : op->un == UN_DEREF ? "dereference operators (prefix `*`)"
+                                          : arena_printf(&p->c->arena, "prefix `%s` operators", p_spelling(ot.kind)),
+                     arena_printf(&p->c->arena, "M%u", (unsigned)op->milestone));
+    }
+    /* §4.1: unary minus applied directly to an integer literal is part of
+     * the literal, before any range check (`-2147483648` is a valid i32);
+     * `-5` is a literal, not a symbol operator, so no W0413 */
+    if (op->un == UN_NEG && p_kind(p) == TK_INT) {
+        Token it = p_advance(p);
+        return postfix(p, int_expr(p, &it, true, ot.span));
+    }
+    p_symbol_warning(p, &ot, unop_phrase(op->un));
+    operand = pratt(p, OP_PREFIX_BP, NULL, ot.kind, depth);
+    if (operand->kind == EXPR_ERROR) return operand;
+    (*depth)++;
+    e = ast_new_expr(&p->c->arena, EXPR_UNARY, span_join(ot.span, p_outer_span(operand)));
+    e->unary.op = op->un;
+    e->unary.op_span = ot.span;
+    e->unary.operand = operand;
+    return e;
+}
+
+/* Phrase typos inside expressions (§7: `IT'S NOT A TUMOUR` suggests `IT'S
+ * NOT A TUMOR`): a run of ALL-CAPS words that is not a phrase where an
+ * infix operator, or a prefix-introduced construct, would be. A valid
+ * expression is never followed by a word, and a name is never followed by
+ * another one, so only invalid lines are affected. */
+static bool accept_infix(TokenKind k) { return op_infix(k) != NULL; }
+static bool accept_operand_start(TokenKind k) {
+    return op_prefix(k) != NULL || k == TK_IF_IT_BLEEDS || k == TK_IM_A_COP_YOU_IDIOT;
+}
+
+/* An operand: literal, name, parentheses, prefix operator, ternary, cast,
+ * intrinsic. */
+static Expr *nud(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth) {
+    const Token *t = p_peek(p);
+    DiagEngine *de = &p->c->diag;
+    const OpInfo *op;
+    *depth = 1;
+    if (word_token(t) && word_token(p_peek_at(p, 1))) {
+        p_phrase_typo_if(p, accept_operand_start);
+        t = p_peek(p); /* the token buffer was rebuilt either way */
+    }
+    switch (t->kind) {
+    case TK_INT: {
+        Token it = p_advance(p);
+        return postfix(p, int_expr(p, &it, false, span_none()));
+    }
+    case TK_CHAR: {
+        Token ct = p_advance(p);
+        return postfix(p, char_expr(p, &ct));
+    }
+    case TK_STRING:
+        return postfix(p, string_expr(p));
+    case TK_IDENT:
+    case TK_BULLSHIT: /* soft keywords are names in operand position (§4.1) */
+    case TK_CHILL: {
+        Token nt = p_advance(p);
+        return postfix(p, p_name_expr(p, &nt));
+    }
+    case TK_AT_NO_PROBLEMO:
+    case TK_AT_I_LIED: {
+        Token bt = p_advance(p);
+        return postfix(p, p_bool_expr(p, &bt));
+    }
+    case TK_LPAREN: {
+        Expr *e = paren_expr(p, depth);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+    }
+    case TK_IF_IT_BLEEDS:
+        return ternary_expr(p, min_bp, depth);
+    case TK_IM_A_COP_YOU_IDIOT: {
+        Expr *e = cast_expr(p, depth);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+    }
+    case TK_INTRINSIC: {
+        Expr *e = intrinsic_expr(p);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+    }
+    default:
+        break;
+    }
+    op = op_prefix(t->kind);
+    if (op) return prefix_expr(p, op, depth);
+    if (op_infix(t->kind)) {
+        /* E0403: an infix-only operator in operand position (`YOU'RE FIRED p`
+         * is not a dereference) */
+        Diagnostic *d = diag_report(de, DIAG_E0403, t->span, "`%s` is an infix operator; it cannot start an operand",
+                                    p_spelling(t->kind));
+        diag_primary_label(de, d, "expected a value %s", ctx_text(p, ctx, ctx_tok));
+        if (t->kind == TK_YOURE_FIRED)
+            diag_note(de, d, span_none(), "phrases do not cross roles: `YOU'RE FIRED` multiplies; dereference is "
+                                          "`OPEN YOUR MIND` (M4)");
+        else if (t->kind == TK_THEY_WERE_ALL_BAD)
+            diag_note(de, d, span_none(), "phrases do not cross roles: `THEY WERE ALL BAD` is bitwise and; "
+                                          "address-of is `SARAH CONNOR` (M4)");
+        return error_expr(p, t->span);
+    }
+    return expected_expr(p, ctx, ctx_tok);
+}
+
+static Expr *pratt_loop(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth);
+
+static Expr *pratt(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth) {
+    Expr *e;
+    *depth = 1;
+    if (p->expr_nesting >= MAX_EXPR_DEPTH) return too_deep(p, p_peek(p)->span);
+    p->expr_nesting++;
+    e = pratt_loop(p, min_bp, ctx, ctx_tok, depth);
+    p->expr_nesting--;
+    if (e->kind != EXPR_ERROR && *depth > MAX_EXPR_DEPTH) return too_deep(p, e->span);
+    return e;
+}
+
+static Expr *pratt_loop(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth) {
+    Expr *lhs = nud(p, min_bp, ctx, ctx_tok, depth);
+    DiagEngine *de = &p->c->diag;
+    if (lhs->kind == EXPR_ERROR) return lhs;
+    for (;;) {
+        const Token *t = p_peek(p);
+        const OpInfo *op = op_infix(t->kind);
+        Token ot;
+        Expr *rhs;
+        unsigned dr = 0;
+        if (!op && word_token(t)) {
+            p_phrase_typo_if(p, accept_infix);
+            t = p_peek(p); /* the token buffer was rebuilt either way */
+            op = op_infix(t->kind);
+        }
+        if (!op) {
+            if (op_prefix(t->kind)) {
+                /* E0403: a prefix-only operator between two operands */
+                Diagnostic *d = diag_report(de, DIAG_E0403, t->span,
+                                            "`%s` is a prefix operator; it cannot join two operands",
+                                            p_spelling(t->kind));
+                diag_primary_label(de, d, "prefix operator in infix position");
+                diag_label(de, d, p_outer_span(lhs), "this operand is already complete");
+                return error_expr(p, t->span);
+            }
+            return lhs;
+        }
+        if (op_left_bp(op) < min_bp) return lhs;
+        ot = p_advance(p);
+        p_symbol_warning(p, &ot, binop_phrase(op->bin));
+        rhs = pratt(p, op_right_bp(op), NULL, ot.kind, &dr);
+        if (rhs->kind == EXPR_ERROR) return rhs;
+        lhs = binary_expr(p, op, ot.span, lhs, rhs);
+        *depth = 1 + max2(*depth, dr);
+        if (*depth > MAX_EXPR_DEPTH) return too_deep(p, lhs->span);
+    }
+}
+
+/* ---- entry points ------------------------------------------------------------------------ */
+
+/* Entry: a new statement-level expression (E0111 is reported once per
+ * expression). */
+static Expr *top(Parser *p, unsigned min_bp, const char *context) {
+    unsigned depth;
+    p->expr_too_deep = false;
+    return pratt(p, min_bp, context, TK_NONE, &depth);
+}
+
+Expr *parse_expr_bp(Parser *p, unsigned min_bp, const char *context) {
+    return top(p, min_bp ? min_bp : OP_LOWEST_BP, context);
+}
+
+Expr *parse_expr(Parser *p, const char *context) { return top(p, OP_LOWEST_BP, context); }
+
+Expr *parse_legacy_slot(Parser *p, const char *context, Span ctx_span) {
+    const Token *t = p_peek(p);
+    Expr *e;
+    if (!p->dialect.new_syntax) return parse_atom(p, context, ctx_span);
+    /* operands that are not expressions keep the M1 diagnostics (E0106):
+     * end of line, a string literal outside TALK TO THE HAND, a phrase */
+    if (t->kind == TK_STRING || (!p_can_start_expr(t->kind) && !op_infix(t->kind)))
+        return parse_atom(p, context, ctx_span);
+    e = top(p, OP_LOWEST_BP, context);
+    if (e->kind == EXPR_ERROR) return NULL;
+    if (!p_finish_legacy_literal(p, e)) return NULL;
+    return e;
+}

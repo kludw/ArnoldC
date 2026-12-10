@@ -1,0 +1,12 @@
+// --std=t1: 1.x's string rule excluded the backslash, so an escape sequence
+// in a string literal is ArnoldC 2 syntax (E0109), like the other new
+// lexical forms; a plain string still prints. The default dialect accepts
+// the escape (lex/literals.arnoldc).
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND "plain"
+TALK TO THE HAND "a\tb"
+TALK TO THE HAND "\x41"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @8:20 "escape sequence"
+// EXPECT-ERROR E0109 @9:19 "escape sequence"

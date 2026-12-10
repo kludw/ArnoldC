@@ -12,6 +12,16 @@
  * a chain are spoken as written, and @NO PROBLEMO / @I LIED are spoken as
  * NO PROBLEMO / I LIED rather than 1 / 0.
  *
+ * ArnoldC 2 (M2) nodes are spoken in their phrase spelling whatever the
+ * source used (symbols become phrases, front/operators.h): an expression
+ * as its operands and operator phrases in source order (parentheses are
+ * silent), the ternary as IF IT BLEEDS / WE CAN KILL IT / BULLSHIT, a cast
+ * as I'M A COP YOU IDIOT with its type, a type alias by its phrase, @min /
+ * @max as MIN / MAX with the type, a character literal as its character;
+ * one-line and compound assignments, IT'S TURBO TIME / HE'LL LIVE, the new
+ * print statements and else-if chains (one YOU HAVE NO RESPECT FOR LOGIC at
+ * the end of the chain) by their phrases.
+ *
  * The text is then spoken into a file next to the input, with the first tool
  * that works: `say -o <stem>.aiff -f text` (macOS), `espeak-ng -w <stem>.wav
  * -f text` (Linux; also plain `espeak`), else the text itself is written to
@@ -30,6 +40,7 @@
 #include "driver/cc.h"
 #include "driver/driver.h"
 #include "front/lexer.h"
+#include "front/operators.h"
 #include "front/parse.h"
 #include "util/path.h"
 #include "util/vec.h"
@@ -41,20 +52,8 @@ static const char *phrase(TokenKind k) {
     return ki ? ki->phrase : "";
 }
 
-static TokenKind binop_token(BinOp op) {
-    switch (op) {
-    case BIN_ADD: return TK_GET_UP;
-    case BIN_SUB: return TK_GET_DOWN;
-    case BIN_MUL: return TK_YOURE_FIRED;
-    case BIN_DIV: return TK_HE_HAD_TO_SPLIT;
-    case BIN_MOD: return TK_I_LET_HIM_GO;
-    case BIN_EQ: return TK_YOU_ARE_NOT_YOU_YOU_ARE_ME;
-    case BIN_GT: return TK_LET_OFF_SOME_STEAM_BENNET;
-    case BIN_LAND: return TK_KNOCK_KNOCK;
-    case BIN_LOR: return TK_CONSIDER_THAT_A_DIVORCE;
-    default: return TK_NONE;
-    }
-}
+/* The phrase of an operator (operators.def: the canonical row). */
+static TokenKind binop_token(BinOp op) { return binop_phrase(op); }
 
 /* One utterance: the text, then "!" and a newline. */
 static void say(StrBuf *out, const char *text) {
@@ -69,12 +68,26 @@ static void say2(StrBuf *out, const char *a, const char *b) {
     strbuf_puts(out, "!\n");
 }
 
+/* A type: its Arnold alias phrase when written as one, else its name. */
+static void say_type(StrBuf *out, const TypeExpr *t) {
+    if (!t) return;
+    if (t->alias != TK_NONE) say(out, phrase(t->alias));
+    else if (t->name.name) say(out, t->name.name);
+}
+
 /* The spoken form of an operand (never empty for a well-formed AST). */
 static void say_expr(StrBuf *out, const Expr *e) {
     if (!e) return;
     switch (e->kind) {
     case EXPR_INT:
-        /* As written (before --std=t1 truncation, which sema applies). */
+        if (e->int_lit.form == INTLIT_CHAR && e->int_lit.magnitude > 32 && e->int_lit.magnitude < 127) {
+            /* a character literal: the character itself */
+            strbuf_push(out, (char)e->int_lit.magnitude);
+            strbuf_puts(out, "!\n");
+            break;
+        }
+        /* As written (before --std=t1 truncation, which sema applies);
+         * hexadecimal, binary and character literals by their value. */
         strbuf_printf(out, "%s%llu!\n", e->int_lit.negative ? "-" : "",
                       (unsigned long long)e->int_lit.magnitude);
         break;
@@ -116,10 +129,40 @@ static void say_expr(StrBuf *out, const Expr *e) {
         say(out, phrase(TK_DO_IT_NOW));
         say(out, phrase(TK_I_WANT_TO_ASK_YOU_A_BUNCH_OF_QUESTIONS_AND_I_WANT_TO_HAVE_THEM_ANSWERED_IMMEDIATELY));
         break;
+    case EXPR_UNARY: {
+        TokenKind k = unop_phrase(e->unary.op);
+        if (k != TK_NONE) say(out, phrase(k));
+        say_expr(out, e->unary.operand);
+        break;
+    }
+    case EXPR_BINARY: {
+        TokenKind k = binop_token(e->binary.op);
+        say_expr(out, e->binary.lhs);
+        if (k != TK_NONE) say(out, phrase(k));
+        say_expr(out, e->binary.rhs);
+        break;
+    }
+    case EXPR_TERNARY:
+        say(out, phrase(TK_IF_IT_BLEEDS));
+        say_expr(out, e->ternary.cond);
+        say(out, phrase(TK_WE_CAN_KILL_IT));
+        say_expr(out, e->ternary.then_);
+        say(out, phrase(TK_BULLSHIT));
+        say_expr(out, e->ternary.else_);
+        break;
+    case EXPR_CAST:
+        say(out, phrase(TK_IM_A_COP_YOU_IDIOT));
+        say_type(out, e->cast.to);
+        say_expr(out, e->cast.operand);
+        break;
+    case EXPR_INTRINSIC:
+        say(out, e->intrinsic.which == INTR_MIN ? "MIN" : e->intrinsic.which == INTR_MAX ? "MAX" : "INTRINSIC");
+        say_type(out, e->intrinsic.type_arg);
+        break;
+    case EXPR_CONV:
+        say_expr(out, e->conv.operand);
+        break;
     case EXPR_ERROR:
-    case EXPR_UNARY:
-    case EXPR_BINARY:
-        /* never in a module that parsed without errors in M1 */
         break;
     }
 }
@@ -130,34 +173,72 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
     switch (s->kind) {
     case STMT_DECL:
         say2(out, phrase(TK_HEY_CHRISTMAS_TREE), s->decl.name.name);
+        say_type(out, s->decl.type);
         if (s->decl.init) {
             strbuf_puts(out, phrase(TK_YOU_SET_US_UP));
             strbuf_push(out, ' ');
             say_expr(out, s->decl.init);
         }
         break;
-    case STMT_ASSIGN:
-        say2(out, phrase(TK_GET_TO_THE_CHOPPER), s->assign.target ? s->assign.target->name.name : "");
-        say(out, phrase(TK_HERE_IS_MY_INVITATION));
-        say_expr(out, s->assign.value);
-        say(out, phrase(TK_ENOUGH_TALK));
+    case STMT_ASSIGN: {
+        const char *target = s->assign.target ? s->assign.target->name.name : "";
+        switch (s->assign.form) {
+        case ASSIGN_CHAIN:
+            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            say(out, phrase(TK_HERE_IS_MY_INVITATION));
+            say_expr(out, s->assign.value);
+            say(out, phrase(TK_ENOUGH_TALK));
+            break;
+        case ASSIGN_ONE_LINE:
+            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            say(out, phrase(TK_HERE_IS_MY_INVITATION));
+            say_expr(out, s->assign.value);
+            break;
+        case ASSIGN_COMPOUND:
+            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            if (binop_token(s->assign.op) != TK_NONE) say(out, phrase(binop_token(s->assign.op)));
+            say_expr(out, s->assign.value);
+            break;
+        case ASSIGN_INC:
+            say2(out, phrase(TK_ITS_TURBO_TIME), target);
+            break;
+        case ASSIGN_DEC:
+            say2(out, phrase(TK_HELL_LIVE), target);
+            break;
+        }
         break;
+    }
     case STMT_PRINT: {
         size_t i;
-        say(out, phrase(TK_TALK_TO_THE_HAND));
+        say(out, phrase(s->print.kind == PRINT_LINE         ? TK_TALK_TO_THE_HAND
+                        : s->print.kind == PRINT_NO_NEWLINE ? TK_WHISPER_TO_THE_HAND
+                                                            : TK_DILLON_YOU_SON_OF_A_BITCH));
         for (i = 0; i < vec_len(s->print.args); i++) say_expr(out, s->print.args[i]);
         break;
     }
-    case STMT_IF:
+    case STMT_IF: {
+        /* an else-if chain is spoken as written: one closer at its end */
+        const Stmt *arm = s;
         say(out, phrase(TK_BECAUSE_IM_GOING_TO_SAY_PLEASE));
-        say_expr(out, s->if_.cond);
-        say_block(out, &s->if_.then_block);
-        if (s->if_.has_else && vec_len(s->if_.else_block.stmts) > 0) {
-            say(out, phrase(TK_BULLSHIT));
-            say_block(out, &s->if_.else_block);
+        for (;;) {
+            const Block *els = &arm->if_.else_block;
+            say_expr(out, arm->if_.cond);
+            say_block(out, &arm->if_.then_block);
+            if (!arm->if_.has_else) break;
+            if (vec_len(els->stmts) == 1 && els->stmts[0]->kind == STMT_IF && els->stmts[0]->if_.is_else_if) {
+                arm = els->stmts[0];
+                say(out, phrase(TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE));
+                continue;
+            }
+            if (vec_len(els->stmts) > 0) {
+                say(out, phrase(TK_BULLSHIT));
+                say_block(out, els);
+            }
+            break;
         }
         say(out, phrase(TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC));
         break;
+    }
     case STMT_WHILE:
         say(out, phrase(TK_STICK_AROUND));
         say_expr(out, s->while_.cond);

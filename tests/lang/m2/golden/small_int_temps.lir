@@ -1,0 +1,18 @@
+func main() void                        ; 5:1
+  local u8 $a                           ; 6:20
+  local i8 $b                           ; 7:20
+  temp %t1 u8
+  temp %t2 u8
+  temp %t3 i8
+  set $a = (u8 200)                     ; 6:1
+  set $b = (i8 -1)                      ; 7:1
+  set %t1 = (add u8 $a $a)              ; 8:1
+  set %t2 = (div u8 %t1 (u8 2))         ; 8:1
+  set %t3 = (shl i8 $b (i32 3))         ; 8:1
+  print_int %t2                         ; 8:1
+  print_str " "                         ; 8:1
+  print_int %t3                         ; 8:1
+  print_str " "                         ; 8:1
+  print_int (land bool (gt bool $a (u8 100)) (lt bool $b (i8 0))) ; 8:1
+  print_newline                         ; 8:1
+  return                                ; 9:1

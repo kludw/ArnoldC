@@ -17,14 +17,28 @@
 #include "sema/sema_internal.h"
 #include "util/vec.h"
 
+/* The else-if arm that is the whole else block of `st`, or NULL. */
+static const Stmt *else_if_arm(const Stmt *st) {
+    const Block *b = &st->if_.else_block;
+    if (!st->if_.has_else || vec_len(b->stmts) != 1) return NULL;
+    return b->stmts[0]->kind == STMT_IF && b->stmts[0]->if_.is_else_if ? b->stmts[0] : NULL;
+}
+
 static bool stmt_terminates(const Stmt *st) {
     if (!st) return false;
     switch (st->kind) {
     case STMT_RETURN:
         return true;
     case STMT_IF:
-        return st->if_.has_else && sema_block_terminates(&st->if_.then_block) &&
-               sema_block_terminates(&st->if_.else_block);
+        /* an else-if chain terminates when every arm and the final else do;
+         * walked iteratively (the arms nest in the AST, not in the source) */
+        for (;;) {
+            const Stmt *next;
+            if (!st->if_.has_else || !sema_block_terminates(&st->if_.then_block)) return false;
+            next = else_if_arm(st);
+            if (!next) return sema_block_terminates(&st->if_.else_block);
+            st = next;
+        }
     default:
         return false;
     }
@@ -187,12 +201,20 @@ static uint32_t jv_put(JvmSim *v, StrId name, Span span) {
     return *slot;
 }
 
+/* Sema wraps operands in EXPR_CONV (e.g. a condition converted to bool);
+ * the JVM code is that of the operand itself. */
+static const Expr *jv_unconv(const Expr *e) {
+    while (e && e->kind == EXPR_CONV) e = e->conv.operand;
+    return e;
+}
+
 static uint32_t jv_slot(JvmSim *v, const Expr *name) {
     uint32_t *slot = name && name->kind == EXPR_NAME ? (uint32_t *)map_get(&v->slots, name->name.name) : NULL;
     return slot ? *slot : UINT32_MAX; /* sema resolved every name; UINT32_MAX never happens */
 }
 
 static void jv_operand(JvmSim *v, const Expr *e) {
+    e = jv_unconv(e);
     if (e && e->kind == EXPR_NAME) jv_emit(v, JI_LOAD, jv_slot(v, e), e->span);
     else jv_emit(v, JI_OP, 0, e ? e->span : span_none()); /* SIPUSH */
 }

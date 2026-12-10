@@ -1,0 +1,108 @@
+/* operators.def - operator metadata for the Pratt parser (§4.4), keyed by
+ * token kind (the single source of truth for roles, precedence and the
+ * phrase/symbol alias pairs; the phrases themselves are in keywords.def and
+ * the symbols in lexer.h).
+ *
+ *   OP_INFIX(TOK, PREC, ASSOC, BINOP, MILESTONE)
+ *   OP_PREFIX(TOK, UNOP, MILESTONE)
+ *
+ * TOK        TK_<TOK>: a keywords.def phrase or a lexer.h symbol token. A
+ *            token may have one infix and one prefix row (GET DOWN and `-`:
+ *            subtract / negate; `*`: multiply / dereference; `&`: bitwise
+ *            and / address-of). Each PHRASE is valid only in the roles listed
+ *            for it (`YOU'RE FIRED p` is not a dereference: E0403).
+ * PREC       PREC_* (front/operators.h); C's own table, high to low:
+ *            PREFIX > MUL > ADD > SHIFT > REL > EQ > BITAND > BITXOR > BITOR
+ *            > LAND > LOR > TERNARY. Every prefix operator binds at
+ *            PREC_PREFIX.
+ * ASSOC      ASSOC_LEFT, ASSOC_RIGHT, ASSOC_NONASSOC (comparisons: `a < b < c`
+ *            is E0402).
+ * BINOP/UNOP the AST opcode (front/ast.h).
+ * MILESTONE  the milestone that implements the row; the parser reports
+ *            E0199 for rows above the current one (M4: `&x`, `*p`).
+ *
+ * Within one opcode the FIRST row is the canonical phrase and the second the
+ * symbol alias (binop_phrase / binop_symbol in operators.h rely on it).
+ * The ternary (IF IT BLEEDS ... WE CAN KILL IT ... BULLSHIT ...) and the
+ * delimited cast are not table operators: the parser handles them in
+ * prefix (nud) position; the ternary's precedence is PREC_TERNARY.
+ *
+ * LAYOUT DECISION (M2). REWRITE_PLAN §3.2 / §8 describe parse_expr.c's
+ * binding powers as "generated from keywords.def". They are generated from
+ * THIS file instead: an operator row needs a role, a precedence, an
+ * associativity and an opcode, and the C symbol aliases (TK_PLUS ...) are
+ * lexer.h tokens with no keywords.def entry, so one row per token kind here
+ * covers phrases and symbols alike while keywords.def stays the table of
+ * spellings. Together the two files are still one source of truth: nothing
+ * else in src/ hard-codes a precedence (parse_expr.c, conv.c and the
+ * diagnostics only call op_infix / op_prefix / binop_prec). Generators that
+ * document or highlight operators (M8: KEYWORDS.md, the TextMate grammar,
+ * `arnoldc --list-keywords`) must read BOTH files: keywords.def for every
+ * phrase and its class, operators.def for operator roles, precedence and
+ * the phrase/symbol pairs.
+ */
+#ifndef OP_INFIX
+#define OP_INFIX(tok, prec, assoc, binop, ms)
+#endif
+#ifndef OP_PREFIX
+#define OP_PREFIX(tok, unop, ms)
+#endif
+
+/* ---- infix --------------------------------------------------------------- */
+OP_INFIX(YOURE_FIRED,                          PREC_MUL,    ASSOC_LEFT,     BIN_MUL,    2)
+OP_INFIX(STAR,                                 PREC_MUL,    ASSOC_LEFT,     BIN_MUL,    2)
+OP_INFIX(HE_HAD_TO_SPLIT,                      PREC_MUL,    ASSOC_LEFT,     BIN_DIV,    2)
+OP_INFIX(SLASH,                                PREC_MUL,    ASSOC_LEFT,     BIN_DIV,    2)
+OP_INFIX(I_LET_HIM_GO,                         PREC_MUL,    ASSOC_LEFT,     BIN_MOD,    2)
+OP_INFIX(PERCENT,                              PREC_MUL,    ASSOC_LEFT,     BIN_MOD,    2)
+
+OP_INFIX(GET_UP,                               PREC_ADD,    ASSOC_LEFT,     BIN_ADD,    2)
+OP_INFIX(PLUS,                                 PREC_ADD,    ASSOC_LEFT,     BIN_ADD,    2)
+OP_INFIX(GET_DOWN,                             PREC_ADD,    ASSOC_LEFT,     BIN_SUB,    2)
+OP_INFIX(MINUS,                                PREC_ADD,    ASSOC_LEFT,     BIN_SUB,    2)
+
+OP_INFIX(WHAT_A_HOTHEAD,                       PREC_SHIFT,  ASSOC_LEFT,     BIN_SHL,    2)
+OP_INFIX(SHL,                                  PREC_SHIFT,  ASSOC_LEFT,     BIN_SHL,    2)
+OP_INFIX(EVERYBODY_CHILL,                      PREC_SHIFT,  ASSOC_LEFT,     BIN_SHR,    2)
+OP_INFIX(SHR,                                  PREC_SHIFT,  ASSOC_LEFT,     BIN_SHR,    2)
+
+OP_INFIX(YOU_HIT_LIKE_A_VEGETARIAN,            PREC_REL,    ASSOC_NONASSOC, BIN_LT,     2)
+OP_INFIX(LT,                                   PREC_REL,    ASSOC_NONASSOC, BIN_LT,     2)
+OP_INFIX(IM_AN_OBSOLETE_DESIGN,                PREC_REL,    ASSOC_NONASSOC, BIN_LE,     2)
+OP_INFIX(LE,                                   PREC_REL,    ASSOC_NONASSOC, BIN_LE,     2)
+OP_INFIX(LET_OFF_SOME_STEAM_BENNET,            PREC_REL,    ASSOC_NONASSOC, BIN_GT,     2)
+OP_INFIX(GT,                                   PREC_REL,    ASSOC_NONASSOC, BIN_GT,     2)
+OP_INFIX(IM_OLD_NOT_OBSOLETE,                  PREC_REL,    ASSOC_NONASSOC, BIN_GE,     2)
+OP_INFIX(GE,                                   PREC_REL,    ASSOC_NONASSOC, BIN_GE,     2)
+
+OP_INFIX(YOU_ARE_NOT_YOU_YOU_ARE_ME,           PREC_EQ,     ASSOC_NONASSOC, BIN_EQ,     2)
+OP_INFIX(EQEQ,                                 PREC_EQ,     ASSOC_NONASSOC, BIN_EQ,     2)
+OP_INFIX(ITS_NOT_A_TUMOR,                      PREC_EQ,     ASSOC_NONASSOC, BIN_NE,     2)
+OP_INFIX(NE,                                   PREC_EQ,     ASSOC_NONASSOC, BIN_NE,     2)
+
+OP_INFIX(THEY_WERE_ALL_BAD,                    PREC_BITAND, ASSOC_LEFT,     BIN_BITAND, 2)
+OP_INFIX(AMP,                                  PREC_BITAND, ASSOC_LEFT,     BIN_BITAND, 2)
+OP_INFIX(ONLY_THEIR_MOTHER_CAN_TELL_THEM_APART, PREC_BITXOR, ASSOC_LEFT,    BIN_BITXOR, 2)
+OP_INFIX(CARET,                                PREC_BITXOR, ASSOC_LEFT,     BIN_BITXOR, 2)
+OP_INFIX(COOL_PARTY,                           PREC_BITOR,  ASSOC_LEFT,     BIN_BITOR,  2)
+OP_INFIX(PIPE,                                 PREC_BITOR,  ASSOC_LEFT,     BIN_BITOR,  2)
+
+OP_INFIX(KNOCK_KNOCK,                          PREC_LAND,   ASSOC_LEFT,     BIN_LAND,   2)
+OP_INFIX(ANDAND,                               PREC_LAND,   ASSOC_LEFT,     BIN_LAND,   2)
+OP_INFIX(CONSIDER_THAT_A_DIVORCE,              PREC_LOR,    ASSOC_LEFT,     BIN_LOR,    2)
+OP_INFIX(OROR,                                 PREC_LOR,    ASSOC_LEFT,     BIN_LOR,    2)
+
+/* ---- prefix (all at PREC_PREFIX, right-associative) ------------------------ */
+OP_PREFIX(GET_DOWN,                            UN_NEG,      2)
+OP_PREFIX(MINUS,                               UN_NEG,      2)
+OP_PREFIX(NOT_TO_BE,                           UN_NOT,      2)
+OP_PREFIX(BANG,                                UN_NOT,      2)
+OP_PREFIX(TONIGHT_HELL_FREEZES_OVER,           UN_BITNOT,   2)
+OP_PREFIX(TILDE,                               UN_BITNOT,   2)
+/* M4: the phrases SARAH CONNOR / OPEN YOUR MIND are added to keywords.def
+ * then, as the canonical rows before these symbols. */
+OP_PREFIX(AMP,                                 UN_ADDR,     4)
+OP_PREFIX(STAR,                                UN_DEREF,    4)
+
+#undef OP_INFIX
+#undef OP_PREFIX

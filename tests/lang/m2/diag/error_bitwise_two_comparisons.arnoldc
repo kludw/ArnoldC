@@ -1,0 +1,11 @@
+// E0405 when both operands of a bitwise operator are comparisons: C groups
+// `a == b & c == d` as (a == b) & (c == d), the only sensible reading, and
+// the fix-it parenthesises each comparison (not `(a == b & c) == d`).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a YOU SET US UP 1
+TALK TO THE HAND a == a & a == a
+TALK TO THE HAND a < a | a < a
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0405 @7:25 "comparisons `==` and `==`"
+// EXPECT-ERROR E0405 @8:24 "comparisons `<` and `<`"

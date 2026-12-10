@@ -1,0 +1,14 @@
+// Integer division by zero panics at every width (here i16), with the position
+// of the operator (§7): `WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (file:line:col)`,
+// exit status 1, after flushing the output so far.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i16 YOU SET US UP 7
+HEY CHRISTMAS TREE zero: i16
+TALK TO THE HAND "before"
+TALK TO THE HAND x HE HAD TO SPLIT zero
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (
+// EXPECT-STDERR-CONTAINS: div_by_zero_i16.arnoldc:8:20)

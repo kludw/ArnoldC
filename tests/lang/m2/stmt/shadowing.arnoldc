@@ -1,0 +1,38 @@
+// Shadowing (decision (b), §7): a declaration in a nested block may shadow a
+// local of an enclosing block or a parameter, with warning W0209; inside the
+// block the new variable (with its own type) wins, after it the outer one is
+// visible again. A redeclaration in the same scope stays E0201 (see
+// error_redeclare_same_scope.arnoldc).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 1
+BECAUSE I'M GOING TO SAY PLEASE x
+    HEY CHRISTMAS TREE x: u8 YOU SET US UP 255
+    GET TO THE CHOPPER x GET UP 1
+    TALK TO THE HAND "inner ", x
+    BECAUSE I'M GOING TO SAY PLEASE x == 0
+        HEY CHRISTMAS TREE x: bool YOU SET US UP @NO PROBLEMO
+        TALK TO THE HAND "innermost ", x
+    YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "outer ", x
+DO IT NOW shadowParam 5
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY shadowParam
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE p
+BECAUSE I'M GOING TO SAY PLEASE p
+    HEY CHRISTMAS TREE p: i64 YOU SET US UP -9223372036854775808
+    TALK TO THE HAND "param shadowed ", p
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "param ", p
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0209 @9
+// EXPECT-WARNING W0209 @13
+// EXPECT-WARNING W0209 @24
+// EXPECT-STDOUT-BEGIN
+// inner 0
+// innermost 1
+// outer 1
+// param shadowed -9223372036854775808
+// param 5
+// EXPECT-STDOUT-END

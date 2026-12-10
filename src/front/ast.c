@@ -1,28 +1,11 @@
 /* ast.c - operator tables for the AST (names for dumps, C spellings). */
 #include "front/ast.h"
 
+#include "front/operators.h"
+
 BinOp binop_from_token(TokenKind k) {
-    switch (k) {
-    case TK_GET_UP: case TK_PLUS: return BIN_ADD;
-    case TK_GET_DOWN: case TK_MINUS: return BIN_SUB;
-    case TK_YOURE_FIRED: case TK_STAR: return BIN_MUL;
-    case TK_HE_HAD_TO_SPLIT: case TK_SLASH: return BIN_DIV;
-    case TK_I_LET_HIM_GO: case TK_PERCENT: return BIN_MOD;
-    case TK_YOU_ARE_NOT_YOU_YOU_ARE_ME: case TK_EQEQ: return BIN_EQ;
-    case TK_LET_OFF_SOME_STEAM_BENNET: case TK_GT: return BIN_GT;
-    case TK_KNOCK_KNOCK: case TK_ANDAND: return BIN_LAND;
-    case TK_CONSIDER_THAT_A_DIVORCE: case TK_OROR: return BIN_LOR;
-    case TK_NE: return BIN_NE;
-    case TK_LT: return BIN_LT;
-    case TK_LE: return BIN_LE;
-    case TK_GE: return BIN_GE;
-    case TK_AMP: return BIN_BITAND;
-    case TK_PIPE: return BIN_BITOR;
-    case TK_CARET: return BIN_BITXOR;
-    case TK_SHL: return BIN_SHL;
-    case TK_SHR: return BIN_SHR;
-    default: return BIN_NONE;
-    }
+    const OpInfo *o = op_infix(k);
+    return o ? o->bin : BIN_NONE;
 }
 
 const char *binop_name(BinOp op) {

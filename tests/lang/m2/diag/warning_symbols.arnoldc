@@ -1,0 +1,10 @@
+// W0413 (-Wsymbols, off by default): a C symbol operator names its phrase.
+// FLAGS: -Wsymbols
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: i32 YOU SET US UP 6
+TALK TO THE HAND a + 1, " ", a GET UP 1, " ", !a, " ", a << 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0413 @5:20
+// EXPECT-WARNING W0413 @5:47
+// EXPECT-WARNING W0413 @5:58
+// EXPECT-STDOUT: 7 7 0 12

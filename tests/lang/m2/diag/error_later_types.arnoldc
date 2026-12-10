@@ -1,0 +1,29 @@
+// Type names of later milestones (§4.2) are E0199 "not supported yet" with
+// their milestone, not E0305 "unknown type" with a misleading suggestion
+// (`f64` is not a misspelt `i64`): floats and void (M3), str and the alias
+// phrases POINT BLANK / EVERYTHING FREEZES (M4), the c_* interop types (M6).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: f32
+HEY CHRISTMAS TREE b: f64 YOU SET US UP 3
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, 1)
+TALK TO THE HAND @max(str)
+HEY CHRISTMAS TREE c: void
+HEY CHRISTMAS TREE d: c_int
+HEY CHRISTMAS TREE e: c_va_list
+HEY CHRISTMAS TREE f: THE ICE AGE YOU SET US UP 1
+HEY CHRISTMAS TREE g: THERE IS NO BATHROOM
+HEY CHRISTMAS TREE h: POINT BLANK i32
+HEY CHRISTMAS TREE i: EVERYTHING FREEZES i32
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0199 @7:23 "floating-point"
+// EXPECT-ERROR E0199 @8:23 "floating-point"
+// EXPECT-ERROR E0199 @9:38 "floating-point"
+// EXPECT-ERROR E0199 @10:23 "string types"
+// EXPECT-ERROR E0199 @11:23 "void"
+// EXPECT-ERROR E0199 @12:23 "C interop"
+// EXPECT-ERROR E0199 @13:23 "c_va_list"
+// EXPECT-ERROR E0199 @14:23 "THE ICE AGE"
+// EXPECT-ERROR E0199 @15:23 "THERE IS NO BATHROOM"
+// EXPECT-ERROR E0199 @16:23 "POINT BLANK"
+// EXPECT-ERROR E0199 @17:23 "EVERYTHING FREEZES"

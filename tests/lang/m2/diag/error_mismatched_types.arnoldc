@@ -1,0 +1,19 @@
+// E0302: no implicit conversion to the target (§4.2, §7: reported at the
+// value). An untyped integer never converts to bool; a compound assignment is
+// checked as x = x OP e, so u8 GET UP i32 is an i32 that cannot go back into
+// a u8; integer to bool needs a cast.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE u: u8 YOU SET US UP 1
+HEY CHRISTMAS TREE t: bool YOU SET US UP 1
+HEY CHRISTMAS TREE s: i16 YOU SET US UP i
+GET TO THE CHOPPER t HERE IS MY INVITATION 0
+GET TO THE CHOPPER u GET UP i
+GET TO THE CHOPPER t HERE IS MY INVITATION i
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0302 @9:42
+// EXPECT-ERROR E0302 @10:41
+// EXPECT-ERROR E0302 @11:44
+// EXPECT-ERROR E0302 @12
+// EXPECT-ERROR E0302 @13:44

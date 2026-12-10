@@ -1,0 +1,27 @@
+// M2 literal forms (§4.1): hex (0x / 0X, either case), binary (0b / 0B), `_`
+// digit separators in every base, char literals (type u8, printed as their
+// code) with escapes, and string escapes. A lone character literal prints
+// its code: 'A' is 65.
+IT'S SHOWTIME
+TALK TO THE HAND 0xFF, " ", 0Xff, " ", 0x7fff_ffff, " ", 0b1010, " ", 0B1111_0000, " ", 1_000_000, " ", 0x0
+TALK TO THE HAND 'A', " ", 'z', " ", '0', " ", ' ', " ", '\n', " ", '\t', " ", '\r', " ", '\0'
+TALK TO THE HAND '\\', " ", '\'', " ", '"', " ", '\x41', " ", '\xFF', " ", '\101', " ", '\377', " ", '\a', " ", '\b'
+TALK TO THE HAND "A\x42\103\tD\\E\"F\'G\?H"
+HEY CHRISTMAS TREE c: u8 YOU SET US UP 'a'
+TALK TO THE HAND c - 'a' + 'A', " ", I'M A COP YOU IDIOT(i8, '\xFF'), " ", 'A' == 65
+HEY CHRISTMAS TREE big: u64 YOU SET US UP 0xFFFF_FFFF_FFFF_FFFF
+HEY CHRISTMAS TREE bits: u64 YOU SET US UP 0b1000000000000000000000000000000000000000000000000000000000000000
+TALK TO THE HAND big, " ", bits, " ", -0x8000_0000
+TALK TO THE HAND "multi
+line string"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 255 255 2147483647 10 240 1000000 0
+// 65 122 48 32 10 9 13 0
+// 92 39 34 65 255 65 255 7 8
+// ABC	D\E"F'G?H
+// 65 -1 1
+// 18446744073709551615 9223372036854775808 -2147483648
+// multi
+// line string
+// EXPECT-STDOUT-END

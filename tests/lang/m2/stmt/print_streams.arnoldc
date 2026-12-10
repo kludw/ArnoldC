@@ -1,0 +1,30 @@
+// TALK TO THE HAND takes several arguments, printed by static type with no
+// separators, then a newline; WHISPER TO THE HAND prints without the newline;
+// DILLON! YOU SON OF A BITCH prints the same way to stderr (§4.11). Adjacent
+// string literals concatenate; bools print 1/0.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i64 YOU SET US UP -42
+HEY CHRISTMAS TREE u: u8 YOU SET US UP 200
+HEY CHRISTMAS TREE t: bool YOU SET US UP @NO PROBLEMO
+TALK TO THE HAND "n=", n, " u=", u, " t=", t
+WHISPER TO THE HAND "no newline, "
+WHISPER TO THE HAND "still ", "the same line"
+TALK TO THE HAND ""
+TALK TO THE HAND "adjacent " "literals " "join", "!"
+DILLON! YOU SON OF A BITCH "to stderr: ", n GET UP 1, " ", u > 100
+WHISPER TO THE HAND 1, 2, 3
+TALK TO THE HAND "", n
+DILLON! YOU SON OF A BITCH "second line"
+TALK TO THE HAND "tab\tand\\backslash \"quoted\" \x41\102"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// n=-42 u=200 t=1
+// no newline, still the same line
+// adjacent literals join!
+// 123-42
+// tab	and\backslash "quoted" AB
+// EXPECT-STDOUT-END
+// EXPECT-STDERR-BEGIN
+// to stderr: -41 1
+// second line
+// EXPECT-STDERR-END

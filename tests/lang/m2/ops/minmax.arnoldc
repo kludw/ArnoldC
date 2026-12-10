@@ -1,0 +1,28 @@
+// @min(T) / @max(T) give the extreme values of every integer type as typed
+// constants (§4.2), also through the type aliases.
+IT'S SHOWTIME
+TALK TO THE HAND @min(i8), " ", @max(i8), " ", @min(MILK IS FOR BABIES), " ", @max(MILK IS FOR BABIES)
+TALK TO THE HAND @min(i16), " ", @max(i16)
+TALK TO THE HAND @min(i32), " ", @max(i32), " ", @min(int), " ", @max(YOU'RE ONE UGLY MOTHERFUCKER)
+TALK TO THE HAND @min(i64), " ", @max(i64), " ", @min(BIG MISTAKE), " ", @max(BIG MISTAKE)
+TALK TO THE HAND @min(isize), " ", @max(isize)
+TALK TO THE HAND @min(u8), " ", @max(u8), " ", @min(u16), " ", @max(u16)
+TALK TO THE HAND @min(u32), " ", @max(u32), " ", @min(u64), " ", @max(u64)
+TALK TO THE HAND @min(usize), " ", @max(usize)
+TALK TO THE HAND @max(u8) + 1, " ", @min(i8) - 1, " ", @max(i32) + 1, " ", @max(u64) * 2
+HEY CHRISTMAS TREE m YOU SET US UP @max(u16)
+GET TO THE CHOPPER m GET UP 1
+TALK TO THE HAND m
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// -128 127 -128 127
+// -32768 32767
+// -2147483648 2147483647 -2147483648 2147483647
+// -9223372036854775808 9223372036854775807 -9223372036854775808 9223372036854775807
+// -9223372036854775808 9223372036854775807
+// 0 255 0 65535
+// 0 4294967295 0 18446744073709551615
+// 0 18446744073709551615
+// 0 127 -2147483648 18446744073709551614
+// 0
+// EXPECT-STDOUT-END

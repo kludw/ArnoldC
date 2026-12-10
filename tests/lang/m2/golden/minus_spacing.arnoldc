@@ -1,0 +1,18 @@
+// Token and AST goldens (§8 M2 exit, §9 item 4): `-` always lexes as an
+// operator token (flagged with space-before and digit-after); outside legacy
+// atom lists the Pratt parser reads `a -1`, `a - 1` and `a-1` alike as a - 1.
+// A minus directly on an integer literal folds into it before the range
+// check, so -2147483648 is one valid int literal.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: int YOU SET US UP 5
+TALK TO THE HAND a -1
+TALK TO THE HAND a - 1
+TALK TO THE HAND a-1
+TALK TO THE HAND -2147483648
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 4
+// 4
+// 4
+// -2147483648
+// EXPECT-STDOUT-END

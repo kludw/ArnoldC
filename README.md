@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language. The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`. The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -105,3 +105,29 @@ PlusOperator `GET UP`
 [EndAssignVariable](http://www.youtube.com/watch?v=rk9WHasIZk0) `ENOUGH TALK`
 
 [ParseError](http://www.youtube.com/watch?v=oGcRTJK43OM) `WHAT THE FUCK DID I DO WRONG`
+
+### New in ArnoldC 2
+
+Every operator can be said as an Arnold phrase or written as its C symbol, and one line is one expression with C precedence (the old chain on separate lines still folds top to bottom). See [docs/MIGRATION.md](docs/MIGRATION.md) for the details.
+
+NotEqualTo `IT'S NOT A TUMOR` (`!=`)
+
+LessThan `YOU HIT LIKE A VEGETARIAN` (`<`), LessOrEqual `I'M AN OBSOLETE DESIGN` (`<=`), GreaterOrEqual `I'M OLD NOT OBSOLETE` (`>=`)
+
+BitwiseAnd `THEY WERE ALL BAD` (`&`), BitwiseOr `COOL PARTY` (`|`), BitwiseXor `ONLY THEIR MOTHER CAN TELL THEM APART` (`^`)
+
+ShiftLeft `WHAT A HOTHEAD` (`<<`), ShiftRight `EVERYBODY CHILL` (`>>`)
+
+Not `NOT TO BE` (`!`), BitwiseNot `TONIGHT HELL FREEZES OVER` (`~`), Negate `GET DOWN x`
+
+Ternary `IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b`
+
+Cast `I'M A COP YOU IDIOT(u8, x)`
+
+ElseIf `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE`
+
+Increment `IT'S TURBO TIME x`, Decrement `HE'LL LIVE x`, compound assignment `GET TO THE CHOPPER x GET UP 1`
+
+PrintWithoutNewline `WHISPER TO THE HAND`, PrintToStderr `DILLON! YOU SON OF A BITCH`, Comment `SHUT UP` (or `//`)
+
+Types `MILK IS FOR BABIES` (`i8`), `YOU'RE ONE UGLY MOTHERFUCKER` (`i32`), `BIG MISTAKE` (`i64`), `TRUE LIES` (`bool`): `HEY CHRISTMAS TREE kills: BIG MISTAKE YOU SET US UP 0`

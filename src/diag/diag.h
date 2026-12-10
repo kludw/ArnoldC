@@ -132,6 +132,13 @@ bool diag_apply_wflag(DiagEngine *e, const char *wflag);
 void diag_set_enabled(DiagEngine *e, DiagCode code, bool on);
 bool diag_is_enabled(const DiagEngine *e, DiagCode code);
 
+/* Would diag_report(e, code, ...) record a diagnostic now (the warning is
+ * enabled, the error limit is not reached)? For callers whose message
+ * arguments are expensive to build: check first, build only when true. A
+ * false answer for an error marks the limit as reached, exactly as the
+ * suppressed report would have. */
+bool diag_will_report(DiagEngine *e, DiagCode code);
+
 /* Report a diagnostic. Returns NULL if suppressed. */
 Diagnostic *diag_report(DiagEngine *e, DiagCode code, Span span, const char *fmt, ...) AC_PRINTF(4, 5);
 Diagnostic *diag_vreport(DiagEngine *e, DiagCode code, Span span, const char *fmt, va_list ap) AC_PRINTF(4, 0);

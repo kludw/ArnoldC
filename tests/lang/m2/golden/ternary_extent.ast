@@ -1,0 +1,8 @@
+(module "ternary_extent.arnoldc"
+  (main @5:1
+    (decl @6:1 c (type bool) (bool false))
+    (decl @7:1 y (type int))
+    (assign @8:1 one-line (name y) (ternary (name c) (int 1) (binary add (int 2) (int 1))))
+    (print @9:1 (name y))
+    (print @10:1 (binary add (paren (ternary (name c) (int 1) (int 2))) (int 1)))
+    (print @11:1 (ternary (name c) (int 1) (ternary (name c) (int 2) (binary mul (int 3) (int 2)))))))

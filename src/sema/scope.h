@@ -63,7 +63,9 @@ typedef struct Symbol {
     Decl *owner;         /* VAR/PARAM: the enclosing function's Decl
                             (DECL_MAIN or DECL_FUNC). FUNC: its own DECL_FUNC. */
     const Stmt *decl_stmt; /* VAR: its STMT_DECL; NULL otherwise */
-    struct Type *type;   /* M2+; NULL in M1 (every value is `int`) */
+    const struct Type *type; /* [sema] VAR/PARAM: declared or inferred type (M2;
+                            legacy declarations and parameters: int = i32);
+                            FUNC: NULL until typed functions (M3) */
     bool used;           /* read at least once (unused warnings, M2+) */
     /* Added by sema (M1, additive): */
     uint32_t block_id;   /* VAR/PARAM: the lexical block (function body,

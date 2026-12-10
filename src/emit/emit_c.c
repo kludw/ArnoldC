@@ -8,9 +8,26 @@
  * -std=c11 -Wall -Wextra -Wpedantic -Werror. Each LIR statement is preceded
  * by `#line N "file"` pointing back at the .arnoldc source.
  *
- * Arithmetic follows §2: + - * are computed in uint64_t and converted back
- * (wrapping, no signed overflow even without -fwrapv); / % << >> go through
- * the ar_div_/ar_mod_/ar_shl_/ar_shr_ helpers of arnold_rt_api.h.
+ * Arithmetic follows §2/§4.2 for every integer width: + - * and unary minus
+ * are computed in uint64_t (ar_add_u / ar_sub_u / ar_mul_u / ar_neg_u) and
+ * converted back to the operation's type
+ * (wrapping, no signed overflow even without -fwrapv, and no promotion to
+ * int: the cast truncates an i8 sum to 8 bits); / % << >> go through the
+ * ar_div_/ar_mod_/ar_shl_/ar_shr_ helpers of arnold_rt_api.h (checked
+ * division, masked shift counts); every result of & | ^ ~ is cast back to its
+ * type too. Conversions are C casts (integer -> integer modulo 2^N under
+ * gcc/clang). Comparisons, truth tests and the bool conversions go through
+ * the ar_eq_s .. ar_ge_u / ar_nz / ar_b2u helpers of arnold_rt_api.h, so
+ * the C compiler never sees a user's `x == x`, `u >= 0` or `(x | 6) != 0`
+ * as written (gcc -Wextra rejects those under -Werror; §9 item 8).
+ *
+ * Runtime positions (§7): ar_div_/ar_mod_ get the operator's line and column
+ * as integer literals; ar_read_int and ar_panic get __LINE__ (mapped by the
+ * statement's #line) and the statement's column.
+ *
+ * Printing: stdout uses the ar_print_* shorthands (TALK TO THE HAND, WHISPER
+ * TO THE HAND), stderr ar_write_*(AR_STREAM_STDERR, ...) (DILLON! YOU SON OF
+ * A BITCH); bools print 1 / 0 through the i64 printer.
  */
 #include "emit/emit.h"
 
@@ -33,10 +50,12 @@ const char *ltype_c_name(LType t) {
     case LT_I16: return "int16_t";
     case LT_I32: return "int32_t";
     case LT_I64: return "int64_t";
+    case LT_ISIZE: return "ptrdiff_t";
     case LT_U8: return "uint8_t";
     case LT_U16: return "uint16_t";
     case LT_U32: return "uint32_t";
     case LT_U64: return "uint64_t";
+    case LT_USIZE: return "size_t";
     case LT_F32: return "float";
     case LT_F64: return "double";
     case LT_PTR: return "void *";
@@ -59,13 +78,25 @@ static void ice(Emitter *E, Span span, const char *what) {
     E->ok = false;
 }
 
-static unsigned type_bits(LType t) {
-    switch (t) {
-    case LT_BOOL: case LT_I8: case LT_U8: return 8;
-    case LT_I16: case LT_U16: return 16;
-    case LT_I32: case LT_U32: case LT_F32: return 32;
-    default: return 64;
-    }
+static unsigned type_bits(LType t) { return ltype_bits(t); }
+
+/* Line and column of a span in the main source (0, 0 when unknown). */
+static LineCol span_pos(Emitter *E, Span s) {
+    LineCol lc;
+    lc.line = 0;
+    lc.col = 0;
+    if (span_is_none(s) || !E->p->src || s.file != E->p->src->id) return lc;
+    return source_line_col(E->p->src, s.lo);
+}
+
+/* `, __FILE__, <line>, <col>` (a known span) or `, __FILE__, __LINE__, <col>`
+ * where <col> is the column of `col_span` or 0: the position arguments of
+ * ar_div_ / ar_mod_ / ar_read_int / ar_panic. */
+static void emit_pos_args(Emitter *E, Span line_span, Span col_span) {
+    LineCol l = span_pos(E, line_span);
+    LineCol c = span_pos(E, col_span);
+    if (l.line) strbuf_printf(E->out, ", __FILE__, %u, %u", (unsigned)l.line, (unsigned)(c.line ? c.col : 0));
+    else strbuf_printf(E->out, ", __FILE__, __LINE__, %u", (unsigned)(c.line ? c.col : 0));
 }
 
 static void line_directive(Emitter *E, Span s) {
@@ -97,7 +128,7 @@ static void emit_imm(Emitter *E, LType t, uint64_t bits) {
     uint64_t mask = w == 64 ? UINT64_MAX : ((UINT64_C(1) << w) - 1);
     uint64_t m = bits & mask;
     if (t == LT_BOOL) {
-        strbuf_puts(E->out, m ? "true" : "false");
+        strbuf_puts(E->out, bits ? "true" : "false");
     } else if (ltype_is_signed(t)) {
         int64_t v;
         if (w < 64 && ((m >> (w - 1)) & 1)) m |= ~mask;
@@ -118,15 +149,57 @@ static void emit_imm(Emitter *E, LType t, uint64_t bits) {
 
 static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e);
 
-/* A truth value: bool as is, anything else as `(x != 0)`. */
+/* `x != 0` for an integer x, as ar_nz((uint64_t)(x)) (arnold_rt_api.h:
+ * gcc's -Wtautological-compare would reject `(x | 6) != 0`). */
+static void emit_nz(Emitter *E, const LFunc *f, const LExpr *e) {
+    strbuf_puts(E->out, "ar_nz((uint64_t)(");
+    emit_expr(E, f, e);
+    strbuf_puts(E->out, "))");
+}
+
+/* A truth value: bool as is, an integer through ar_nz, anything else (M3
+ * floats) as `(x != 0)`. */
 static void emit_truth(Emitter *E, const LFunc *f, const LExpr *e) {
     if (e && e->type == LT_BOOL) {
         emit_expr(E, f, e);
         return;
     }
+    if (e && ltype_is_int(e->type)) {
+        emit_nz(E, f, e);
+        return;
+    }
     strbuf_push(E->out, '(');
     emit_expr(E, f, e);
     strbuf_puts(E->out, " != 0)");
+}
+
+/* An integer or bool comparison through ar_<op>_s / ar_<op>_u (both
+ * operands have the same LIR type; signed ones widen to int64_t, unsigned
+ * ones and bools to uint64_t, which preserves every comparison). gcc's
+ * front end would otherwise reject user-written `x == x`
+ * (-Wtautological-compare) and `u >= 0` (-Wtype-limits). */
+static bool emit_compare(Emitter *E, const LFunc *f, const LExpr *e) {
+    static const char *const names[] = {"eq", "ne", "lt", "le", "gt", "ge"};
+    LType ot = e->bin.a ? e->bin.a->type : LT_VOID;
+    bool sgn;
+    const char *name;
+    switch (e->bin.op) {
+    case BIN_EQ: name = names[0]; break;
+    case BIN_NE: name = names[1]; break;
+    case BIN_LT: name = names[2]; break;
+    case BIN_LE: name = names[3]; break;
+    case BIN_GT: name = names[4]; break;
+    case BIN_GE: name = names[5]; break;
+    default: return false;
+    }
+    if (!ltype_is_int(ot) && ot != LT_BOOL) return false;
+    sgn = ltype_is_signed(ot);
+    strbuf_printf(E->out, "ar_%s_%c((%s)", name, sgn ? 's' : 'u', sgn ? "int64_t" : "uint64_t");
+    emit_expr(E, f, e->bin.a);
+    strbuf_printf(E->out, ", (%s)", sgn ? "int64_t" : "uint64_t");
+    emit_expr(E, f, e->bin.b);
+    strbuf_push(E->out, ')');
+    return true;
 }
 
 static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
@@ -135,9 +208,14 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
     switch (e->bin.op) {
     case BIN_ADD: case BIN_SUB: case BIN_MUL:
         if (ltype_is_int(t)) {
-            strbuf_printf(E->out, "((%s)((uint64_t)", ltype_c_name(t));
+            /* wrapping in uint64_t through ar_add_u / ar_sub_u / ar_mul_u,
+             * then converted back (gcc folds `(int32_t)((uint64_t)x *
+             * (uint64_t)c)` into a narrowed int multiplication and reports
+             * -Woverflow when x folds to a constant) */
+            strbuf_printf(E->out, "((%s)ar_%s_u((uint64_t)", ltype_c_name(t),
+                          e->bin.op == BIN_ADD ? "add" : e->bin.op == BIN_SUB ? "sub" : "mul");
             emit_expr(E, f, e->bin.a);
-            strbuf_printf(E->out, " %s (uint64_t)", sym);
+            strbuf_puts(E->out, ", (uint64_t)");
             emit_expr(E, f, e->bin.b);
             strbuf_puts(E->out, "))");
             return;
@@ -149,7 +227,9 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
             emit_expr(E, f, e->bin.a);
             strbuf_puts(E->out, ", ");
             emit_expr(E, f, e->bin.b);
-            strbuf_puts(E->out, ", __FILE__, __LINE__)");
+            /* the panic position is the operator's (§7) */
+            emit_pos_args(E, e->bin.span, e->bin.span);
+            strbuf_push(E->out, ')');
             return;
         }
         if (e->bin.op == BIN_MOD) {
@@ -169,9 +249,12 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
         strbuf_push(E->out, ')');
         return;
     case BIN_BITAND: case BIN_BITOR: case BIN_BITXOR:
-        strbuf_printf(E->out, "((%s)(", ltype_c_name(t));
+        /* integers (promoted, then cast back) and bools (bool & bool: the
+         * operands go through unsigned, which clang's
+         * -Wbitwise-instead-of-logical requires when one contains a call) */
+        strbuf_printf(E->out, "((%s)(%s", ltype_c_name(t), t == LT_BOOL ? "(unsigned)" : "");
         emit_expr(E, f, e->bin.a);
-        strbuf_printf(E->out, " %s ", sym);
+        strbuf_printf(E->out, " %s %s", sym, t == LT_BOOL ? "(unsigned)" : "");
         emit_expr(E, f, e->bin.b);
         strbuf_puts(E->out, "))");
         return;
@@ -185,6 +268,7 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
         strbuf_push(E->out, ')');
         return;
     case BIN_EQ: case BIN_NE: case BIN_LT: case BIN_LE: case BIN_GT: case BIN_GE:
+        if (emit_compare(E, f, e)) return;
         break;
     case BIN_NONE: case BIN_COUNT_:
         ice(E, span_none(), "invalid binary operator");
@@ -218,7 +302,7 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         switch (e->un.op) {
         case UN_NEG:
             if (ltype_is_int(e->type)) {
-                strbuf_printf(E->out, "((%s)(0u - (uint64_t)", ltype_c_name(e->type));
+                strbuf_printf(E->out, "((%s)ar_neg_u((uint64_t)", ltype_c_name(e->type));
                 emit_expr(E, f, e->un.a);
                 strbuf_puts(E->out, "))");
             } else {
@@ -229,10 +313,15 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             return;
         case UN_NOT:
             strbuf_puts(E->out, "(!");
-            emit_expr(E, f, e->un.a);
+            emit_truth(E, f, e->un.a);
             strbuf_push(E->out, ')');
             return;
         case UN_BITNOT:
+            if (!ltype_is_int(e->type)) {
+                ice(E, span_none(), "bitwise not of a non-integer type");
+                strbuf_puts(E->out, "0");
+                return;
+            }
             strbuf_printf(E->out, "((%s)~", ltype_c_name(e->type));
             emit_expr(E, f, e->un.a);
             strbuf_push(E->out, ')');
@@ -247,9 +336,19 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         return;
     case LE_CONV:
         if (e->type == LT_BOOL) {
+            if (e->conv.a && ltype_is_int(e->conv.a->type)) {
+                emit_nz(E, f, e->conv.a);
+                return;
+            }
             strbuf_puts(E->out, "((");
             emit_expr(E, f, e->conv.a);
             strbuf_puts(E->out, ") != 0)");
+        } else if (e->conv.a && e->conv.a->type == LT_BOOL && ltype_is_int(e->type)) {
+            /* bool -> integer through ar_b2u: gcc's -Wbool-operation looks
+             * through a plain cast and rejects `~(int32_t)(a < b)` */
+            strbuf_printf(E->out, "((%s)ar_b2u(", ltype_c_name(e->type));
+            emit_expr(E, f, e->conv.a);
+            strbuf_puts(E->out, "))");
         } else {
             strbuf_printf(E->out, "((%s)(", ltype_c_name(e->type));
             emit_expr(E, f, e->conv.a);
@@ -259,12 +358,38 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
     }
 }
 
+/* A branch condition: a truth test without redundant outer parentheses
+ * (clang's -Wparentheses-equality rejects `if ((a == b))`). */
+static void emit_cond(Emitter *E, const LFunc *f, const LExpr *e) {
+    size_t start = E->out->len, end, i;
+    int depth = 0;
+    emit_truth(E, f, e);
+    end = E->out->len;
+    if (end - start < 2 || E->out->data[start] != '(' || E->out->data[end - 1] != ')') return;
+    /* strip only if the first '(' closes at the very end */
+    for (i = start; i < end; i++) {
+        if (E->out->data[i] == '(') depth++;
+        else if (E->out->data[i] == ')' && --depth == 0 && i != end - 1) return;
+    }
+    memmove(E->out->data + start, E->out->data + start + 1, end - start - 2);
+    E->out->len = end - 2;
+    E->out->data[E->out->len] = '\0';
+}
+
+/* Start of a print call: `ar_print_<what>(` on stdout,
+ * `ar_write_<what>(AR_STREAM_STDERR, ` on stderr. */
+static void print_call(Emitter *E, LPrintStream stream, const char *what) {
+    if (stream == LPRINT_STDERR) strbuf_printf(E->out, "    ar_write_%s(AR_STREAM_STDERR, ", what);
+    else strbuf_printf(E->out, "    ar_print_%s(", what);
+}
+
 static void emit_print_str(Emitter *E, const LStmt *s) {
     const char *b = s->print_str.bytes ? s->print_str.bytes : "";
     size_t len = s->print_str.len, off = 0;
     do {
         size_t n = len - off > EMIT_MAX_STRING_CHUNK ? EMIT_MAX_STRING_CHUNK : len - off;
-        strbuf_puts(E->out, "    ar_print_str(\"");
+        print_call(E, s->print_str.stream, "str");
+        strbuf_push(E->out, '"');
         strbuf_append_escaped(E->out, b + off, n, ESC_C);
         strbuf_printf(E->out, "\", %zu);\n", n);
         off += n;
@@ -281,9 +406,12 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
     case LS_PRINT_INT: {
         LType t = s->print_int.value ? s->print_int.value->type : LT_I64;
         if (ltype_is_unsigned(t)) {
-            strbuf_puts(E->out, "    ar_print_u64((uint64_t)");
+            print_call(E, s->print_int.stream, "u64");
+            strbuf_puts(E->out, "(uint64_t)");
         } else if (ltype_is_signed(t) || t == LT_BOOL) {
-            strbuf_puts(E->out, "    ar_print_i64((int64_t)");
+            /* bool: 1 / 0 (§4.2) */
+            print_call(E, s->print_int.stream, "i64");
+            strbuf_puts(E->out, "(int64_t)");
         } else {
             ice(E, s->span, "print_int of a non-integer type");
             return;
@@ -293,7 +421,8 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         return;
     }
     case LS_PRINT_NEWLINE:
-        strbuf_puts(E->out, "    ar_print_newline();\n");
+        if (s->print_nl.stream == LPRINT_STDERR) strbuf_puts(E->out, "    ar_write_newline(AR_STREAM_STDERR);\n");
+        else strbuf_puts(E->out, "    ar_print_newline();\n");
         return;
     case LS_RETURN:
         if (s->ret.value) {
@@ -310,6 +439,13 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         strbuf_puts(E->out, ";\n");
         return;
     case LS_SET_LOCAL:
+        if (s->set_local.value && s->set_local.value->kind == LE_LOCAL &&
+            s->set_local.value->local == s->set_local.dst) {
+            /* `x = x` (GET TO THE CHOPPER x HERE IS MY INVITATION x) is a
+             * no-op that clang's -Wself-assign rejects */
+            strbuf_printf(E->out, "    (void)%s;\n", local_c_name(E, f, s->set_local.dst));
+            return;
+        }
         strbuf_printf(E->out, "    %s = ", local_c_name(E, f, s->set_local.dst));
         emit_expr(E, f, s->set_local.value);
         strbuf_puts(E->out, ";\n");
@@ -330,10 +466,9 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         strbuf_puts(E->out, ");\n");
         return;
     case LS_READ_INT:
-        if (s->read_int.dst)
-            strbuf_printf(E->out, "    a_t%u = ar_read_int(__FILE__, __LINE__);\n", (unsigned)s->read_int.dst);
-        else
-            strbuf_puts(E->out, "    (void)ar_read_int(__FILE__, __LINE__);\n");
+        if (s->read_int.dst) strbuf_printf(E->out, "    a_t%u = ar_read_int(", (unsigned)s->read_int.dst);
+        else strbuf_puts(E->out, "    (void)ar_read_int(");
+        strbuf_printf(E->out, "__FILE__, __LINE__, %u);\n", (unsigned)span_pos(E, s->span).col);
         return;
     case LS_LABEL:
         strbuf_printf(E->out, "a_L%u:;\n", (unsigned)s->label);
@@ -343,12 +478,13 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         return;
     case LS_BRANCH:
         strbuf_puts(E->out, "    if (");
-        emit_expr(E, f, s->branch.cond);
+        emit_cond(E, f, s->branch.cond);
         strbuf_printf(E->out, ") goto a_L%u; else goto a_L%u;\n", (unsigned)s->branch.if_true,
                       (unsigned)s->branch.if_false);
         return;
     case LS_PANIC:
-        strbuf_printf(E->out, "    ar_panic(%d, __FILE__, __LINE__, ", s->panic.kind);
+        strbuf_printf(E->out, "    ar_panic(%d, __FILE__, __LINE__, %u, ", s->panic.kind,
+                      (unsigned)span_pos(E, s->span).col);
         if (s->panic.msg) {
             strbuf_push(E->out, '"');
             strbuf_append_escaped(E->out, s->panic.msg, intern_len(s->panic.msg), ESC_C);
@@ -427,10 +563,18 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
      * so the C compiler's -Winfinite-recursion must not reject it under
      * -Werror (§9 item 8). Only compilers known to have the warning are
      * told about it, so the pragma itself never warns. */
+    /* Likewise a comparison that is always true or false for its type
+     * (`u8 x LET OFF SOME STEAM BENNET 255`, `x YOU HIT LIKE A VEGETARIAN 0`
+     * on an unsigned x) is valid ArnoldC, so -Wtype-limits (gcc -Wextra) and
+     * clang's tautological-compare family must not reject it either. */
     strbuf_puts(out, "#if defined(__clang__)\n"
                      "#pragma clang diagnostic ignored \"-Winfinite-recursion\"\n"
-                     "#elif defined(__GNUC__) && __GNUC__ >= 12\n"
+                     "#pragma clang diagnostic ignored \"-Wtautological-compare\"\n"
+                     "#elif defined(__GNUC__)\n"
+                     "#pragma GCC diagnostic ignored \"-Wtype-limits\"\n"
+                     "#if __GNUC__ >= 12\n"
                      "#pragma GCC diagnostic ignored \"-Winfinite-recursion\"\n"
+                     "#endif\n"
                      "#endif\n\n");
 
     for (i = 0; i < vec_len(p->funcs); i++) {
@@ -447,7 +591,8 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     if (p->load_failure) {
         /* --std=t1: the 1.x JVM could not load or start this program */
         if (!span_is_none(p->load_failure_span)) line_directive(&E, p->load_failure_span);
-        strbuf_puts(out, "    ar_panic(AR_PANIC_LEGACY_LOAD, __FILE__, __LINE__, \"");
+        strbuf_printf(out, "    ar_panic(AR_PANIC_LEGACY_LOAD, __FILE__, __LINE__, %u, \"",
+                      (unsigned)span_pos(&E, p->load_failure_span).col);
         strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_C);
         strbuf_puts(out, "\");\n");
     } else if (p->main) {

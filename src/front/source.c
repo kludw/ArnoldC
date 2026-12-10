@@ -154,3 +154,59 @@ const char *source_line_text(const SourceFile *f, uint32_t line, size_t *len_out
     *len_out = end - start;
     return f->text + start;
 }
+
+static bool snippet_ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* End of the run of whitespace and `//` comments starting at i; *nl is set
+ * when the run contains a line break or a comment. */
+static size_t snippet_gap(const char *t, size_t i, size_t len, bool *nl) {
+    for (;;) {
+        if (i < len && (t[i] == ' ' || t[i] == '\t' || t[i] == '\r' || t[i] == '\v' || t[i] == '\f' || t[i] == '\n')) {
+            if (t[i] == '\n') *nl = true;
+            i++;
+        } else if (i + 1 < len && t[i] == '/' && t[i + 1] == '/') {
+            *nl = true;
+            while (i < len && t[i] != '\n') i++;
+        } else {
+            return i;
+        }
+    }
+}
+
+const char *span_one_line(Arena *a, const SourceFile *f, Span s) {
+    const char *t = f->text + s.lo;
+    size_t len = s.hi > s.lo ? s.hi - s.lo : 0, i = 0, o = 0;
+    char *out;
+    if (!memchr(t, '\n', len)) return arena_strndup(a, t, len);
+    out = arena_alloc(a, len + 1);
+    while (i < len) {
+        char c = t[i];
+        if (c == '"' || (c == '\'' && (i == 0 || !snippet_ident_char(t[i - 1])))) {
+            /* a literal: copy through its closing quote (escapes included) */
+            out[o++] = t[i++];
+            while (i < len && t[i] != c) {
+                if (t[i] == '\\' && i + 1 < len) out[o++] = t[i++];
+                out[o++] = t[i++];
+            }
+            if (i < len) out[o++] = t[i++];
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f' || c == '\n' ||
+            (c == '/' && i + 1 < len && t[i + 1] == '/')) {
+            bool nl = false;
+            size_t j = snippet_gap(t, i, len, &nl);
+            if (!nl) {
+                while (i < j) out[o++] = t[i++];
+            } else {
+                if (o > 0 && j < len) out[o++] = ' ';
+                i = j;
+            }
+            continue;
+        }
+        out[o++] = t[i++];
+    }
+    out[o] = '\0';
+    return out;
+}

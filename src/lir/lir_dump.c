@@ -10,7 +10,9 @@
  * column). Temps print as %tN, locals as $name ($name#k for the k-th
  * redeclaration, LVar.dup), labels as LN, integer constants as
  * (<type> <value>), operators as (<op> <type> a [b]), conversions as
- * (conv <type> a).
+ * (conv <type> a). Prints to stderr (DILLON! YOU SON OF A BITCH) carry the
+ * word `stderr` after the instruction name (print_int stderr $x); stdout is
+ * the default and is not marked, so M1 dumps are unchanged.
  */
 #include "lir/lir.h"
 
@@ -27,25 +29,18 @@ const char *ltype_name(LType t) {
     case LT_I16: return "i16";
     case LT_I32: return "i32";
     case LT_I64: return "i64";
+    case LT_ISIZE: return "isize";
     case LT_U8: return "u8";
     case LT_U16: return "u16";
     case LT_U32: return "u32";
     case LT_U64: return "u64";
+    case LT_USIZE: return "usize";
     case LT_F32: return "f32";
     case LT_F64: return "f64";
     case LT_PTR: return "ptr";
     case LT_COUNT_: break;
     }
     return "?";
-}
-
-static unsigned ltype_bits(LType t) {
-    switch (t) {
-    case LT_BOOL: case LT_I8: case LT_U8: return 8;
-    case LT_I16: case LT_U16: return 16;
-    case LT_I32: case LT_U32: case LT_F32: return 32;
-    default: return 64;
-    }
 }
 
 typedef struct LDumper {
@@ -118,8 +113,9 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
 }
 
 static const char *panic_kind_name(int kind) {
-    static const char *const names[] = {"explicit", "div_zero", "bad_input", "bounds", "null",
-                                        "assert",   "oom",      "zero_step", "signal"};
+    static const char *const names[] = {"explicit", "div_zero",  "bad_input", "bounds",
+                                        "null",     "assert",    "oom",       "zero_step",
+                                        "signal",   "mod_zero",  "legacy_load"};
     if (kind >= 0 && (size_t)kind < sizeof names / sizeof names[0]) return names[kind];
     return "?";
 }
@@ -147,16 +143,16 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
     strbuf_puts(d->out, "  ");
     switch (s->kind) {
     case LS_PRINT_STR:
-        strbuf_puts(d->out, "print_str \"");
+        strbuf_puts(d->out, s->print_str.stream == LPRINT_STDERR ? "print_str stderr \"" : "print_str \"");
         strbuf_append_escaped(d->out, s->print_str.bytes ? s->print_str.bytes : "", s->print_str.len, ESC_SHOW);
         strbuf_push(d->out, '"');
         break;
     case LS_PRINT_INT:
-        strbuf_puts(d->out, "print_int ");
+        strbuf_puts(d->out, s->print_int.stream == LPRINT_STDERR ? "print_int stderr " : "print_int ");
         dump_expr(d, f, s->print_int.value);
         break;
     case LS_PRINT_NEWLINE:
-        strbuf_puts(d->out, "print_newline");
+        strbuf_puts(d->out, s->print_nl.stream == LPRINT_STDERR ? "print_newline stderr" : "print_newline");
         break;
     case LS_RETURN:
         strbuf_puts(d->out, "return");

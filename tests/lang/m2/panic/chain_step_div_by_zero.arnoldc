@@ -1,0 +1,16 @@
+// A legacy chain step that divides by zero reports the step's phrase
+// (line and column of HE HAD TO SPLIT on its own line).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 10
+HEY CHRISTMAS TREE zero
+YOU SET US UP 0
+GET TO THE CHOPPER x
+HERE IS MY INVITATION x
+GET UP 1
+    HE HAD TO SPLIT zero
+ENOUGH TALK
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (
+// EXPECT-STDERR-CONTAINS: chain_step_div_by_zero.arnoldc:11:5)

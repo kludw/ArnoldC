@@ -1,0 +1,10 @@
+// LIR golden (§4.2 arithmetic width): every narrow intermediate result is
+// stored in a typed temp, so u8 + u8 truncates to 8 bits before the division
+// ((200 + 200) / 2 is 72, not C's promoted 200); shifts compute at the left
+// operand's width with the count in its own type.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: u8 YOU SET US UP 200
+HEY CHRISTMAS TREE b: i8 YOU SET US UP -1
+TALK TO THE HAND (a + a) / 2, " ", b << 3, " ", a > 100 && b < 0
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 72 -8 1

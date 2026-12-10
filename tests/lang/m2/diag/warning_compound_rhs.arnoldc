@@ -1,0 +1,24 @@
+// W0411: the right-hand side of a compound assignment is one expression.
+// It fires for a lower-precedence operator, and for an equal-precedence one
+// that does not re-associate (x - (3 - 1) is not (x - 3) - 1; y / (10 * 2)
+// is not (y / 10) * 2), never for + over + / - or * over *; a ternary
+// right-hand side gets the warning without a one-line suggestion (that
+// form would be E0408).
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x YOU SET US UP 10
+HEY CHRISTMAS TREE y YOU SET US UP 100
+HEY CHRISTMAS TREE c YOU SET US UP 1
+GET TO THE CHOPPER x GET DOWN 3 GET DOWN 1
+GET TO THE CHOPPER y HE HAD TO SPLIT 10 YOU'RE FIRED 2
+GET TO THE CHOPPER x GET UP 3 GET DOWN 1
+GET TO THE CHOPPER x YOU'RE FIRED 2 YOU'RE FIRED 1
+GET TO THE CHOPPER x GET UP IF IT BLEEDS c WE CAN KILL IT 1 BULLSHIT 2
+GET TO THE CHOPPER x YOU'RE FIRED c GET UP 1
+TALK TO THE HAND x, " ", y
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0411 @12:33
+// EXPECT-WARNING W0411 @13:41
+// EXPECT-WARNING W0411 @16:29
+// EXPECT-WARNING W0411 @17:37
+// EXPECT-STDOUT: 42 5

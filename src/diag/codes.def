@@ -29,6 +29,7 @@ X(E0009, ERROR,   1, "",                   "unknown @-literal or intrinsic")
 X(E0010, ERROR,   1, "",                   "invalid escape sequence in string literal")
 X(E0011, ERROR,   1, "",                   "phrase cannot be used as an identifier")
 X(E0012, ERROR,   1, "",                   "malformed identifier: names must start with a letter or `_` (e.g. `1VAR`)")
+X(E0013, ERROR,   1, "",                   "character literal is not a single byte")
 
 /* ---- 01xx syntax and blocks ---------------------------------------------- */
 X(E0101, ERROR,   1, "",                   "syntax error: unexpected token")
@@ -42,6 +43,11 @@ X(E0108, ERROR,   1, "",                   "empty program: expected IT'S SHOWTIM
 X(E0109, ERROR,   1, "",                   "not part of the 1.x language accepted by --std=t1")
 X(E0110, ERROR,   1, "",                   "unknown phrase (a run of words that is not an Arnold phrase; see the suggestion)")
 X(E0111, ERROR,   1, "",                   "blocks nested too deeply")
+X(E0112, ERROR,   1, "",                   "expected an expression")
+X(E0113, ERROR,   1, "",                   "unbalanced parentheses: expected `)`")
+X(E0114, ERROR,   1, "",                   "expected a type")
+X(E0115, ERROR,   1, "",                   "compound assignment exists only for arithmetic, bitwise and shift operators")
+X(E0116, ERROR,   1, "",                   "incomplete ternary: expected `WE CAN KILL IT` and `BULLSHIT`")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -53,9 +59,33 @@ X(W0205, WARNING, 1, "value-shadows-function", "a value has the same name as a f
 X(E0206, ERROR,   1, "",                   "METHOD NOT DECLARED")
 X(E0207, ERROR,   1, "",                   "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD")
 X(E0208, ERROR,   1, "",                   "a parenthesised call names a variable, not a method")
+X(W0209, WARNING, 1, "shadow",             "a declaration shadows a variable or parameter of an enclosing block")
 
 /* ---- 03xx types ---------------------------------------------------------- */
 X(E0301, ERROR,   1, "",                   "CANNOT ASSIGN VALUE TO VARIABLE: the method IS A TYPE OF VOID")
+X(E0302, ERROR,   1, "",                   "mismatched types: no implicit conversion (cast with I'M A COP YOU IDIOT)")
+X(E0303, ERROR,   1, "",                   "operator not defined for this operand type")
+X(E0304, ERROR,   1, "",                   "invalid cast")
+X(E0305, ERROR,   1, "",                   "unknown type name")
+X(E0306, ERROR,   1, "",                   "condition must be a bool or an integer")
+X(E0310, ERROR,   1, "",                   "constant out of range for its type")
+X(W0311, WARNING, 1, "constant-wrap",      "constant expression wraps around at run time")
+/* E0313: no M2 operand pair reaches it (integers of one signedness widen,
+ * mixed signedness is E0315, bool widens next to an integer, strings are
+ * E0303); conv_common reports it for any other pair, so it goes live with
+ * floats (M3) and pointers (M4). Its unit test is in test_conv.c. */
+X(E0313, ERROR,   1, "",                   "mismatched operand types")
+X(E0315, ERROR,   1, "",                   "signed and unsigned operands mixed (cast one of them)")
+
+/* ---- 04xx operators and expressions -------------------------------------- */
+X(E0402, ERROR,   1, "",                   "comparisons cannot be chained (`a < b < c`)")
+X(E0403, ERROR,   1, "",                   "operator phrase used in the wrong position (prefix vs infix)")
+X(E0405, ERROR,   1, "",                   "bitwise operator mixed with a comparison: add parentheses")
+X(W0406, WARNING, 1, "logical-mix",        "`KNOCK KNOCK` and `CONSIDER THAT A DIVORCE` mixed without parentheses")
+X(W0407, WARNING, 1, "chain-step-mix",     "legacy chain step mixes operators: the step applies to the whole operand")
+X(E0408, ERROR,   1, "",                   "a ternary used as an operand must be parenthesised")
+X(W0411, WARNING, 1, "compound-precedence","compound assignment right-hand side contains a lower-precedence operator")
+X(W0413, WARNING, 0, "symbols",            "C symbol operator used instead of its Arnold phrase (`arnoldc fmt --arnold`)")
 
 /* ---- 05xx flow ----------------------------------------------------------- */
 X(E0501, ERROR,   1, "",                   "typed function can fall off the end without returning a value")

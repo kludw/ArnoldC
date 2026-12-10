@@ -1,0 +1,20 @@
+// Malformed M2 integer literals are E0008: a prefix with no digits, a digit
+// outside the base, a leading / trailing / doubled `_`, and a value over
+// UINT64_MAX (the column is the offending character, so only lines are checked).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND 0x
+TALK TO THE HAND 0b102
+TALK TO THE HAND 0xFG
+TALK TO THE HAND 1__000
+TALK TO THE HAND 1000_
+TALK TO THE HAND 0x_FF
+TALK TO THE HAND 18446744073709551616
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0008 @6
+// EXPECT-ERROR E0008 @7
+// EXPECT-ERROR E0008 @8
+// EXPECT-ERROR E0008 @9
+// EXPECT-ERROR E0008 @10
+// EXPECT-ERROR E0008 @11
+// EXPECT-ERROR E0008 @12

@@ -1,0 +1,57 @@
+// Legacy chains keep their meaning: each step applies to the accumulator,
+// strictly top to bottom, and the target is stored at the end (a step that
+// names the target reads its OLD value). In the default dialect a step may
+// be a full expression; a step mixing operators gets W0407 and still means
+// acc OP (whole operand). New operator phrases work as steps. A typed target
+// computes at its own width; comparison and logical steps give 0 / 1.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: int YOU SET US UP 2
+HEY CHRISTMAS TREE c: int YOU SET US UP 4
+HEY CHRISTMAS TREE x: int YOU SET US UP 5
+GET TO THE CHOPPER x
+HERE IS MY INVITATION 1
+GET UP x
+GET UP x
+ENOUGH TALK
+TALK TO THE HAND x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION a
+YOU'RE FIRED c GET UP 1
+ENOUGH TALK
+TALK TO THE HAND x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION a GET UP c YOU'RE FIRED 2
+YOU'RE FIRED (c GET UP 1)
+WHAT A HOTHEAD 2
+THEY WERE ALL BAD 0xFF
+ENOUGH TALK
+TALK TO THE HAND x
+HEY CHRISTMAS TREE u: u8 YOU SET US UP 0
+GET TO THE CHOPPER u
+HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, 250)
+GET UP 10
+YOU'RE FIRED 2
+ENOUGH TALK
+TALK TO THE HAND u
+GET TO THE CHOPPER x
+HERE IS MY INVITATION 7
+YOU HIT LIKE A VEGETARIAN 9
+KNOCK KNOCK a
+IT'S NOT A TUMOR 1
+ENOUGH TALK
+TALK TO THE HAND x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION -2147483648
+HE HAD TO SPLIT -1
+ENOUGH TALK
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0407 @19
+// EXPECT-STDOUT-BEGIN
+// 11
+// 10
+// 200
+// 8
+// 0
+// -2147483648
+// EXPECT-STDOUT-END

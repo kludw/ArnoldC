@@ -1,0 +1,18 @@
+// E0402: comparisons do not chain (`a < b < c`, also equality, and mixing
+// relational with equality); parenthesise to compare a bool.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE b: i32 YOU SET US UP 2
+HEY CHRISTMAS TREE c: i32 YOU SET US UP 3
+TALK TO THE HAND a < b < c
+TALK TO THE HAND a == b == c
+TALK TO THE HAND a < b == c
+TALK TO THE HAND a YOU HIT LIKE A VEGETARIAN b LET OFF SOME STEAM BENNET c
+TALK TO THE HAND a != b I'M OLD NOT OBSOLETE c
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0402 @8
+// EXPECT-ERROR E0402 @9
+// EXPECT-ERROR E0402 @10
+// EXPECT-ERROR E0402 @11
+// EXPECT-ERROR E0402 @12

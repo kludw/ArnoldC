@@ -1,0 +1,8 @@
+(module "legacy_atom_minus.arnoldc"
+  (main @5:1
+    (decl @6:1 a (int 5))
+    (call-stmt @8:1 (call legacy (name f) (name a) (int -1)))
+    (call-stmt @9:1 (call paren (name f) (binary sub (name a) (int 1)) (binary sub (name a) (int 1)))))
+  (func @12:1 f (params x y) legacy
+    (print @15:1 (name x))
+    (print @16:1 (name y))))

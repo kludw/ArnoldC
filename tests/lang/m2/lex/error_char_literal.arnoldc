@@ -1,0 +1,10 @@
+// A character literal must be exactly one byte (E0013): a multi-byte UTF-8
+// character or two characters are errors; '' is still E0006.
+IT'S SHOWTIME
+TALK TO THE HAND 'é'
+TALK TO THE HAND 'ab'
+TALK TO THE HAND 'é'
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0013 @4:18
+// EXPECT-ERROR E0013 @5:18
+// EXPECT-ERROR E0013 @6:18

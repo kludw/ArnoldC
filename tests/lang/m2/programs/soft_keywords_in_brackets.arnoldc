@@ -1,0 +1,19 @@
+// Inside brackets a soft keyword that starts a physical line is still a
+// name or the ternary separator when the expression is complete: the
+// E0113 recovery for an unclosed `(` must not split these lines.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE CHILL: int YOU SET US UP 40
+HEY CHRISTMAS TREE BULLSHIT: int YOU SET US UP 2
+TALK TO THE HAND (1 +
+CHILL)
+TALK TO THE HAND (IF IT BLEEDS CHILL > 3 WE CAN KILL IT 7
+BULLSHIT 8)
+TALK TO THE HAND (CHILL
++ BULLSHIT)
+TALK TO THE HAND (
+BULLSHIT)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 41
+// EXPECT-STDOUT: 7
+// EXPECT-STDOUT: 42
+// EXPECT-STDOUT: 2

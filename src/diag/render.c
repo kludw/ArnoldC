@@ -191,12 +191,19 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
         for (j = m->cell_lo; j < m->cell_hi; j++)
             if (m->primary || cells[j] != '^') cells[j] = m->primary ? '^' : '-';
     }
-    /* The text of the rightmost-ending labelled mark goes inline (primary preferred). */
+    /* The text of the rightmost-ending labelled mark goes inline (the primary
+     * wins a tie); every other label hangs from a connector line under its own
+     * mark, so a label never appears to belong to a mark further right. */
     for (i = 0; i < vec_len(g->marks); i++) {
         const Mark *m = &g->marks[i];
+        const Mark *cur;
         if (!m->msg) continue;
-        if (inline_idx == (size_t)-1 || m->primary ||
-            (!g->marks[inline_idx].primary && m->cell_hi > g->marks[inline_idx].cell_hi))
+        if (inline_idx == (size_t)-1) {
+            inline_idx = i;
+            continue;
+        }
+        cur = &g->marks[inline_idx];
+        if (m->cell_hi > cur->cell_hi || (m->cell_hi == cur->cell_hi && m->primary && !cur->primary))
             inline_idx = i;
     }
     gutter(sb, color, width, 0);

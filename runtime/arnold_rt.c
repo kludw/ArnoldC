@@ -80,7 +80,7 @@ static bool ar_panic_should_abort(void) {
     return e && strcmp(e, "abort") == 0;
 }
 
-void ar_panic(int kind, const char *file, int line, const char *msg) {
+void ar_panic(int kind, const char *file, int line, int col, const char *msg) {
     fflush(stdout);
     if (kind == AR_PANIC_EXPLICIT && msg)
         fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s", msg);
@@ -88,7 +88,8 @@ void ar_panic(int kind, const char *file, int line, const char *msg) {
         fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s: %s", ar_panic_text(kind), msg);
     else
         fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s", ar_panic_text(kind));
-    if (file) fprintf(stderr, " (%s:%d)", file, line);
+    if (file && col > 0) fprintf(stderr, " (%s:%d:%d)", file, line, col);
+    else if (file) fprintf(stderr, " (%s:%d)", file, line);
     fputc('\n', stderr);
     fflush(stderr);
     if (ar_panic_should_abort()) abort();
@@ -167,12 +168,33 @@ void ar_print_u64(uint64_t v) { printf("%" PRIu64, v); }
 
 void ar_print_newline(void) { putchar('\n'); }
 
+static FILE *ar_stream(int stream) {
+    if (stream == AR_STREAM_STDERR) {
+        fflush(stdout); /* keep the two streams in program order on a terminal */
+        return stderr;
+    }
+    return stdout;
+}
+
+void ar_write_str(int stream, const char *p, size_t len) {
+    FILE *f = ar_stream(stream);
+    if (len) fwrite(p, 1, len, f);
+}
+
+void ar_write_i64(int stream, int64_t v) { fprintf(ar_stream(stream), "%" PRId64, v); }
+
+void ar_write_u64(int stream, uint64_t v) { fprintf(ar_stream(stream), "%" PRIu64, v); }
+
+void ar_write_bool(int stream, bool v) { fputc(v ? '1' : '0', ar_stream(stream)); }
+
+void ar_write_newline(int stream) { fputc('\n', ar_stream(stream)); }
+
 /* ---- read-int (§4.11) ------------------------------------------------------------ */
 static bool ar_is_space(int ch) {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\v' || ch == '\f' || ch == '\r';
 }
 
-int32_t ar_read_int(const char *file, int line) {
+int32_t ar_read_int(const char *file, int line, int col) {
     int ch;
     bool neg = false;
     int64_t mag = 0;
@@ -189,29 +211,29 @@ int32_t ar_read_int(const char *file, int line) {
     }
     while (ch >= '0' && ch <= '9') {
         mag = mag * 10 + (ch - '0');
-        if (mag > (int64_t)INT32_MAX + 1) ar_panic(AR_PANIC_BAD_INPUT, file, line, "value out of range");
+        if (mag > (int64_t)INT32_MAX + 1) ar_panic(AR_PANIC_BAD_INPUT, file, line, col, "value out of range");
         digits++;
         ch = getc(stdin);
     }
     if (digits == 0) {
-        if (ch == EOF) ar_panic(AR_PANIC_BAD_INPUT, file, line, "end of input");
-        ar_panic(AR_PANIC_BAD_INPUT, file, line, (const char *)0);
+        if (ch == EOF) ar_panic(AR_PANIC_BAD_INPUT, file, line, col, "end of input");
+        ar_panic(AR_PANIC_BAD_INPUT, file, line, col, (const char *)0);
     }
     if (ch != EOF) {
-        if (!ar_is_space(ch)) ar_panic(AR_PANIC_BAD_INPUT, file, line, (const char *)0);
+        if (!ar_is_space(ch)) ar_panic(AR_PANIC_BAD_INPUT, file, line, col, (const char *)0);
         ungetc(ch, stdin); /* the delimiter is not consumed */
     }
-    if (!neg && mag > (int64_t)INT32_MAX) ar_panic(AR_PANIC_BAD_INPUT, file, line, "value out of range");
+    if (!neg && mag > (int64_t)INT32_MAX) ar_panic(AR_PANIC_BAD_INPUT, file, line, col, "value out of range");
     return (int32_t)(neg ? -mag : mag);
 }
 
 /* ---- heap ------------------------------------------------------------------------- */
-void *ar_alloc(size_t count, size_t size, const char *file, int line) {
+void *ar_alloc(size_t count, size_t size, const char *file, int line, int col) {
     void *p;
-    if (size != 0 && count > SIZE_MAX / size) ar_panic(AR_PANIC_OOM, file, line, "allocation size overflows");
+    if (size != 0 && count > SIZE_MAX / size) ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
     if (count == 0 || size == 0) count = size = 1;
     p = calloc(count, size);
-    if (!p) ar_panic(AR_PANIC_OOM, file, line, (const char *)0);
+    if (!p) ar_panic(AR_PANIC_OOM, file, line, col, (const char *)0);
     return p;
 }
 

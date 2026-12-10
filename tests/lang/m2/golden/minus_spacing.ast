@@ -1,0 +1,7 @@
+(module "minus_spacing.arnoldc"
+  (main @6:1
+    (decl @7:1 a (type int) (int 5))
+    (print @8:1 (binary sub (name a) (int 1)))
+    (print @9:1 (binary sub (name a) (int 1)))
+    (print @10:1 (binary sub (name a) (int 1)))
+    (print @11:1 (int -2147483648))))

@@ -1,0 +1,19 @@
+// E0405: a bitwise operator with an unparenthesised comparison operand (C's
+// `a & b == c` trap, which means a & (b == c)); parenthesise either way.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE b: i32 YOU SET US UP 2
+HEY CHRISTMAS TREE c: i32 YOU SET US UP 3
+TALK TO THE HAND a & b == c
+TALK TO THE HAND a | b < c
+TALK TO THE HAND a ^ b != c
+TALK TO THE HAND a == b & c
+TALK TO THE HAND a THEY WERE ALL BAD b YOU ARE NOT YOU YOU ARE ME c
+TALK TO THE HAND (a & b) == c, (a == b) & (b == c)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0405 @8
+// EXPECT-ERROR E0405 @9
+// EXPECT-ERROR E0405 @10
+// EXPECT-ERROR E0405 @11
+// EXPECT-ERROR E0405 @12

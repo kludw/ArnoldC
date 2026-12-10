@@ -1,0 +1,25 @@
+// AST golden: the four assignment forms told apart by the token after the
+// target (§4.4): one-line (HERE IS MY INVITATION, precedence), compound
+// (an operator: x *= (2 + 1), W0411), the legacy chain (top to bottom),
+// IT'S TURBO TIME / HE'LL LIVE; and an else-if arm inside the outer else.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: int YOU SET US UP 2
+GET TO THE CHOPPER x HERE IS MY INVITATION x GET UP 3 YOU'RE FIRED 4
+GET TO THE CHOPPER x YOU'RE FIRED 2 GET UP 1
+GET TO THE CHOPPER x
+HERE IS MY INVITATION x
+GET UP 3
+YOU'RE FIRED 4
+ENOUGH TALK
+IT'S TURBO TIME x
+HE'LL LIVE x
+BECAUSE I'M GOING TO SAY PLEASE x == 0
+TALK TO THE HAND "zero"
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE x < 0
+TALK TO THE HAND "negative"
+BULLSHIT
+TALK TO THE HAND x
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0411 @8
+// EXPECT-STDOUT: 180

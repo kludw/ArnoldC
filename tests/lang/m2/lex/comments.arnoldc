@@ -1,0 +1,28 @@
+// Comments (§4.1): `//` to the end of the line, and its Arnold alias SHUT UP,
+// which the lexer takes with the rest of the line (apostrophes and quotes in
+// it are fine) at statement start or after a complete statement.
+SHUT UP before the program: it's not a tumor
+IT'S SHOWTIME // after an opener
+SHUT UP this line says nothing "at all"
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 1 SHUT UP x is one
+    SHUT UP indented comment
+TALK TO THE HAND x GET UP 1 // two
+TALK TO THE HAND "SHUT UP is not a comment inside a string" SHUT UP but here it is
+TALK TO THE HAND "// nor is this"
+GET TO THE CHOPPER x GET UP 2 SHUT UP compound
+IT'S TURBO TIME x SHUT UP increment
+TALK TO THE HAND x
+BECAUSE I'M GOING TO SAY PLEASE x SHUT UP condition
+TALK TO THE HAND "yes" // then
+BULLSHIT SHUT UP else
+TALK TO THE HAND "no"
+YOU HAVE NO RESPECT FOR LOGIC SHUT UP end if
+YOU HAVE BEEN TERMINATED SHUT UP the end
+SHUT UP after the program
+// EXPECT-STDOUT-BEGIN
+// 2
+// SHUT UP is not a comment inside a string
+// // nor is this
+// 4
+// yes
+// EXPECT-STDOUT-END

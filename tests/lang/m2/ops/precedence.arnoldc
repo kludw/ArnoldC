@@ -1,0 +1,33 @@
+// One line is one expression with C precedence; a legacy chain folds top to
+// bottom (§4.4, with the plan's own a=2, b=3, c=4 example: 14 versus 20).
+// `a -1`, `a - 1` and `a-1` all mean a - 1 outside legacy atom lists (§4.1).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: int YOU SET US UP 2
+HEY CHRISTMAS TREE b: int YOU SET US UP 3
+HEY CHRISTMAS TREE c: int YOU SET US UP 4
+HEY CHRISTMAS TREE x
+GET TO THE CHOPPER x HERE IS MY INVITATION a GET UP b YOU'RE FIRED c
+TALK TO THE HAND x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION a
+GET UP b
+YOU'RE FIRED c
+ENOUGH TALK
+TALK TO THE HAND x
+TALK TO THE HAND a - 1, a -1, a-1, a GET DOWN 1
+TALK TO THE HAND -a * b, " ", GET DOWN a YOU'RE FIRED b, " ", a - -1, " ", a--1
+TALK TO THE HAND a + b << 1, " ", a << 1 + b, " ", a * b % c, " ", a - b - c, " ", a / b * c, " ", 100 / 10 / 5
+TALK TO THE HAND a | b ^ c & 7, " ", (a | b) & c, " ", a + b == 5, " ", (a < b) == (c < a)
+TALK TO THE HAND a GET UP b YOU'RE FIRED c GET DOWN a HE HAD TO SPLIT b I LET HIM GO c
+TALK TO THE HAND (a GET UP b) YOU'RE FIRED c, " ", ((a)), " ", (a + (b * (c)))
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 14
+// 20
+// 1111
+// -6 -6 3 3
+// 10 32 2 -5 0 2
+// 7 0 1 0
+// 14
+// 20 2 14
+// EXPECT-STDOUT-END

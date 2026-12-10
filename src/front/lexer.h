@@ -10,17 +10,43 @@
  *              TK_TALK_TO_THE_HAND, TK_AT_NO_PROBLEMO, TK_BULLSHIT.
  *              They lie in (TK_KW_FIRST_, TK_KW_LAST_); use tk_is_keyword().
  *   TK_IDENT   [A-Za-z_][A-Za-z0-9_]*                       (v.s = name)
- *   TK_INT     decimal digits; 0x/0b/1_000 and float forms  (v.i = magnitude)
- *              are E0199 until M2/M3; over UINT64_MAX is E0008
+ *   TK_INT     integer literal, never signed               (v.i = magnitude,
+ *              Token.radix = 10, 16 or 2)
+ *              M2 forms: 42, 0xFF / 0XFF, 0b1010 / 0B1010, and `_` digit
+ *              separators between digits in every base (1_000_000,
+ *              0xFF_FF); a leading, trailing or doubled `_`, a prefix with
+ *              no digits (`0x`), or a digit outside the base (`0b102`,
+ *              `0xFG`) is E0008; a value over UINT64_MAX is E0008. Digits
+ *              running into letters otherwise (`1VAR`) stay E0012. Float
+ *              forms (1.5, 1e9) stay E0199 until M3. Leading zeros are
+ *              decimal (`007` is 7, as in 1.x; there are no octal
+ *              literals, `0o17` is E0012). A literal written with `_`
+ *              carries TF_DIGIT_SEP (so --std=t1 can reject it, E0109,
+ *              like radix != 10). Every malformed literal is one
+ *              TK_ERROR token.
  *   TK_STRING  "..." with C escapes (\n \t \r \a \b \f \v \\ \" \' \?
  *              \ooo \xHH \uXXXX \UXXXXXXXX); a bad escape is E0010 and the
  *              token stays a TK_STRING. Raw newlines are allowed inside the
  *              literal (1.x accepted them). Other bytes are copied unchanged.
  *                                                          (v.s = decoded bytes;
  *                                                           intern_len(v.s) = length)
- *   TK_CHAR    'c' or '\escape' (§4.1 char literal, M2): recognised so that it
- *              gets E0199 "not supported yet" rather than E0006; no payload.
- *              A lone or unterminated `'` is still E0006.
+ *   TK_CHAR    'c' or '\escape' (§4.1 char literal, type u8)  (v.i = byte value
+ *              0..255). Escapes as in strings (\n \t \0 \xHH \ooo ...;
+ *              \u / \U only below U+0080). The closing `'` is searched on
+ *              the same line. Content that is not one byte ('é',
+ *              '\u00e9', 'AB', 'hello') is E0013 and a bad escape ('\q',
+ *              '\x100') E0010; either way the whole literal is one
+ *              TK_ERROR token. A single raw byte >= 0x80 that is not UTF-8
+ *              (Latin-1 source) is kept with W0004, as in strings. An empty
+ *              `''` is E0006 (one TK_ERROR); a `'` with no closing quote on
+ *              its line is E0006 on the `'` alone, as in M1.
+ *   TK_INTRINSIC `@` + lowercase name (`@min`, `@max`)         (v.s = name without
+ *              the `@`). The lexer accepts any `@[a-z_][a-z0-9_]*`; the
+ *              parser reports E0009 for unknown names and E0199 for
+ *              intrinsics of later milestones. A lowercase start with an
+ *              upper-case letter later (`@mIn`) is E0009 (TK_ERROR). `@` +
+ *              upper case is still an @-literal phrase (@NO PROBLEMO) or
+ *              E0009.
  *   punctuation and symbol operators (TK_LPAREN ... TK_OROR), see below.
  *   TK_NEWLINE end of a logical line (suppressed inside ( [ {, except that a
  *              line starting with a statement, block or banner phrase ends
@@ -38,7 +64,30 @@
  * Lexical errors/warnings are reported by the lexer itself into c->diag:
  * E0003 (non-ASCII outside literals/comments), E0006, E0007, E0008, E0009,
  * E0010, E0012 (digits running into letters: `1VAR`), W0002 (missing comma, token still produced with TF_MISSING_PUNCT),
- * W0004 (invalid UTF-8 in a literal or comment). `//` comments are skipped.
+ * W0004 (invalid UTF-8 in a literal or comment), E0013 (char literal that is
+ * not one byte). `//` comments are skipped.
+ *
+ * PHRASE TYPOS. An apostrophe word that starts no complete phrase (`IT'S
+ * SHOWTME`, `I'LL BE BAK`) is TK_ERROR with E0006 on the `'`; the lexer
+ * runs suggest_phrase over the ALL-CAPS words of its line and, when a phrase
+ * is close, adds "did you mean `IT'S SHOWTIME`?" and a fix-it replacing the
+ * mistyped words (which may start before the apostrophe word: `BECAUSE I'M
+ * GOING TO SAY PLEAZE`). The parser should recover from such a line without
+ * reporting it again (the error is already counted).
+ *
+ * COMMENTS (M2). `//` runs to the end of the line and produces no token.
+ * `SHUT UP` (TK_SHUT_UP, KC_COMMENT) is a phrase token whose v.s is the
+ * comment text (the rest of the line after the phrase, leading and trailing
+ * blanks removed, without the '\n'; invalid UTF-8 in it is W0004); its span
+ * covers the phrase only, word_spans
+ * are SHUT and UP. The lexer consumes the comment text, so it is never
+ * tokenised (an apostrophe in it is fine). The parser treats TK_SHUT_UP as
+ * a comment at statement start or where a statement may end; in a legacy
+ * atom list (`DO IT NOW f SHUT UP x`) it re-splits the token and calls
+ * lexer_rescan_from(lx, word_spans[1].hi) so `x` is lexed after all.
+ *
+ * ADJACENT STRINGS. The lexer returns one TK_STRING per literal; the parser
+ * concatenates adjacent ones (`"a" "b"`) into one EXPR_STRING.
  */
 #ifndef ARNOLDC_FRONT_LEXER_H
 #define ARNOLDC_FRONT_LEXER_H
@@ -62,7 +111,14 @@ typedef enum KeywordClass {
     KC_CLAUSE, /* clause inside a statement: YOU SET US UP, HERE IS MY INVITATION, ... */
     KC_BINOP,  /* operator phrase: GET UP, KNOCK KNOCK, ... */
     KC_ATLIT,  /* @-literal: @NO PROBLEMO, @I LIED */
-    KC_BANNER  /* WHAT THE FUCK DID I DO WRONG */
+    KC_BANNER, /* WHAT THE FUCK DID I DO WRONG */
+    /* M2 */
+    KC_UNOP,   /* prefix-only operator phrase: NOT TO BE, TONIGHT HELL FREEZES OVER
+                  (GET DOWN is KC_BINOP but also prefix, see operators.def) */
+    KC_TERNARY,/* IF IT BLEEDS, WE CAN KILL IT (the separator is soft BULLSHIT) */
+    KC_EXPR,   /* other expression-level phrase: I'M A COP YOU IDIOT (cast) */
+    KC_TYPE,   /* type alias: MILK IS FOR BABIES, ... (doc = canonical type name) */
+    KC_COMMENT /* SHUT UP */
 } KeywordClass;
 
 typedef enum KeywordSince { SINCE_T1, SINCE_T2 } KeywordSince;
@@ -76,7 +132,8 @@ typedef enum TokenKind {
     TK_IDENT,
     TK_INT,
     TK_STRING,
-    TK_CHAR,      /* 'A', '\n': lexed (and reported E0199) until M2 */
+    TK_CHAR,      /* 'A', '\n' (v.i = byte value) */
+    TK_INTRINSIC, /* @min, @max (v.s = name without '@') */
     /* punctuation */
     TK_LPAREN,    /* ( */
     TK_RPAREN,    /* ) */
@@ -88,8 +145,9 @@ typedef enum TokenKind {
     TK_DOT,       /* . */
     TK_COLON,     /* : */
     TK_ELLIPSIS,  /* ... */
-    /* symbol operators (aliases of operator phrases; parsed from M2, lexed
-     * from M0 so they get proper tokens and diagnostics) */
+    /* symbol operators: exact aliases of the operator phrases, per role
+     * (src/front/operators.def). `*` `&` `-` serve several roles and are
+     * resolved by the parser from their position. */
     TK_PLUS,      /* + */
     TK_MINUS,     /* - (flags: TF_SPACE_BEFORE, TF_DIGIT_AFTER) */
     TK_STAR,      /* * */
@@ -129,7 +187,10 @@ enum {
     TF_LINE_START    = 1u << 1, /* first token on its line */
     TF_DIGIT_AFTER   = 1u << 2, /* TK_MINUS immediately followed by a digit */
     TF_MISSING_PUNCT = 1u << 3, /* phrase accepted without its ',' / '!' (W0002 reported) */
-    TF_RESPLIT       = 1u << 4  /* token produced by lex_resplit */
+    TF_RESPLIT       = 1u << 4, /* token produced by lex_resplit */
+    TF_DIGIT_SEP     = 1u << 5, /* TK_INT written with `_` separators (1_000) */
+    TF_NL_BEFORE     = 1u << 6  /* first token of a physical line whose NEWLINE
+                                   was suppressed (inside an open bracket) */
 };
 
 typedef struct Token {
@@ -137,14 +198,19 @@ typedef struct Token {
     uint16_t flags;      /* TF_* */
     uint16_t nwords;     /* keyword tokens: number of trie edges matched
                             (words and in-phrase punctuation); 1 otherwise */
+    uint8_t radix;       /* TK_INT: 10, 16 or 2 (0 in hand-made tokens means 10) */
     Span span;           /* whole token (for strings: including quotes) */
     const Span *word_spans; /* keyword tokens: nwords spans (arena); NULL otherwise.
                             For a missing-comma match there is no span for
                             the absent ','; nwords counts present edges only. */
     union {
-        uint64_t i;      /* TK_INT: value (TK_INT never includes a sign) */
+        uint64_t i;      /* TK_INT: value (TK_INT never includes a sign);
+                            TK_CHAR: byte value 0..255 */
         double f;        /* reserved for float literals (M3) */
-        StrId s;         /* TK_IDENT: name; TK_STRING: decoded bytes */
+        StrId s;         /* TK_IDENT: name; TK_STRING: decoded bytes
+                            (intern_len = length, may contain NUL);
+                            TK_INTRINSIC: name without '@';
+                            TK_SHUT_UP: comment text */
     } v;
 } Token;
 
@@ -187,7 +253,11 @@ typedef struct Lexer {
     Token *pending;        /* vec: tokens pushed back by the parser (LIFO end
                               = next token); served before scanning */
     Token peeked[LEX_MAX_PEEK];
+    int peeked_nesting[LEX_MAX_PEEK]; /* `nesting` right after scanning peeked[i] */
     unsigned npeeked;
+    int consumed_nesting;  /* `nesting` right after the last token lexer_next
+                              returned from a scan: lexer_rescan_from restores
+                              it, undoing brackets of discarded lookahead */
 } Lexer;
 
 void lexer_init(Lexer *lx, struct Compiler *c, const SourceFile *src);
@@ -199,6 +269,25 @@ const Token *lexer_peek(Lexer *lx, unsigned k);
 /* Push tokens back so that toks[0] is returned next, then toks[1], ...
  * (used after lex_resplit to re-inject identifiers). */
 void lexer_push_front(Lexer *lx, const Token *toks, size_t n);
+/* Discard every token already scanned but not consumed (peeked tokens and
+ * the internal stash; tokens pushed back with lexer_push_front are kept)
+ * and continue scanning at byte offset `pos` of the same line, as if the
+ * previous token had ended there. Used after re-splitting a TK_SHUT_UP in a
+ * legacy atom list: lexer_rescan_from(lx, shut_up.word_spans[1].hi). `pos`
+ * must not be before the end of the last consumed token. The bracket depth
+ * (NEWLINE suppression) is restored to its value after the last consumed
+ * token, so a discarded peeked `(` does not leak. M2 (lexer.c). */
+void lexer_rescan_from(Lexer *lx, uint32_t pos);
+/* Error recovery for an unclosed bracket: if the next token (lexer_peek 0,
+ * the only token scanned ahead, nothing pushed back) starts a physical line
+ * whose NEWLINE was suppressed (TF_NL_BEFORE), end the logical line there:
+ * the unclosed brackets are dropped (nesting 0) and scanning restarts at
+ * that '\n', so the next token is TK_NEWLINE and the old one follows it
+ * with TF_LINE_START. This is what the lexer itself does for a line that
+ * starts with a statement phrase; the parser asks for it when the line
+ * starts with a soft keyword (CHILL, BULLSHIT), which the lexer cannot tell
+ * from a name. Returns false (and changes nothing) otherwise. M2. */
+bool lexer_break_line_before_peek(Lexer *lx);
 
 /* Split a keyword token back into one token per trie edge: words that are
  * valid identifiers become TK_IDENT (flag TF_RESPLIT, v.s interned), ','
@@ -212,7 +301,10 @@ Token *lex_resplit(struct Compiler *c, const Token *tok, size_t *count);
  *     <line>:<col>-<line>:<col> <KIND>[ <payload>]
  * where KIND is token_kind_name(), payload is: keyword phrase in quotes plus
  * " words=" and each word as line:col joined by ',' (plus " missing-punct"
- * when TF_MISSING_PUNCT); identifier name; integer value in decimal; string
+ * when TF_MISSING_PUNCT); identifier name; integer value in decimal (plus
+ * " hex" / " bin" for radix 16 / 2); CHAR: the byte value in decimal;
+ * INTRINSIC: "@name"; SHUT_UP: the keyword payload plus " text=" and the
+ * comment in quotes (ESC_SHOW); string
  * bytes in quotes escaped with ESC_SHOW; for MINUS the flags " space-before"
  * and/or " digit-after". Columns of the end position are exclusive. The last
  * line is always EOF. Example:

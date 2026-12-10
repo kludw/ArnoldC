@@ -1,0 +1,22 @@
+// W0311 for chains: a chain into a type other than int is folded step by
+// step and its first wrapping step is reported (§4.2 rule 3 names chain
+// steps among the runtime expressions); a chain into an int keeps the 1.x
+// silence (decision (d)), like the legacy 30000 * 30000 * 30000.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE w: u8 YOU SET US UP 0
+GET TO THE CHOPPER w
+HERE IS MY INVITATION 200
+GET UP 50
+GET UP 50
+ENOUGH TALK
+HEY CHRISTMAS TREE x YOU SET US UP 0
+GET TO THE CHOPPER x
+HERE IS MY INVITATION 30000
+YOU'RE FIRED 30000
+YOU'RE FIRED 30000
+ENOUGH TALK
+TALK TO THE HAND w, " ", x
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0311 @11:1 "250 GET UP 50"
+// EXPECT-STDOUT: 44 1835577344

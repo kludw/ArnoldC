@@ -7,14 +7,20 @@
  *   - `//` starts a comment that runs to the end of the line;
  *   - a word ([A-Za-z_][A-Za-z0-9_]*, plus an apostrophe between two letters)
  *     is matched against the keyword trie, longest match first, word by word;
- *     in-phrase punctuation (',') is a trie edge; a missing ',' is accepted
- *     with W0002. With no complete phrase the first word alone becomes an
+ *     in-phrase punctuation (',' '!') is a trie edge; a missing ',' or '!'
+ *     is accepted with W0002. With no complete phrase the first word alone becomes an
  *     identifier (so a variable named GET works);
- *   - '@' starts an @-literal (@NO PROBLEMO, @I LIED);
- *   - digits start an integer literal (decimal only in M0);
+ *     `SHUT UP` (a comment) also takes the rest of its line as its text;
+ *   - '@' starts an @-literal (@NO PROBLEMO, @I LIED) or, followed by a
+ *     lowercase letter or '_', an intrinsic (@min, @max);
+ *   - digits start an integer literal: decimal, 0x hex or 0b binary, with
+ *     `_` separators between digits (lex_number);
  *   - '"' starts a string literal with C escapes. Raw newlines are allowed
  *     inside a literal because 1.x accepted them;
- *   - punctuation and symbol operators;
+ *   - '\'' starts a char literal when a closing '\'' follows on the line;
+ *   - punctuation and symbol operators, maximal munch (`<<` before `<=`
+ *     before `<`); '-' is always TK_MINUS, flagged TF_SPACE_BEFORE /
+ *     TF_DIGIT_AFTER (negative literals are the parser's business);
  *   - anything else is an error (E0003 for non-ASCII, E0006 otherwise).
  *
  * At end of input a TK_NEWLINE is synthesised if the last line had tokens
@@ -26,6 +32,7 @@
 #include <string.h>
 
 #include "compiler.h"
+#include "diag/suggest.h"
 #include "front/trie.h"
 #include "util/utf8.h"
 #include "util/vec.h"
@@ -71,7 +78,32 @@ enum {
     KW_NWORDS_CONSIDER_THAT_A_DIVORCE = 4,
     KW_NWORDS_AT_NO_PROBLEMO = 2,
     KW_NWORDS_AT_I_LIED = 2,
-    KW_NWORDS_WHAT_THE_FUCK_DID_I_DO_WRONG = 7
+    KW_NWORDS_WHAT_THE_FUCK_DID_I_DO_WRONG = 7,
+    /* M2 */
+    KW_NWORDS_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE = 7,
+    KW_NWORDS_ITS_TURBO_TIME = 3,
+    KW_NWORDS_HELL_LIVE = 2,
+    KW_NWORDS_WHISPER_TO_THE_HAND = 4,
+    KW_NWORDS_DILLON_YOU_SON_OF_A_BITCH = 6, /* space-separated: "DILLON!" is one */
+    KW_NWORDS_SHUT_UP = 2,
+    KW_NWORDS_ITS_NOT_A_TUMOR = 4,
+    KW_NWORDS_YOU_HIT_LIKE_A_VEGETARIAN = 5,
+    KW_NWORDS_IM_AN_OBSOLETE_DESIGN = 4,
+    KW_NWORDS_IM_OLD_NOT_OBSOLETE = 4,
+    KW_NWORDS_THEY_WERE_ALL_BAD = 4,
+    KW_NWORDS_COOL_PARTY = 2,
+    KW_NWORDS_ONLY_THEIR_MOTHER_CAN_TELL_THEM_APART = 7,
+    KW_NWORDS_WHAT_A_HOTHEAD = 3,
+    KW_NWORDS_EVERYBODY_CHILL = 2,
+    KW_NWORDS_NOT_TO_BE = 3,
+    KW_NWORDS_TONIGHT_HELL_FREEZES_OVER = 4,
+    KW_NWORDS_IF_IT_BLEEDS = 3,
+    KW_NWORDS_WE_CAN_KILL_IT = 4,
+    KW_NWORDS_IM_A_COP_YOU_IDIOT = 5,
+    KW_NWORDS_MILK_IS_FOR_BABIES = 4,
+    KW_NWORDS_YOURE_ONE_UGLY_MOTHERFUCKER = 4,
+    KW_NWORDS_BIG_MISTAKE = 2,
+    KW_NWORDS_TRUE_LIES = 2
 };
 
 static const KeywordInfo keyword_table[] = {
@@ -109,6 +141,7 @@ const char *token_kind_name(TokenKind k) {
     case TK_INT: return "INT";
     case TK_STRING: return "STRING";
     case TK_CHAR: return "CHAR";
+    case TK_INTRINSIC: return "INTRINSIC";
     case TK_LPAREN: return "LPAREN";
     case TK_RPAREN: return "RPAREN";
     case TK_LBRACKET: return "LBRACKET";
@@ -158,6 +191,7 @@ const char *token_kind_describe(TokenKind k) {
     case TK_INT: return "integer literal";
     case TK_STRING: return "string literal";
     case TK_CHAR: return "character literal";
+    case TK_INTRINSIC: return "intrinsic";
     case TK_LPAREN: return "`(`";
     case TK_RPAREN: return "`)`";
     case TK_LBRACKET: return "`[`";
@@ -281,6 +315,117 @@ static const char *phrase_starting_with(Lexer *lx, StrId w) {
     return NULL;
 }
 
+/* The `did you mean` help for an apostrophe word that starts no complete
+ * phrase (IT'S SHOWTME, I'LL BE BAK): the run of ALL-CAPS words on its line
+ * that contains the word goes through suggest_phrase (§7 "Phrase typos"),
+ * starting at the word or at any earlier word of the run (BECAUSE I'M GOING
+ * TO SAY PLEAZE is reported at I'M but is a typo of the whole phrase). The
+ * closest phrase that covers the word gets a help line and a fix-it over
+ * the words it replaces; otherwise the first phrase starting with the word
+ * is named, as in M1. The token stays TK_ERROR either way: the parser
+ * recovers from the line (gap (c)) and must not report the typo again. */
+#define LEX_TYPO_MAX_WORDS 24
+#define LEX_TYPO_WINDOW 512u
+#define LEX_TYPO_MAX_LEAD 2u
+#define LEX_TYPO_MAX_SPAN 20u
+static bool caps_word(const Lexer *lx, uint32_t lo, uint32_t hi) {
+    uint32_t k;
+    for (k = lo; k < hi; k++) {
+        int ch = at(lx, k);
+        if (!((ch >= 'A' && ch <= 'Z') || ch == '\'' || is_digit(ch))) return false;
+    }
+    return true;
+}
+
+static void apostrophe_typo_help(Lexer *lx, Diagnostic *d, uint32_t start, StrId w) {
+    SuggestWord words[LEX_TYPO_MAX_WORDS];
+    uint32_t lo[LEX_TYPO_MAX_WORDS], hi[LEX_TYPO_MAX_WORDS];
+    size_t n = 0, idx = SIZE_MAX, s0;
+    uint32_t q = start;
+    PhraseSuggestion best, sug;
+    size_t best_s0 = 0;
+    bool have = false;
+    const char *p;
+    memset(&best, 0, sizeof best);
+    if (!d) return; /* dropped (error limit): no work */
+    /* the line around `start`, at most LEX_TYPO_WINDOW bytes either side
+     * (keeps a pathological one-line file linear) */
+    while (q > 0 && lx->src->text[q - 1] != '\n' && start - q < LEX_TYPO_WINDOW) q--;
+    while (q < lx->src->len && lx->src->text[q] != '\n' && (q <= start || q - start < LEX_TYPO_WINDOW)) {
+        int ch = at(lx, q);
+        if (is_hspace(ch) || ch == ',' || ch == '!') { /* blanks, in-phrase punctuation */
+            q++;
+            continue;
+        }
+        if (is_ident_start(ch)) {
+            uint32_t e = scan_word(lx, q);
+            if (caps_word(lx, q, e)) {
+                if (n == LEX_TYPO_MAX_WORDS) {
+                    if (q > start) break;
+                    n = 0;
+                }
+                if (q == start) idx = n;
+                words[n].text = lx->src->text + q;
+                words[n].len = e - q;
+                lo[n] = q;
+                hi[n] = e;
+                n++;
+            } else if (q < start) {
+                n = 0;
+            } else {
+                break;
+            }
+            q = e;
+            continue;
+        }
+        if (q > start) break;
+        n = 0;
+        q++;
+    }
+    if (idx != SIZE_MAX) {
+        /* an apostrophe word is at most the third word of a phrase
+         * (BULLSHIT BECAUSE I'M ...); phrases have at most 17 words */
+        for (s0 = idx > LEX_TYPO_MAX_LEAD ? idx - LEX_TYPO_MAX_LEAD : 0; s0 <= idx; s0++) {
+            size_t m = n - s0 < LEX_TYPO_MAX_SPAN ? n - s0 : LEX_TYPO_MAX_SPAN;
+            if (!suggest_phrase(words + s0, m, compiler_dialect(lx->c).t1, &sug)) continue;
+            if (sug.words_used <= idx - s0 || sug.words_used > m) continue; /* must cover the word */
+            if (!have || sug.distance < best.distance) {
+                best = sug;
+                best_s0 = s0;
+                have = true;
+            }
+        }
+    }
+    if (have) {
+        const char *ph = keyword_info(best.kind)->phrase;
+        diag_help(&lx->c->diag, d, "did you mean `%s`?", ph);
+        diag_fixit(&lx->c->diag, d, sp(lx, lo[best_s0], hi[best_s0 + best.words_used - 1]), ph);
+        return;
+    }
+    p = phrase_starting_with(lx, w);
+    if (p) diag_help(&lx->c->diag, d, "did you mean `%s`?", p);
+}
+
+/* SHUT UP (§4.1): the token carries the rest of the line as its comment
+ * text (leading and trailing blanks removed, no '\n'), and the lexer skips
+ * it, so comment text is never tokenised. tok->span stays the phrase. */
+static void lex_comment_text(Lexer *lx, Token *tok) {
+    uint32_t q = lx->pos, e, end;
+    size_t bad;
+    while (q < lx->src->len && is_hspace((unsigned char)lx->src->text[q])) q++;
+    end = q;
+    while (end < lx->src->len && lx->src->text[end] != '\n') end++;
+    e = end;
+    while (e > q && is_hspace((unsigned char)lx->src->text[e - 1])) e--;
+    tok->v.s = lx_intern(lx, q, e);
+    if (!utf8_valid(lx->src->text + q, e - q, &bad)) {
+        uint32_t b = q + (uint32_t)bad;
+        diag_report(&lx->c->diag, DIAG_W0004, sp(lx, b, b + 1), "invalid UTF-8 in comment (byte 0x%02X)",
+                    (unsigned)at(lx, b));
+    }
+    lx->pos = end;
+}
+
 /* Word or phrase starting at lx->pos (an ident-start character or '@'). */
 static Token lex_word(Lexer *lx) {
     const Trie *t = lx->trie;
@@ -373,6 +518,7 @@ static Token lex_word(Lexer *lx) {
             }
         }
         lx->pos = best_end;
+        if (best == TK_SHUT_UP) lex_comment_text(lx, &tok);
         return tok;
     }
 
@@ -381,13 +527,29 @@ static Token lex_word(Lexer *lx) {
     if (at(lx, start) == '@') {
         StrId w = lx_intern(lx, start, first_end);
         Diagnostic *d;
+        int c1 = at(lx, start + 1);
+        if (c1 == '_' || (c1 >= 'a' && c1 <= 'z')) {
+            /* @intrinsic: `@` + [a-z_][a-z0-9_]* (the parser knows the names) */
+            uint32_t i;
+            for (i = start + 1; i < first_end; i++) {
+                int ch = at(lx, i);
+                if (!(ch == '_' || (ch >= 'a' && ch <= 'z') || is_digit(ch))) break;
+            }
+            if (i == first_end) {
+                tok = make_tok(TK_INTRINSIC, sp(lx, start, first_end));
+                tok.v.s = lx_intern(lx, start + 1, first_end);
+                return tok;
+            }
+            tok = make_tok(TK_ERROR, sp(lx, start, first_end));
+            d = diag_report(&lx->c->diag, DIAG_E0009, tok.span, "malformed intrinsic name `%s`", w);
+            diag_primary_label(&lx->c->diag, d, "intrinsic names are lowercase");
+            diag_help(&lx->c->diag, d, "intrinsics are `@` followed by lowercase letters, digits and `_`, e.g. `@max`");
+            return tok;
+        }
         tok = make_tok(TK_ERROR, sp(lx, start, first_end));
         if (first_end == start + 1) {
-            d = diag_report(&lx->c->diag, DIAG_E0009, tok.span, "expected an @-literal after `@`");
+            d = diag_report(&lx->c->diag, DIAG_E0009, tok.span, "expected an @-literal or intrinsic after `@`");
             diag_help(&lx->c->diag, d, "the @-literals are `@NO PROBLEMO` (true) and `@I LIED` (false)");
-        } else if (is_alpha(at(lx, start + 1)) && at(lx, start + 1) >= 'a') {
-            d = diag_report(&lx->c->diag, DIAG_E0009, tok.span, "unknown intrinsic `%s`", w);
-            diag_note(&lx->c->diag, d, span_none(), "intrinsics are not supported yet in this milestone");
         } else {
             const char *p = phrase_starting_with(lx, w);
             d = diag_report(&lx->c->diag, DIAG_E0009, tok.span, "unknown @-literal `%s`", w);
@@ -405,12 +567,11 @@ static Token lex_word(Lexer *lx) {
         for (i = start; i < first_end; i++) {
             if (at(lx, i) == '\'') {
                 StrId w = lx_intern(lx, start, first_end);
-                const char *p = phrase_starting_with(lx, w);
                 Diagnostic *d;
                 tok = make_tok(TK_ERROR, sp(lx, start, first_end));
                 d = diag_report(&lx->c->diag, DIAG_E0006, sp(lx, i, i + 1), "unexpected character `'` in `%s`", w);
                 diag_primary_label(&lx->c->diag, d, "apostrophes only appear inside keyword phrases");
-                if (p) diag_help(&lx->c->diag, d, "did you mean `%s`?", p);
+                apostrophe_typo_help(lx, d, start, w);
                 return tok;
             }
         }
@@ -422,73 +583,136 @@ static Token lex_word(Lexer *lx) {
 
 /* ------------------------------------------------------------ numbers -- */
 
+/* Integer literals (§4.1, M2):
+ *   decimal  [0-9][0-9_]*            (leading zeros are decimal: 007 is 7,
+ *                                     as in 1.x; there are no octal literals)
+ *   hex      0x / 0X then [0-9A-Fa-f_]+
+ *   binary   0b / 0B then [01_]+
+ * `_` may only stand between two digits: a `_` right after the prefix
+ * (0x_FF), at the end (1_) or doubled (1__0) is E0008. A prefix without
+ * digits (0x, 0b_), a digit outside the base (0b102, 0xFG, 0b1V) and a
+ * value over UINT64_MAX are E0008 too. A decimal literal running into
+ * letters (1VAR, 0o17) is E0012 as in M1; float forms are E0199 until M3.
+ * Every malformed literal becomes one TK_ERROR token covering the whole
+ * run of word characters, so the parser does not report it again. */
+static bool digit_in_base(int ch, unsigned radix) {
+    if (radix == 2) return ch == '0' || ch == '1';
+    if (radix == 16) return is_hex(ch);
+    return is_digit(ch);
+}
+
+static const char *radix_name(unsigned radix) {
+    return radix == 16 ? "hexadecimal" : radix == 2 ? "binary" : "decimal";
+}
+
 static Token lex_number(Lexer *lx) {
-    uint32_t start = lx->pos, i = start, end;
+    Compiler *c = lx->c;
+    uint32_t start = lx->pos, body = start, i, end;
+    unsigned radix = 10;
     uint64_t v = 0;
     bool overflow = false;
     Token tok;
-    while (is_digit(at(lx, i))) {
-        unsigned d = (unsigned)(at(lx, i) - '0');
-        if (v > (UINT64_MAX - d) / 10) overflow = true;
-        v = v * 10 + d;
-        i++;
+    Diagnostic *d;
+    int p1 = at(lx, start + 1);
+    if (at(lx, start) == '0' && (p1 == 'x' || p1 == 'X' || p1 == 'b' || p1 == 'B')) {
+        radix = (p1 == 'x' || p1 == 'X') ? 16u : 2u;
+        body = start + 2;
     }
-    end = i;
-    /* float-looking: 1.5, 1e9, 1.5e-3 */
-    if ((at(lx, end) == '.' && is_digit(at(lx, end + 1))) ||
-        ((at(lx, end) == 'e' || at(lx, end) == 'E') &&
-         (is_digit(at(lx, end + 1)) || ((at(lx, end + 1) == '+' || at(lx, end + 1) == '-') && is_digit(at(lx, end + 2)))))) {
-        if (at(lx, end) == '.') {
-            end++;
-            while (is_digit(at(lx, end))) end++;
+    if (radix == 10) {
+        /* float-looking: 1.5, 1e9, 1.5e-3 (also with separators: 1_000.5) */
+        uint32_t e = start;
+        while (is_digit(at(lx, e)) || at(lx, e) == '_') e++;
+        if ((at(lx, e) == '.' && is_digit(at(lx, e + 1))) ||
+            ((at(lx, e) == 'e' || at(lx, e) == 'E') &&
+             (is_digit(at(lx, e + 1)) || ((at(lx, e + 1) == '+' || at(lx, e + 1) == '-') && is_digit(at(lx, e + 2)))))) {
+            if (at(lx, e) == '.') {
+                e++;
+                while (is_digit(at(lx, e))) e++;
+            }
+            if (at(lx, e) == 'e' || at(lx, e) == 'E') {
+                e++;
+                if (at(lx, e) == '+' || at(lx, e) == '-') e++;
+            }
+            while (is_ident_char(at(lx, e))) e++;
+            lx->pos = e;
+            tok = make_tok(TK_ERROR, sp(lx, start, e));
+            diag_report(&c->diag, DIAG_E0199, tok.span, "floating-point literals are not supported yet in this milestone");
+            return tok;
         }
-        if (at(lx, end) == 'e' || at(lx, end) == 'E') {
-            end++;
-            if (at(lx, end) == '+' || at(lx, end) == '-') end++;
-        }
-        while (is_ident_char(at(lx, end))) end++;
-        lx->pos = end;
-        tok = make_tok(TK_ERROR, sp(lx, start, end));
-        diag_report(&lx->c->diag, DIAG_E0199, tok.span, "floating-point literals are not supported yet in this milestone");
-        return tok;
     }
-    if (is_ident_char(at(lx, end))) {
-        /* digits run into letters or '_': 0x1F, 0b101, 1_000, 1VAR */
-        Diagnostic *d;
-        bool hexbin = end == start + 1 && at(lx, start) == '0' &&
-                      (at(lx, end) == 'x' || at(lx, end) == 'X' || at(lx, end) == 'b' || at(lx, end) == 'B');
-        bool separators = true;
-        while (is_ident_char(at(lx, end))) {
-            if (!is_digit(at(lx, end)) && at(lx, end) != '_') separators = false;
-            end++;
-        }
-        lx->pos = end;
-        tok = make_tok(TK_ERROR, sp(lx, start, end));
-        if (hexbin) {
-            diag_report(&lx->c->diag, DIAG_E0199, tok.span, "%s literals are not supported yet in this milestone",
-                        (at(lx, start + 1) == 'x' || at(lx, start + 1) == 'X') ? "hexadecimal" : "binary");
-        } else if (separators) {
-            diag_report(&lx->c->diag, DIAG_E0199, tok.span,
-                        "digit separators in integer literals are not supported yet in this milestone");
-        } else {
-            size_t n;
-            const char *s = span_text(lx->src, tok.span, &n);
-            d = diag_report(&lx->c->diag, DIAG_E0012, tok.span, "malformed identifier `%.*s`", (int)n, s);
-            diag_primary_label(&lx->c->diag, d, "names cannot start with a digit");
-            diag_help(&lx->c->diag, d, "names must start with a letter or `_`; numbers contain only digits");
-        }
-        return tok;
-    }
+    end = body;
+    while (is_ident_char(at(lx, end))) end++;
     lx->pos = end;
+    tok = make_tok(TK_ERROR, sp(lx, start, end));
+    /* 1VAR: a decimal literal running into letters is a malformed name */
+    if (radix == 10) {
+        for (i = start; i < end; i++) {
+            if (is_alpha(at(lx, i))) {
+                size_t n;
+                const char *s = span_text(lx->src, tok.span, &n);
+                d = diag_report(&c->diag, DIAG_E0012, tok.span, "malformed identifier `%.*s`", (int)n, s);
+                diag_primary_label(&c->diag, d, "names cannot start with a digit");
+                diag_help(&c->diag, d, "names must start with a letter or `_`; numbers contain only digits");
+                if (end > start + 1 && at(lx, start) == '0' && (at(lx, start + 1) == 'o' || at(lx, start + 1) == 'O'))
+                    diag_note(&c->diag, d, span_none(), "there are no octal literals; integer literals are decimal, "
+                                                        "`0x` hexadecimal or `0b` binary");
+                return tok;
+            }
+        }
+    }
+    /* digits outside the base */
+    for (i = body; i < end; i++) {
+        int ch = at(lx, i);
+        if (ch != '_' && !digit_in_base(ch, radix)) {
+            d = diag_report(&c->diag, DIAG_E0008, sp(lx, i, i + 1), "invalid digit `%c` in %s literal `%.*s`", ch,
+                            radix_name(radix), (int)(end - start), lx->src->text + start);
+            diag_primary_label(&c->diag, d, "not a %s digit", radix_name(radix));
+            diag_label(&c->diag, d, tok.span, "in this literal");
+            diag_help(&c->diag, d, radix == 2 ? "binary digits are 0 and 1" : "hexadecimal digits are 0-9 and A-F");
+            return tok;
+        }
+    }
+    /* a prefix needs at least one digit */
+    {
+        bool any = false;
+        for (i = body; i < end; i++)
+            if (at(lx, i) != '_') any = true;
+        if (!any) {
+            d = diag_report(&c->diag, DIAG_E0008, tok.span, "%s literal `%.*s` has no digits", radix_name(radix),
+                            (int)(end - start), lx->src->text + start);
+            diag_help(&c->diag, d, radix == 16 ? "write hexadecimal literals as `0xFF`" : "write binary literals as `0b1010`");
+            return tok;
+        }
+    }
+    /* `_` only between two digits */
+    for (i = body; i < end; i++) {
+        if (at(lx, i) == '_' && (i == body || at(lx, i - 1) == '_' || i + 1 == end || at(lx, i + 1) == '_')) {
+            d = diag_report(&c->diag, DIAG_E0008, sp(lx, i, i + 1), "misplaced `_` in integer literal `%.*s`",
+                            (int)(end - start), lx->src->text + start);
+            diag_primary_label(&c->diag, d, "`_` must stand between two digits");
+            diag_help(&c->diag, d, "use single `_` separators between digits, e.g. `1_000_000` or `0xFF_FF`");
+            return tok;
+        }
+    }
+    for (i = body; i < end; i++) {
+        int ch = at(lx, i);
+        unsigned dv;
+        if (ch == '_') continue;
+        dv = (unsigned)hex_val(ch);
+        if (v > (UINT64_MAX - dv) / radix) overflow = true;
+        v = v * radix + dv;
+    }
     if (overflow) {
-        Diagnostic *d;
-        tok = make_tok(TK_ERROR, sp(lx, start, end));
-        d = diag_report(&lx->c->diag, DIAG_E0008, tok.span, "integer literal `%.*s` is too large",
-                        (int)(end - start), lx->src->text + start);
-        diag_note(&lx->c->diag, d, span_none(), "the largest integer literal is 18446744073709551615");
+        d = diag_report(&c->diag, DIAG_E0008, tok.span, "integer literal `%.*s` is too large", (int)(end - start),
+                        lx->src->text + start);
+        diag_note(&c->diag, d, span_none(),
+                  "the largest integer literal is 18446744073709551615 (0xFFFF_FFFF_FFFF_FFFF)");
         return tok;
     }
-    tok = make_tok(TK_INT, sp(lx, start, end));
+    tok.kind = TK_INT;
+    tok.radix = (uint8_t)radix;
+    for (i = body; i < end; i++)
+        if (at(lx, i) == '_') tok.flags |= TF_DIGIT_SEP;
     tok.v.i = v;
     return tok;
 }
@@ -661,38 +885,179 @@ static Token lex_string(Lexer *lx) {
 
 /* ------------------------------------------------------- punctuation -- */
 
-/* 'c' / '\n' / '\x41' / '\101' / '\u00e9' / a UTF-8 character: a char
- * literal (M2). Returns false (nothing consumed) if `'` does not start a
- * well-formed one, so lex_symbol reports E0006 as before. */
+/* Char literal (§4.1, type u8): `'` one byte or one escape `'`.
+ * The closing quote is searched on the same line (a backslash skips the
+ * next byte). Without one, or for an empty `''`, the `'` is E0006 as in
+ * M1 (lex_symbol). Otherwise the whole literal is one token:
+ *   - TK_CHAR (v.i = byte value) for a printable/raw ASCII byte, an escape
+ *     of the string set (\n \t \r \a \b \f \v \\ \" \' \? \ooo \xHH, and
+ *     \u / \U naming a code point below 0x80), or a single raw byte >= 0x80
+ *     that is not valid UTF-8 (a Latin-1 file: W0004, the byte is kept, as in
+ *     strings);
+ *   - TK_ERROR with E0013 when the content is not one byte: a multi-byte
+ *     UTF-8 character ('é'), a \u escape >= 0x80 ('é'), or more than
+ *     one character ('AB', 'hello');
+ *   - TK_ERROR with E0010 for an invalid or out-of-range escape ('\q',
+ *     '\x', '\x100', '\400').
+ * Returns false (nothing consumed) when `'` does not start a literal. */
 static bool lex_char(Lexer *lx, Token *out) {
-    uint32_t s = lx->pos, i = s + 1;
-    int ch = at(lx, i);
+    Compiler *c = lx->c;
+    uint32_t s = lx->pos, i = s + 1, close;
+    int ch;
+    uint64_t v = 0;
+    bool ok = true; /* content decoded to one value so far */
     Diagnostic *d;
-    if (ch < 0 || ch == '\n' || ch == '\r' || ch == '\'') return false;
+    /* find the closing quote on this line */
+    close = s + 1;
+    for (;;) {
+        int k = at(lx, close);
+        if (k < 0 || k == '\n') return false;
+        if (k == '\\') {
+            if (at(lx, close + 1) < 0 || at(lx, close + 1) == '\n') return false;
+            close += 2;
+            continue;
+        }
+        if (k == '\'') break;
+        close++;
+    }
+    if (close == s + 1) {
+        /* '' */
+        lx->pos = close + 1;
+        *out = make_tok(TK_ERROR, sp(lx, s, close + 1));
+        d = diag_report(&c->diag, DIAG_E0006, out->span, "empty character literal");
+        diag_help(&c->diag, d, "a character literal holds one byte, e.g. `'A'` or `'\\n'`; strings use `\"`");
+        return true;
+    }
+    lx->pos = close + 1;
+    *out = make_tok(TK_ERROR, sp(lx, s, close + 1));
+    ch = at(lx, i);
     if (ch == '\\') {
+        uint32_t esc = i;
         int e = at(lx, i + 1);
-        if (e < 0 || e == '\n' || e == '\r') return false;
         i += 2;
-        if (e == 'x' || e == 'u' || e == 'U') {
-            while (is_hex(at(lx, i))) i++;
-        } else if (e >= '0' && e <= '7') {
-            while (i < s + 5 && at(lx, i) >= '0' && at(lx, i) <= '7') i++;
-        } else if (e >= 0x80) {
-            return false;
+        switch (e) {
+        case 'n': v = '\n'; break;
+        case 't': v = '\t'; break;
+        case 'r': v = '\r'; break;
+        case 'a': v = '\a'; break;
+        case 'b': v = '\b'; break;
+        case 'f': v = '\f'; break;
+        case 'v': v = '\v'; break;
+        case '\\': v = '\\'; break;
+        case '"': v = '"'; break;
+        case '\'': v = '\''; break;
+        case '?': v = '?'; break;
+        case 'x': {
+            unsigned nd = 0;
+            while (i < close && is_hex(at(lx, i))) {
+                if (v <= 0xFFF) v = v * 16 + (unsigned)hex_val(at(lx, i));
+                nd++;
+                i++;
+            }
+            if (nd == 0) {
+                d = diag_report(&c->diag, DIAG_E0010, sp(lx, esc, i), "`\\x` escape without hexadecimal digits");
+                diag_help(&c->diag, d, "write a byte as `\\xHH`, e.g. `'\\x41'`");
+                return true;
+            }
+            if (v > 0xFF) {
+                diag_report(&c->diag, DIAG_E0010, sp(lx, esc, i), "hexadecimal escape is out of range for a byte");
+                return true;
+            }
+            break;
+        }
+        case 'u':
+        case 'U': {
+            unsigned want = e == 'u' ? 4u : 8u, nd = 0;
+            while (nd < want && i < close && is_hex(at(lx, i))) {
+                v = v * 16 + (unsigned)hex_val(at(lx, i));
+                nd++;
+                i++;
+            }
+            if (nd < want) {
+                diag_report(&c->diag, DIAG_E0010, sp(lx, esc, i), "`\\%c` escape needs exactly %u hexadecimal digits",
+                            e, want);
+                return true;
+            }
+            if ((v >= 0xD800 && v <= 0xDFFF) || v > 0x10FFFF) {
+                diag_report(&c->diag, DIAG_E0010, sp(lx, esc, i), "`\\%c` escape is not a valid Unicode scalar value",
+                            e);
+                return true;
+            }
+            if (v >= 0x80) {
+                d = diag_report(&c->diag, DIAG_E0013, out->span,
+                                "character literal `%.*s` is not a single byte", (int)(close + 1 - s),
+                                lx->src->text + s);
+                diag_primary_label(&c->diag, d, "U+%04X takes more than one byte in UTF-8", (unsigned)v);
+                diag_help(&c->diag, d, "character literals are bytes (u8); use a string for other characters");
+                return true;
+            }
+            break;
+        }
+        default:
+            if (e >= '0' && e <= '7') {
+                unsigned nd = 1;
+                v = (unsigned)(e - '0');
+                while (nd < 3 && i < close && at(lx, i) >= '0' && at(lx, i) <= '7') {
+                    v = v * 8 + (unsigned)(at(lx, i) - '0');
+                    nd++;
+                    i++;
+                }
+                if (v > 0xFF) {
+                    diag_report(&c->diag, DIAG_E0010, sp(lx, esc, i), "octal escape is out of range for a byte");
+                    return true;
+                }
+            } else {
+                uint32_t ehi = esc + 2;
+                if (e >= 0x80) {
+                    uint32_t cp;
+                    size_t adv;
+                    if (utf8_decode(lx->src->text + esc + 1, lx->src->len - (esc + 1), &cp, &adv)) ehi = esc + 1 + (uint32_t)adv;
+                }
+                if (e > 0x20 && e < 0x7f)
+                    d = diag_report(&c->diag, DIAG_E0010, sp(lx, esc, ehi), "invalid escape sequence `\\%c`", e);
+                else
+                    d = diag_report(&c->diag, DIAG_E0010, sp(lx, esc, ehi),
+                                    "invalid escape sequence: `\\` followed by byte 0x%02X", (unsigned)e);
+                diag_help(&c->diag, d, "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\' \\a \\b \\f \\v \\xHH \\ooo");
+                return true;
+            }
+            break;
         }
     } else if (ch >= 0x80) {
         uint32_t cp;
         size_t adv;
-        if (!utf8_decode(lx->src->text + i, lx->src->len - i, &cp, &adv)) return false;
-        i += (uint32_t)adv;
+        if (utf8_decode(lx->src->text + i, close - i, &cp, &adv) && adv > 1) {
+            if (i + adv == close) {
+                d = diag_report(&c->diag, DIAG_E0013, out->span, "character literal `%.*s` is not a single byte",
+                                (int)(close + 1 - s), lx->src->text + s);
+                diag_primary_label(&c->diag, d, "U+%04X takes %u bytes in UTF-8", (unsigned)cp, (unsigned)adv);
+                diag_help(&c->diag, d, "character literals are bytes (u8); use a string for other characters");
+                return true;
+            }
+            ok = false; /* more than one character */
+        } else {
+            /* a lone byte that is not UTF-8 (Latin-1 source): kept, W0004 */
+            v = (unsigned)ch;
+            i++;
+            if (i == close) {
+                d = diag_report(&c->diag, DIAG_W0004, sp(lx, i - 1, i),
+                                "invalid UTF-8 in character literal (byte 0x%02X)", (unsigned)ch);
+                diag_note(&c->diag, d, span_none(), "the byte is used unchanged");
+            }
+        }
     } else {
+        v = (unsigned)ch;
         i++;
     }
-    if (at(lx, i) != '\'') return false;
-    lx->pos = i + 1;
-    *out = make_tok(TK_CHAR, sp(lx, s, i + 1));
-    d = diag_report(&lx->c->diag, DIAG_E0199, out->span, "character literals are not supported yet in this milestone");
-    diag_primary_label(&lx->c->diag, d, "not supported yet");
+    if (!ok || i != close) {
+        d = diag_report(&c->diag, DIAG_E0013, out->span, "character literal `%.*s` holds more than one character",
+                        (int)(close + 1 - s), lx->src->text + s);
+        diag_primary_label(&c->diag, d, "a character literal is one byte");
+        diag_help(&c->diag, d, "strings use double quotes: `\"%.*s\"`", (int)(close - s - 1), lx->src->text + s + 1);
+        return true;
+    }
+    out->kind = TK_CHAR;
+    out->v.i = v;
     return true;
 }
 
@@ -890,6 +1255,7 @@ static Token lex_scan(Lexer *lx) {
                 lx->has_stash = true;
                 return make_tok(TK_NEWLINE, sp(lx, lx->nl_pos, lx->nl_pos + 1));
             }
+            tok.flags |= TF_NL_BEFORE;
         }
     }
     return tok;
@@ -916,11 +1282,17 @@ Token lexer_next(Lexer *lx) {
     if (lx->npeeked > 0) {
         unsigned i;
         t = lx->peeked[0];
-        for (i = 1; i < lx->npeeked; i++) lx->peeked[i - 1] = lx->peeked[i];
+        lx->consumed_nesting = lx->peeked_nesting[0];
+        for (i = 1; i < lx->npeeked; i++) {
+            lx->peeked[i - 1] = lx->peeked[i];
+            lx->peeked_nesting[i - 1] = lx->peeked_nesting[i];
+        }
         lx->npeeked--;
         return t;
     }
-    return lex_scan(lx);
+    t = lex_scan(lx);
+    lx->consumed_nesting = lx->nesting;
+    return t;
 }
 
 const Token *lexer_peek(Lexer *lx, unsigned k) {
@@ -929,8 +1301,41 @@ const Token *lexer_peek(Lexer *lx, unsigned k) {
     if (k < np) return &lx->pending[np - 1 - k];
     k2 = (unsigned)(k - np);
     if (k2 >= LEX_MAX_PEEK) k2 = LEX_MAX_PEEK - 1; /* contract: k < LEX_MAX_PEEK */
-    while (lx->npeeked <= k2) lx->peeked[lx->npeeked++] = lex_scan(lx);
+    while (lx->npeeked <= k2) {
+        lx->peeked[lx->npeeked] = lex_scan(lx);
+        lx->peeked_nesting[lx->npeeked++] = lx->nesting;
+    }
     return &lx->peeked[k2];
+}
+
+void lexer_rescan_from(Lexer *lx, uint32_t pos) {
+    lx->nesting = lx->consumed_nesting;
+    lx->npeeked = 0;
+    lx->has_stash = false;
+    lx->nl_suppressed = false;
+    lx->emitted_eof = false;
+    lx->at_line_start = false;
+    lx->pos = pos <= lx->src->len ? pos : lx->src->len;
+}
+
+bool lexer_break_line_before_peek(Lexer *lx) {
+    const char *text = lx->src->text;
+    const Token *t;
+    uint32_t i;
+    if (vec_len(lx->pending) > 0 || lx->npeeked != 1 || lx->has_stash) return false;
+    t = &lx->peeked[0];
+    if (!(t->flags & TF_NL_BEFORE) || t->span.file != lx->src->id) return false;
+    i = t->span.lo;
+    while (i > 0 && is_hspace((unsigned char)text[i - 1])) i--;
+    if (i == 0 || text[i - 1] != '\n') return false;
+    lx->npeeked = 0;
+    lx->nl_suppressed = false;
+    lx->emitted_eof = false;
+    lx->at_line_start = false;
+    lx->nesting = 0;
+    lx->consumed_nesting = 0;
+    lx->pos = i - 1;
+    return true;
 }
 
 void lexer_push_front(Lexer *lx, const Token *toks, size_t n) {
@@ -997,10 +1402,21 @@ void lex_dump_tokens(struct Compiler *c, const SourceFile *src, StrBuf *out) {
                 strbuf_printf(out, "%s%u:%u", i ? "," : "", (unsigned)w.line, (unsigned)w.col);
             }
             if (t.flags & TF_MISSING_PUNCT) strbuf_puts(out, " missing-punct");
+            if (t.kind == TK_SHUT_UP) {
+                strbuf_puts(out, " text=\"");
+                strbuf_append_escaped(out, t.v.s, intern_len(t.v.s), ESC_SHOW);
+                strbuf_push(out, '"');
+            }
         } else if (t.kind == TK_IDENT) {
             strbuf_printf(out, " %s", t.v.s);
         } else if (t.kind == TK_INT) {
             strbuf_printf(out, " %llu", (unsigned long long)t.v.i);
+            if (t.radix == 16) strbuf_puts(out, " hex");
+            else if (t.radix == 2) strbuf_puts(out, " bin");
+        } else if (t.kind == TK_CHAR) {
+            strbuf_printf(out, " %llu", (unsigned long long)t.v.i);
+        } else if (t.kind == TK_INTRINSIC) {
+            strbuf_printf(out, " @%s", t.v.s);
         } else if (t.kind == TK_STRING) {
             strbuf_puts(out, " \"");
             strbuf_append_escaped(out, t.v.s, intern_len(t.v.s), ESC_SHOW);

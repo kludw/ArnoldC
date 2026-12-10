@@ -1,0 +1,8 @@
+(module "cast_parse.arnoldc"
+  (main @4:1
+    (print @5:1 (cast (type u8) (int 300)))
+    (print @6:1 (binary add (cast (type i64 BIG_MISTAKE) (int -1)) (int 1)))
+    (print @7:1 (binary mul (cast (type i16) (binary add (int 1) (binary mul (int 2) (int 3)))) (int 2)))
+    (print @8:1 (unary neg (cast (type u8) (int 255))))
+    (print @9:1 (cast (type bool TRUE_LIES) (cast (type i8) (int 256))))
+    (print @10:1 (binary add (@max (type i8)) (cast (type i8) (int 1))))))

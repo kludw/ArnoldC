@@ -1,0 +1,28 @@
+// No false positives: with -Werror every warning would fail the compile.
+// A compound right-hand side whose operator binds more tightly (W0411 is
+// about looser ones), parenthesised && inside || (W0406), single-operator
+// and parenthesised chain steps (W0407), constants that do not wrap
+// (W0311), a negative 1.x literal and a folded `GET DOWN 40000` (W0005 is
+// only for the 1.x spelling outside 16 bits), and C symbols without
+// -Wsymbols (W0413).
+// FLAGS: -Werror
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x YOU SET US UP 2
+HEY CHRISTMAS TREE c YOU SET US UP 1
+HEY CHRISTMAS TREE b: bool YOU SET US UP @NO PROBLEMO
+GET TO THE CHOPPER x WHAT A HOTHEAD c GET UP 1
+GET TO THE CHOPPER x GET UP c YOU'RE FIRED 3
+TALK TO THE HAND (b && c > 0) || x == 3, " ", x
+GET TO THE CHOPPER x
+HERE IS MY INVITATION x
+GET UP c
+YOU'RE FIRED (c GET UP 1)
+ENOUGH TALK
+HEY CHRISTMAS TREE u: u8 YOU SET US UP 200 GET UP 55
+TALK TO THE HAND x - 1, " ", u, " ", GET DOWN 40000, " ", -5
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 1 11
+// 23 255 -40000 -5
+// EXPECT-STDOUT-END

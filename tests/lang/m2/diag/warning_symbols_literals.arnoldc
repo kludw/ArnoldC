@@ -1,0 +1,24 @@
+// W0413 (-Wsymbols, also in -Wall): a `-` folded into a 1.x negative
+// literal is part of the literal, not a symbol operator, so an unchanged
+// 1.x program stays clean under -Wall -Werror; a real symbol still warns.
+// FLAGS: -Wall -Wno-legacy-literal-range
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP -5
+TALK TO THE HAND -7
+GET TO THE CHOPPER x
+HERE IS MY INVITATION -3
+GET DOWN -5
+YOU'RE FIRED -2
+ENOUGH TALK
+TALK TO THE HAND x
+TALK TO THE HAND x-1, " ", -x
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0413 @16:19 "`-`"
+// EXPECT-WARNING W0413 @16:28 "`-`"
+// EXPECT-STDOUT-BEGIN
+// -7
+// -4
+// -5 4
+// EXPECT-STDOUT-END

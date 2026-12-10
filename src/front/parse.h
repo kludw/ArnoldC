@@ -1,9 +1,16 @@
-/* parse.h - parser entry point. Owner: parser (M1).
+/* parse.h - parser entry point. Owner: parser (M1; M2: P2).
  *
- * The driver calls only parse_module(). Internally (M1) the parser is two
- * files sharing a private header src/front/parse_internal.h (the Parser
- * struct, BlockFrame stack, token helpers, recovery helpers, and the
- * prototypes below):
+ * M2: the statement- and expression-level grammar of ArnoldC 2 (Pratt
+ * parser, types, one-line/compound assignment, else-if, new print forms,
+ * comments) is documented in src/front/parse_expr.h, which extends the M1
+ * grammar below; parse_expr.c / parse_type.c join the file split. The M1
+ * grammar remains exactly what --std=t1 accepts.
+ *
+ * The driver calls only parse_module(). Internally the parser is four files
+ * sharing a private header src/front/parse_internal.h (the Parser struct,
+ * BlockFrame stack, token helpers, recovery helpers, and the prototypes
+ * below); M2 added parse_expr.c (the Pratt expression parser) and
+ * parse_type.c (types), see parse_expr.h:
  *
  *   parse.c          parse_module; top level (IT'S SHOWTIME, LISTEN TO ME
  *                    VERY CAREFULLY with its legacy multi-line header);
@@ -19,8 +26,9 @@
  *   parse_legacy.c   the 1.x-only shapes:
  *                      Expr *parse_atom(Parser *, const char *context)
  *                        INT | '-'INT | name | @NO PROBLEMO | @I LIED
- *                      Stmt *parse_chain_assign(Parser *)   GET TO THE CHOPPER
- *                        x / HERE IS MY INVITATION / steps / ENOUGH TALK
+ *                      Stmt *parse_chain_body(...)          chain mode of GET
+ *                        TO THE CHOPPER x / HERE IS MY INVITATION / steps /
+ *                        ENOUGH TALK
  *                      Stmt *parse_call_stmt(Parser *)      [MARS r /] DO IT NOW
  *                        callee atoms | callee(atoms) | / read-int
  *                      Expr **parse_atom_list(Parser *, bool *resplit)
@@ -77,9 +85,11 @@
  *   - A line starting with ALL-CAPS identifiers that are not a statement:
  *     E0110 "unknown phrase" with help "did you mean `GET TO THE CHOPPER`?"
  *     when suggest_phrase finds one (otherwise E0101).
- *   - M2+ syntax (same-line YOU SET US UP, one-line or compound
- *     GET TO THE CHOPPER, expressions, several print operands, typed
- *     headers, ...) stays E0199 "not supported yet in this milestone".
+ *   - M2: the ArnoldC 2 syntax is parsed in the default dialect
+ *     (parse_expr.h) and is E0109 under --std=t1; syntax of later
+ *     milestones (typed headers, calls inside expressions, pointers,
+ *     indexing, panic statements, ...) stays E0199 "not supported yet in
+ *     this milestone".
  *
  * RECOVERY: one error per broken construct; after an error skip to the end
  * of the line, then skip continuation lines (chain steps, YOU SET US UP,

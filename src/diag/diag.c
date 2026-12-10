@@ -93,6 +93,22 @@ bool diag_apply_wflag(DiagEngine *e, const char *w) {
     return true;
 }
 
+bool diag_will_report(DiagEngine *e, DiagCode code) {
+    const DiagInfo *info = diag_info(code);
+    DiagSeverity sev;
+    if (!info) return false;
+    sev = info->severity;
+    if (sev == SEV_WARNING) {
+        if (!e->enabled[code]) return false;
+        if (e->werror) sev = SEV_ERROR;
+    }
+    if (sev == SEV_ERROR && e->error_limit && e->error_count >= e->error_limit) {
+        e->limit_reached = true; /* as diag_report would have noted */
+        return false;
+    }
+    return true;
+}
+
 Diagnostic *diag_vreport(DiagEngine *e, DiagCode code, Span span, const char *fmt, va_list ap) {
     const DiagInfo *info = diag_info(code);
     DiagSeverity sev;
@@ -203,6 +219,14 @@ void diag_flush(DiagEngine *e, FILE *out) {
     for (i = 0; i < vec_len(e->diags); i++) {
         Diagnostic *d = e->diags[i];
         if (d->rendered) continue;
+        /* one diagnostic at a time: a snippet may quote a very long source
+         * line, so memory stays bounded by the largest single rendering
+         * rather than growing with everything reported (--error-limit=0) */
+        if (sb.len) {
+            strbuf_write(&sb, out);
+            arena_reset_to(e->arena, mark);
+            strbuf_init(&sb, e->arena);
+        }
         if (human) {
             if (!e->render.plain && d->severity == SEV_ERROR && !e->banner_printed) {
                 if (e->render.color) strbuf_puts(&sb, "\x1b[1;31m" DIAG_BANNER "\x1b[0m\n");

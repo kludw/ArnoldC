@@ -13,15 +13,66 @@
  *             (§4.1): keyword at statement start, identifier elsewhere.
  * class       KC_* (see KeywordClass in lexer.h): the syntactic role.
  * since       SINCE_T1 = ArnoldC 1.x legacy phrase (accepted by --std=t1);
- *             SINCE_T2 = new in ArnoldC 2 (rejected by --std=t1). M0 has
- *             only legacy phrases.
+ *             SINCE_T2 = new in ArnoldC 2. The lexer recognises SINCE_T2
+ *             phrases in BOTH dialects (so `DO IT NOW f TRUE LIES` re-splits
+ *             with W0001 in both, §4.1); the parser rejects them under
+ *             --std=t1 with E0109 wherever they would act as a keyword
+ *             (Dialect.new_syntax, compiler.h).
  * confidence  CONF_V verified line, CONF_L likely, CONF_P paraphrase,
  *             CONF_I invented (§5). Legacy phrases are kept verbatim from
  *             1.x whatever their confidence; the quote audit is M9.
  * "doc"       one-line description (docs, --list-keywords, typo suggestions).
+ *             For KC_TYPE entries the doc is EXACTLY the canonical type name
+ *             the alias stands for ("i64"): the parser maps the alias token
+ *             to that name (TypeExpr.name), so this file stays the single
+ *             source of truth for aliases.
  *
- * Order is significant only for docs; the trie does longest match.
+ * Operator metadata (role, precedence, associativity, AST opcode, symbol
+ * alias) is NOT here but in src/front/operators.def, keyed by token kind,
+ * so the Pratt table is generated from the token kinds this file defines
+ * (a deliberate M2 layout decision, recorded there: tools that document
+ * operators read both files).
+ *
+ * Order is significant only for docs and for lexer help texts that name
+ * "the first phrase starting with <word>" (keep legacy phrases first); the
+ * trie does longest match.
  * The 32 legacy phrases and the banner are exactly ArnoldParser.scala's.
+ *
+ * TRIE PREFIX CONFLICTS (checked for every M2 phrase; tests/unit/test_lexer.c
+ * lexes every phrase alone and followed by a word):
+ *   - Phrases sharing a first word (GET UP / GET DOWN / GET TO THE CHOPPER /
+ *     GET YOUR ASS TO MARS; IT'S SHOWTIME / IT'S NOT A TUMOR /
+ *     IT'S TURBO TIME; I'M AN OBSOLETE DESIGN / I'M OLD NOT OBSOLETE /
+ *     I'M A COP YOU IDIOT; YOU'RE FIRED / YOU'RE ONE UGLY MOTHERFUCKER;
+ *     WHAT THE FUCK DID I DO WRONG / WHAT A HOTHEAD; the YOU ... family) are
+ *     disjoint after the shared words, so longest match is unambiguous and
+ *     a partial match backs off to identifiers as before.
+ *   - HE HAD TO SPLIT vs HE'LL LIVE: different first words (HE vs HE'LL:
+ *     the apostrophe belongs to the word).
+ *   - BULLSHIT vs BULLSHIT BECAUSE I'M GOING TO SAY PLEASE: the soft
+ *     single-word phrase is a prefix of the else-if phrase. Longest match
+ *     gives the else-if token only when the whole phrase is on the line;
+ *     `BULLSHIT` alone (else, ternary separator, or a variable) is
+ *     unchanged. In an atom list the long token is re-split (I'M is not an
+ *     identifier: E0011, exactly as 1.x rejected it).
+ *   - CHILL vs EVERYBODY CHILL: different first words; EVERYBODY CHILL only
+ *     forms when both words are on one line, which in 1.x code can only
+ *     happen in an atom list (re-split: two variables, W0001). A loop
+ *     closer `CHILL` stays its own line.
+ *   - TRUE LIES / NOT TO BE / COOL PARTY / ... in 1.x atom lists: re-split
+ *     into identifiers with W0001 (§4.1). In single-name slots a multi-word
+ *     phrase was already an error in 1.x.
+ *   - DILLON! YOU SON OF A BITCH: '!' is an in-phrase edge like the comma
+ *     of HASTA LA VISTA, BABY. `DILLON!x` and `DILLON != x` back off to the
+ *     identifier DILLON followed by `!` / `!=`; `DILLON YOU SON OF A BITCH`
+ *     is accepted with W0002 and a fix-it, like the missing comma.
+ *   - SHUT UP (comment): lexed as a phrase token; the lexer consumes the
+ *     rest of the line as the comment text (Token.v.s) so comment text is
+ *     never tokenised. Where the parser needs it re-split (a legacy atom
+ *     list), it calls lexer_rescan_from() to lex the rest of the line.
+ *   - M3+ phrases (GET OUT, SARAH CONNOR, OPEN YOUR MIND, I'M A CYBERNETIC
+ *     ORGANISM, THE ICE AGE, ...) are deliberately NOT added yet: their
+ *     symbol spellings (`&x`, `*p`) give E0199 from the parser instead.
  */
 
 /* ---- program structure -------------------------------------------------- */
@@ -72,3 +123,41 @@ X(AT_I_LIED,                 "@I LIED",                          KC_ATLIT,   SIN
 
 /* ---- error banner (panic statement from 2.0) ------------------------------- */
 X(WHAT_THE_FUCK_DID_I_DO_WRONG, "WHAT THE FUCK DID I DO WRONG",  KC_BANNER,  SINCE_T1, CONF_V, "error banner; panic statement from 2.0")
+
+/* ======================== ArnoldC 2 (SINCE_T2) ============================== */
+
+/* ---- M2 statements ---------------------------------------------------------- */
+X(BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE, "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE",
+                                                                 KC_MID,     SINCE_T2, CONF_V, "else-if (one line; the chain ends at YOU HAVE NO RESPECT FOR LOGIC)")
+X(ITS_TURBO_TIME,            "IT'S TURBO TIME",                  KC_STMT,    SINCE_T2, CONF_V, "increment statement (x++)")
+X(HELL_LIVE,                 "HE'LL LIVE",                       KC_STMT,    SINCE_T2, CONF_V, "decrement statement (x--)")
+X(WHISPER_TO_THE_HAND,       "WHISPER TO THE HAND",              KC_STMT,    SINCE_T2, CONF_I, "print without a newline")
+X(DILLON_YOU_SON_OF_A_BITCH, "DILLON! YOU SON OF A BITCH",       KC_STMT,    SINCE_T2, CONF_V, "print a line to stderr")
+X(SHUT_UP,                   "SHUT UP",                          KC_COMMENT, SINCE_T2, CONF_V, "line comment (alias of //)")
+
+/* ---- M2 operators (infix; precedence etc. in operators.def) ----------------- */
+X(ITS_NOT_A_TUMOR,           "IT'S NOT A TUMOR",                 KC_BINOP,   SINCE_T2, CONF_V, "!=")
+X(YOU_HIT_LIKE_A_VEGETARIAN, "YOU HIT LIKE A VEGETARIAN",        KC_BINOP,   SINCE_T2, CONF_V, "<")
+X(IM_AN_OBSOLETE_DESIGN,     "I'M AN OBSOLETE DESIGN",           KC_BINOP,   SINCE_T2, CONF_V, "<=")
+X(IM_OLD_NOT_OBSOLETE,       "I'M OLD NOT OBSOLETE",             KC_BINOP,   SINCE_T2, CONF_V, ">=")
+X(THEY_WERE_ALL_BAD,         "THEY WERE ALL BAD",                KC_BINOP,   SINCE_T2, CONF_V, "& (bitwise and)")
+X(COOL_PARTY,                "COOL PARTY",                       KC_BINOP,   SINCE_T2, CONF_V, "| (bitwise or)")
+X(ONLY_THEIR_MOTHER_CAN_TELL_THEM_APART, "ONLY THEIR MOTHER CAN TELL THEM APART",
+                                                                 KC_BINOP,   SINCE_T2, CONF_P, "^ (bitwise xor)")
+X(WHAT_A_HOTHEAD,            "WHAT A HOTHEAD",                   KC_BINOP,   SINCE_T2, CONF_V, "<< (count masked to the width)")
+X(EVERYBODY_CHILL,           "EVERYBODY CHILL",                  KC_BINOP,   SINCE_T2, CONF_P, ">> (arithmetic on signed types)")
+
+/* ---- M2 prefix operators ------------------------------------------------------ */
+X(NOT_TO_BE,                 "NOT TO BE",                        KC_UNOP,    SINCE_T2, CONF_V, "! (logical not)")
+X(TONIGHT_HELL_FREEZES_OVER, "TONIGHT HELL FREEZES OVER",        KC_UNOP,    SINCE_T2, CONF_V, "~ (bitwise not)")
+
+/* ---- M2 ternary and cast ------------------------------------------------------ */
+X(IF_IT_BLEEDS,              "IF IT BLEEDS",                     KC_TERNARY, SINCE_T2, CONF_V, "ternary: IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b")
+X(WE_CAN_KILL_IT,            "WE CAN KILL IT",                   KC_TERNARY, SINCE_T2, CONF_V, "ternary: then-branch marker")
+X(IM_A_COP_YOU_IDIOT,        "I'M A COP YOU IDIOT",              KC_EXPR,    SINCE_T2, CONF_V, "cast: I'M A COP YOU IDIOT(T, expr)")
+
+/* ---- M2 type aliases (doc = canonical type name, see above) ------------------- */
+X(MILK_IS_FOR_BABIES,        "MILK IS FOR BABIES",               KC_TYPE,    SINCE_T2, CONF_V, "i8")
+X(YOURE_ONE_UGLY_MOTHERFUCKER, "YOU'RE ONE UGLY MOTHERFUCKER",   KC_TYPE,    SINCE_T2, CONF_V, "i32")
+X(BIG_MISTAKE,               "BIG MISTAKE",                      KC_TYPE,    SINCE_T2, CONF_V, "i64")
+X(TRUE_LIES,                 "TRUE LIES",                        KC_TYPE,    SINCE_T2, CONF_I, "bool")

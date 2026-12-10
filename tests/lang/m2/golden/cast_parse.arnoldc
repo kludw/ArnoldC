@@ -1,0 +1,19 @@
+// AST golden: delimited casts I'M A COP YOU IDIOT(T, expr) are primaries, so
+// they bind tighter than any operator around them and their operand is a
+// full expression; the type may be an alias phrase; casts nest.
+IT'S SHOWTIME
+TALK TO THE HAND I'M A COP YOU IDIOT(u8, 300)
+TALK TO THE HAND I'M A COP YOU IDIOT(BIG MISTAKE, -1) GET UP 1
+TALK TO THE HAND I'M A COP YOU IDIOT(i16, 1 GET UP 2 YOU'RE FIRED 3) * 2
+TALK TO THE HAND -I'M A COP YOU IDIOT(u8, 255)
+TALK TO THE HAND I'M A COP YOU IDIOT(TRUE LIES, I'M A COP YOU IDIOT(i8, 256))
+TALK TO THE HAND @max(i8) + I'M A COP YOU IDIOT(i8, 1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 44
+// 0
+// 14
+// 1
+// 0
+// -128
+// EXPECT-STDOUT-END

@@ -1,0 +1,25 @@
+// W0311 wording (§4.2 rule 3): a constant shift whose count is outside
+// 0..width-1 names the masked count, not a made-up exact value ("beyond 64
+// bits" for 512, or "0, which i32 cannot hold"); the help suggests a wider
+// type only when one holds the exact value, and the narrowest such one.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE y: u8 YOU SET US UP 1 << 9
+TALK TO THE HAND y, " ", 5 >> 33, " ", 1 << 33
+HEY CHRISTMAS TREE w: i64 YOU SET US UP 9223372036854775807 + 1
+HEY CHRISTMAS TREE q: u64 YOU SET US UP 18446744073709551615 + 1
+HEY CHRISTMAS TREE b: u8 YOU SET US UP 200 GET UP 100
+HEY CHRISTMAS TREE c: u8 YOU SET US UP 0 GET DOWN 1
+TALK TO THE HAND w, " ", q, " ", b, " ", c
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0311 @7:40 "shift count 9 is outside 0 to 7 for `u8`"
+// EXPECT-WARNING W0311 @8:26 "shift count 33 is outside 0 to 31"
+// EXPECT-WARNING W0311 @8:40 "shifts by 1 instead"
+// EXPECT-WARNING W0311 @9:41 "is 9223372036854775808, which `i64` cannot hold"
+// EXPECT-WARNING W0311 @10:41 "beyond 64 bits"
+// EXPECT-WARNING W0311 @11:40 "is 300"
+// EXPECT-WARNING W0311 @12:40 "is -1"
+// EXPECT-STDOUT-BEGIN
+// 2 2 2
+// -9223372036854775808 0 44 255
+// EXPECT-STDOUT-END

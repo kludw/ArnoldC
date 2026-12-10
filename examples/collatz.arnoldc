@@ -1,0 +1,58 @@
+// Collatz step counts (§8 M2 exit): u64 values, an i64 step counter,
+// bitwise and shift operators in compound assignments, else, and nested
+// loops with block-scoped declarations. Prints the step counts for 1..20,
+// then the start below 10000 with the longest chain and the highest value
+// any of those chains reaches.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE start: u64 YOU SET US UP 1
+HEY CHRISTMAS TREE best: u64
+HEY CHRISTMAS TREE bestSteps: i64 YOU SET US UP -1
+HEY CHRISTMAS TREE peak: u64
+STICK AROUND start YOU HIT LIKE A VEGETARIAN 10000
+    HEY CHRISTMAS TREE n: u64 YOU SET US UP start
+    HEY CHRISTMAS TREE steps: BIG MISTAKE YOU SET US UP 0
+    STICK AROUND n IT'S NOT A TUMOR 1
+        BECAUSE I'M GOING TO SAY PLEASE n THEY WERE ALL BAD 1
+            GET TO THE CHOPPER n HERE IS MY INVITATION 3 YOU'RE FIRED n GET UP 1
+        BULLSHIT
+            GET TO THE CHOPPER n EVERYBODY CHILL 1
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME steps
+        BECAUSE I'M GOING TO SAY PLEASE n LET OFF SOME STEAM BENNET peak
+            GET TO THE CHOPPER peak HERE IS MY INVITATION n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE start I'M AN OBSOLETE DESIGN 20
+        TALK TO THE HAND "collatz(", start, ") = ", steps
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE steps LET OFF SOME STEAM BENNET bestSteps
+        GET TO THE CHOPPER best HERE IS MY INVITATION start
+        GET TO THE CHOPPER bestSteps HERE IS MY INVITATION steps
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME start
+CHILL
+TALK TO THE HAND "longest below 10000: ", best, " (", bestSteps, " steps), peak ", peak
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// collatz(1) = 0
+// collatz(2) = 1
+// collatz(3) = 7
+// collatz(4) = 2
+// collatz(5) = 5
+// collatz(6) = 8
+// collatz(7) = 16
+// collatz(8) = 3
+// collatz(9) = 19
+// collatz(10) = 6
+// collatz(11) = 14
+// collatz(12) = 9
+// collatz(13) = 9
+// collatz(14) = 17
+// collatz(15) = 17
+// collatz(16) = 4
+// collatz(17) = 12
+// collatz(18) = 20
+// collatz(19) = 20
+// collatz(20) = 7
+// longest below 10000: 6171 (261 steps), peak 27114424
+// EXPECT-STDOUT-END

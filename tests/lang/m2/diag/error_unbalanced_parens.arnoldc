@@ -1,0 +1,10 @@
+// E0113: a `(` that is never closed, in an expression and in a cast.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND (1 + 2
+TALK TO THE HAND I'M A COP YOU IDIOT(i8, 5
+TALK TO THE HAND ((1) + (2)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0113 @4
+// EXPECT-ERROR E0113 @5
+// EXPECT-ERROR E0113 @6

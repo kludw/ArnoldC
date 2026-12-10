@@ -87,6 +87,12 @@ uint32_t source_line_of(const SourceFile *f, uint32_t offset);
 /* Text of a 1-based line without its '\n'; *len_out receives its length.
  * Returns NULL for an out-of-range line. */
 const char *source_line_text(const SourceFile *f, uint32_t line, size_t *len_out);
+/* The text a span covers, as one line for quoting in a message: every run
+ * of whitespace that contains a line break (and any `//` comment) becomes a
+ * single space; string and char literals are copied unchanged. Text with no
+ * line break is returned as written. Arena-allocated, NUL-terminated. Not
+ * for fix-its, which must keep the source bytes. */
+const char *span_one_line(Arena *a, const SourceFile *f, Span s);
 /* The bytes a span covers. */
 static inline const char *span_text(const SourceFile *f, Span s, size_t *len_out) {
     *len_out = s.hi - s.lo;
