@@ -1,0 +1,53 @@
+// Counting loops at the wraparound edges of u8 (§4.5, §8 M3 exit): the trip
+// count is computed in u64 before the loop, so i never wraps and the loop
+// never runs forever near the type's maximum or minimum.
+IT'S SHOWTIME
+TWO WEEKS i: u8 FROM 250 UNTIL 255 BY 10
+    TALK TO THE HAND "250..255 by 10: ", i
+CHILL
+TWO WEEKS i: u8 FROM 250 UNTIL 255
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| 250..255"
+HEY CHRISTMAS TREE n: i32
+HEY CHRISTMAS TREE sum: i32
+HEY CHRISTMAS TREE last: u8
+TWO WEEKS i: u8 FROM 0 UNTIL 255
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER sum GET UP i
+    GET TO THE CHOPPER last HERE IS MY INVITATION i
+CHILL
+TALK TO THE HAND "0..255: n=", n, " sum=", sum, " last=", last
+GET TO THE CHOPPER n HERE IS MY INVITATION 0
+GET TO THE CHOPPER sum HERE IS MY INVITATION 0
+TWO WEEKS i: u8 FROM 255 UNTIL 0 BY -1
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER sum GET UP i
+    GET TO THE CHOPPER last HERE IS MY INVITATION i
+CHILL
+TALK TO THE HAND "255..0 by -1: n=", n, " sum=", sum, " last=", last
+TWO WEEKS i: u8 FROM 255 UNTIL 0 BY -128
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| 255..0 by -128"
+TWO WEEKS i: u8 FROM 0 UNTIL 255 BY 200
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| 0..255 by 200"
+TWO WEEKS i: u8 FROM 0 UNTIL 255 BY 300
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| 0..255 by 300 (an i64 step)"
+TWO WEEKS i: u8 FROM 255 UNTIL 255
+    TALK TO THE HAND "never"
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 250..255 by 10: 250
+// 250 251 252 253 254 | 250..255
+// 0..255: n=255 sum=32385 last=254
+// 255..0 by -1: n=255 sum=32640 last=1
+// 255 127 | 255..0 by -128
+// 0 200 | 0..255 by 200
+// 0 | 0..255 by 300 (an i64 step)
+// EXPECT-STDOUT-END

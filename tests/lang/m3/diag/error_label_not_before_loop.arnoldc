@@ -1,0 +1,8 @@
+// In M3 a LET'S PARTY label only names the loop that follows it (blank and
+// comment lines may come between); anywhere else it would be a goto target,
+// and SEE YOU AT THE PARTY comes in a later milestone: E0199.
+IT'S SHOWTIME
+LET'S PARTY nowhere
+TALK TO THE HAND "not a loop"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0199 @5

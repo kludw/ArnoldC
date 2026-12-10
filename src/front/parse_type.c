@@ -1,12 +1,19 @@
 /* parse_type.c - the type grammar (§4.2; parse_expr.h).
  *
- * M2 accepts scalar named types only:
+ * M2 accepts scalar named types only (M3 adds f32, f64, void):
  *   type := IDENT                 i8 i16 i32 i64 isize u8 u16 u32 u64 usize,
- *                                 int (= i32), bool; any other name is
+ *                                 int (= i32), bool, f32, f64, void (any
+ *                                 position: sema rejects void outside a
+ *                                 return type, E0307); any other name is
  *                                 resolved by sema (E0305 if unknown)
  *         | KC_TYPE phrase        MILK IS FOR BABIES (i8),
  *                                 YOU'RE ONE UGLY MOTHERFUCKER (i32),
- *                                 BIG MISTAKE (i64), TRUE LIES (bool)
+ *                                 BIG MISTAKE (i64), TRUE LIES (bool),
+ *                                 THE ICE AGE (f64, M3)
+ *         | THERE IS NO BATHROOM  void (M3; four identifier words, not a
+ *                                 keyword phrase: TypeExpr{name "void",
+ *                                 alias TK_NONE}; E0307 outside a return
+ *                                 type, exactly like `void`)
  * An alias phrase becomes TypeExpr{name = its keywords.def doc ("i64"),
  * alias = the phrase token}, so keywords.def stays the only place that maps
  * an alias to its type.
@@ -14,9 +21,9 @@
  * Hooks for later milestones report E0199: pointer types `*T` (M4), array
  * and slice types `[N]T` / `[]T` (M4), the qualifiers `const` / `volatile`
  * (M4), function types `fn(A) R` (M5), the reserved names of later scalar
- * types (f32 f64 void str c_*) and the alias phrases of later types (THE
- * ICE AGE, THERE IS NO BATHROOM, POINT BLANK, EVERYTHING FREEZES, PHASED
- * PLASMA RIFLE IN THE ...). A misspelt alias phrase (`BIG MISTEAK`) gets
+ * types (str c_*) and the alias phrases of later types (POINT BLANK, so
+ * also `POINT BLANK THERE IS NO BATHROOM` = `*void`, EVERYTHING FREEZES,
+ * PHASED PLASMA RIFLE IN THE ...). A misspelt alias phrase (`BIG MISTEAK`) gets
  * E0110 with a suggestion and is parsed as the phrase. Anything else is
  * E0114.
  */
@@ -38,9 +45,6 @@ static const struct {
     const char *what;
     const char *milestone;
 } later_names[] = {
-    {"f32", "floating-point types (`f32`, `f64`)", "M3"},
-    {"f64", "floating-point types (`f32`, `f64`)", "M3"},
-    {"void", "void types (`void`)", "M3"},
     {"str", "string types (`str`)", "M4"},
     {"c_char", "C interop types (`c_int`, `c_char`, ...)", "M6"},
     {"c_schar", "C interop types (`c_int`, `c_char`, ...)", "M6"},
@@ -68,8 +72,6 @@ static const struct {
     const char *what;
     const char *milestone;
 } later_phrases[] = {
-    {{"THE", "ICE", "AGE", NULL}, "floating-point types (`THE ICE AGE` is `f64`)", "M3"},
-    {{"THERE", "IS", "NO", "BATHROOM", NULL}, "void types (`THERE IS NO BATHROOM` is `void`)", "M3"},
     {{"POINT", "BLANK", NULL}, "pointer types (`POINT BLANK T` is `*T`)", "M4"},
     {{"EVERYTHING", "FREEZES", NULL}, "`const` qualified types (`EVERYTHING FREEZES`)", "M4"},
     {{"PHASED", "PLASMA", "RIFLE", "IN", "THE", NULL}, "array types (`PHASED PLASMA RIFLE IN THE N WATT RANGE T`)",
@@ -95,8 +97,22 @@ TypeExpr *parse_type(Parser *p) {
     Diagnostic *d;
 
     if (t->kind == TK_IDENT) {
+        static const char *const bathroom[] = {"THERE", "IS", "NO", "BATHROOM", NULL};
         const char *name = t->v.s;
         size_t i;
+        unsigned nb = match_words(p, bathroom);
+        if (nb) {
+            /* THERE IS NO BATHROOM: the Arnold spelling of `void` */
+            Span sp = span_join(t->span, p_peek_at(p, nb - 1)->span);
+            while (nb--) p_advance(p);
+            ty = ARENA_NEW(&p->c->arena, TypeExpr);
+            ty->kind = TYPEX_NAME;
+            ty->span = sp;
+            ty->name.name = compiler_intern(p->c, "void", 4);
+            ty->name.span = sp;
+            ty->alias = TK_NONE;
+            return ty;
+        }
         for (i = 0; i < sizeof later_phrases / sizeof later_phrases[0]; i++) {
             unsigned n = match_words(p, later_phrases[i].words);
             if (n) {
@@ -143,7 +159,8 @@ TypeExpr *parse_type(Parser *p) {
                     "expected a type, found %s", p_describe(p, t));
     diag_primary_label(de, d, "expected a type here");
     diag_help(de, d,
-              "the types of this milestone are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int and bool (aliases: "
-              "`MILK IS FOR BABIES`, `YOU'RE ONE UGLY MOTHERFUCKER`, `BIG MISTAKE`, `TRUE LIES`)");
+              "the types of this milestone are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int, bool, f32, f64 "
+              "and (as a return type) void (aliases: `MILK IS FOR BABIES`, `YOU'RE ONE UGLY MOTHERFUCKER`, "
+              "`BIG MISTAKE`, `TRUE LIES`, `THE ICE AGE`, `THERE IS NO BATHROOM`)");
     return NULL;
 }

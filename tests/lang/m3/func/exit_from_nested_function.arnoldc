@@ -1,0 +1,21 @@
+// I WON'T BE BACK [code] ends the process from any function, after flushing
+// stdout (output without a newline included); nothing after it runs. The
+// code is any integer or bool expression converted to i32.
+IT'S SHOWTIME
+TALK TO THE HAND "start"
+DO IT NOW level1(3)
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY level1(n: u8)
+    DO IT NOW level2(n GET UP 1)
+    TALK TO THE HAND "not reached either"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY level2(n: u8)
+    WHISPER TO THE HAND "leaving from level2 with ", n YOU'RE FIRED 5
+    I WON'T BE BACK n YOU'RE FIRED 5
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: start
+// EXPECT-STDOUT-NO-EOL: leaving from level2 with 20
+// EXPECT-EXIT 20

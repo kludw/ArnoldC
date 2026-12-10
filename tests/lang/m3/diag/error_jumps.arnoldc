@@ -1,0 +1,48 @@
+// Break / continue legality (sema): outside every loop (E0508, also inside a
+// switch that is not in a loop: a switch has no fallthrough, so there is
+// nothing to leave), a label that names no ENCLOSING loop (E0212: unknown,
+// a sibling loop's, a loop of another function), a label used twice in one
+// function (E0211; the same label in two functions is fine).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32
+GET OUT
+BECAUSE I'M GOING TO SAY PLEASE x == 0
+    DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+YOU HAVE NO RESPECT FOR LOGIC
+WHO IS YOUR DADDY AND WHAT DOES HE DO x
+MY DADDY IS 0
+    GET OUT
+STOP WHINING
+LET'S PARTY first
+STICK AROUND x < 3
+    IT'S TURBO TIME x
+    GET OUT nowhere
+CHILL
+LET'S PARTY second
+TWO WEEKS i FROM 0 UNTIL 3
+    DON'T DISTURB MY FRIEND HE'S DEAD TIRED first
+CHILL
+LET'S PARTY first
+COME ON DO IT
+    GET OUT first
+DO IT AGAIN x < 0
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY other()
+    LET'S PARTY second
+    STICK AROUND @I LIED
+        GET OUT second
+    CHILL
+    STICK AROUND @I LIED
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED second
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0508 @9
+// EXPECT-ERROR E0508 @11
+// EXPECT-ERROR E0508 @15
+// EXPECT-ERROR E0212 @20
+// EXPECT-ERROR E0212 @24
+// EXPECT-ERROR E0211 @26
+// EXPECT-ERROR E0212 @38
+// EXPECT-WARNING W0507 @10

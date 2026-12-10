@@ -1,0 +1,22 @@
+// STICK AROUND: the condition is tested before every iteration, so a loop
+// whose condition is false at the start never runs its body.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+STICK AROUND i YOU HIT LIKE A VEGETARIAN 4
+    TALK TO THE HAND "i=", i
+    IT'S TURBO TIME i
+CHILL
+TALK TO THE HAND "after: ", i
+STICK AROUND i < 0
+    TALK TO THE HAND "never"
+CHILL
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// i=0
+// i=1
+// i=2
+// i=3
+// after: 4
+// done
+// EXPECT-STDOUT-END

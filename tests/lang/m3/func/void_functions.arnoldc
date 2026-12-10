@@ -1,0 +1,40 @@
+// A function without GIVE THESE PEOPLE AIR (or with `GIVE THESE PEOPLE AIR
+// void`) returns nothing: it is called as a statement, a bare I'LL BE BACK
+// leaves it early, and falling off the end is fine.
+IT'S SHOWTIME
+DO IT NOW greet(3)
+DO IT NOW greet(0)
+DO IT NOW shout
+DO IT NOW shout()
+DO IT NOW count_to(2)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY greet(times: i32)
+    BECAUSE I'M GOING TO SAY PLEASE times <= 0
+        TALK TO THE HAND "nobody"
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS i FROM 0 UNTIL times
+        WHISPER TO THE HAND "hi!"
+    CHILL
+    TALK TO THE HAND ""
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY shout() GIVE THESE PEOPLE AIR void
+    TALK TO THE HAND "HEY"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY count_to
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n: u8
+    TWO WEEKS i: u8 FROM 1 UNTIL n GET UP 1
+        TALK TO THE HAND i
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// hi!hi!hi!
+// nobody
+// HEY
+// HEY
+// 1
+// 2
+// EXPECT-STDOUT-END

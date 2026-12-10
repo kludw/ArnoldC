@@ -1,0 +1,30 @@
+// Loops with empty bodies: all the work happens in the condition, the step
+// or the header, and each still runs exactly as often as it should.
+HEY CHRISTMAS TREE calls: i32
+IT'S SHOWTIME
+STICK AROUND below(5)
+CHILL
+TALK TO THE HAND "while: ", calls
+GET TO THE CHOPPER calls HERE IS MY INVITATION 0
+HEY CHRISTMAS TREE k: i32
+STICK AROUND k < 7 ONE MORE REP IT'S TURBO TIME k
+CHILL
+TALK TO THE HAND "while-step: ", k
+COME ON DO IT
+DO IT AGAIN below(3)
+TALK TO THE HAND "do-while: ", calls
+TWO WEEKS i FROM 0 UNTIL 1000000
+CHILL
+TALK TO THE HAND "counting: done"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY below(limit: i32) GIVE THESE PEOPLE AIR bool
+    IT'S TURBO TIME calls
+    I'LL BE BACK calls < limit
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// while: 5
+// while-step: 7
+// do-while: 3
+// counting: done
+// EXPECT-STDOUT-END

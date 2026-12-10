@@ -46,10 +46,13 @@ void mangle_segment(StrBuf *sb, const char *s, size_t len) {
     enc_append(sb, s, len);
 }
 
-const char *mangle_global(Arena *a, const char *module_path, const char *name) {
+/* "a_" + kind + seg(module component)* + "__" + seg(name); kind is "" for
+ * functions and "g" for global variables (M3). */
+static const char *mangle_module_level(Arena *a, const char *kind, const char *module_path, const char *name) {
     StrBuf sb;
     strbuf_init(&sb, a);
     strbuf_puts(&sb, "a_");
+    strbuf_puts(&sb, kind);
     if (module_path) {
         const char *p = module_path;
         while (*p) {
@@ -63,6 +66,14 @@ const char *mangle_global(Arena *a, const char *module_path, const char *name) {
     strbuf_puts(&sb, "__");
     mangle_segment(&sb, name ? name : "", name ? strlen(name) : 0);
     return strbuf_cstr(&sb);
+}
+
+const char *mangle_global(Arena *a, const char *module_path, const char *name) {
+    return mangle_module_level(a, "", module_path, name);
+}
+
+const char *mangle_global_var(Arena *a, const char *module_path, const char *name) {
+    return mangle_module_level(a, "g", module_path, name);
 }
 
 static bool is_identifier(const char *s) {

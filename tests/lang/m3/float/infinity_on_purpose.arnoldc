@@ -1,0 +1,13 @@
+// Infinities written on purpose stay legal constants (no E0310): a division
+// by zero, arithmetic on an infinite operand, and a typed non-constant
+// overflow, which is IEEE at run time.
+ICE TO SEE YOU INF: f64 YOU SET US UP 1.0 HE HAD TO SPLIT 0.0
+ICE TO SEE YOU NINF32: f32 YOU SET US UP -1.0 HE HAD TO SPLIT 0.0
+ICE TO SEE YOU INF2: f64 YOU SET US UP INF YOU'RE FIRED 1e300
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: f64 YOU SET US UP 1e300
+TALK TO THE HAND INF, " ", NINF32, " ", INF2, " ", x YOU'RE FIRED x, " ", INF GET DOWN INF
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// inf -inf inf inf nan
+// EXPECT-STDOUT-END

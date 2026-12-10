@@ -1,0 +1,26 @@
+// A bool switch value: the arms are @NO PROBLEMO / @I LIED (or any constant
+// bool expression).
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL 4
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i % 2 == 0
+    MY DADDY IS @NO PROBLEMO
+        TALK TO THE HAND i, " even"
+    MY DADDY IS @I LIED
+        TALK TO THE HAND i, " odd"
+    STOP WHINING
+CHILL
+HEY CHRISTMAS TREE b: bool
+WHO IS YOUR DADDY AND WHAT DOES HE DO b
+MY DADDY IS NOT TO BE @NO PROBLEMO
+    TALK TO THE HAND "false"
+YOU LACK DISCIPLINE
+    TALK TO THE HAND "true"
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 even
+// 1 odd
+// 2 even
+// 3 odd
+// false
+// EXPECT-STDOUT-END

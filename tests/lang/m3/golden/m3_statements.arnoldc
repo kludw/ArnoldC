@@ -1,0 +1,25 @@
+// AST golden: the M3 statement shapes - a labelled while with a step, a
+// counting loop with a negative step, a do-while, labelled break / continue, a
+// switch with several labels per arm and a default, a local constant, exit,
+// and float literals (a minus folds into the literal: -0.0 stays negative).
+IT'S SHOWTIME
+ICE TO SEE YOU K: f32 YOU SET US UP -0.0
+HEY CHRISTMAS TREE i: i32
+LET'S PARTY outer
+STICK AROUND i < 3 ONE MORE REP i GET UP 1
+    TWO WEEKS j: u8 FROM 3 UNTIL 0 BY -1
+        WHO IS YOUR DADDY AND WHAT DOES HE DO j
+        MY DADDY IS 1, 2
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+        YOU LACK DISCIPLINE
+            GET OUT
+        STOP WHINING
+    CHILL
+CHILL
+COME ON DO IT
+    HE'LL LIVE i
+DO IT AGAIN i > 0
+TALK TO THE HAND K, " ", 1.5e-3, " ", 2_000.25, " ", GET DOWN 1e10
+I WON'T BE BACK i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: -0 0.0015 2000.25 -10000000000

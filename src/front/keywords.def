@@ -70,9 +70,66 @@
  *     rest of the line as the comment text (Token.v.s) so comment text is
  *     never tokenised. Where the parser needs it re-split (a legacy atom
  *     list), it calls lexer_rescan_from() to lex the rest of the line.
- *   - M3+ phrases (GET OUT, SARAH CONNOR, OPEN YOUR MIND, I'M A CYBERNETIC
- *     ORGANISM, THE ICE AGE, ...) are deliberately NOT added yet: their
- *     symbol spellings (`&x`, `*p`) give E0199 from the parser instead.
+ *   - M4+ phrases (SARAH CONNOR, OPEN YOUR MIND, I'M A CYBERNETIC ORGANISM,
+ *     THERE IS NO BATHROOM, SEE YOU AT THE PARTY, ...) are deliberately NOT
+ *     added yet: their symbol spellings (`&x`, `*p`) give E0199 from the
+ *     parser instead, and parse_type.c matches the later type phrases word
+ *     by word on identifiers.
+ *
+ * M3 PHRASES ("TWO WEEKS": functions, floats, control flow). Every M3
+ * phrase was checked against every legacy and M2 phrase for trie prefix
+ * conflicts and against legacy identifier slots:
+ *   - New first words (no existing phrase starts with them, so nothing that
+ *     lexed before changes unless the WHOLE new phrase is on one line):
+ *     TWO (TWO WEEKS), ONE (ONE MORE REP; ONLY THEIR MOTHER... starts with
+ *     ONLY), COME (COME ON DO IT; M6 adds COME WITH ME IF YOU WANT TO LIVE,
+ *     disjoint after COME), DON'T, LET'S (LET OFF SOME STEAM BENNET starts
+ *     with LET: the apostrophe belongs to the word, so LET'S is a different
+ *     edge), WHO, MY, STOP, ICE, THE.
+ *   - Shared first words, disjoint after the shared prefix (longest match
+ *     unambiguous, partial matches back off to identifiers as before):
+ *       GET OUT        vs GET UP / GET DOWN / GET TO THE CHOPPER /
+ *                         GET YOUR ASS TO MARS (second word OUT is new)
+ *       DO IT AGAIN    vs DO IT NOW (third word AGAIN is new; `DO IT NOW`
+ *                         alone at the end of a line, the read-int call
+ *                         form, is unchanged)
+ *       I WON'T BE BACK vs I NEED YOUR CLOTHES... / I WANT TO ASK YOU... /
+ *                         I LET HIM GO (second word WON'T is new). It does
+ *                         not share a word with I'LL BE BACK at all (I vs
+ *                         I'LL: the apostrophe belongs to the word).
+ *       YOU LACK DISCIPLINE vs YOU HAVE BEEN TERMINATED / YOU HAVE NO
+ *                         RESPECT FOR LOGIC / YOU SET US UP / YOU ARE NOT
+ *                         YOU YOU ARE ME / YOU HIT LIKE A VEGETARIAN
+ *                         (second word LACK is new; YOU'RE is another word)
+ *   - No M3 phrase is a prefix of an existing phrase or has one as a
+ *     prefix, so no existing token can grow into a longer one.
+ *   - COME ON DO IT contains DO IT, but the trie is only entered at a
+ *     phrase's FIRST word, so `DO IT NOW` inside a line is unaffected.
+ *   - Apostrophe words: DON'T, LET'S, WON'T and HE'S were already lexer
+ *     errors outside a phrase (E0006, apostrophe words are never
+ *     identifiers), so no legacy program can contain them; they now also
+ *     drive the phrase-typo suggestion (`LETS PARTY` -> `LET'S PARTY`).
+ *   - Legacy identifier slots: every M3 phrase has at least two words, so
+ *     there is no new soft keyword. In a single-name slot (`HEY CHRISTMAS
+ *     TREE GET`) a lone word never forms a phrase. In a legacy atom list
+ *     (`DO IT NOW f GET OUT`, `DO IT NOW f TWO WEEKS`) the phrase is re-split
+ *     into identifiers with W0001 exactly like `GET UP` (§4.1), in both
+ *     dialects. None of the words of an M3 phrase is in gen_legacy's
+ *     upper_names list (GET UP DOWN CHILL BULLSHIT IT NOW TALK HAND KNOCK
+ *     ENOUGH DO ME YOU), and no line of tests/legacy (jar goldens included)
+ *     contains an M3 phrase, so legacy token streams are unchanged.
+ *   - Line starts: KC_OPEN / KC_MID / KC_CLOSE / KC_STMT phrases end any
+ *     unclosed bracket when they start a line (lexer.c starts_logical_line),
+ *     exactly like the legacy statement phrases. ONE MORE REP (KC_CLAUSE,
+ *     mid-line) and THE ICE AGE (KC_TYPE) do not.
+ *
+ * CONTEXTUAL WORDS (§4.1) ARE NOT HERE. FROM, UNTIL, BY and IN are NOT
+ * phrases and NOT reserved: the lexer always returns them as TK_IDENT, so a
+ * variable, parameter, method or loop label may be called FROM, UNTIL, BY or
+ * IN anywhere. Only the parser of a TWO WEEKS header compares identifier
+ * spellings (exactly "FROM", "UNTIL", "BY", "IN", case-sensitive) to find
+ * the header's parts; see the TWO WEEKS grammar in src/front/parse_expr.h
+ * for the one place where such a variable must be parenthesised.
  */
 
 /* ---- program structure -------------------------------------------------- */
@@ -161,3 +218,29 @@ X(MILK_IS_FOR_BABIES,        "MILK IS FOR BABIES",               KC_TYPE,    SIN
 X(YOURE_ONE_UGLY_MOTHERFUCKER, "YOU'RE ONE UGLY MOTHERFUCKER",   KC_TYPE,    SINCE_T2, CONF_V, "i32")
 X(BIG_MISTAKE,               "BIG MISTAKE",                      KC_TYPE,    SINCE_T2, CONF_V, "i64")
 X(TRUE_LIES,                 "TRUE LIES",                        KC_TYPE,    SINCE_T2, CONF_I, "bool")
+
+/* ======================== M3 "TWO WEEKS" ===================================== */
+
+/* ---- M3 loops ----------------------------------------------------------------- */
+X(TWO_WEEKS,                 "TWO WEEKS",                        KC_OPEN,    SINCE_T2, CONF_P, "counting loop: TWO WEEKS i [: T] FROM a UNTIL b [BY s] ... CHILL (FROM UNTIL BY IN are contextual identifiers)")
+X(ONE_MORE_REP,              "ONE MORE REP",                     KC_CLAUSE,  SINCE_T2, CONF_I, "while step: STICK AROUND cond ONE MORE REP <assignment tail> (also runs on continue)")
+X(COME_ON_DO_IT,             "COME ON DO IT",                    KC_OPEN,    SINCE_T2, CONF_P, "do-while: begins the body")
+X(DO_IT_AGAIN,               "DO IT AGAIN",                      KC_CLOSE,   SINCE_T2, CONF_I, "do-while: DO IT AGAIN cond ends the body and loops while cond holds")
+X(GET_OUT,                   "GET OUT",                          KC_STMT,    SINCE_T2, CONF_P, "break [label] (always leaves a loop, never a switch)")
+X(DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED",
+                                                                 KC_STMT,    SINCE_T2, CONF_V, "continue [label] (always a loop, never a switch)")
+X(LETS_PARTY,                "LET'S PARTY",                      KC_STMT,    SINCE_T2, CONF_V, "label: LET'S PARTY name on the line before a loop names it")
+
+/* ---- M3 switch ---------------------------------------------------------------- */
+X(WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO, "WHO IS YOUR DADDY AND WHAT DOES HE DO",
+                                                                 KC_OPEN,    SINCE_T2, CONF_V, "switch (no fallthrough)")
+X(MY_DADDY_IS,               "MY DADDY IS",                      KC_MID,     SINCE_T2, CONF_P, "case: MY DADDY IS c1, c2 (constants; duplicates rejected)")
+X(YOU_LACK_DISCIPLINE,       "YOU LACK DISCIPLINE",              KC_MID,     SINCE_T2, CONF_L, "default case")
+X(STOP_WHINING,              "STOP WHINING",                     KC_CLOSE,   SINCE_T2, CONF_V, "end switch")
+
+/* ---- M3 statements and declarations ------------------------------------------- */
+X(I_WONT_BE_BACK,            "I WON'T BE BACK",                  KC_STMT,    SINCE_T2, CONF_L, "exit the process: I WON'T BE BACK [code] (stdout flushed)")
+X(ICE_TO_SEE_YOU,            "ICE TO SEE YOU",                   KC_STMT,    SINCE_T2, CONF_L, "constant: ICE TO SEE YOU K[: T] YOU SET US UP const-expr")
+
+/* ---- M3 type aliases ---------------------------------------------------------- */
+X(THE_ICE_AGE,               "THE ICE AGE",                      KC_TYPE,    SINCE_T2, CONF_V, "f64")

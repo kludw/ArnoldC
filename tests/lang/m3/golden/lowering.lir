@@ -1,0 +1,105 @@
+global i32 @g                           ; 6:1
+
+func main() void                        ; 7:1
+  local i8 $s                           ; 8:20
+  local u8 $i                           ; 9:11
+  local i32 $j                          ; 18:11
+  local i32 $k                          ; 21:20
+  temp %t1 u64
+  temp %t2 u64
+  temp %t3 u64
+  temp %t4 u8
+  temp %t5 i8
+  temp %t6 u64
+  temp %t7 u64
+  temp %t8 u64
+  temp %t9 u64
+  temp %t10 i32
+  temp %t11 i32
+  temp %t12 i32
+  temp %t13 i32
+  set $s = (i8 -2)                      ; 8:1
+  branch (le bool (u8 255) (u8 250)) L1 L2 ; 9:1
+  L2:                                   ; 9:1
+  set %t3 = (div u64 (sub u64 (sub u64 (conv u64 (u8 255)) (conv u64 (u8 250))) (u64 1)) (conv u64 (i64 2))) ; 9:1
+  set %t1 = (add u64 %t3 (u64 1))       ; 9:1
+  set %t2 = (u64 0)                     ; 9:1
+  L3:                                   ; 9:1
+  branch (eq bool %t2 %t1) L1 L4        ; 9:1
+  L4:                                   ; 9:1
+  set $i = (conv u8 (add u64 (conv u64 (u8 250)) (mul u64 %t2 (conv u64 (i64 2))))) ; 9:1
+  set %t4 = $i                          ; 10:5
+  switch %t4 [252 -> L6, 254 -> L7] default L5 ; 10:5
+  L6:                                   ; 11:5
+  jump L8                               ; 12:9
+  jump L5                               ; 15:5
+  L7:                                   ; 13:5
+  jump L1                               ; 14:9
+  jump L5                               ; 15:5
+  L5:                                   ; 15:5
+  print_int $i                          ; 16:5
+  print_newline                         ; 16:5
+  L8:                                   ; 17:1
+  set %t2 = (add u64 %t2 (u64 1))       ; 17:1
+  jump L3                               ; 17:1
+  L1:                                   ; 17:1
+  set %t5 = $s                          ; 18:1
+  branch (eq bool %t5 (i8 0)) L10 L11   ; 18:1
+  L10:                                  ; 18:1
+  panic zero_step                       ; 18:31
+  L11:                                  ; 18:1
+  branch (lt bool %t5 (i8 0)) L13 L12   ; 18:1
+  L12:                                  ; 18:1
+  branch (le bool (i32 0) (i32 4)) L9 L15 ; 18:1
+  L15:                                  ; 18:1
+  set %t8 = (div u64 (sub u64 (sub u64 (conv u64 (i32 0)) (conv u64 (i32 4))) (u64 1)) (conv u64 %t5)) ; 18:1
+  set %t6 = (add u64 %t8 (u64 1))       ; 18:1
+  jump L14                              ; 18:1
+  L13:                                  ; 18:1
+  branch (le bool (i32 4) (i32 0)) L9 L16 ; 18:1
+  L16:                                  ; 18:1
+  set %t9 = (div u64 (sub u64 (sub u64 (conv u64 (i32 4)) (conv u64 (i32 0))) (u64 1)) (sub u64 (u64 0) (conv u64 %t5))) ; 18:1
+  set %t6 = (add u64 %t9 (u64 1))       ; 18:1
+  L14:                                  ; 18:1
+  set %t7 = (u64 0)                     ; 18:1
+  L17:                                  ; 18:1
+  branch (eq bool %t7 %t6) L9 L18       ; 18:1
+  L18:                                  ; 18:1
+  set $j = (conv i32 (add u64 (conv u64 (i32 4)) (mul u64 %t7 (conv u64 %t5)))) ; 18:1
+  print_int $j                          ; 19:5
+  print_newline                         ; 19:5
+  set %t7 = (add u64 %t7 (u64 1))       ; 20:1
+  jump L17                              ; 20:1
+  L9:                                   ; 20:1
+  set $k = (i32 0)                      ; 21:1
+  L19:                                  ; 22:1
+  branch (lt bool $k (i32 3)) L20 L21   ; 22:1
+  L20:                                  ; 22:1
+  branch (eq bool $k (i32 1)) L22 L23   ; 23:5
+  L22:                                  ; 23:5
+  jump L24                              ; 24:9
+  L23:                                  ; 25:5
+  print_int $k                          ; 26:5
+  print_newline                         ; 26:5
+  L24:                                  ; 22:33
+  set %t10 = $k                         ; 22:33
+  set $k = (add i32 %t10 (i32 1))       ; 22:33
+  jump L19                              ; 27:1
+  L21:                                  ; 27:1
+  set %t11 = @g                         ; 28:1
+  call %t12 = bump()                    ; 28:1
+  call %t13 = two(%t12, @g)             ; 28:1
+  print_int (add i32 %t11 %t13)         ; 28:1
+  print_newline                         ; 28:1
+  return                                ; 29:1
+
+func bump() i32                         ; 31:1
+  temp %t1 i32
+  set %t1 = @g                          ; 32:5
+  set @g = (add i32 %t1 (i32 1))        ; 32:5
+  return @g                             ; 33:5
+  return (i32 0)                        ; 34:1
+
+func two(i32 $a, i32 $b) i32            ; 36:1
+  return (add i32 (mul i32 $a (i32 10)) $b) ; 37:5
+  return (i32 0)                        ; 38:1

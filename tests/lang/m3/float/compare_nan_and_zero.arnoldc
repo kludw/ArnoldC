@@ -1,0 +1,25 @@
+// IEEE comparisons (§4.2): NaN compares unequal to everything, itself
+// included (every ordered comparison is false, != is true); -0.0 == 0.0;
+// infinities order as expected. Float == is allowed without a warning.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE z: f64
+HEY CHRISTMAS TREE n: f64 YOU SET US UP z / z
+HEY CHRISTMAS TREE inf: f64 YOU SET US UP 1.0 / z
+HEY CHRISTMAS TREE nz: f64 YOU SET US UP -0.0
+TALK TO THE HAND "nan==nan ", n == n, " nan!=nan ", n != n, " nan<1 ", n < 1.0, " nan>=1 ", n >= 1.0, " nan<=nan ", n <= n
+TALK TO THE HAND "-0==0 ", nz == z, " -0<0 ", nz < z, " inf>max ", inf > @max(f64), " -inf<min ", -inf < @min(f64)
+TALK TO THE HAND "not(nan<1) ", NOT TO BE (n < 1.0), " ternary ", IF IT BLEEDS n == n WE CAN KILL IT 1 BULLSHIT 2
+HEY CHRISTMAS TREE m: f32 YOU SET US UP I'M A COP YOU IDIOT(f32, n)
+TALK TO THE HAND "f32 nan ", m == m, " ", m != m, " f32 0.1 == f64 0.1 ", I'M A COP YOU IDIOT(f32, 0.1) == I'M A COP YOU IDIOT(f64, 0.1), " f32 0.1 == 0.1 ", I'M A COP YOU IDIOT(f32, 0.1) == 0.1
+BECAUSE I'M GOING TO SAY PLEASE n != n
+    TALK TO THE HAND "nan detected"
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// nan==nan 0 nan!=nan 1 nan<1 0 nan>=1 0 nan<=nan 0
+// -0==0 1 -0<0 0 inf>max 1 -inf<min 1
+// not(nan<1) 1 ternary 2
+// f32 nan 0 1 f32 0.1 == f64 0.1 0 f32 0.1 == 0.1 1
+// nan detected
+// EXPECT-STDOUT-END

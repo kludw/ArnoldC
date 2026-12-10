@@ -30,6 +30,16 @@
  *     truthiness, methods and recursion, division-by-zero panics (stdout
  *     flushed, message with the step's line, exit 1), and the read-int
  *     grammar of §4.11 on good and bad input.
+ * M3 (sections 11-13 and the M3 pipeline): a hand-annotated control-flow
+ * program (typed functions, a global read before a call that writes it,
+ * counting loop with a switch holding continue and a labelled break,
+ * do-while and while-step continue targets, main's exit status), float
+ * programs built directly in LIR (printing goldens, IEEE arithmetic, fmod,
+ * comparisons, conversions, float globals with non-finite initialisers, a
+ * bool switch, I WON'T BE BACK, the C shape of all of it), the saturating
+ * float -> integer matrix against a 128-bit reference, and M3 sources run
+ * end to end (calls with side effects, counting-loop edges, switch inside
+ * every loop kind, floats). The runtime is linked with -lm (fmod).
  * The compile-and-run parts are skipped with a note when no cc works.
  */
 #if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
@@ -60,6 +70,8 @@
 #include "sema/types.h"
 #include "util/strbuf.h"
 #include "util/vec.h"
+
+#include "../../runtime/arnold_rt_api.h" /* AR_PANIC_* (LIR_PANIC_* must match) */
 
 typedef struct TestState {
     int checks;
@@ -443,7 +455,7 @@ static bool build_runtime(Env *env, const char *san, const char *defs) {
                                    "cd '%s' && %s -std=c11 -Wall -Wextra -Wpedantic -Werror -O1 %s %s -c "
                                    "-o arnold_rt.o arnold_rt.c 2>rt.err && "
                                    "printf 'int main(void){return 0;}\\n' > probe.c && "
-                                   "%s %s -o probe probe.c arnold_rt.o 2>>rt.err && ./probe",
+                                   "%s %s -o probe probe.c arnold_rt.o -lm 2>>rt.err && ./probe",
                                    env->dir, env->cc, san, defs, env->cc, san);
     return run_cmd(cmd) == 0;
 }
@@ -501,7 +513,7 @@ static const char *build(TestState *ts, Env *env, Compiler *c, const LProgram *p
     if (!env->have_cc) return strbuf_cstr(&out);
     c_path = arena_printf(&env->a, "%s/%s.c", env->dir, name);
     CHECK(ts, write_file(c_path, out.data, out.len));
-    cmd = arena_printf(&env->a, "cd '%s' && %s -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 %s -o '%s.exe' '%s.c' arnold_rt.o",
+    cmd = arena_printf(&env->a, "cd '%s' && %s -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 %s -o '%s.exe' '%s.c' arnold_rt.o -lm",
                        env->dir, env->cc, env->san, name, name);
     rc = run_cmd(cmd);
     if (rc != 0) fprintf(stderr, "%s: cc failed (C kept at %s)\n", name, c_path);
@@ -2085,6 +2097,858 @@ static void test_matrix(TestState *ts, Env *env) {
 }
 #endif
 
+/* ==== M3: functions, globals, control flow, floats ===================================
+ * 11. CTL: a hand-annotated AST (what sema promises, S13-S25): a global, typed
+ *     functions with a call in an expression whose earlier operand is a
+ *     global the callee writes, a labelled counting loop holding a switch
+ *     with continue and a labelled break, a do-while with continue (to the
+ *     condition), a while-step loop with continue (to the step), and main
+ *     returning its exit status. LIR dump + compile + run.
+ * 12. FLOATS (LIR built directly): float constants (§8 printing goldens,
+ *     NaN / inf / -0 through ar_f*_from_bits, exact hex literals), f32 and
+ *     f64 arithmetic, fmod, IEEE comparisons, conversions (f64 -> f32
+ *     overflow, int -> float rounding), float globals with non-finite
+ *     constant initialisers, a bool switch, I WON'T BE BACK.
+ * 13. F2I matrix (LIR built directly): every integer type x {f32, f64} x
+ *     NaN, +-inf, +-0 and every power of two around each type's bounds +-1
+ *     ulp, against an independent 128-bit reference; run under UBSan
+ *     (clang's -fsanitize=undefined includes float-cast-overflow). */
+
+/* ---- M3 builder helpers ------------------------------------------------------ */
+
+static FuncSig *t_sig(B *b, TypeKind ret, int n, ...) {
+    FuncSig *sig = ARENA_NEW(&b->c.arena, FuncSig);
+    const Type **ps = n ? ARENA_NEW_ARRAY(&b->c.arena, const Type *, (size_t)n) : NULL;
+    va_list ap;
+    int i;
+    va_start(ap, n);
+    for (i = 0; i < n; i++) ps[i] = ty(b, (TypeKind)va_arg(ap, int));
+    va_end(ap);
+    sig->ret = ty(b, ret);
+    sig->params = (const Type *const *)ps;
+    sig->nparams = (uint32_t)n;
+    sig->legacy = false;
+    return sig;
+}
+
+/* LISTEN TO ME VERY CAREFULLY name(...) GIVE THESE PEOPLE AIR T (compact) */
+static Decl *b_tfunc(B *b, const char *name, unsigned open, FuncSig *sig) {
+    Decl *d = b_method(b, name, sig->ret->kind != TY_VOID, open);
+    d->func.name.span = at(b, open, name);
+    d->func.legacy_header = false;
+    d->func.header = FUNC_HEADER_COMPACT;
+    d->func.sig = sig;
+    d->func.sym->sig = sig;
+    d->func.sym->decl_span = d->func.name.span;
+    return d;
+}
+
+static Symbol *t_param(B *b, const char *name, unsigned line, TypeKind t) {
+    Param p;
+    memset(&p, 0, sizeof p);
+    p.name.name = nm(b, name);
+    p.name.span = at(b, line, name);
+    p.type = t_typex(b, p.name.span, t);
+    p.span = ln(b, line);
+    p.sym = new_local(b, SYM_PARAM, name, line);
+    p.sym->decl_span = p.name.span;
+    p.sym->type = ty(b, t);
+    vec_push(&b->c.arena, b->d->func.params, p);
+    return p.sym;
+}
+
+/* top-level HEY CHRISTMAS TREE name: T [YOU SET US UP init] */
+static Symbol *b_global(B *b, unsigned line, const char *name, TypeKind t, Expr *init, bool is_const) {
+    Decl *d = ast_new_decl(&b->c.arena, DECL_VAR, ln(b, line));
+    Symbol *s = ARENA_NEW(&b->c.arena, Symbol);
+    d->var.name.name = nm(b, name);
+    d->var.name.span = at(b, line, name);
+    d->var.type = t_typex(b, d->var.name.span, t);
+    d->var.init = init;
+    d->var.is_const = is_const;
+    s->kind = is_const ? SYM_CONST : SYM_GLOBAL;
+    s->name = d->var.name.name;
+    s->decl_span = d->var.name.span;
+    s->index = (uint32_t)vec_len(b->m->globals);
+    s->owner = d;
+    s->type = ty(b, t);
+    s->var = &d->var;
+    d->var.sym = s;
+    vec_push(&b->c.arena, b->m->globals, d);
+    return s;
+}
+
+/* name(args...) of type ret (CALL_PAREN, in an expression) */
+static Expr *t_call(B *b, Span sp, Decl *callee, int n, ...) {
+    Expr *e = ast_new_expr(&b->c.arena, EXPR_CALL, sp);
+    Expr *cn = ast_new_expr(&b->c.arena, EXPR_NAME, sp);
+    va_list ap;
+    int i;
+    cn->name.name = callee->func.name.name;
+    cn->name.span = sp;
+    cn->sym = callee->func.sym;
+    e->call.form = CALL_PAREN;
+    e->call.callee = cn;
+    e->type = callee->func.sig->ret;
+    va_start(ap, n);
+    for (i = 0; i < n; i++) vec_push(&b->c.arena, e->call.args, va_arg(ap, Expr *));
+    va_end(ap);
+    return e;
+}
+
+/* LET'S PARTY label (label_line, 0 = none) / TWO WEEKS var FROM a UNTIL b [BY s] */
+static Stmt *s_for(B *b, unsigned label_line, const char *label, unsigned line, const char *var, TypeKind t, Expr *from,
+                   Expr *until, Expr *by, int step_sign) {
+    Stmt *s = add_stmt(b, STMT_FOR, line);
+    s->for_.var.name = nm(b, var);
+    s->for_.var.span = at(b, line, var);
+    s->for_.from = from;
+    s->for_.until = until;
+    s->for_.by = by;
+    s->for_.from_span = at(b, line, "FROM");
+    s->for_.until_span = at(b, line, "UNTIL");
+    if (by) s->for_.by_span = at(b, line, "BY");
+    s->for_.step_sign = step_sign;
+    if (label) {
+        s->for_.loop.label.name = nm(b, label);
+        s->for_.loop.label.span = at(b, label_line, label);
+        s->for_.loop.label_span = ln(b, label_line);
+    }
+    s->for_.loop.loop_id = line; /* distinct per loop: its line */
+    s->for_.sym = new_local(b, SYM_VAR, var, line);
+    s->for_.sym->decl_span = s->for_.var.span;
+    s->for_.sym->decl_stmt = s;
+    s->for_.sym->type = ty(b, t);
+    push_block(b, &s->for_.body, line);
+    return s;
+}
+
+static void s_endfor(B *b, Stmt *s, unsigned line) {
+    b->depth--;
+    s->for_.end_span = ln(b, line);
+}
+
+static Stmt *s_switch(B *b, unsigned line, Expr *value) {
+    Stmt *s = add_stmt(b, STMT_SWITCH, line);
+    s->switch_.value = value;
+    s->switch_.default_index = -1;
+    b->depth++; /* placeholder so s_case can always close the previous arm */
+    b->stack[b->depth - 1] = NULL;
+    return s;
+}
+
+/* MY DADDY IS v... (n values) or, with n == 0, YOU LACK DISCIPLINE */
+static void s_case(B *b, Stmt *sw, unsigned line, int n, ...) {
+    SwitchCase c;
+    va_list ap;
+    int i;
+    b->depth--;
+    memset(&c, 0, sizeof c);
+    c.span = ln(b, line);
+    c.is_default = n == 0;
+    va_start(ap, n);
+    for (i = 0; i < n; i++) vec_push(&b->c.arena, c.values, va_arg(ap, Expr *));
+    va_end(ap);
+    if (c.is_default) sw->switch_.default_index = (int)vec_len(sw->switch_.cases);
+    vec_push(&b->c.arena, sw->switch_.cases, c);
+    push_block(b, &sw->switch_.cases[vec_len(sw->switch_.cases) - 1].body, line);
+}
+
+static void s_endswitch(B *b, Stmt *sw, unsigned line) {
+    b->depth--;
+    sw->switch_.end_span = ln(b, line);
+}
+
+static void s_jump(B *b, unsigned line, StmtKind k, Stmt *target, const char *label) {
+    Stmt *s = add_stmt(b, k, line);
+    s->jump.target = target;
+    if (label) {
+        s->jump.label.name = nm(b, label);
+        s->jump.label.span = at(b, line, label);
+    }
+}
+
+static Stmt *s_do(B *b, unsigned line) {
+    Stmt *s = add_stmt(b, STMT_DO_WHILE, line);
+    s->do_.loop.loop_id = line;
+    push_block(b, &s->do_.body, line);
+    return s;
+}
+
+static void s_enddo(B *b, Stmt *s, unsigned line, Expr *cond) {
+    b->depth--;
+    s->do_.cond = cond;
+    s->do_.cond_span = at(b, line, "DO IT AGAIN");
+}
+
+/* ---- 11. CTL ------------------------------------------------------------------- */
+
+static const char CTL_SRC[] =
+    "HEY CHRISTMAS TREE g: i32 YOU SET US UP 5\n"                                  /* 1 */
+    "LISTEN TO ME VERY CAREFULLY bump(n: i32) GIVE THESE PEOPLE AIR i32\n"         /* 2 */
+    "GET TO THE CHOPPER g GET UP n\n"                                              /* 3 */
+    "I'LL BE BACK g\n"                                                             /* 4 */
+    "HASTA LA VISTA, BABY\n"                                                       /* 5 */
+    "LISTEN TO ME VERY CAREFULLY add(a: i32, b: i32) GIVE THESE PEOPLE AIR i32\n"  /* 6 */
+    "I'LL BE BACK a GET UP b\n"                                                    /* 7 */
+    "HASTA LA VISTA, BABY\n"                                                       /* 8 */
+    "IT'S SHOWTIME\n"                                                              /* 9 */
+    "GIVE THESE PEOPLE AIR i32\n"                                                  /* 10 */
+    "TALK TO THE HAND add(g, bump(10))\n"                                          /* 11 */
+    "LET'S PARTY outer\n"                                                          /* 12 */
+    "TWO WEEKS i FROM 0 UNTIL 10 BY 3\n"                                           /* 13 */
+    "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"                                    /* 14 */
+    "MY DADDY IS 3\n"                                                              /* 15 */
+    "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                                    /* 16 */
+    "MY DADDY IS 9\n"                                                              /* 17 */
+    "GET OUT outer\n"                                                              /* 18 */
+    "YOU LACK DISCIPLINE\n"                                                        /* 19 */
+    "TALK TO THE HAND i\n"                                                         /* 20 */
+    "STOP WHINING\n"                                                               /* 21 */
+    "CHILL\n"                                                                      /* 22 */
+    "HEY CHRISTMAS TREE k: i32 YOU SET US UP 0\n"                                  /* 23 */
+    "COME ON DO IT\n"                                                              /* 24 */
+    "IT'S TURBO TIME k\n"                                                          /* 25 */
+    "BECAUSE I'M GOING TO SAY PLEASE k == 2\n"                                     /* 26 */
+    "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                                    /* 27 */
+    "YOU HAVE NO RESPECT FOR LOGIC\n"                                              /* 28 */
+    "TALK TO THE HAND k\n"                                                         /* 29 */
+    "DO IT AGAIN k < 4\n"                                                          /* 30 */
+    "STICK AROUND k > 0 ONE MORE REP HE'LL LIVE k\n"                               /* 31 */
+    "BECAUSE I'M GOING TO SAY PLEASE k == 3\n"                                     /* 32 */
+    "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                                    /* 33 */
+    "YOU HAVE NO RESPECT FOR LOGIC\n"                                              /* 34 */
+    "TALK TO THE HAND k\n"                                                         /* 35 */
+    "CHILL\n"                                                                      /* 36 */
+    "I'LL BE BACK 3\n"                                                             /* 37 */
+    "YOU HAVE BEEN TERMINATED\n";                                                  /* 38 */
+
+#define CTL_STDOUT "20\n0\n6\n1\n3\n4\n4\n2\n1\n"
+
+static void ctl_build(B *b) {
+    Symbol *g, *n, *pa, *pb, *i, *k;
+    Decl *bump, *add, *mn;
+    Stmt *fr, *sw, *dw, *wl, *iff;
+    g = b_global(b, 1, "g", TY_I32, t_lit(b, at(b, 1, "5"), TY_I32, 5), false);
+
+    bump = b_tfunc(b, "bump", 2, t_sig(b, TY_I32, 1, (int)TY_I32));
+    n = t_param(b, "n", 2, TY_I32);
+    s_tassign(b, 3, ASSIGN_COMPOUND, g, BIN_ADD, t_var(b, at(b, 3, "n"), n), at(b, 3, "GET UP"));
+    s_ret(b, 4, t_var(b, at(b, 4, "g"), g));
+    b_end_func(b, 5);
+
+    add = b_tfunc(b, "add", 6, t_sig(b, TY_I32, 2, (int)TY_I32, (int)TY_I32));
+    pa = t_param(b, "a", 6, TY_I32);
+    pb = t_param(b, "b", 6, TY_I32);
+    s_ret(b, 7, t_bin(b, BIN_ADD, TY_I32, t_var(b, at(b, 7, "a"), pa), t_var(b, at_n(b, 7, "b", 1), pb),
+                      at(b, 7, "GET UP")));
+    b_end_func(b, 8);
+
+    mn = b_main(b, 9);
+    mn->func.returns_value = true;
+    mn->func.returns_span = ln(b, 10);
+    mn->func.ret_type = t_typex(b, at(b, 10, "i32"), TY_I32);
+    mn->func.sig = t_sig(b, TY_I32, 0);
+    s_tprint(b, 11, PRINT_LINE, 1,
+             t_call(b, at(b, 11, "add"), add, 2, t_var(b, at_n(b, 11, "g", 1), g),
+                    t_call(b, at(b, 11, "bump"), bump, 1, t_lit(b, at(b, 11, "10"), TY_I32, 10))));
+    fr = s_for(b, 12, "outer", 13, "i", TY_I32, t_lit(b, at(b, 13, "0"), TY_I32, 0),
+               t_lit(b, at(b, 13, "10"), TY_I32, 10), t_lit(b, at(b, 13, "3"), TY_I64, 3), 1);
+    i = fr->for_.sym;
+    sw = s_switch(b, 14, t_var(b, at_n(b, 14, "i", 1), i));
+    s_case(b, sw, 15, 1, t_lit(b, at(b, 15, "3"), TY_I32, 3));
+    s_jump(b, 16, STMT_CONTINUE, fr, NULL);
+    s_case(b, sw, 17, 1, t_lit(b, at(b, 17, "9"), TY_I32, 9));
+    s_jump(b, 18, STMT_BREAK, fr, "outer");
+    s_case(b, sw, 19, 0);
+    s_tprint(b, 20, PRINT_LINE, 1, t_var(b, at(b, 20, "i"), i));
+    s_endswitch(b, sw, 21);
+    s_endfor(b, fr, 22);
+
+    k = s_tdecl(b, 23, "k", TY_I32, t_lit(b, at(b, 23, "0"), TY_I32, 0));
+    dw = s_do(b, 24);
+    s_tassign(b, 25, ASSIGN_INC, k, BIN_ADD, NULL, ln(b, 25));
+    iff = s_if(b, 26, t_bin(b, BIN_EQ, TY_BOOL, t_var(b, at(b, 26, "k"), k), t_lit(b, at(b, 26, "2"), TY_I32, 2),
+                            at(b, 26, "==")));
+    s_jump(b, 27, STMT_CONTINUE, dw, NULL);
+    s_endif(b, iff, 28);
+    s_tprint(b, 29, PRINT_LINE, 1, t_var(b, at(b, 29, "k"), k));
+    s_enddo(b, dw, 30, t_bin(b, BIN_LT, TY_BOOL, t_var(b, at(b, 30, "k"), k), t_lit(b, at(b, 30, "4"), TY_I32, 4),
+                             at(b, 30, "<")));
+
+    wl = s_while(b, 31, t_bin(b, BIN_GT, TY_BOOL, t_var(b, at(b, 31, "k"), k), t_lit(b, at(b, 31, "0"), TY_I32, 0),
+                              at(b, 31, ">")));
+    wl->while_.loop.loop_id = 31;
+    wl->while_.step_span = at(b, 31, "ONE MORE REP");
+    wl->while_.step = ast_new_stmt(&b->c.arena, STMT_ASSIGN, span_join(at(b, 31, "HE'LL LIVE"), at_n(b, 31, "k", 2)));
+    wl->while_.step->assign.form = ASSIGN_DEC;
+    wl->while_.step->assign.op = BIN_SUB;
+    wl->while_.step->assign.op_span = at(b, 31, "HE'LL LIVE");
+    wl->while_.step->assign.target = t_var(b, at_n(b, 31, "k", 2), k);
+    iff = s_if(b, 32, t_bin(b, BIN_EQ, TY_BOOL, t_var(b, at(b, 32, "k"), k), t_lit(b, at(b, 32, "3"), TY_I32, 3),
+                            at(b, 32, "==")));
+    s_jump(b, 33, STMT_CONTINUE, wl, NULL);
+    s_endif(b, iff, 34);
+    s_tprint(b, 35, PRINT_LINE, 1, t_var(b, at(b, 35, "k"), k));
+    s_endwhile(b, wl, 36);
+    s_ret(b, 37, t_lit(b, at(b, 37, "3"), TY_I32, 3));
+    b_end_func(b, 38);
+}
+
+static const Program CTL = {"ctl", CTL_SRC, ctl_build};
+
+static void ctl_want(Want *wt) {
+    w(wt, 1, 1, "global i32 @g = (i32 5)");
+    w(wt, 0, 0, "");
+    w(wt, 2, 1, "func bump(i32 $n) i32");
+    w(wt, 0, 0, "  temp %%t1 i32");
+    w(wt, 3, 1, "  set %%t1 = @g");
+    w(wt, 3, 1, "  set @g = (add i32 %%t1 $n)");
+    w(wt, 4, 1, "  return @g");
+    w(wt, 5, 1, "  return (i32 0)");
+    w(wt, 0, 0, "");
+    w(wt, 6, 1, "func add(i32 $a, i32 $b) i32");
+    w(wt, 7, 1, "  return (add i32 $a $b)");
+    w(wt, 8, 1, "  return (i32 0)");
+    w(wt, 0, 0, "");
+    w(wt, 9, 1, "func main() i32");
+    w(wt, 13, 11, "  local i32 $i");
+    w(wt, 23, 20, "  local i32 $k");
+    w(wt, 0, 0, "  temp %%t1 i32");
+    w(wt, 0, 0, "  temp %%t2 i32");
+    w(wt, 0, 0, "  temp %%t3 i32");
+    w(wt, 0, 0, "  temp %%t4 u64");
+    w(wt, 0, 0, "  temp %%t5 u64");
+    w(wt, 0, 0, "  temp %%t6 u64");
+    w(wt, 0, 0, "  temp %%t7 i32");
+    w(wt, 0, 0, "  temp %%t8 i32");
+    w(wt, 0, 0, "  temp %%t9 i32");
+    /* g is read BEFORE bump(10) writes it: add(5, 15) == 20 */
+    w(wt, 11, 1, "  set %%t1 = @g");
+    w(wt, 11, 1, "  call %%t2 = bump((i32 10))");
+    w(wt, 11, 1, "  call %%t3 = add(%%t1, %%t2)");
+    w(wt, 11, 1, "  print_int %%t3");
+    w(wt, 11, 1, "  print_newline");
+    /* constant step 3 (an i64): only the up path, no zero check */
+    w(wt, 13, 1, "  branch (le bool (i32 10) (i32 0)) L1 L2");
+    w(wt, 13, 1, "  L2:");
+    w(wt, 13, 1, "  set %%t6 = (div u64 (sub u64 (sub u64 (conv u64 (i32 10)) (conv u64 (i32 0))) (u64 1)) (conv u64 (i64 3)))");
+    w(wt, 13, 1, "  set %%t4 = (add u64 %%t6 (u64 1))");
+    w(wt, 13, 1, "  set %%t5 = (u64 0)");
+    w(wt, 13, 1, "  L3:");
+    w(wt, 13, 1, "  branch (eq bool %%t5 %%t4) L1 L4");
+    w(wt, 13, 1, "  L4:");
+    w(wt, 13, 1, "  set $i = (conv i32 (add u64 (conv u64 (i32 0)) (mul u64 %%t5 (conv u64 (i64 3)))))");
+    w(wt, 14, 1, "  set %%t7 = $i");
+    w(wt, 14, 1, "  switch %%t7 [3 -> L6, 9 -> L7] default L8");
+    w(wt, 15, 1, "  L6:");
+    /* continue in a switch arm -> the counting loop's Lcont (L9) */
+    w(wt, 16, 1, "  jump L9");
+    w(wt, 21, 1, "  jump L5");
+    w(wt, 17, 1, "  L7:");
+    /* GET OUT outer -> the loop's end (L1), not the switch's (L5) */
+    w(wt, 18, 1, "  jump L1");
+    w(wt, 21, 1, "  jump L5");
+    w(wt, 19, 1, "  L8:");
+    w(wt, 20, 1, "  print_int $i");
+    w(wt, 20, 1, "  print_newline");
+    w(wt, 21, 1, "  jump L5");
+    w(wt, 21, 1, "  L5:");
+    w(wt, 22, 1, "  L9:");
+    w(wt, 22, 1, "  set %%t5 = (add u64 %%t5 (u64 1))");
+    w(wt, 22, 1, "  jump L3");
+    w(wt, 22, 1, "  L1:");
+    w(wt, 23, 1, "  set $k = (i32 0)");
+    w(wt, 24, 1, "  L10:");
+    w(wt, 25, 1, "  set %%t8 = $k");
+    w(wt, 25, 1, "  set $k = (add i32 %%t8 (i32 1))");
+    w(wt, 26, 1, "  branch (eq bool $k (i32 2)) L12 L13");
+    w(wt, 26, 1, "  L12:");
+    /* do-while continue -> the condition (L14) */
+    w(wt, 27, 1, "  jump L14");
+    w(wt, 28, 1, "  L13:");
+    w(wt, 29, 1, "  print_int $k");
+    w(wt, 29, 1, "  print_newline");
+    w(wt, 30, 1, "  L14:");
+    w(wt, 30, 1, "  branch (lt bool $k (i32 4)) L10 L11");
+    w(wt, 30, 1, "  L11:");
+    w(wt, 31, 1, "  L15:");
+    w(wt, 31, 1, "  branch (gt bool $k (i32 0)) L16 L17");
+    w(wt, 31, 1, "  L16:");
+    w(wt, 32, 1, "  branch (eq bool $k (i32 3)) L18 L19");
+    w(wt, 32, 1, "  L18:");
+    /* while-step continue -> the step (L20) */
+    w(wt, 33, 1, "  jump L20");
+    w(wt, 34, 1, "  L19:");
+    w(wt, 35, 1, "  print_int $k");
+    w(wt, 35, 1, "  print_newline");
+    w(wt, 31, 33, "  L20:");
+    w(wt, 31, 33, "  set %%t9 = $k");
+    w(wt, 31, 33, "  set $k = (sub i32 %%t9 (i32 1))");
+    w(wt, 36, 1, "  jump L15");
+    w(wt, 36, 1, "  L17:");
+    w(wt, 37, 1, "  return (i32 3)");
+    w(wt, 38, 1, "  return (i32 0)");
+}
+
+/* ---- 12. FLOATS (LIR built directly) ------------------------------------------- */
+
+typedef struct FlB {
+    Compiler *c;
+    Arena *a;
+    LProgram *p;
+    LFunc *f;
+    StrBuf *want;
+} FlB;
+
+static double fl_bits(uint64_t b) {
+    double d;
+    memcpy(&d, &b, sizeof d);
+    return d;
+}
+
+static float fl_bits32(uint32_t b) {
+    float f;
+    memcpy(&f, &b, sizeof f);
+    return f;
+}
+
+static LLocalId fl_local(FlB *F, const char *name, LType t) {
+    return lir_add_local(F->a, F->f, compiler_intern(F->c, name, strlen(name)), t, span_none(), false);
+}
+
+static void fl_set(FlB *F, LLocalId id, LExpr *v) {
+    LStmt *s = lir_stmt(F->a, F->f, LS_SET_LOCAL, span_none());
+    s->set_local.dst = id;
+    s->set_local.value = v;
+}
+
+static LExpr *fl_c(FlB *F, LType t, double v) { return lir_float(F->a, t, v); }
+static LExpr *fl_l(FlB *F, LLocalId id) { return lir_local(F->a, F->f, id); }
+
+/* print e (float: shortest round-trip; otherwise as an integer), newline */
+static void fl_print(FlB *F, LExpr *e, const char *want) {
+    LStmt *s;
+    if (ltype_is_float(e->type)) {
+        s = lir_stmt(F->a, F->f, LS_PRINT_FLOAT, span_none());
+        s->print_float.value = e;
+    } else {
+        s = lir_stmt(F->a, F->f, LS_PRINT_INT, span_none());
+        s->print_int.value = e;
+    }
+    lir_stmt(F->a, F->f, LS_PRINT_NEWLINE, span_none());
+    if (!want) return; /* never runs */
+    strbuf_puts(F->want, want);
+    strbuf_push(F->want, '\n');
+}
+
+static LExpr *fl_bin(FlB *F, BinOp op, LType t, LExpr *x, LExpr *y) {
+    bool cmp = op == BIN_EQ || op == BIN_NE || op == BIN_LT || op == BIN_LE || op == BIN_GT || op == BIN_GE;
+    return lir_binary(F->a, op, cmp ? LT_BOOL : t, x, y);
+}
+
+static LGlobalId fl_global(FlB *F, const char *name, LType t, LExpr *init) {
+    LGlobal g;
+    memset(&g, 0, sizeof g);
+    g.name = compiler_intern(F->c, name, strlen(name));
+    g.type = t;
+    g.init = init;
+    g.span = span_none();
+    vec_push(F->a, F->p->globals, g);
+    return (LGlobalId)(vec_len(F->p->globals) - 1);
+}
+
+static LProgram *floats_program(Compiler *c, const SourceFile *src, StrBuf *want) {
+    FlB F;
+    LLocalId a, b, x, y, ci, bl;
+    LGlobalId gd, gn, gf, gz, gi, gu;
+    LStmt *s;
+    LCase cs;
+    const double inf = fl_bits(UINT64_C(0x7ff0000000000000)), nan = fl_bits(UINT64_C(0x7ff8000000000000));
+    LLabelId lt, lf, lend;
+    F.c = c;
+    F.a = &c->arena;
+    F.want = want;
+    F.p = ARENA_NEW(F.a, LProgram);
+    F.p->src = src;
+    F.p->module_path = "";
+    F.f = ARENA_NEW(F.a, LFunc);
+    F.f->is_main = true;
+    F.f->ret = LT_I32;
+    F.f->span = span_none();
+    vec_push(F.a, F.p->funcs, F.f);
+    F.p->main = F.f;
+    a = fl_local(&F, "a", LT_F64);
+    b = fl_local(&F, "b", LT_F64);
+    x = fl_local(&F, "x", LT_F32);
+    y = fl_local(&F, "y", LT_F32);
+    ci = fl_local(&F, "ci", LT_I64);
+    bl = fl_local(&F, "bl", LT_BOOL);
+    /* globals with constant initialisers, non-finite ones included */
+    gd = fl_global(&F, "gd", LT_F64, fl_c(&F, LT_F64, inf));
+    gn = fl_global(&F, "gn", LT_F64, fl_c(&F, LT_F64, nan));
+    gf = fl_global(&F, "gf", LT_F32, fl_c(&F, LT_F32, -inf));
+    gz = fl_global(&F, "gz", LT_F64, fl_c(&F, LT_F64, -0.0));
+    gi = fl_global(&F, "gi", LT_I64, lir_int(F.a, LT_I64, (uint64_t)(int64_t)-5));
+    gu = fl_global(&F, "gu", LT_U8, NULL);
+    {
+        LGlobal k;
+        memset(&k, 0, sizeof k); /* a constant: never emitted */
+        k.name = compiler_intern(c, "K", 1);
+        k.type = LT_I32;
+        k.init = lir_int(F.a, LT_I32, 3);
+        k.is_const = true;
+        vec_push(F.a, F.p->globals, k);
+    }
+
+    /* §8 printing goldens (constants: hex literals and from_bits) */
+    fl_print(&F, fl_c(&F, LT_F64, 0.1), "0.1");
+    fl_print(&F, fl_c(&F, LT_F64, 100.0), "100");
+    fl_print(&F, fl_c(&F, LT_F64, 10.0), "10");
+    fl_print(&F, fl_c(&F, LT_F64, 123456.0), "123456");
+    fl_print(&F, fl_c(&F, LT_F64, 1e16), "10000000000000000");
+    fl_print(&F, fl_c(&F, LT_F64, 1e21), "1e+21");
+    fl_print(&F, fl_c(&F, LT_F64, 1e300), "1e+300");
+    fl_print(&F, fl_c(&F, LT_F64, -0.0), "-0");
+    fl_print(&F, fl_c(&F, LT_F64, nan), "nan");
+    fl_print(&F, fl_c(&F, LT_F64, inf), "inf");
+    fl_print(&F, fl_c(&F, LT_F64, -inf), "-inf");
+    fl_print(&F, fl_c(&F, LT_F64, 1.5e-7), "1.5e-07");
+    fl_print(&F, fl_c(&F, LT_F64, 5e-324), "5e-324");
+    fl_print(&F, fl_c(&F, LT_F64, 1.7976931348623157e308), "1.7976931348623157e+308");
+    fl_print(&F, fl_c(&F, LT_F32, (double)0.1f), "0.1");
+    fl_print(&F, fl_c(&F, LT_F32, (double)fl_bits32(0x7f7fffffu)), "3.4028235e+38");
+    fl_print(&F, fl_c(&F, LT_F32, (double)fl_bits32(0x00000001u)), "1e-45");
+    fl_print(&F, fl_c(&F, LT_F32, -inf), "-inf");
+    fl_print(&F, fl_c(&F, LT_F32, nan), "nan");
+
+    /* arithmetic on locals (not folded by the C compiler's constant rules) */
+    fl_set(&F, a, fl_c(&F, LT_F64, 0.1));
+    fl_set(&F, b, fl_c(&F, LT_F64, 0.2));
+    fl_print(&F, fl_bin(&F, BIN_ADD, LT_F64, fl_l(&F, a), fl_l(&F, b)), "0.30000000000000004");
+    fl_set(&F, x, fl_c(&F, LT_F32, (double)0.1f));
+    fl_set(&F, y, fl_c(&F, LT_F32, (double)0.2f));
+    fl_print(&F, fl_bin(&F, BIN_ADD, LT_F32, fl_l(&F, x), fl_l(&F, y)), "0.3");
+    /* f32 stays f32: (16777216 + 1) - 16777216 == 0 in f32 (1 in f64) */
+    fl_set(&F, x, fl_c(&F, LT_F32, 16777216.0));
+    fl_set(&F, y, fl_c(&F, LT_F32, 1.0));
+    fl_print(&F, fl_bin(&F, BIN_SUB, LT_F32, fl_bin(&F, BIN_ADD, LT_F32, fl_l(&F, x), fl_l(&F, y)), fl_l(&F, x)), "0");
+    /* no FP contraction: a * b + c rounds twice (an fma gives -2^-54) */
+    fl_set(&F, a, fl_c(&F, LT_F64, 1.0 + 1.0 / 134217728.0));
+    fl_set(&F, b, fl_c(&F, LT_F64, 1.0 - 1.0 / 134217728.0));
+    fl_print(&F, fl_bin(&F, BIN_ADD, LT_F64, fl_bin(&F, BIN_MUL, LT_F64, fl_l(&F, a), fl_l(&F, b)), fl_c(&F, LT_F64, -1.0)),
+             "0");
+    fl_set(&F, a, fl_c(&F, LT_F64, 1e308));
+    fl_set(&F, b, fl_c(&F, LT_F64, 10.0));
+    fl_print(&F, fl_bin(&F, BIN_MUL, LT_F64, fl_l(&F, a), fl_l(&F, b)), "inf");
+    fl_set(&F, a, fl_c(&F, LT_F64, -1.0));
+    fl_set(&F, b, fl_c(&F, LT_F64, 0.0));
+    fl_print(&F, fl_bin(&F, BIN_DIV, LT_F64, fl_l(&F, a), fl_l(&F, b)), "-inf");
+    fl_print(&F, fl_bin(&F, BIN_DIV, LT_F64, fl_l(&F, b), fl_l(&F, b)), "nan");
+    fl_print(&F, fl_bin(&F, BIN_DIV, LT_F64, fl_l(&F, a), fl_c(&F, LT_F64, 0.0)), "-inf");
+    fl_print(&F, lir_unary(F.a, UN_NEG, LT_F64, fl_l(&F, b)), "-0");
+    fl_print(&F, fl_bin(&F, BIN_MUL, LT_F64, fl_c(&F, LT_F64, -0.0), fl_l(&F, b)), "-0");
+    fl_set(&F, a, fl_c(&F, LT_F64, 7.5));
+    fl_set(&F, b, fl_c(&F, LT_F64, 2.0));
+    fl_print(&F, fl_bin(&F, BIN_MOD, LT_F64, fl_l(&F, a), fl_l(&F, b)), "1.5");
+    fl_print(&F, fl_bin(&F, BIN_MOD, LT_F64, lir_unary(F.a, UN_NEG, LT_F64, fl_l(&F, a)), fl_l(&F, b)), "-1.5");
+    fl_print(&F, fl_bin(&F, BIN_MOD, LT_F64, fl_l(&F, a), fl_c(&F, LT_F64, 0.0)), "nan");
+    fl_set(&F, x, fl_c(&F, LT_F32, 7.5));
+    fl_print(&F, fl_bin(&F, BIN_MOD, LT_F32, fl_l(&F, x), fl_c(&F, LT_F32, 2.0)), "1.5");
+    fl_set(&F, x, fl_c(&F, LT_F32, 3e38));
+    fl_print(&F, fl_bin(&F, BIN_MUL, LT_F32, fl_l(&F, x), fl_c(&F, LT_F32, 10.0)), "inf");
+    /* IEEE comparisons */
+    fl_set(&F, a, fl_c(&F, LT_F64, nan));
+    fl_set(&F, b, fl_c(&F, LT_F64, 1.0));
+    fl_print(&F, fl_bin(&F, BIN_EQ, LT_F64, fl_l(&F, a), fl_l(&F, a)), "0");
+    fl_print(&F, fl_bin(&F, BIN_NE, LT_F64, fl_l(&F, a), fl_l(&F, a)), "1");
+    fl_print(&F, fl_bin(&F, BIN_LT, LT_F64, fl_l(&F, a), fl_l(&F, b)), "0");
+    fl_print(&F, fl_bin(&F, BIN_GE, LT_F64, fl_l(&F, a), fl_l(&F, b)), "0");
+    fl_print(&F, fl_bin(&F, BIN_EQ, LT_F64, fl_c(&F, LT_F64, -0.0), fl_c(&F, LT_F64, 0.0)), "1");
+    fl_print(&F, fl_bin(&F, BIN_GT, LT_F64, fl_c(&F, LT_F64, inf), fl_c(&F, LT_F64, 1.7976931348623157e308)), "1");
+    fl_set(&F, x, fl_c(&F, LT_F32, (double)0.1f));
+    fl_print(&F, fl_bin(&F, BIN_LE, LT_F32, fl_l(&F, x), fl_c(&F, LT_F32, (double)0.1f)), "1");
+    /* conversions */
+    fl_set(&F, a, fl_c(&F, LT_F64, 1e40));
+    fl_print(&F, lir_conv(F.a, LT_F32, fl_l(&F, a)), "inf");
+    fl_print(&F, lir_conv(F.a, LT_F32, lir_unary(F.a, UN_NEG, LT_F64, fl_l(&F, a))), "-inf");
+    fl_set(&F, a, fl_c(&F, LT_F64, 0.1));
+    fl_print(&F, lir_conv(F.a, LT_F32, fl_l(&F, a)), "0.1");
+    fl_print(&F, lir_conv(F.a, LT_F64, fl_l(&F, x)), "0.10000000149011612");
+    fl_set(&F, ci, lir_int(F.a, LT_I64, UINT64_C(0x7fffffffffffffff)));
+    fl_print(&F, lir_conv(F.a, LT_F64, fl_l(&F, ci)), "9223372036854776000");
+    fl_print(&F, lir_conv(F.a, LT_F32, lir_conv(F.a, LT_U64, lir_unary(F.a, UN_NEG, LT_I64, lir_int(F.a, LT_I64, 1)))),
+             "18446744000000000000");
+    fl_set(&F, ci, lir_int(F.a, LT_I64, 16777217));
+    fl_print(&F, lir_conv(F.a, LT_F32, fl_l(&F, ci)), "16777216");
+    fl_set(&F, a, fl_c(&F, LT_F64, nan));
+    fl_print(&F, lir_conv(F.a, LT_I32, fl_l(&F, a)), "0");
+    fl_set(&F, a, fl_c(&F, LT_F64, -inf));
+    fl_print(&F, lir_conv(F.a, LT_U8, fl_l(&F, a)), "0");
+    fl_print(&F, lir_conv(F.a, LT_I8, fl_l(&F, a)), "-128");
+    fl_set(&F, a, fl_c(&F, LT_F64, 1e10));
+    fl_print(&F, lir_conv(F.a, LT_I32, fl_l(&F, a)), "2147483647");
+    fl_set(&F, a, fl_c(&F, LT_F64, -2.9));
+    fl_print(&F, lir_conv(F.a, LT_I32, fl_l(&F, a)), "-2");
+    fl_set(&F, x, fl_c(&F, LT_F32, 3e9));
+    fl_print(&F, lir_conv(F.a, LT_U32, fl_l(&F, x)), "3000000000");
+    fl_print(&F, lir_conv(F.a, LT_I32, fl_l(&F, x)), "2147483647");
+    /* globals: constant initialisers (inf / NaN / -0 as constant expressions) */
+    fl_print(&F, lir_global(F.a, F.p, gd), "inf");
+    fl_print(&F, lir_global(F.a, F.p, gn), "nan");
+    fl_print(&F, lir_global(F.a, F.p, gf), "-inf");
+    fl_print(&F, lir_global(F.a, F.p, gz), "-0");
+    fl_print(&F, lir_global(F.a, F.p, gi), "-5");
+    fl_print(&F, lir_global(F.a, F.p, gu), "0");
+    s = lir_stmt(F.a, F.f, LS_SET_GLOBAL, span_none());
+    s->set_global.dst = gd;
+    s->set_global.value = fl_bin(&F, BIN_MUL, LT_F64, lir_global(F.a, F.p, gd), fl_c(&F, LT_F64, -1.0));
+    s = lir_stmt(F.a, F.f, LS_SET_GLOBAL, span_none());
+    s->set_global.dst = gu;
+    s->set_global.value = lir_global(F.a, F.p, gu); /* `gu = gu` */
+    fl_print(&F, lir_global(F.a, F.p, gd), "-inf");
+    /* a switch on a bool: C switch over int, every arm a goto */
+    fl_set(&F, bl, lir_int(F.a, LT_BOOL, 1));
+    lt = lir_new_label(F.f);
+    lf = lir_new_label(F.f);
+    lend = lir_new_label(F.f);
+    s = lir_stmt(F.a, F.f, LS_SWITCH, span_none());
+    s->sw.value = fl_l(&F, bl);
+    cs.value = 1;
+    cs.target = lt;
+    vec_push(F.a, s->sw.cases, cs);
+    s->sw.default_label = lf;
+    lir_stmt(F.a, F.f, LS_LABEL, span_none())->label = lt;
+    fl_print(&F, lir_int(F.a, LT_I32, 11), "11");
+    lir_stmt(F.a, F.f, LS_JUMP, span_none())->label = lend;
+    lir_stmt(F.a, F.f, LS_LABEL, span_none())->label = lf;
+    fl_print(&F, lir_int(F.a, LT_I32, 22), NULL);
+    lir_stmt(F.a, F.f, LS_JUMP, span_none())->label = lend;
+    lir_stmt(F.a, F.f, LS_LABEL, span_none())->label = lend;
+    /* I WON'T BE BACK 7: stdout flushed, nothing after it runs */
+    s = lir_stmt(F.a, F.f, LS_EXIT, span_none());
+    s->exit_.code = lir_int(F.a, LT_I32, 7);
+    fl_print(&F, lir_int(F.a, LT_I32, 99), NULL);
+    s = lir_stmt(F.a, F.f, LS_RETURN, span_none());
+    s->ret.value = lir_int(F.a, LT_I32, 0);
+    return F.p;
+}
+
+static void test_floats(TestState *ts, Env *env) {
+    Compiler *c = calloc(1, sizeof *c);
+    Options o;
+    StrBuf want, dump;
+    LProgram *p;
+    Exe exe;
+    const SourceFile *src;
+    const char *ctext;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    compiler_init(c, &o);
+    src = source_add(&c->sources, "floats.arnoldc", "", 0);
+    strbuf_init(&want, &c->arena);
+    p = floats_program(c, src, &want);
+    ctext = build(ts, env, c, p, "floats", &exe);
+    /* C shape: exact hex literals, from_bits in bodies, constant
+     * expressions in initialisers, saturating helpers, goto-only switch */
+    CHECK(ts, strstr(ctext, "static AR_UNUSED double a_g__2gd = (1.0 / 0.0);\n") != NULL);
+    CHECK(ts, strstr(ctext, "static AR_UNUSED double a_g__2gn = (0.0 / 0.0);\n") != NULL);
+    CHECK(ts, strstr(ctext, "static AR_UNUSED float a_g__2gf = (-1.0f / 0.0f);\n") != NULL);
+    CHECK(ts, strstr(ctext, "static AR_UNUSED double a_g__2gz = (-0x0p+0);\n") != NULL);
+    CHECK(ts, strstr(ctext, "static AR_UNUSED int64_t a_g__2gi = ((int64_t)-5LL);\n") != NULL);
+    CHECK(ts, strstr(ctext, "static AR_UNUSED uint8_t a_g__2gu = 0;\n") != NULL);
+    CHECK(ts, strstr(ctext, "a_g__1K") == NULL); /* constants are not emitted */
+    CHECK(ts, strstr(ctext, "    ar_print_f64((0x1.999999999999ap-4));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f32((0x1.99999ap-4f));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f64(ar_f64_from_bits((uint64_t)0x7ff8000000000000ULL));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f32(ar_f32_from_bits((uint32_t)0xff800000UL));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f64((0x0.0000000000001p-1022));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f64(((double)(v_a + v_b)));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f64(ar_fmod_f64(v_a, v_b));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_i64((int64_t)ar_eq_f((double)v_a, (double)v_a));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_i64((int64_t)ar_f2i_i32_f64(v_a));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    ar_print_f32(ar_f64_to_f32(v_a));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    switch ((int32_t)v_bl) {\n    case ((int32_t)1LL): goto a_L1;\n    default: goto a_L2;\n    }\n") !=
+                  NULL);
+    CHECK(ts, strstr(ctext, "    ar_exit(((int32_t)7LL));\n") != NULL);
+    CHECK(ts, strstr(ctext, "    (void)a_g__2gu;\n") != NULL);
+    CHECK(ts, strstr(ctext, "#pragma STDC FP_CONTRACT OFF\n") != NULL);
+    CHECK(ts, strstr(ctext, "    return a__showtime();\n}\n") != NULL);
+    CHECK(ts, strstr(ctext, "break;") == NULL && strstr(ctext, "continue;") == NULL);
+    run_expect(ts, env, &exe, "floats", "", strbuf_cstr(&want), 7, NULL);
+    /* the dump formats of the new kinds */
+    strbuf_init(&dump, &c->arena);
+    lir_dump(p, &dump);
+    CHECK(ts, strstr(dump.data, "global f64 @gd = (f64 inf)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "global f32 @gf = (f32 -inf)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "global u8 @gu\n") != NULL);
+    CHECK(ts, strstr(dump.data, "const i32 @K = (i32 3)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_float (f64 0.1)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_float (f32 0.1)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_float (f64 -0)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_float (f64 nan)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_float (f64 1e+21)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  set @gd = (mul f64 @gd (f64 -1))\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  switch $bl [true -> L1] default L2\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  exit (i32 7)\n") != NULL);
+    CHECK(ts, strstr(dump.data, "  print_int (conv i32 $a)\n") != NULL);
+    compiler_free(c);
+    free(c);
+}
+
+/* ---- 13. F2I matrix (LIR built directly) ---------------------------------------- */
+#if defined(HAVE_REF128)
+/* Independent reference: exact truncation from the IEEE bits, saturated in
+ * 128-bit arithmetic. */
+static ref_i128 f2i_ref(double x, LType t) {
+    uint64_t b;
+    int ex, sh;
+    uint64_t m;
+    ref_i128 v, lo = mx_min(t), hi = mx_max(t);
+    memcpy(&b, &x, sizeof b);
+    ex = (int)((b >> 52) & 0x7ff);
+    m = b & ((UINT64_C(1) << 52) - 1);
+    if (ex == 0x7ff) {
+        if (m) return 0;                    /* NaN */
+        return (b >> 63) ? lo : hi;         /* +-inf */
+    }
+    if (ex == 0) {
+        v = 0;
+    } else {
+        m |= UINT64_C(1) << 52;
+        sh = ex - 1075;
+        if (sh >= 0) v = sh > 70 ? ((ref_i128)1 << 100) : (ref_i128)m << sh;
+        else v = -sh >= 64 ? 0 : (ref_i128)(m >> -sh);
+        if (b >> 63) v = -v;
+    }
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static double f2i_up(double x, LType ft) {
+    if (ft == LT_F32) {
+        float f = (float)x;
+        uint32_t u;
+        memcpy(&u, &f, 4);
+        u = (u >> 31) ? (u == 0x80000000u ? 1u : u - 1) : u + 1;
+        memcpy(&f, &u, 4);
+        return (double)f;
+    } else {
+        uint64_t u;
+        memcpy(&u, &x, 8);
+        u = (u >> 63) ? (u == UINT64_C(0x8000000000000000) ? 1u : u - 1) : u + 1;
+        memcpy(&x, &u, 8);
+        return x;
+    }
+}
+
+static double f2i_down(double x, LType ft) { return -f2i_up(-x, ft); }
+
+static LProgram *f2i_program(Compiler *c, const SourceFile *src, StrBuf *want, size_t *count) {
+    static const LType FTS[] = {LT_F32, LT_F64};
+    Arena *a = &c->arena;
+    LProgram *p = ARENA_NEW(a, LProgram);
+    LFunc *f = ARENA_NEW(a, LFunc);
+    MxBuilder m;
+    LLocalId xs[2];
+    double vals[400];
+    size_t nv = 0, ti, fi, i;
+    int k, sg;
+    p->src = src;
+    p->module_path = "";
+    f->is_main = true;
+    f->ret = LT_VOID;
+    vec_push(a, p->funcs, f);
+    p->main = f;
+    m.a = a;
+    m.f = f;
+    m.want = want;
+    m.space = compiler_intern(c, " ", 1);
+    xs[0] = lir_add_local(a, f, compiler_intern(c, "x32", 3), LT_F32, span_none(), false);
+    xs[1] = lir_add_local(a, f, compiler_intern(c, "x64", 3), LT_F64, span_none(), false);
+    vals[nv++] = fl_bits(UINT64_C(0x7ff8000000000000));
+    vals[nv++] = fl_bits(UINT64_C(0xfff8000000000001));
+    vals[nv++] = fl_bits(UINT64_C(0x7ff0000000000000));
+    vals[nv++] = fl_bits(UINT64_C(0xfff0000000000000));
+    vals[nv++] = 0.0;
+    vals[nv++] = -0.0;
+    vals[nv++] = 0.5;
+    vals[nv++] = -0.5;
+    vals[nv++] = 0.99999;
+    vals[nv++] = -1.5;
+    vals[nv++] = 340282346638528859811704183484516925440.0; /* FLT_MAX */
+    vals[nv++] = -340282346638528859811704183484516925440.0;
+    vals[nv++] = 1.7976931348623157e308;
+    vals[nv++] = -1.7976931348623157e308;
+    for (k = 6; k <= 65; k++) {
+        double pw = 1.0;
+        int j;
+        if (!(k <= 9 || (k >= 14 && k <= 17) || (k >= 30 && k <= 33) || k >= 62)) continue;
+        for (j = 0; j < k; j++) pw *= 2.0;
+        for (sg = -1; sg <= 1; sg += 2) {
+            double v = sg * pw;
+            vals[nv++] = v;
+            vals[nv++] = v - 1.0;
+            vals[nv++] = v + 1.0;
+            vals[nv++] = v - 0.5;
+            for (fi = 0; fi < 2; fi++) {
+                vals[nv++] = f2i_up(v, FTS[fi]);
+                vals[nv++] = f2i_down(v, FTS[fi]);
+            }
+        }
+    }
+    for (ti = 0; ti < MX_NTYPES; ti++) {
+        LType t = MX_TYPES[ti];
+        for (fi = 0; fi < 2; fi++) {
+            LType ft = FTS[fi];
+            for (i = 0; i < nv; i++) {
+                double v = vals[i];
+                LStmt *s;
+                if (ft == LT_F32 && v == v && (v > 3.4028234663852886e38 || v < -3.4028234663852886e38) &&
+                    v != fl_bits(UINT64_C(0x7ff0000000000000)) && v != fl_bits(UINT64_C(0xfff0000000000000)))
+                    continue; /* not an f32 value */
+                if (ft == LT_F32 && v == v && (double)(float)v != v) continue;
+                s = lir_stmt(a, f, LS_SET_LOCAL, span_none());
+                s->set_local.dst = xs[fi];
+                s->set_local.value = lir_float(a, ft, v);
+                mx_print(&m, lir_conv(a, t, lir_local(a, f, xs[fi])), f2i_ref(v, t));
+                (*count)++;
+            }
+            lir_stmt(a, f, LS_PRINT_NEWLINE, span_none());
+            strbuf_push(want, '\n');
+        }
+    }
+    lir_stmt(a, f, LS_RETURN, span_none());
+    return p;
+}
+
+static void test_f2i(TestState *ts, Env *env) {
+    Compiler *c = calloc(1, sizeof *c);
+    Options o;
+    StrBuf want;
+    LProgram *p;
+    Exe exe;
+    size_t count = 0;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    compiler_init(c, &o);
+    strbuf_init(&want, &c->arena);
+    p = f2i_program(c, source_add(&c->sources, "f2i.arnoldc", "", 0), &want, &count);
+    CHECK(ts, count > 1500);
+    (void)build(ts, env, c, p, "f2i", &exe);
+    run_expect(ts, env, &exe, "f2i", "", strbuf_cstr(&want), 0, NULL);
+    compiler_free(c);
+    free(c);
+}
+#else
+static void test_f2i(TestState *ts, Env *env) {
+    (void)env;
+    printf("test_lower: note: no 128-bit integers; skipping the float -> int matrix\n");
+    ts->skipped++;
+}
+#endif
+
 /* ---- M2 programs from source (parse_module + sema_check + lowering) ------------
  * End to end through the real front end (default dialect): the classic
  * goldens (fizzbuzz, gcd, Collatz), typed arithmetic at every width, casts,
@@ -2319,6 +3183,262 @@ static void m2_run(TestState *ts, Env *env, const SrcRun *r) {
     }
 }
 
+/* ---- M3 programs from source (parse_module + sema_check + lowering) ------------
+ * Through the real front end: argument and operand order with side-effecting
+ * calls that write a global (and a MARS target that is a global); counting
+ * loops at the wraparound edges (u8 250..255 BY 10 runs once, i32 / i64 /
+ * u64 near their extremes, i8 counting down, a runtime step whose sign is
+ * tested at run time, assignment to the loop variable not changing the trip
+ * count, variables named FROM / UNTIL / BY / IN, a runtime zero step
+ * panicking at the BY expression's column); break and continue inside a
+ * switch inside every loop kind (while, while-step, do-while, counting,
+ * labelled); a switch with several values per case, i64 extremes and a bool
+ * value; I WON'T BE BACK from a function (stdout flushed); main's exit
+ * status; floats (Newton, IEEE division, fmod, saturating casts, @min /
+ * @max, the §8 printing goldens). */
+static const SrcRun M3_RUNS[] = {
+    {"calls",
+     "HEY CHRISTMAS TREE counter: i32\n"
+     "LISTEN TO ME VERY CAREFULLY tick(v: i32) GIVE THESE PEOPLE AIR i32\n"
+     "GET TO THE CHOPPER counter HERE IS MY INVITATION counter YOU'RE FIRED 10 GET UP v\n"
+     "I'LL BE BACK counter\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY three(a: i32, b: i32, c: i32) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK a YOU'RE FIRED 10000 GET UP b YOU'RE FIRED 100 GET UP c\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "TALK TO THE HAND three(tick(1), tick(2), tick(3))\n"
+     "TALK TO THE HAND counter GET UP tick(4)\n"
+     "GET TO THE CHOPPER counter GET UP tick(5)\n"
+     "TALK TO THE HAND counter\n"
+     "GET YOUR ASS TO MARS counter\n"
+     "DO IT NOW tick(6)\n"
+     "TALK TO THE HAND counter\n"
+     "TALK TO THE HAND counter, \" \", tick(7), \" \", counter\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     "11323\n1357\n13579\n135796\n135796 1357967 1357967\n", 0, NULL},
+    {"loops",
+     "IT'S SHOWTIME\n"
+     "TWO WEEKS i: u8 FROM 250 UNTIL 255 BY 10\n"
+     "TALK TO THE HAND \"u8 \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i FROM 2147483640 UNTIL 2147483647 BY 3\n"
+     "TALK TO THE HAND \"i32 \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i: i32 FROM 2147483645 UNTIL @max(i32)\n"
+     "TALK TO THE HAND \"i32+1 \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i FROM 5 UNTIL -5 BY -3\n"
+     "TALK TO THE HAND \"down \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i: i64 FROM @min(i64) UNTIL @max(i64) BY 9223372036854775807\n"
+     "TALK TO THE HAND \"i64 \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i: u64 FROM 18446744073709551610 UNTIL @max(u64) BY 2\n"
+     "TALK TO THE HAND \"u64 \", i\n"
+     "CHILL\n"
+     "TWO WEEKS i: i8 FROM 127 UNTIL -128 BY -100\n"
+     "TALK TO THE HAND \"i8 \", i\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE s: i32 YOU SET US UP -2\n"
+     "TWO WEEKS i FROM 3 UNTIL -3 BY s\n"
+     "TALK TO THE HAND \"rt \", i\n"
+     "GET TO THE CHOPPER i HERE IS MY INVITATION 100\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE UNTIL: i32 YOU SET US UP 3\n"
+     "HEY CHRISTMAS TREE BY: i32 YOU SET US UP 1\n"
+     "HEY CHRISTMAS TREE IN: i32 YOU SET US UP 0\n"
+     "TWO WEEKS FROM FROM (IN) UNTIL (UNTIL) BY (BY)\n"
+     "TALK TO THE HAND \"ctx \", FROM, \" \", UNTIL GET UP BY GET UP IN\n"
+     "CHILL\n"
+     "GET TO THE CHOPPER s HERE IS MY INVITATION 0\n"
+     "TWO WEEKS i FROM 0 UNTIL 10 BY s\n"
+     "TALK TO THE HAND \"never\"\n"
+     "CHILL\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     "u8 250\ni32 2147483640\ni32 2147483643\ni32 2147483646\ni32+1 2147483645\ni32+1 2147483646\ndown 5\ndown 2\ndown -1\ndown -4\ni64 -9223372036854775808\ni64 -1\ni64 9223372036854775806\nu64 18446744073709551610\nu64 18446744073709551612\nu64 18446744073709551614\ni8 127\ni8 27\ni8 -73\nrt 3\nrt 1\nrt -1\nctx 0 4\nctx 1 4\nctx 2 4\n", 1, "WHAT THE FUCK DID I DO WRONG: TWO WEEKS with a zero step (prog.arnoldc:35:32)\n"},
+    {"switch_in_loops",
+     "LISTEN TO ME VERY CAREFULLY classify(n: i64) GIVE THESE PEOPLE AIR i32\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO n\n"
+     "MY DADDY IS 0\n"
+     "I'LL BE BACK 0\n"
+     "MY DADDY IS 1, 2, 3\n"
+     "I'LL BE BACK 1\n"
+     "MY DADDY IS -9223372036854775808\n"
+     "I'LL BE BACK -1\n"
+     "YOU LACK DISCIPLINE\n"
+     "I'LL BE BACK 9\n"
+     "STOP WHINING\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY quit(code: i32)\n"
+     "TALK TO THE HAND \"quitting\"\n"
+     "WHISPER TO THE HAND \"no newline\"\n"
+     "I WON'T BE BACK code\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "GIVE THESE PEOPLE AIR i32\n"
+     "HEY CHRISTMAS TREE i: i32 YOU SET US UP 0\n"
+     "STICK AROUND i < 6\n"
+     "IT'S TURBO TIME i\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
+     "MY DADDY IS 2\n"
+     "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
+     "MY DADDY IS 5\n"
+     "GET OUT\n"
+     "STOP WHINING\n"
+     "WHISPER TO THE HAND \"w\", i, \" \"\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"\"\n"
+     "STICK AROUND i > 0 ONE MORE REP HE'LL LIVE i\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
+     "MY DADDY IS 4\n"
+     "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
+     "MY DADDY IS 1\n"
+     "GET OUT\n"
+     "STOP WHINING\n"
+     "WHISPER TO THE HAND \"s\", i, \" \"\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"\"\n"
+     "COME ON DO IT\n"
+     "IT'S TURBO TIME i\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
+     "MY DADDY IS 3\n"
+     "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
+     "MY DADDY IS 6\n"
+     "GET OUT\n"
+     "STOP WHINING\n"
+     "WHISPER TO THE HAND \"d\", i, \" \"\n"
+     "DO IT AGAIN i < 10\n"
+     "TALK TO THE HAND \"\"\n"
+     "LET'S PARTY rows\n"
+     "TWO WEEKS r FROM 0 UNTIL 4\n"
+     "TWO WEEKS c FROM 0 UNTIL 4\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO c GET UP r\n"
+     "MY DADDY IS 2\n"
+     "DON'T DISTURB MY FRIEND HE'S DEAD TIRED rows\n"
+     "MY DADDY IS 5\n"
+     "GET OUT rows\n"
+     "YOU LACK DISCIPLINE\n"
+     "WHISPER TO THE HAND r, c, \" \"\n"
+     "STOP WHINING\n"
+     "CHILL\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"\"\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO i == 6\n"
+     "MY DADDY IS @NO PROBLEMO\n"
+     "TALK TO THE HAND \"six\"\n"
+     "MY DADDY IS @I LIED\n"
+     "TALK TO THE HAND \"not six\"\n"
+     "STOP WHINING\n"
+     "TALK TO THE HAND classify(0), classify(2), classify(-9223372036854775808), classify(77)\n"
+     "BECAUSE I'M GOING TO SAY PLEASE i == 6\n"
+     "DO IT NOW quit(42)\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "I'LL BE BACK 3\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     "w1 w3 w4 \ns5 s3 s2 \nd2 d4 d5 \n00 01 10 30 31 \nsix\n01-19\nquitting\nno newline", 42, NULL},
+    {"floats",
+     "LISTEN TO ME VERY CAREFULLY newton(x: f64) GIVE THESE PEOPLE AIR f64\n"
+     "HEY CHRISTMAS TREE g: f64 YOU SET US UP x / 2.0\n"
+     "TWO WEEKS k FROM 0 UNTIL 30\n"
+     "GET TO THE CHOPPER g HERE IS MY INVITATION (g + x / g) / 2.0\n"
+     "CHILL\n"
+     "I'LL BE BACK g\n"
+     "HASTA LA VISTA, BABY\n"
+     "ICE TO SEE YOU HALF: f32 YOU SET US UP 0.5\n"
+     "HEY CHRISTMAS TREE big: f64 YOU SET US UP 1e300\n"
+     "IT'S SHOWTIME\n"
+     "TALK TO THE HAND newton(2.0)\n"
+     "TALK TO THE HAND newton(1e10)\n"
+     "HEY CHRISTMAS TREE f: f32 YOU SET US UP 0.1\n"
+     "TALK TO THE HAND f + 0.2, \" \", HALF, \" \", big * big, \" \", -big * big\n"
+     "HEY CHRISTMAS TREE z: f64\n"
+     "TALK TO THE HAND 1.0 / z, \" \", -1.0 / z, \" \", z / z, \" \", -z\n"
+     "TALK TO THE HAND 7.5 % 2.0, \" \", -7.5 % 2.0\n"
+     "TALK TO THE HAND I'M A COP YOU IDIOT(i32, big), \" \", I'M A COP YOU IDIOT(u8, -big), \" \", I'M A COP YOU IDIOT(i64, z / z)\n"
+     "TALK TO THE HAND I'M A COP YOU IDIOT(i32, -2.9), \" \", I'M A COP YOU IDIOT(f32, big), \" \", I'M A COP YOU IDIOT(f64, f)\n"
+     "TALK TO THE HAND @max(f64), \" \", @min(f32)\n"
+     "TALK TO THE HAND z / z == z / z, z / z != z / z, -0.0 == 0.0\n"
+     "GET TO THE CHOPPER f YOU'RE FIRED 4\n"
+     "IT'S TURBO TIME f\n"
+     "TALK TO THE HAND f\n"
+     "TALK TO THE HAND 0.1, \" \", 100.0, \" \", 10.0, \" \", 123456.0, \" \", 1e16, \" \", 1e21, \" \", 1e300, \" \", -0.0\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     "1.414213562373095\n100000\n0.3 0.5 inf -inf\ninf -inf nan -0\n1.5 -1.5\n2147483647 0 0\n-2 inf 0.10000000149011612\n1.7976931348623157e+308 -3.4028235e+38\n011\n1.4\n0.1 100 10 123456 10000000000000000 1e+21 1e+300 -0\n", 0, NULL},
+};
+
+/* The counting loop whose step sign is only known at run time, through the
+ * real front end: zero check, both directions, one trip count. */
+static const char M3_RT_STEP_SRC[] =
+    "IT'S SHOWTIME\n"
+    "HEY CHRISTMAS TREE s: i64 YOU SET US UP -2\n"
+    "TWO WEEKS i FROM 3 UNTIL -3 BY s\n"
+    "TALK TO THE HAND i\n"
+    "CHILL\n"
+    "YOU HAVE BEEN TERMINATED\n";
+
+static const char M3_RT_STEP_LIR[] =
+    "func main() void                        ; 1:1\n"
+    "  local i64 $s                          ; 2:20\n"
+    "  local i32 $i                          ; 3:11\n"
+    "  temp %t1 i64\n"
+    "  temp %t2 u64\n"
+    "  temp %t3 u64\n"
+    "  temp %t4 u64\n"
+    "  temp %t5 u64\n"
+    "  set $s = (i64 -2)                     ; 2:1\n"
+    "  set %t1 = $s                          ; 3:1\n"
+    "  branch (eq bool %t1 (i64 0)) L2 L3    ; 3:1\n"
+    "  L2:                                   ; 3:1\n"
+    "  panic zero_step                       ; 3:32\n"
+    "  L3:                                   ; 3:1\n"
+    "  branch (lt bool %t1 (i64 0)) L5 L4    ; 3:1\n"
+    "  L4:                                   ; 3:1\n"
+    "  branch (le bool (i32 -3) (i32 3)) L1 L7 ; 3:1\n"
+    "  L7:                                   ; 3:1\n"
+    "  set %t4 = (div u64 (sub u64 (sub u64 (conv u64 (i32 -3)) (conv u64 (i32 3))) (u64 1)) (conv u64 %t1)) ; 3:1\n"
+    "  set %t2 = (add u64 %t4 (u64 1))       ; 3:1\n"
+    "  jump L6                               ; 3:1\n"
+    "  L5:                                   ; 3:1\n"
+    "  branch (le bool (i32 3) (i32 -3)) L1 L8 ; 3:1\n"
+    "  L8:                                   ; 3:1\n"
+    "  set %t5 = (div u64 (sub u64 (sub u64 (conv u64 (i32 3)) (conv u64 (i32 -3))) (u64 1)) (sub u64 (u64 0) (conv u64 %t1))) ; 3:1\n"
+    "  set %t2 = (add u64 %t5 (u64 1))       ; 3:1\n"
+    "  L6:                                   ; 3:1\n"
+    "  set %t3 = (u64 0)                     ; 3:1\n"
+    "  L9:                                   ; 3:1\n"
+    "  branch (eq bool %t3 %t2) L1 L10       ; 3:1\n"
+    "  L10:                                  ; 3:1\n"
+    "  set $i = (conv i32 (add u64 (conv u64 (i32 3)) (mul u64 %t3 (conv u64 %t1)))) ; 3:1\n"
+    "  print_int $i                          ; 4:1\n"
+    "  print_newline                         ; 4:1\n"
+    "  set %t3 = (add u64 %t3 (u64 1))       ; 5:1\n"
+    "  jump L9                               ; 5:1\n"
+    "  L1:                                   ; 5:1\n"
+    "  return                                ; 6:1\n";
+
+static void test_m3_pipeline(TestState *ts, Env *env) {
+    size_t i;
+    for (i = 0; i < sizeof M3_RUNS / sizeof M3_RUNS[0]; i++) m2_run(ts, env, &M3_RUNS[i]);
+    {
+        Compiler *c = calloc(1, sizeof *c);
+        Options o;
+        AstModule *m;
+        bool ok;
+        options_init(&o);
+        o.plain = true;
+        o.color = COLOR_NEVER;
+        compiler_init(c, &o);
+        m = parse_module(c, source_add(&c->sources, "prog.arnoldc", M3_RT_STEP_SRC, strlen(M3_RT_STEP_SRC)));
+        ok = !diag_has_errors(&c->diag) && sema_check(c, m) && !diag_has_errors(&c->diag);
+        if (!ok) fprintf(stderr, "m3 rt_step: front-end errors:\n%s\n", all_diags(c));
+        CHECK(ts, ok);
+        if (ok) CHECK_STR(ts, lir_text(c, lower_program(c, m)), M3_RT_STEP_LIR);
+        compiler_free(c);
+        free(c);
+    }
+}
+
 /* ==== test drivers ==================================================================== */
 
 static LProgram *lower_built(TestState *ts, B *b, const Program *pg) {
@@ -2353,6 +3473,7 @@ static void test_dumps(TestState *ts) {
     check_dump(ts, &READ1, read_want);
     check_dump(ts, &EXPR, expr_want);
     check_dump(ts, &CONV, conv_want);
+    check_dump(ts, &CTL, ctl_want);
 }
 
 /* Structural checks of the generated C that do not need a C compiler. */
@@ -2505,6 +3626,11 @@ static void test_run(TestState *ts, Env *env) {
 
     run_program(ts, env, &CONV, &exe, &c);
     run_expect(ts, env, &exe, "conv", "", CONV_STDOUT, 0, NULL);
+    free_program(c);
+
+    /* M3: main gives i32 -> the C main returns it (exit status 3) */
+    run_program(ts, env, &CTL, &exe, &c);
+    run_expect(ts, env, &exe, "ctl", "", CTL_STDOUT, 3, NULL);
     free_program(c);
 
     {
@@ -2669,8 +3795,12 @@ int main(int argc, char **argv) {
     test_run(&ts, &env);
     test_read_int(&ts, &env);
     test_matrix(&ts, &env);
+    test_floats(&ts, &env);
+    test_f2i(&ts, &env);
+    CHECK(&ts, LIR_PANIC_ZERO_STEP == AR_PANIC_ZERO_STEP);
     if (pipeline) test_pipeline(&ts);
     if (pipeline && !getenv("TEST_LOWER_NO_M2_PIPELINE")) test_m2_pipeline(&ts, &env);
+    if (pipeline && !getenv("TEST_LOWER_NO_M3_PIPELINE")) test_m3_pipeline(&ts, &env);
     if (ts.failures || getenv("TEST_LOWER_KEEP")) fprintf(stderr, "test_lower: test files kept in %s\n", env.dir);
     env_free(&env, ts.failures != 0 || getenv("TEST_LOWER_KEEP") != NULL);
     printf("test_lower: %d checks, %d failures\n", ts.checks, ts.failures);

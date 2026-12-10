@@ -1,0 +1,15 @@
+// A step that is zero at run time panics (§4.5, the M3 brief (i)) with the
+// position of the step expression, after flushing the output so far; a
+// constant zero step is the compile error E0410 instead (diag tests).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE zero: i64
+TALK TO THE HAND "before"
+TWO WEEKS i FROM 0 UNTIL 10 BY zero
+    TALK TO THE HAND "never"
+CHILL
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: TWO WEEKS with a zero step (
+// EXPECT-STDERR-CONTAINS: for_runtime_zero_step_panic.arnoldc:7:32)

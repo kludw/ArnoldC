@@ -1,0 +1,27 @@
+// A switch inside a switch arm: each matches on its own value, no
+// fallthrough at either level.
+IT'S SHOWTIME
+TWO WEEKS a FROM 0 UNTIL 3
+    TWO WEEKS b FROM 0 UNTIL 3
+        WHO IS YOUR DADDY AND WHAT DOES HE DO a
+        MY DADDY IS 0
+            WHISPER TO THE HAND "a0"
+        MY DADDY IS 1
+            WHO IS YOUR DADDY AND WHAT DOES HE DO b
+            MY DADDY IS 1
+                WHISPER TO THE HAND "a1b1"
+            YOU LACK DISCIPLINE
+                WHISPER TO THE HAND "a1b?"
+            STOP WHINING
+        YOU LACK DISCIPLINE
+            WHO IS YOUR DADDY AND WHAT DOES HE DO a GET UP b
+            MY DADDY IS 4
+                WHISPER TO THE HAND "sum4"
+            STOP WHINING
+        STOP WHINING
+        WHISPER TO THE HAND "."
+    CHILL
+CHILL
+TALK TO THE HAND ""
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: a0.a0.a0.a1b?.a1b1.a1b?...sum4.

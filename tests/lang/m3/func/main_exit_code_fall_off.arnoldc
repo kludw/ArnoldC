@@ -1,0 +1,9 @@
+// A main with GIVE THESE PEOPLE AIR i32 may fall off the end: it exits 0
+// (no E0501 for main). The bare GIVE THESE PEOPLE AIR line is int.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: done
+// EXPECT-EXIT 0

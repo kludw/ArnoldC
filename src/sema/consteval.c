@@ -33,8 +33,29 @@
  * (d): a wrapping 1.x chain compiles silently, exactly as on the JVM); a
  * chain into any other type is folded step by step and its first wrapping
  * step gets W0311 (fold_chain).
+ *
+ * M3:
+ *   - floats fold with IEEE semantics at their type: f64 in double; f32 in
+ *     double rounded once to float (type_float_round), which is exactly
+ *     what f32 arithmetic gives for + - * / and fmod; / never panics,
+ *     % is fmod (fold_fmod: exact, no libm); comparisons are IEEE (NaN is
+ *     unequal to everything); float -> integer saturates (fold_f2i, the
+ *     ar_f2i_* helpers' rule); integer -> float and f64 -> f32 round to
+ *     nearest. Floats never get W0311 (overflow to inf is IEEE, not a wrap);
+ *     in a const context an operation whose finite operands overflow its
+ *     float type is E0310 (float_op_overflows; `1.0 / 0.0` and infinite
+ *     operands are IEEE values, never errors).
+ *   - const contexts (sema_fold_const): W0311 becomes E0310, and pending
+ *     integer trees were already folded exactly in 128 bits (I128 below,
+ *     used by check_expr.c's materialisation); so were, in every context,
+ *     the integer-kind subtrees that meet a float type (the kind rule),
+ *     converted once with i128_to_float.
+ *   - a node whose cv is already known (a pending root folded when it was
+ *     materialised, a constant's name) is not refolded.
  */
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 
 #include "front/operators.h"
@@ -249,11 +270,351 @@ bool fold_binary(BinOp op, const Type *lt, uint64_t a, const Type *rt, uint64_t 
     return false;
 }
 
+/* ---- M3: exact 128-bit integers -------------------------------------------------- */
+
+static bool i128_negative(I128 a) { return (a.hi >> 63) != 0; }
+
+static I128 i128_make(uint64_t hi, uint64_t lo) {
+    I128 r;
+    r.hi = hi;
+    r.lo = lo;
+    return r;
+}
+
+static I128 i128_twos(I128 a) { /* -a modulo 2^128 */
+    I128 r = i128_make(~a.hi, ~a.lo);
+    r.lo += 1;
+    if (r.lo == 0) r.hi += 1;
+    return r;
+}
+
+I128 i128_of_const(IntConst v) {
+    I128 r = i128_make(0, v.mag);
+    return v.neg ? i128_twos(r) : r;
+}
+
+I128 i128_of_bits(const Type *t, uint64_t bits) {
+    if (type_is_signed(t) && (bits >> 63)) return i128_make(UINT64_MAX, bits);
+    return i128_make(0, bits);
+}
+
+I128 i128_not(I128 a) { return i128_make(~a.hi, ~a.lo); }
+
+bool i128_neg(I128 a, I128 *out) {
+    if (a.hi == (UINT64_C(1) << 63) && a.lo == 0) return false; /* -MIN */
+    *out = i128_twos(a);
+    return true;
+}
+
+static int i128_cmp(I128 a, I128 b) {
+    bool na = i128_negative(a), nb = i128_negative(b);
+    if (na != nb) return na ? -1 : 1;
+    if (a.hi != b.hi) return a.hi < b.hi ? -1 : 1;
+    if (a.lo != b.lo) return a.lo < b.lo ? -1 : 1;
+    return 0;
+}
+
+/* Magnitude of a as an unsigned 128-bit value (MIN gives 2^127). */
+static I128 u128_abs(I128 a) { return i128_negative(a) ? i128_twos(a) : a; }
+
+/* 64 x 64 -> 128 unsigned. */
+static I128 mul64(uint64_t a, uint64_t b) {
+    uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+    uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+    return i128_make(p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32), (mid << 32) | (p00 & 0xFFFFFFFFu));
+}
+
+/* Unsigned 128 multiply; false on overflow beyond 128 bits. */
+static bool u128_mul(I128 a, I128 b, I128 *out) {
+    I128 p;
+    uint64_t cross;
+    if (a.hi && b.hi) return false;
+    if (a.hi) {
+        I128 t = a;
+        a = b;
+        b = t;
+    }
+    /* a.hi == 0 */
+    if (b.hi && a.lo > UINT64_MAX / b.hi) return false;
+    cross = b.hi * a.lo;
+    p = mul64(a.lo, b.lo);
+    if (p.hi + cross < p.hi) return false;
+    p.hi += cross;
+    *out = p;
+    return true;
+}
+
+/* Unsigned 128 division by a nonzero divisor (shift-subtract). */
+static void u128_divmod(I128 n, I128 d, I128 *q, I128 *r) {
+    I128 quo = i128_make(0, 0), rem = i128_make(0, 0);
+    int i;
+    for (i = 127; i >= 0; i--) {
+        uint64_t bit = i >= 64 ? (n.hi >> (i - 64)) & 1u : (n.lo >> i) & 1u;
+        rem.hi = (rem.hi << 1) | (rem.lo >> 63);
+        rem.lo = (rem.lo << 1) | bit;
+        if (rem.hi > d.hi || (rem.hi == d.hi && rem.lo >= d.lo)) {
+            uint64_t borrow = rem.lo < d.lo;
+            rem.lo -= d.lo;
+            rem.hi -= d.hi + borrow;
+            if (i >= 64) quo.hi |= UINT64_C(1) << (i - 64);
+            else quo.lo |= UINT64_C(1) << i;
+        }
+    }
+    *q = quo;
+    *r = rem;
+}
+
+/* An unsigned magnitude with a sign back to I128; false when out of range. */
+static bool i128_from_mag(I128 mag, bool neg, I128 *out) {
+    if (mag.hi >> 63) {
+        if (!(neg && mag.hi == (UINT64_C(1) << 63) && mag.lo == 0)) return false;
+        *out = mag; /* MIN */
+        return true;
+    }
+    *out = neg ? i128_twos(mag) : mag;
+    return true;
+}
+
+bool i128_binary(BinOp op, I128 a, I128 b, I128 *out) {
+    I128 r;
+    switch (op) {
+    case BIN_ADD:
+        r.lo = a.lo + b.lo;
+        r.hi = a.hi + b.hi + (r.lo < a.lo);
+        if (i128_negative(a) == i128_negative(b) && i128_negative(r) != i128_negative(a)) return false;
+        *out = r;
+        return true;
+    case BIN_SUB:
+        r.lo = a.lo - b.lo;
+        r.hi = a.hi - b.hi - (a.lo < b.lo);
+        if (i128_negative(a) != i128_negative(b) && i128_negative(r) != i128_negative(a)) return false;
+        *out = r;
+        return true;
+    case BIN_MUL: {
+        I128 m;
+        if (!u128_mul(u128_abs(a), u128_abs(b), &m)) return false;
+        return i128_from_mag(m, i128_negative(a) != i128_negative(b), out);
+    }
+    case BIN_DIV:
+    case BIN_MOD: {
+        I128 q, rm, mb = u128_abs(b);
+        if (mb.hi == 0 && mb.lo == 0) return false;
+        u128_divmod(u128_abs(a), mb, &q, &rm);
+        if (op == BIN_DIV) return i128_from_mag(q, i128_negative(a) != i128_negative(b), out);
+        return i128_from_mag(rm, i128_negative(a), out); /* sign of the dividend */
+    }
+    case BIN_BITAND:
+        *out = i128_make(a.hi & b.hi, a.lo & b.lo);
+        return true;
+    case BIN_BITOR:
+        *out = i128_make(a.hi | b.hi, a.lo | b.lo);
+        return true;
+    case BIN_BITXOR:
+        *out = i128_make(a.hi ^ b.hi, a.lo ^ b.lo);
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool i128_shift(BinOp op, I128 a, uint64_t count, bool count_neg, I128 *out) {
+    bool neg = i128_negative(a);
+    I128 r;
+    if (count_neg) return false;
+    if (op == BIN_SHR) {
+        if (count >= 127) {
+            *out = neg ? i128_make(UINT64_MAX, UINT64_MAX) : i128_make(0, 0);
+            return true;
+        }
+        if (count == 0) {
+            *out = a;
+            return true;
+        }
+        if (count >= 64) {
+            r.lo = neg ? ~(~a.hi >> (count - 64)) : a.hi >> (count - 64);
+            r.hi = neg ? UINT64_MAX : 0;
+        } else {
+            r.lo = (a.lo >> count) | (a.hi << (64 - count));
+            r.hi = neg ? ~(~a.hi >> count) : a.hi >> count;
+        }
+        *out = r;
+        return true;
+    }
+    if (op != BIN_SHL) return false;
+    if (a.hi == 0 && a.lo == 0) {
+        *out = a;
+        return true;
+    }
+    if (count >= 127) {
+        /* 2^127 is out of range; only -1 << 127 == -2^127 is in it */
+        if (count > 127 || a.hi != UINT64_MAX || a.lo != UINT64_MAX) return false;
+        *out = i128_make(UINT64_C(1) << 63, 0);
+        return true;
+    }
+    {
+        /* a << count == a * 2^count, exact or overflow */
+        I128 p = count >= 64 ? i128_make(UINT64_C(1) << (count - 64), 0) : i128_make(0, UINT64_C(1) << count);
+        return i128_binary(BIN_MUL, a, p, out);
+    }
+}
+
+bool i128_fits(I128 v, const Type *t) {
+    I128 lo, hi;
+    if (type_is_bool(t)) return v.hi == 0 && v.lo <= 1;
+    if (!type_is_integer(t)) return false;
+    lo = i128_of_bits(t, type_min_bits(t));
+    hi = i128_of_bits(t, type_max_bits(t));
+    if (type_is_unsigned(t)) hi = i128_make(0, type_max_bits(t));
+    return i128_cmp(v, lo) >= 0 && i128_cmp(v, hi) <= 0;
+}
+
+uint64_t i128_bits(I128 v, const Type *t) {
+    if (type_is_bool(t)) return (v.hi | v.lo) != 0;
+    return type_wrap_bits(t, v.lo);
+}
+
+const char *i128_str(Arena *a, I128 v) {
+    char buf[48];
+    size_t n = sizeof buf;
+    bool neg = i128_negative(v);
+    I128 m = u128_abs(v), ten = i128_make(0, 10);
+    buf[--n] = '\0';
+    do {
+        I128 q, r;
+        u128_divmod(m, ten, &q, &r);
+        buf[--n] = (char)('0' + (int)r.lo);
+        m = q;
+    } while (m.hi || m.lo);
+    if (neg) buf[--n] = '-';
+    return arena_printf(a, "%s", buf + n);
+}
+
+/* Number of significant bits of x (0 for 0). */
+static int bit_len64(uint64_t x) {
+    int n = 0;
+    while (x) {
+        n++;
+        x >>= 1;
+    }
+    return n;
+}
+
+/* Bits [from, from + 64) of the unsigned 128-bit m (from < 128). */
+static uint64_t u128_bits_from(I128 m, int from) {
+    if (from >= 64) return m.hi >> (from - 64);
+    if (from == 0) return m.lo;
+    return (m.lo >> from) | (m.hi << (64 - from));
+}
+
+/* Is any of the bits [0, n) of the unsigned 128-bit m set (n <= 128)? */
+static bool u128_low_bits_set(I128 m, int n) {
+    if (n <= 0) return false;
+    if (n >= 64) return m.lo != 0 || (n > 64 && (n >= 128 ? m.hi : m.hi & ((UINT64_C(1) << (n - 64)) - 1u)) != 0);
+    return (m.lo & ((UINT64_C(1) << n) - 1u)) != 0;
+}
+
+double i128_to_float(I128 v, const Type *t) {
+    int p = t && t->kind == TY_F32 ? 24 : 53, len, shift, i;
+    bool neg = i128_negative(v);
+    I128 m = u128_abs(v);
+    uint64_t q;
+    double r;
+    len = m.hi ? 64 + bit_len64(m.hi) : bit_len64(m.lo);
+    if (len == 0) return 0.0; /* an integer zero is +0.0 */
+    shift = len > p ? len - p : 0;
+    q = u128_bits_from(m, shift) & ((UINT64_C(1) << p) - 1u);
+    if (shift > 0 && ((u128_bits_from(m, shift - 1) & 1u) != 0) && (u128_low_bits_set(m, shift - 1) || (q & 1u))) {
+        q++; /* round to nearest, ties to even */
+        if (q >> p) {
+            q >>= 1;
+            shift++;
+        }
+    }
+    r = (double)q; /* q < 2^53: exact */
+    for (i = 0; i < shift; i++) r *= 2.0; /* exact: |v| <= 2^127 */
+    return neg ? -r : r;
+}
+
+/* ---- M3: float folding ----------------------------------------------------------------- */
+
+uint64_t fold_f2i(double v, const Type *to) {
+    unsigned w = type_bits(to);
+    if (v != v || !type_is_integer(to)) return 0; /* NaN -> 0 */
+    if (type_is_signed(to)) {
+        /* bounds -2^(w-1) and 2^(w-1): powers of two, exact in a double */
+        double hi = (double)(UINT64_C(1) << (w - 1)), lo = -hi;
+        if (v <= lo) return type_min_bits(to);
+        if (v >= hi) return type_max_bits(to);
+        return type_wrap_bits(to, (uint64_t)(int64_t)v); /* |v| < 2^63: truncation is defined */
+    }
+    {
+        double hi = w >= 64 ? 18446744073709551616.0 : (double)(UINT64_C(1) << w);
+        if (!(v > -1.0)) return 0; /* (-1, 0) truncates to 0 as well */
+        if (v >= hi) return type_max_bits(to);
+        return type_wrap_bits(to, (uint64_t)v);
+    }
+}
+
+double fold_i2f(const Type *from, uint64_t bits, const Type *to) {
+    bool neg = type_is_signed(from) && (bits >> 63);
+    if (to && to->kind == TY_F32) return neg ? (double)(float)(int64_t)bits : (double)(float)bits;
+    return neg ? (double)(int64_t)bits : (double)bits;
+}
+
+double fold_fmod(double x, double y) {
+    double ax, ay, t;
+    if (x != x || y != y || x > DBL_MAX || x < -DBL_MAX || y == 0.0) return NAN;
+    if (y > DBL_MAX || y < -DBL_MAX) return x; /* finite x: x itself */
+    ax = x < 0 ? -x : x;
+    ay = y < 0 ? -y : y;
+    if (ax < ay) return x;
+    /* ax - t is exact whenever t <= ax < 2t (Sterbenz), and t = ay * 2^k is
+     * exact both ways */
+    t = ay;
+    while (t <= DBL_MAX / 2 && t + t <= ax) t += t;
+    for (;;) {
+        if (ax >= t) ax -= t;
+        if (t == ay) break;
+        t /= 2;
+    }
+    return x < 0 ? -ax : ax;
+}
+
+bool fold_float_binary(BinOp op, const Type *t, double a, double b, double *out) {
+    double r;
+    switch (op) {
+    case BIN_ADD: r = a + b; break;
+    case BIN_SUB: r = a - b; break;
+    case BIN_MUL: r = a * b; break;
+    case BIN_DIV: r = a / b; break;
+    case BIN_MOD: r = fold_fmod(a, b); break;
+    case BIN_EQ: *out = a == b; return true;
+    case BIN_NE: *out = a != b; return true;
+    case BIN_LT: *out = a < b; return true;
+    case BIN_LE: *out = a <= b; return true;
+    case BIN_GT: *out = a > b; return true;
+    case BIN_GE: *out = a >= b; return true;
+    default: return false;
+    }
+    *out = type_float_round(t, r);
+    return true;
+}
+
+bool float_op_overflows(BinOp op, double a, double b, double r) {
+    bool fin_a = a <= DBL_MAX && a >= -DBL_MAX, fin_b = b <= DBL_MAX && b >= -DBL_MAX;
+    if (!fin_a || !fin_b) return false;      /* an infinite (or NaN) operand: IEEE */
+    if (!(r > DBL_MAX || r < -DBL_MAX)) return false;
+    if (op == BIN_DIV && b == 0.0) return false; /* 1.0 / 0.0: the infinity written on purpose */
+    return op == BIN_ADD || op == BIN_SUB || op == BIN_MUL || op == BIN_DIV;
+}
+
 /* ---- tree folding ------------------------------------------------------------- */
 
 typedef struct Folder {
     Sema *s;
-    bool reported; /* W0311 already reported for this root */
+    bool reported; /* W0311 (const context: E0310) already reported for this root */
+    bool konst;    /* const context: wraps are E0310 errors */
 } Folder;
 
 static bool concrete(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
@@ -321,6 +682,28 @@ static void report_wrap_site(Folder *f, const WrapSite *w) {
     bool count_neg;
     if (f->reported) return;
     f->reported = true;
+    if (f->konst) {
+        /* M3 const context: the constant must be the exact value */
+        if (masked_shift(w, &count, &width, &count_neg)) {
+            dg = diag_report(de, DIAG_E0310, w->span,
+                             "constant shift count %s%" PRIu64 " is outside 0 to %u for `%s` in `%s`",
+                             count_neg ? "-" : "", count, width - 1, type_name(w->shifted), w->what);
+            diag_primary_label(de, dg, "a constant expression cannot mask its shift count");
+            diag_help(de, dg, "write the count you mean (0 to %u)", width - 1);
+            return;
+        }
+        dg = diag_report(de, DIAG_E0310, w->span, "constant expression `%s` is %s, which does not fit in `%s`",
+                         w->what, exact_str(a, w->exact), type_name(w->type));
+        diag_primary_label(de, dg, "computed in `%s`, this would wrap to %s", type_name(w->type),
+                           bits_str(a, w->type, w->runtime));
+        diag_note(de, dg, span_none(), "`%s` holds %s to %s; constant expressions never wrap", type_name(w->type),
+                  bits_str(a, w->type, type_min_bits(w->type)), bits_str(a, w->type, type_max_bits(w->type)));
+        wider = wider_holding(s, w->type, w->exact);
+        if (wider)
+            diag_help(de, dg, "compute in `%s` (`I'M A COP YOU IDIOT(%s, ...)` on an operand)", type_name(wider),
+                      type_name(wider));
+        return;
+    }
     if (masked_shift(w, &count, &width, &count_neg)) {
         /* W0311 for a masked count: the exact value is not what happens, so
          * it is not named; the count and its masked value are */
@@ -408,6 +791,7 @@ void sema_check_shift_count(Sema *s, Span span, const char *what, BinOp op, cons
     Folder f;
     f.s = s;
     f.reported = false;
+    f.konst = false;
     masked_count(&f, span, what, op, shifted, count);
 }
 
@@ -464,13 +848,121 @@ static size_t fold_chain(Folder *f, const Expr *e) {
     return vec_len(e->chain.steps);
 }
 
+/* ---- M3: float nodes ------------------------------------------------------------ */
+
+static void fold(Folder *f, Expr *e);
+
+static void set_known_f(Expr *e, double v) {
+    e->cv.known = true;
+    e->cv.bits = 0;
+    e->cv.f = type_float_round(e->type, v);
+}
+
+/* The value of a known operand as a double at its float type. */
+static double cv_f(const Expr *e) { return e->cv.f; }
+
+/* A conversion (EXPR_CONV / EXPR_CAST) of the known operand `o` to e->type
+ * where either side is a float (S19). */
+static void fold_conv_float(Expr *e, const Expr *o) {
+    if (type_is_float(e->type)) {
+        if (type_is_float(o->type)) set_known_f(e, cv_f(o));
+        else if (concrete(o->type)) set_known_f(e, fold_i2f(o->type, o->cv.bits, e->type));
+        return;
+    }
+    if (type_is_integer(e->type) && type_is_float(o->type)) set_known(e, fold_f2i(cv_f(o), e->type));
+    /* bool <-> float never occurs (sema rejects it) */
+}
+
+/* Fold a node with float operands or a float result; returns false when the
+ * node is not a float node (the integer folder handles it). */
+static bool fold_float_node(Folder *f, Expr *e) {
+    switch (e->kind) {
+    case EXPR_FLOAT:
+        if (!e->cv.known && type_is_float(e->type))
+            set_known_f(e, e->type->kind == TY_F32 ? (double)e->float_lit.value_f32 : e->float_lit.value);
+        return true;
+    case EXPR_INT:
+    case EXPR_BOOL:
+        if (!type_is_float(e->type)) return false;
+        if (!e->cv.known) {
+            /* an untyped literal materialised at a float type */
+            double v = e->kind == EXPR_BOOL ? (e->bool_lit.value ? 1.0 : 0.0)
+                                            : (e->type->kind == TY_F32 ? (double)(float)e->int_lit.magnitude
+                                                                        : (double)e->int_lit.magnitude);
+            set_known_f(e, e->kind == EXPR_INT && e->int_lit.negative ? -v : v);
+        }
+        return true;
+    case EXPR_INTRINSIC:
+        if (!type_is_float(e->type)) return false;
+        if (e->intrinsic.which == INTR_MIN) set_known_f(e, -type_float_max(e->type));
+        else if (e->intrinsic.which == INTR_MAX) set_known_f(e, type_float_max(e->type));
+        return true;
+    case EXPR_CONV:
+    case EXPR_CAST: {
+        Expr *o = e->kind == EXPR_CONV ? e->conv.operand : e->cast.operand;
+        if (!o || !(type_is_float(e->type) || type_is_float(o->type))) return false;
+        fold(f, o);
+        if (o->cv.known) fold_conv_float(e, o);
+        return true;
+    }
+    case EXPR_UNARY: {
+        Expr *o = e->unary.operand;
+        if (!type_is_float(e->type)) return false;
+        fold(f, o);
+        if (o && o->cv.known && e->unary.op == UN_NEG) set_known_f(e, -cv_f(o));
+        return true;
+    }
+    case EXPR_BINARY: {
+        Expr *l = e->binary.lhs, *r = e->binary.rhs;
+        double v;
+        if (!l || !r || !(type_is_float(l->type) || type_is_float(e->type))) return false;
+        fold(f, l);
+        fold(f, r);
+        if (!l->cv.known || !r->cv.known || !type_is_float(l->type) || l->type != r->type) return true;
+        if (!fold_float_binary(e->binary.op, l->type, cv_f(l), cv_f(r), &v)) return true;
+        if (f->konst && !f->reported && float_op_overflows(e->binary.op, cv_f(l), cv_f(r), v)) {
+            /* M3 const context: a constant overflowing its float type */
+            Diagnostic *dg;
+            f->reported = true;
+            dg = diag_report(&f->s->c->diag, DIAG_E0310, e->span,
+                             "constant expression `%s` overflows `%s`: computed in `%s`, it would be infinite",
+                             sema_span_text(f->s, e->span), type_name(l->type), type_name(l->type));
+            diag_primary_label(&f->s->c->diag, dg, "`%s` holds finite values up to %.9g", type_name(l->type),
+                               type_float_max(l->type));
+            diag_help(&f->s->c->diag, dg, "write the infinity you mean as `1.0 HE HAD TO SPLIT 0.0`");
+        }
+        if (type_is_float(e->type)) set_known_f(e, v);
+        else if (type_is_bool(e->type)) set_known(e, v != 0.0);
+        return true;
+    }
+    case EXPR_TERNARY: {
+        Expr *c = e->ternary.cond, *t = e->ternary.then_, *el = e->ternary.else_;
+        if (!type_is_float(e->type)) return false;
+        fold(f, c);
+        fold(f, t);
+        fold(f, el);
+        if (!c || !c->cv.known) return true;
+        if (c->cv.bits ? (t && t->cv.known) : (el && el->cv.known)) set_known_f(e, cv_f(c->cv.bits ? t : el));
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 static void fold(Folder *f, Expr *e) {
     size_t i;
     uint64_t v;
     bool wraps;
     Exact ex;
     if (!e) return;
+    /* M3: keep a value already known (a pending root folded exactly when it
+     * was materialised); literals are re-checked below as before */
+    if (e->cv.known && e->kind != EXPR_INT && e->kind != EXPR_BOOL && e->kind != EXPR_FLOAT) return;
+    if (fold_float_node(f, e)) return;
     switch (e->kind) {
+    case EXPR_FLOAT:
+        return; /* untyped (after an error) */
     case EXPR_INT:
     case EXPR_BOOL:
         /* literals carry their value since materialisation (check_expr.c) */
@@ -559,5 +1051,14 @@ void sema_fold(Sema *s, Expr *e) {
     Folder f;
     f.s = s;
     f.reported = false;
+    f.konst = false;
+    fold(&f, e);
+}
+
+void sema_fold_const(Sema *s, Expr *e) {
+    Folder f;
+    f.s = s;
+    f.reported = false;
+    f.konst = true;
     fold(&f, e);
 }

@@ -87,9 +87,13 @@
  *     when suggest_phrase finds one (otherwise E0101).
  *   - M2: the ArnoldC 2 syntax is parsed in the default dialect
  *     (parse_expr.h) and is E0109 under --std=t1; syntax of later
- *     milestones (typed headers, calls inside expressions, pointers,
- *     indexing, panic statements, ...) stays E0199 "not supported yet in
- *     this milestone".
+ *     milestones (pointers, indexing, panic statements, ...) stays E0199
+ *     "not supported yet in this milestone".
+ *   - M3: typed and compact function headers, calls inside expressions,
+ *     floats, globals and constants, and the new loops / jumps / switch /
+ *     exit statements: grammar in parse_expr.h ("M3 GRAMMAR"), with the
+ *     contextual-word rule of the TWO WEEKS header. The AST shapes are
+ *     listed at the top of ast.h.
  *
  * RECOVERY: one error per broken construct; after an error skip to the end
  * of the line, then skip continuation lines (chain steps, YOU SET US UP,

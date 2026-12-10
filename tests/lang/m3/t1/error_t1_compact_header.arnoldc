@@ -1,0 +1,10 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a compact function header. The message describes the
+// form instead of quoting a made-up header (it once said `f(a: i64)` whatever
+// the user wrote).
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+LISTEN TO ME VERY CAREFULLY f(a: i32, b)
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0109 @8:30 "a one-line function header (a parameter list in parentheses after the name) is not part of ArnoldC 1.x"

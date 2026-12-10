@@ -1,0 +1,31 @@
+// Without `: T` the loop variable takes the common type of FROM and UNTIL,
+// like a binary operator (§4.5, M3 brief (i)): u8 and u8 give u8, u8 and
+// u16 give u16, untyped constants give int; the wrap of `i GET UP 10`
+// shows the type. The step keeps its own type.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: u8 YOU SET US UP 250
+HEY CHRISTMAS TREE b: u8 YOU SET US UP 252
+HEY CHRISTMAS TREE c: u16 YOU SET US UP 252
+TWO WEEKS i FROM a UNTIL b
+    WHISPER TO THE HAND i GET UP 10, " "
+CHILL
+TALK TO THE HAND "| u8"
+TWO WEEKS i FROM a UNTIL c
+    WHISPER TO THE HAND i GET UP 10, " "
+CHILL
+TALK TO THE HAND "| u16"
+TWO WEEKS i FROM 2147483646 UNTIL 2147483647 BY a
+    WHISPER TO THE HAND i GET UP 10, " "
+CHILL
+TALK TO THE HAND "| int, u8 step"
+TWO WEEKS i FROM a UNTIL 255
+    WHISPER TO THE HAND i GET UP 10, " "
+CHILL
+TALK TO THE HAND "| u8 with an untyped bound"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 4 5 | u8
+// 260 261 | u16
+// -2147483640 | int, u8 step
+// 4 5 6 7 8 | u8 with an untyped bound
+// EXPECT-STDOUT-END

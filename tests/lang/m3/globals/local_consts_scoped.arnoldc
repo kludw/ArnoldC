@@ -1,0 +1,27 @@
+// A local ICE TO SEE YOU is block-scoped like a variable and shadows a global
+// constant or variable of the same name silently; each function sees the
+// global one.
+ICE TO SEE YOU LIMIT: u8 YOU SET US UP 3
+HEY CHRISTMAS TREE seen: i32
+IT'S SHOWTIME
+TALK TO THE HAND "global LIMIT ", LIMIT
+BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+    ICE TO SEE YOU LIMIT: i64 YOU SET US UP -9000000000
+    ICE TO SEE YOU seen YOU SET US UP 42
+    TALK TO THE HAND "inner LIMIT ", LIMIT, " inner seen ", seen
+YOU HAVE NO RESPECT FOR LOGIC
+TWO WEEKS i FROM 0 UNTIL LIMIT
+    ICE TO SEE YOU SQUARE YOU SET US UP 10
+    GET TO THE CHOPPER seen GET UP SQUARE
+CHILL
+TALK TO THE HAND "global seen ", seen, " from a function ", limit_plus(1)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY limit_plus(x: u8) GIVE THESE PEOPLE AIR u8
+    I'LL BE BACK LIMIT GET UP x
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// global LIMIT 3
+// inner LIMIT -9000000000 inner seen 42
+// global seen 30 from a function 4
+// EXPECT-STDOUT-END

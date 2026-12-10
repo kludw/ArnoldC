@@ -1,0 +1,51 @@
+// §4.11: a float prints as the SHORTEST decimal that reads back exactly, and
+// among the shortest the one closest to the value. At an exact power of two
+// the gap below the value is half the gap above, so the correctly rounded
+// N-digit text may miss while its neighbour one unit up or down reads back:
+// 2^-24 = 5.9604644775390625e-08 rounds (ties to even) to ...062e-08, which
+// does not read back, but ...063e-08 does, so 16 digits suffice where
+// trying only the correctly rounded text needs 17. 46 powers of two among
+// the doubles and 3 among the floats print one digit shorter than that
+// (checked exhaustively against a brute-force reference and Python's
+// repr()). Values that were already shortest are unchanged (2^-1074, 2^10,
+// 0.1, 2^-149 as f32).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: f64 YOU SET US UP 1.0 HE HAD TO SPLIT 16777216.0
+HEY CHRISTMAS TREE h: f32 YOU SET US UP 1.2379400392853803e27
+HEY CHRISTMAS TREE k: f32 YOU SET US UP 1.5474250491067253e26
+HEY CHRISTMAS TREE m: f32 YOU SET US UP 1.262177448353619e-29
+TALK TO THE HAND "2^-24 ", p
+TALK TO THE HAND "-2^-24 ", -p
+TALK TO THE HAND "2^-44 ", 5.684341886080802e-14
+TALK TO THE HAND "2^-77 ", 6.617444900424222e-24
+TALK TO THE HAND "2^89 ", 6.189700196426902e26
+TALK TO THE HAND "2^122 ", 5.316911983139664e36
+TALK TO THE HAND "2^976 ", 6.386688990511104e293
+TALK TO THE HAND "2^-1017 ", 7.120236347223045e-307
+TALK TO THE HAND "2^-1074 ", 5e-324
+TALK TO THE HAND "2^10 ", 1024.0
+TALK TO THE HAND "0.1 ", 0.1
+TALK TO THE HAND "f32 2^90 ", h
+TALK TO THE HAND "f32 2^87 ", k
+TALK TO THE HAND "f32 -2^-96 ", -m
+TALK TO THE HAND "f32 2^90 cast ", I'M A COP YOU IDIOT(f32, 1.2379400392853803e27)
+TALK TO THE HAND "f32 2^-149 ", I'M A COP YOU IDIOT(f32, 1.401298464324817e-45)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 2^-24 5.960464477539063e-08
+// -2^-24 -5.960464477539063e-08
+// 2^-44 5.684341886080802e-14
+// 2^-77 6.617444900424222e-24
+// 2^89 6.189700196426902e+26
+// 2^122 5.316911983139664e+36
+// 2^976 6.386688990511104e+293
+// 2^-1017 7.120236347223045e-307
+// 2^-1074 5e-324
+// 2^10 1024
+// 0.1 0.1
+// f32 2^90 1.2379401e+27
+// f32 2^87 1.5474251e+26
+// f32 -2^-96 -1.2621775e-29
+// f32 2^90 cast 1.2379401e+27
+// f32 2^-149 1e-45
+// EXPECT-STDOUT-END

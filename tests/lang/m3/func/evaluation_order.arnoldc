@@ -1,0 +1,57 @@
+// Evaluation is strictly left to right, including function arguments (§4.2):
+// each tag() call prints its tag when it runs (the results are stored first
+// and printed afterwards, so the tags show the evaluation order alone). An
+// operand read before a call in the same expression keeps the value it had
+// then (`g GET UP bump()` reads g before bump changes it), a compound
+// assignment loads its target before the right-hand side runs, and GET YOUR
+// ASS TO MARS stores after the call. Only the evaluated side of KNOCK KNOCK,
+// CONSIDER THAT A DIVORCE and a ternary runs.
+HEY CHRISTMAS TREE g: i32 YOU SET US UP 100
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r: i32 YOU SET US UP tag(1) GET UP tag(2) YOU'RE FIRED tag(3)
+TALK TO THE HAND " sum ", r
+GET TO THE CHOPPER r HERE IS MY INVITATION three(tag(4), tag(5), tag(6))
+TALK TO THE HAND " args ", r
+GET TO THE CHOPPER r HERE IS MY INVITATION three(tag(7), three(tag(8), tag(9), tag(10)), tag(11))
+TALK TO THE HAND " nested ", r
+TALK TO THE HAND "g first ", g GET UP bump(), " g now ", g
+TALK TO THE HAND "bump first ", bump() GET UP g
+GET TO THE CHOPPER g GET UP bump()
+TALK TO THE HAND "compound ", g
+GET YOUR ASS TO MARS g
+DO IT NOW bump()
+TALK TO THE HAND "mars ", g
+HEY CHRISTMAS TREE b1: bool YOU SET US UP tag(0) != 0 KNOCK KNOCK tag(12) > 0
+HEY CHRISTMAS TREE b2: bool YOU SET US UP tag(1) != 0 CONSIDER THAT A DIVORCE tag(13) > 0
+TALK TO THE HAND " short-circuit ", b1, " ", b2
+GET TO THE CHOPPER r HERE IS MY INVITATION IF IT BLEEDS tag(1) > 0 WE CAN KILL IT tag(14) BULLSHIT tag(15)
+TALK TO THE HAND " ternary ", r
+GET TO THE CHOPPER r HERE IS MY INVITATION tag(20) GET DOWN tag(21) GET DOWN tag(22)
+TALK TO THE HAND " left-assoc ", r
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY tag(v: i32) GIVE THESE PEOPLE AIR i32
+    WHISPER TO THE HAND "<", v, ">"
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY three(a: i32, b: i32, c: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a YOU'RE FIRED 100 GET UP b YOU'RE FIRED 10 GET UP c
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY bump() GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER g GET UP 1000
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// <1><2><3> sum 7
+// <4><5><6> args 456
+// <7><8><9><10><11> nested 9711
+// g first 101 g now 1100
+// bump first 2101
+// compound 2101
+// mars 1
+// <0><1> short-circuit 0 1
+// <1><14> ternary 14
+// <20><21><22> left-assoc -23
+// EXPECT-STDOUT-END

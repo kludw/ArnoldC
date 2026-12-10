@@ -1,0 +1,18 @@
+// Break and continue inside a switch inside a STICK AROUND ... ONE MORE REP
+// loop: the continue runs the loop's step (§4.5), the break skips it.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+STICK AROUND i < 100 ONE MORE REP i GET UP 3
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 3, 9
+        WHISPER TO THE HAND "<", i, "> "
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 15
+        WHISPER TO THE HAND "{", i, "} "
+        GET OUT
+    STOP WHINING
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| i=", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 0 <3> 6 <9> 12 {15} | i=15

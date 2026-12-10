@@ -82,6 +82,9 @@ static const char **rt_compile_argv(Compiler *c, const CcInfo *cc, const char *s
     vec_push(&c->arena, v, "-std=c11");
     vec_push(&c->arena, v, "-fwrapv");
     vec_push(&c->arena, v, "-fno-strict-aliasing");
+    /* the same floating-point model as the program (cc.c, cc_link_argv) */
+    vec_push(&c->arena, v, "-ffp-contract=off");
+    vec_push(&c->arena, v, "-frounding-math");
     vec_push(&c->arena, v, "-fno-delete-null-pointer-checks");
     vec_push(&c->arena, v, arena_printf(&c->arena, "-O%d", c->opts.opt_level));
     if (c->opts.debug_info) vec_push(&c->arena, v, "-g");

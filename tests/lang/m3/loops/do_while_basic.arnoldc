@@ -1,0 +1,23 @@
+// COME ON DO IT ... DO IT AGAIN cond: the body runs first, then the condition
+// decides whether to repeat, so the body runs at least once.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+COME ON DO IT
+    WHISPER TO THE HAND i, " "
+    IT'S TURBO TIME i
+DO IT AGAIN i < 4
+TALK TO THE HAND "| i=", i
+COME ON DO IT
+    TALK TO THE HAND "once, although the condition is false"
+DO IT AGAIN @I LIED
+HEY CHRISTMAS TREE n: u8 YOU SET US UP 0
+COME ON DO IT
+    HE'LL LIVE n
+DO IT AGAIN n != 250
+TALK TO THE HAND "n=", n
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 1 2 3 | i=4
+// once, although the condition is false
+// n=250
+// EXPECT-STDOUT-END

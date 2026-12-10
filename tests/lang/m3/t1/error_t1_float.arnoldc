@@ -1,0 +1,7 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a float literal.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND 1.5
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @5

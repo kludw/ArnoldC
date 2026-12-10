@@ -1,12 +1,13 @@
-/* lower.c - AST -> LIR: functions, statements and control flow (the M1 and
- * M2 contracts at the top of lir.h; expressions and chains are in
- * lower_expr.c).
+/* lower.c - AST -> LIR: functions, globals, statements and if (the M1, M2
+ * and M3 contracts at the top of lir.h; expressions, calls and chains are
+ * in lower_expr.c). §3.2 layout: statements and control flow, M3 loops,
+ * switch, break / continue and exit included, all live here.
  *
- * Input: a module that passed sema_check (sema.h G1-G8, S1-S12). Lowering
- * never reports user errors and never reads the dialect: scoping, literal
- * truncation, typing and every legacy error are settled by sema. It reports
- * only E0199 for M3+ constructs (typed parameters and return values) and
- * E0699 if a sema guarantee does not hold.
+ * Input: a module that passed sema_check (sema.h G1-G8, S1-S12, S1'-S25).
+ * Lowering never reports user errors and never reads the dialect: scoping,
+ * literal truncation, typing and every legacy error are settled by sema. It
+ * reports only E0199 for constructs of later milestones and E0699 if a sema
+ * guarantee does not hold.
  *
  * Shape of the output (JVM behaviour of the 1.x ast/ Scala nodes it replaces):
  *   - one LFunc per Decl in source order, all created (name, ret, params)
@@ -25,8 +26,14 @@
  *     print per argument (to stdout, or stderr for DILLON!), then the newline
  *     unless WHISPER TO THE HAND;
  *   - every function ends with a return at its closing line: `return 1`
- *     for a value-returning method (the ICONST_1/IRETURN fallthrough of
- *     MethodNode.scala), a bare return otherwise.
+ *     for a value-returning legacy method (the ICONST_1/IRETURN fallthrough
+ *     of MethodNode.scala), `return 0` for a main that gives an i32, a zero
+ *     of the return type for any other typed function (unreachable: E0501),
+ *     a bare return otherwise.
+ * M3 additions: typed parameters and results from FuncDecl.sig (a
+ * hand-built AST without sig keeps the M1 rule), globals (LProgram.globals,
+ * constant initialisers; reads LE_GLOBAL, writes LS_SET_GLOBAL), local
+ * constants lower to nothing (every use is folded, sema S17), float prints.
  */
 #include <string.h>
 
@@ -47,6 +54,8 @@ LType ltype_of(const struct Type *t) {
     case TY_U32: return LT_U32;
     case TY_U64: return LT_U64;
     case TY_USIZE: return LT_USIZE;
+    case TY_F32: return LT_F32; /* M3 */
+    case TY_F64: return LT_F64;
     default: return LT_VOID;
     }
 }
@@ -66,16 +75,16 @@ LType lower_sym_ltype(const Symbol *sym) {
     return t == LT_VOID ? LT_I32 : t;
 }
 
-static void lower_block(Lowerer *L, const Block *b);
-
 static Arena *arena(Lowerer *L) { return &L->c->arena; }
 
 /* x at type `to` (sema already made every conversion explicit, S3/S5; this
  * only guards the statement boundary). */
-static LExpr *coerce(Lowerer *L, LType to, LExpr *x) {
+LExpr *lower_coerce(Lowerer *L, LType to, LExpr *x) {
     if (!x || x->type == to || to == LT_VOID) return x;
     return lir_conv(arena(L), to, x);
 }
+
+static LExpr *coerce(Lowerer *L, LType to, LExpr *x) { return lower_coerce(L, to, x); }
 
 static void set_local_id(Lowerer *L, LLocalId id, LExpr *value, Span span) {
     LStmt *s = lir_stmt(arena(L), L->fn, LS_SET_LOCAL, span);
@@ -83,35 +92,49 @@ static void set_local_id(Lowerer *L, LLocalId id, LExpr *value, Span span) {
     s->set_local.value = coerce(L, L->fn->locals[id].type, value);
 }
 
-static void set_local(Lowerer *L, const Expr *target, LExpr *value, Span span) {
-    LLocalId id = lower_name_local(L, target);
-    if (id == UINT32_MAX) return;
-    set_local_id(L, id, value, span);
+LTarget lower_target(Lowerer *L, const Expr *name) {
+    LTarget t;
+    t.global = false;
+    t.id = UINT32_MAX;
+    t.type = LT_I32;
+    if (name && name->kind == EXPR_NAME && name->sym && name->sym->kind == SYM_GLOBAL) {
+        if (name->sym->index >= vec_len(L->prog->globals) || L->prog->globals[name->sym->index].is_const) {
+            lower_ice(L, name->span, "global without its table entry (sema guarantee S18)");
+            return t;
+        }
+        t.global = true;
+        t.id = name->sym->index;
+        t.type = L->prog->globals[t.id].type;
+        return t;
+    }
+    t.id = lower_name_local(L, name);
+    if (t.id != UINT32_MAX) t.type = L->fn->locals[t.id].type;
+    return t;
 }
 
-/* Lower vals[i] = args[i] left to right; a value is saved into a temp when a
- * LATER argument needs statements (§4.2 order). EXPR_STRING arguments (print)
- * give NULL. Returns a vec of the same length. */
-static LExpr **lower_args(Lowerer *L, Expr *const *args, size_t n) {
-    LExpr **vals = NULL;
-    size_t i, last_stmts = 0; /* 1 + index of the last argument needing statements */
-    for (i = 0; i < n; i++)
-        if (lower_needs_stmts(args[i])) last_stmts = i + 1;
-    for (i = 0; i < n; i++) {
-        LExpr *v = NULL;
-        if (args[i] && args[i]->kind != EXPR_STRING) {
-            v = lower_expr(L, args[i]);
-            if (i + 1 < last_stmts) v = lower_spill(L, v);
-        }
-        vec_push(arena(L), vals, v);
+LExpr *lower_target_load(Lowerer *L, LTarget t) {
+    if (t.id == UINT32_MAX) return lir_int(arena(L), t.type, 0);
+    if (t.global) return lir_global(arena(L), L->prog, t.id);
+    return lir_local(arena(L), L->fn, t.id);
+}
+
+void lower_target_store(Lowerer *L, LTarget t, LExpr *value, Span span) {
+    LStmt *s;
+    if (t.id == UINT32_MAX) return;
+    if (!t.global) {
+        set_local_id(L, t.id, value, span);
+        return;
     }
-    return vals;
+    s = lir_stmt(arena(L), L->fn, LS_SET_GLOBAL, span);
+    s->set_global.dst = t.id;
+    s->set_global.value = coerce(L, t.type, value);
 }
 
 static void lower_decl(Lowerer *L, const Stmt *s) {
     const Symbol *sym = s->decl.sym;
     LType t;
     LExpr *v;
+    if (s->decl.is_const) return; /* ICE TO SEE YOU: every use is folded (S17) */
     if (!sym || sym->kind != SYM_VAR || sym->index >= vec_len(L->fn->locals) ||
         L->fn->locals[sym->index].name != sym->name) {
         lower_ice(L, s->span, "declaration without its local (sema guarantee G2)");
@@ -121,7 +144,9 @@ static void lower_decl(Lowerer *L, const Stmt *s) {
     /* Always store: a declaration inside a loop body re-initialises the
      * variable on every iteration (JVM: SIPUSH/ISTORE each time), and the
      * no-initialiser form means zero. */
-    v = s->decl.init ? lower_expr(L, s->decl.init) : lir_int(arena(L), t, 0);
+    if (s->decl.init) v = lower_expr(L, s->decl.init);
+    else if (ltype_is_float(t)) v = lir_float(arena(L), t, 0.0);
+    else v = lir_int(arena(L), t, 0);
     set_local_id(L, (LLocalId)sym->index, v, s->span);
 }
 
@@ -136,51 +161,63 @@ static bool compound_op_ok(BinOp op) {
 }
 
 /* target OP= value (value NULL: IT'S TURBO TIME / HE'LL LIVE, i.e. 1):
- * load the target, then the right-hand side, then store (§4.2). */
+ * load the target, then the right-hand side, then store (§4.2). The target
+ * may be a global (M3), so the load is saved into a temp before the
+ * right-hand side runs: `g GET UP f()` where f writes g reads g first. */
 static void lower_compound(Lowerer *L, const Stmt *s) {
     Arena *a = arena(L);
     BinOp op = s->assign.op;
-    LLocalId id = lower_name_local(L, s->assign.target);
-    LType t;
+    LTarget tg = lower_target(L, s->assign.target);
+    LType t = tg.type;
     LExpr *old, *rhs, *v;
-    if (id == UINT32_MAX) return;
+    if (tg.id == UINT32_MAX) return;
     if (!compound_op_ok(op) || (s->assign.form != ASSIGN_COMPOUND && op != BIN_ADD && op != BIN_SUB) ||
         (s->assign.form == ASSIGN_COMPOUND) != (s->assign.value != NULL)) {
         lower_ice(L, s->span, "malformed compound assignment (sema guarantee S5)");
         return;
     }
-    t = L->fn->locals[id].type;
-    if (s->assign.form != ASSIGN_COMPOUND && !ltype_is_int(t)) {
-        lower_ice(L, s->span, "increment of a non-integer variable (sema guarantee S5)");
+    if (s->assign.form != ASSIGN_COMPOUND && !ltype_is_int(t) && !ltype_is_float(t)) {
+        lower_ice(L, s->span, "increment of a non-numeric variable (sema guarantee S5)");
         return;
     }
-    old = lower_spill(L, lir_local(a, L->fn, id));
+    if (ltype_is_float(t) && op != BIN_ADD && op != BIN_SUB && op != BIN_MUL && op != BIN_DIV && op != BIN_MOD) {
+        lower_ice(L, s->span, "bitwise or shift compound assignment on a float (sema guarantee S19)");
+        return;
+    }
+    old = lower_spill(L, lower_target_load(L, tg));
     if (s->assign.value) {
         rhs = lower_expr(L, s->assign.value);
         if (op != BIN_SHL && op != BIN_SHR) rhs = coerce(L, t, rhs);
     } else {
-        rhs = lir_int(a, t, 1);
+        rhs = ltype_is_float(t) ? lir_float(a, t, 1.0) : lir_int(a, t, 1);
     }
     v = lir_binary_at(a, op, t, old, rhs, s->assign.op_span);
-    if (op == BIN_DIV || op == BIN_MOD) v = lower_spill(L, v); /* alone in its own LS_SET_TEMP */
-    set_local_id(L, id, v, s->span);
+    /* integer / and % alone in their own LS_SET_TEMP (they may panic) */
+    if ((op == BIN_DIV || op == BIN_MOD) && ltype_is_int(t)) v = lower_spill(L, v);
+    lower_target_store(L, tg, v, s->span);
 }
 
 static void lower_assign(Lowerer *L, const Stmt *s) {
     switch (s->assign.form) {
     case ASSIGN_CHAIN: {
-        LLocalId id = lower_name_local(L, s->assign.target);
+        LTarget tg = lower_target(L, s->assign.target);
         LTempId t;
-        if (id == UINT32_MAX) return;
-        t = lower_chain(L, s->assign.value, L->fn->locals[id].type);
+        if (tg.id == UINT32_MAX) return;
+        t = lower_chain(L, s->assign.value, tg.type);
         if (!t) return;
-        set_local_id(L, id, lir_temp(arena(L), L->fn, t), s->span);
+        lower_target_store(L, tg, lir_temp(arena(L), L->fn, t), s->span);
         return;
     }
-    case ASSIGN_ONE_LINE:
+    case ASSIGN_ONE_LINE: {
+        LTarget tg;
+        LExpr *v;
         if (!s->assign.value) break;
-        set_local(L, s->assign.target, lower_expr(L, s->assign.value), s->span);
+        /* the address first (§4.2; trivial for a name), then the value */
+        tg = lower_target(L, s->assign.target);
+        v = lower_expr(L, s->assign.value);
+        lower_target_store(L, tg, v, s->span);
         return;
+    }
     case ASSIGN_COMPOUND:
     case ASSIGN_INC:
     case ASSIGN_DEC:
@@ -200,7 +237,7 @@ static void lower_print(Lowerer *L, const Stmt *s) {
         lower_ice(L, s->span, "print without an argument");
         return;
     }
-    vals = lower_args(L, s->print.args, n);
+    vals = lower_arg_list(L, s->print.args, n);
     for (i = 0; i < n; i++) {
         const Expr *arg = s->print.args[i];
         if (!vals[i]) {
@@ -208,6 +245,11 @@ static void lower_print(Lowerer *L, const Stmt *s) {
             ls->print_str.bytes = arg->str_lit.bytes;
             ls->print_str.len = arg->str_lit.len;
             ls->print_str.stream = stream;
+        } else if (ltype_is_float(vals[i]->type)) {
+            /* M3: shortest round-trip (§4.11) */
+            ls = lir_stmt(a, L->fn, LS_PRINT_FLOAT, s->span);
+            ls->print_float.value = vals[i];
+            ls->print_float.stream = stream;
         } else {
             /* PrintNode.scala: println(I) for every non-string operand;
              * M2: decimal per signedness, bool as 1/0 */
@@ -219,20 +261,20 @@ static void lower_print(Lowerer *L, const Stmt *s) {
     if (s->print.kind != PRINT_NO_NEWLINE) lir_stmt(a, L->fn, LS_PRINT_NEWLINE, s->span)->print_nl.stream = stream;
 }
 
-static void branch(Lowerer *L, Span span, LExpr *cond, LLabelId t, LLabelId f) {
+void lower_emit_branch(Lowerer *L, Span span, LExpr *cond, LLabelId t, LLabelId f) {
     LStmt *s = lir_stmt(arena(L), L->fn, LS_BRANCH, span);
     s->branch.cond = cond;
     s->branch.if_true = t;
     s->branch.if_false = f;
 }
 
-static void label(Lowerer *L, Span span, LLabelId id) {
-    lir_stmt(arena(L), L->fn, LS_LABEL, span)->label = id;
-}
+void lower_emit_label(Lowerer *L, Span span, LLabelId id) { lir_stmt(arena(L), L->fn, LS_LABEL, span)->label = id; }
 
-static void jump(Lowerer *L, Span span, LLabelId id) {
-    lir_stmt(arena(L), L->fn, LS_JUMP, span)->label = id;
-}
+void lower_emit_jump(Lowerer *L, Span span, LLabelId id) { lir_stmt(arena(L), L->fn, LS_JUMP, span)->label = id; }
+
+static void branch(Lowerer *L, Span span, LExpr *cond, LLabelId t, LLabelId f) { lower_emit_branch(L, span, cond, t, f); }
+static void label(Lowerer *L, Span span, LLabelId id) { lower_emit_label(L, span, id); }
+static void jump(Lowerer *L, Span span, LLabelId id) { lower_emit_jump(L, span, id); }
 
 /* Span for a block-closing label: the closer phrase when there is one. */
 static Span or_stmt(Span s, const Stmt *st) { return span_is_none(s) ? st->span : s; }
@@ -280,64 +322,42 @@ static void lower_if(Lowerer *L, const Stmt *s) {
     for (i = vec_len(ends); i > 0; i--) label(L, end_spans[i - 1], ends[i - 1]);
 }
 
-static void lower_while(Lowerer *L, const Stmt *s) {
-    LLabelId lhead = lir_new_label(L->fn);
-    LLabelId lbody = lir_new_label(L->fn);
-    LLabelId lend = lir_new_label(L->fn);
-    Span end = or_stmt(s->while_.end_span, s);
-    label(L, s->span, lhead);
-    /* the condition's statements (if any) run on every iteration */
-    branch(L, s->span, lower_cond(L, s->while_.cond), lbody, lend);
-    label(L, s->span, lbody);
-    lower_block(L, &s->while_.body);
-    jump(L, end, lhead);
-    label(L, end, lend);
-}
-
 static void lower_call_stmt(Lowerer *L, const Stmt *s) {
     Arena *a = arena(L);
     const Expr *call = s->call.call;
-    const Expr *target = s->call.target;
-    LTempId dst = 0;
-    LStmt *ls;
-    size_t i;
+    LTarget tg;
+    LExpr *v = NULL;
+    bool ok = true;
+    memset(&tg, 0, sizeof tg);
     if (!call) {
         lower_ice(L, s->span, "call statement without a call");
         return;
     }
+    /* GET YOUR ASS TO MARS: the target's address is computed before the
+     * call's arguments (§4.2; trivial for the names of M3) */
+    if (s->call.target) {
+        tg = lower_target(L, s->call.target);
+        if (tg.id == UINT32_MAX) return;
+    }
     if (call->kind == EXPR_READ_INT) {
         /* the panic for bad input names the I WANT TO ASK YOU ... phrase */
-        if (target) dst = lir_new_temp(a, L->fn, LT_I32);
-        ls = lir_stmt(a, L->fn, LS_READ_INT, span_is_none(call->span) ? s->span : call->span);
+        LTempId dst = s->call.target ? lir_new_temp(a, L->fn, LT_I32) : 0;
+        LStmt *ls = lir_stmt(a, L->fn, LS_READ_INT, span_is_none(call->span) ? s->span : call->span);
         ls->read_int.dst = dst;
+        if (dst) v = lir_temp(a, L->fn, dst);
     } else if (call->kind == EXPR_CALL) {
-        const Symbol *fs = call->call.callee ? call->call.callee->sym : NULL;
-        const LFunc *callee;
-        LExpr **args;
-        if (!fs || fs->kind != SYM_FUNC || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] ||
-            L->by_decl[fs->index]->is_main) {
-            lower_ice(L, call->span, "call to an unresolved method (sema guarantee G3)");
-            return;
-        }
-        callee = L->by_decl[fs->index];
-        if (vec_len(call->call.args) != callee->nparams || (target && callee->ret == LT_VOID)) {
+        v = lower_call(L, call, s->call.target != NULL, &ok);
+        if (!ok) return;
+        if (s->call.target && !v) {
             lower_ice(L, call->span, "call does not match the method's signature (sema guarantee G4)");
             return;
         }
-        /* GET YOUR ASS TO MARS: a local target has no address to compute
-         * first (§4.2); the arguments are evaluated left to right */
-        args = lower_args(L, call->call.args, vec_len(call->call.args));
-        for (i = 0; i < vec_len(args); i++) args[i] = coerce(L, callee->locals[i].type, args[i]);
-        if (target) dst = lir_new_temp(a, L->fn, callee->ret);
-        ls = lir_stmt(a, L->fn, LS_CALL, s->span);
-        ls->call.dst = dst;
-        ls->call.callee = callee;
-        ls->call.args = args;
     } else {
         lower_ice(L, call->span, "call statement without a call");
         return;
     }
-    if (target) set_local(L, target, lir_temp(a, L->fn, dst), s->span);
+    /* the result converts to the target's type (S13: conv_implicit holds) */
+    if (s->call.target) lower_target_store(L, tg, v, s->span);
 }
 
 static void lower_return(Lowerer *L, const Stmt *s) {
@@ -352,7 +372,336 @@ static void lower_return(Lowerer *L, const Stmt *s) {
     ls->ret.value = v;
 }
 
-static void lower_stmt(Lowerer *L, const Stmt *s) {
+/* ---- M3 control flow ----------------------------------------------------------
+ *
+ * M3 control flow (lir.h "M3 LOWERING CONTRACT"): while loops
+ * with and without a ONE MORE REP step, do-while, the TWO WEEKS counting
+ * loop with its precomputed trip count, switch, GET OUT / DON'T DISTURB MY
+ * FRIEND HE'S DEAD TIRED (plain and labelled) and I WON'T BE BACK.
+ *
+ * Every loop exit and every continue is an LS_JUMP to an explicit label of
+ * the loop it targets (Stmt.jump.target, set by sema, S15); a switch never
+ * owns a break or continue label, so a GET OUT inside a switch arm leaves
+ * the enclosing LOOP, and emit_c never writes `break` / `continue` at all.
+ * The labels of the enclosing loops live on a stack (Lowerer.loops); a
+ * continue label is created only when some continue asks for it, so no C
+ * label is left without a goto (-Wall -Werror).
+ *
+ * Shapes (Lx are labels; only those some jump targets exist):
+ *   while       Lhead: branch c Lbody Lend ; Lbody: body ; jump Lhead ; Lend:
+ *               continue -> Lhead, break -> Lend
+ *   while-step  Lhead: branch c Lbody Lend ; Lbody: body ; [Lstep:] step ;
+ *               jump Lhead ; Lend:            continue -> Lstep (C `for`)
+ *   do-while    Lbody: body ; [Lcond:] branch c Lbody Lend ; Lend:
+ *               continue -> Lcond (the condition), break -> Lend
+ *   counting    see lower_for
+ *   switch      v once (a temp unless constant) ; switch v {K -> Lcase_i}
+ *               default Ldef / Lend ; Lcase_i: body ; jump Lend ... ; Lend:
+ *               (no fallthrough: every arm ends with a jump)
+ */
+static Span or_span(Span s, Span fallback) { return span_is_none(s) ? fallback : s; }
+
+static void push_loop(Lowerer *L, const Stmt *loop, LLabelId brk, LLabelId cont) {
+    LoopCtx ctx;
+    ctx.loop = loop;
+    ctx.brk = brk;
+    ctx.cont = cont;
+    vec_push(arena(L), L->loops, ctx);
+}
+
+/* Pop the innermost loop; returns its continue label (0 if nothing
+ * continued it and it had none to begin with). */
+static LLabelId pop_loop(Lowerer *L) {
+    size_t n = vec_len(L->loops);
+    LLabelId cont = n ? L->loops[n - 1].cont : 0;
+    if (n) vec_truncate(L->loops, n - 1);
+    return cont;
+}
+
+static void set_temp_id(Lowerer *L, Span span, LTempId t, LExpr *v) {
+    LStmt *s = lir_stmt(arena(L), L->fn, LS_SET_TEMP, span);
+    s->set_temp.dst = t;
+    s->set_temp.value = v;
+}
+
+/* v saved into a fresh temp unless it is a constant: the counting loop's
+ * bounds and step and the switch value are evaluated exactly once, left to
+ * right, before anything else runs. */
+static LExpr *once(Lowerer *L, Span span, LExpr *v) {
+    LTempId t;
+    if (v->kind == LE_INT || v->kind == LE_FLOAT || v->kind == LE_TEMP) return v;
+    t = lir_new_temp(arena(L), L->fn, v->type);
+    set_temp_id(L, span, t, v);
+    return lir_temp(arena(L), L->fn, t);
+}
+
+static void lower_while(Lowerer *L, const Stmt *s) {
+    LLabelId lhead = lir_new_label(L->fn);
+    LLabelId lbody = lir_new_label(L->fn);
+    LLabelId lend = lir_new_label(L->fn);
+    LLabelId lstep;
+    Span end = or_span(s->while_.end_span, s->span);
+    const Stmt *step = s->while_.step;
+    lower_emit_label(L, s->span, lhead);
+    /* the condition's statements (if any) run on every iteration */
+    lower_emit_branch(L, s->span, lower_cond(L, s->while_.cond), lbody, lend);
+    lower_emit_label(L, s->span, lbody);
+    push_loop(L, s, lend, step ? 0 : lhead);
+    lower_block(L, &s->while_.body);
+    lstep = pop_loop(L);
+    if (step) {
+        if (step->kind != STMT_ASSIGN) {
+            lower_ice(L, step->span, "while step is not an assignment (sema guarantee S21)");
+        } else {
+            if (lstep) lower_emit_label(L, step->span, lstep);
+            lower_stmt(L, step);
+        }
+    }
+    lower_emit_jump(L, end, lhead);
+    lower_emit_label(L, end, lend);
+}
+
+static void lower_do_while(Lowerer *L, const Stmt *s) {
+    LLabelId lbody = lir_new_label(L->fn);
+    LLabelId lend = lir_new_label(L->fn);
+    LLabelId lcond;
+    Span cs = or_span(s->do_.cond_span, s->span);
+    LExpr *c;
+    lower_emit_label(L, s->span, lbody);
+    push_loop(L, s, lend, 0);
+    lower_block(L, &s->do_.body);
+    lcond = pop_loop(L);
+    if (lcond) lower_emit_label(L, cs, lcond);
+    L->stmt_span = cs; /* the condition sits on the DO IT AGAIN line */
+    c = lower_cond(L, s->do_.cond);
+    lower_emit_branch(L, cs, c, lbody, lend);
+    lower_emit_label(L, cs, lend);
+}
+
+/* (u64)x: LE_CONV to LT_U64 (sign-extending a signed value), so the
+ * difference of two values of one type is exact modulo 2^64. */
+static LExpr *u64(Lowerer *L, LExpr *x) { return lower_coerce(L, LT_U64, x); }
+
+static LExpr *u64c(Lowerer *L, uint64_t v) { return lir_int(arena(L), LT_U64, v); }
+
+/* %n := (u64)(hi - lo - 1) / mag + 1 with hi > lo: never wraps (the true
+ * difference of two values of one integer type is below 2^64) and mag is
+ * the nonzero |step|. The division is alone in its own temp (it is an
+ * ar_div_u64 call that cannot panic here). */
+static void trip_count(Lowerer *L, Span span, LTempId n, LExpr *hi, LExpr *lo, LExpr *mag) {
+    Arena *a = arena(L);
+    LExpr *diff = lir_binary(a, BIN_SUB, LT_U64, lir_binary(a, BIN_SUB, LT_U64, u64(L, hi), u64(L, lo)), u64c(L, 1));
+    LTempId q = lir_new_temp(a, L->fn, LT_U64);
+    set_temp_id(L, span, q, lir_binary_at(a, BIN_DIV, LT_U64, diff, mag, span));
+    set_temp_id(L, span, n, lir_binary(a, BIN_ADD, LT_U64, lir_temp(a, L->fn, q), u64c(L, 1)));
+}
+
+/* TWO WEEKS i: T FROM a UNTIL b [BY s] (§4.5; lir.h "counting loop"):
+ *     %a := a ; %b := b ; %s := s               (left to right, once each)
+ *     [s not constant:] branch (%s == 0) Lz Lok ; Lz: panic zero_step ; Lok:
+ *     [sign unknown:]   branch (%s < 0) Ldown Lup
+ *     Lup:   branch (%b <= %a) Lend Lcu ; Lcu: %n := (%b - %a - 1) / %s + 1
+ *            [jump Ljoin]
+ *     Ldown: branch (%a <= %b) Lend Lcd ; Lcd: %n := (%a - %b - 1) / -%s + 1
+ *     Ljoin: %k := 0
+ *     Lhead: branch (%k == %n) Lend Lbody
+ *     Lbody: i := (T)(%a + %k * %s) ; body ; [Lcont:] %k := %k + 1 ; jump Lhead
+ *     Lend:
+ * all of the count arithmetic in u64. The trip count is fixed before the
+ * first iteration (assigning to i does not change it) and nothing wraps, so
+ * `i: u8 FROM 250 UNTIL 255 BY 10` runs once and a loop up to a type's
+ * maximum terminates. continue -> Lcont, break -> Lend. */
+static void lower_for(Lowerer *L, const Stmt *s) {
+    Arena *a = arena(L);
+    LFunc *f = L->fn;
+    const Symbol *sym = s->for_.sym;
+    Span sp = s->span;
+    Span end = or_span(s->for_.end_span, sp);
+    LType T, S;
+    LExpr *ea, *eb, *es;
+    int sign;
+    LTempId n, k;
+    LLabelId lend, lhead, lbody, lcont;
+    if (!sym || sym->kind != SYM_VAR || sym->index >= vec_len(f->locals) || f->locals[sym->index].name != sym->name ||
+        !ltype_is_int(f->locals[sym->index].type) || !s->for_.from || !s->for_.until) {
+        lower_ice(L, sp, "counting loop without an integer loop variable (sema guarantee S20)");
+        return;
+    }
+    T = f->locals[sym->index].type;
+    /* a, b, s: evaluated once, left to right, each saved before the next */
+    ea = once(L, sp, lower_coerce(L, T, lower_expr(L, s->for_.from)));
+    L->stmt_span = sp;
+    eb = once(L, sp, lower_coerce(L, T, lower_expr(L, s->for_.until)));
+    L->stmt_span = sp;
+    if (s->for_.by) {
+        es = once(L, sp, lower_expr(L, s->for_.by));
+        S = es->type;
+        if (!ltype_is_int(S)) {
+            lower_ice(L, s->for_.by->span, "counting loop step is not an integer (sema guarantee S20)");
+            return;
+        }
+        sign = s->for_.step_sign;
+        if (ltype_is_unsigned(S)) sign = 1;
+    } else {
+        S = T;
+        es = lir_int(a, T, 1);
+        sign = 1;
+    }
+    lend = lir_new_label(f);
+    if (s->for_.by && !s->for_.by->cv.known) {
+        /* a zero step panics at the step expression (§4.5) */
+        LLabelId lz = lir_new_label(f), lok = lir_new_label(f);
+        Span bs = or_span(s->for_.by->span, sp);
+        LStmt *p;
+        lower_emit_branch(L, sp, lir_binary(a, BIN_EQ, LT_BOOL, es, lir_int(a, S, 0)), lz, lok);
+        lower_emit_label(L, sp, lz);
+        p = lir_stmt(a, f, LS_PANIC, bs);
+        p->panic.kind = LIR_PANIC_ZERO_STEP;
+        p->panic.msg = NULL;
+        lower_emit_label(L, sp, lok);
+    }
+    n = lir_new_temp(a, f, LT_U64);
+    k = lir_new_temp(a, f, LT_U64);
+    {
+        LLabelId lup = 0, ldown = 0, ljoin = 0;
+        if (sign == 0) {
+            lup = lir_new_label(f);
+            ldown = lir_new_label(f);
+            ljoin = lir_new_label(f);
+            lower_emit_branch(L, sp, lir_binary(a, BIN_LT, LT_BOOL, es, lir_int(a, S, 0)), ldown, lup);
+            lower_emit_label(L, sp, lup);
+        }
+        if (sign >= 0) {
+            LLabelId lcu = lir_new_label(f);
+            lower_emit_branch(L, sp, lir_binary(a, BIN_LE, LT_BOOL, eb, ea), lend, lcu);
+            lower_emit_label(L, sp, lcu);
+            trip_count(L, sp, n, eb, ea, u64(L, es));
+            if (sign == 0) {
+                lower_emit_jump(L, sp, ljoin);
+                lower_emit_label(L, sp, ldown);
+            }
+        }
+        if (sign <= 0) {
+            LLabelId lcd = lir_new_label(f);
+            lower_emit_branch(L, sp, lir_binary(a, BIN_LE, LT_BOOL, ea, eb), lend, lcd);
+            lower_emit_label(L, sp, lcd);
+            trip_count(L, sp, n, ea, eb, lir_binary(a, BIN_SUB, LT_U64, u64c(L, 0), u64(L, es)));
+        }
+        if (sign == 0) lower_emit_label(L, sp, ljoin);
+    }
+    set_temp_id(L, sp, k, u64c(L, 0));
+    lhead = lir_new_label(f);
+    lbody = lir_new_label(f);
+    lower_emit_label(L, sp, lhead);
+    lower_emit_branch(L, sp, lir_binary(a, BIN_EQ, LT_BOOL, lir_temp(a, f, k), lir_temp(a, f, n)), lend, lbody);
+    lower_emit_label(L, sp, lbody);
+    {
+        /* i := (T)((u64)%a + %k * (u64)%s): a fresh value every iteration */
+        LExpr *off = lir_binary(a, BIN_MUL, LT_U64, lir_temp(a, f, k), u64(L, es));
+        LStmt *set = lir_stmt(a, f, LS_SET_LOCAL, sp);
+        set->set_local.dst = (LLocalId)sym->index;
+        set->set_local.value = lower_coerce(L, T, lir_binary(a, BIN_ADD, LT_U64, u64(L, ea), off));
+    }
+    push_loop(L, s, lend, 0);
+    lower_block(L, &s->for_.body);
+    lcont = pop_loop(L);
+    if (lcont) lower_emit_label(L, end, lcont);
+    set_temp_id(L, end, k, lir_binary(a, BIN_ADD, LT_U64, lir_temp(a, f, k), u64c(L, 1)));
+    lower_emit_jump(L, end, lhead);
+    lower_emit_label(L, end, lend);
+}
+
+/* Case constant bits normalised at the switch value's type (sign- or
+ * zero-extended to 64 bits; bool 0 / 1), as ExprConst.bits already is. */
+static uint64_t case_bits(LType t, uint64_t bits) {
+    unsigned w = ltype_bits(t);
+    uint64_t mask;
+    if (t == LT_BOOL) return bits != 0;
+    if (w == 0 || w >= 64) return bits;
+    mask = (UINT64_C(1) << w) - 1;
+    bits &= mask;
+    if (ltype_is_signed(t) && ((bits >> (w - 1)) & 1)) bits |= ~mask;
+    return bits;
+}
+
+static void lower_switch(Lowerer *L, const Stmt *s) {
+    Arena *a = arena(L);
+    LFunc *f = L->fn;
+    size_t i, j, ncases = vec_len(s->switch_.cases);
+    Span end = or_span(s->switch_.end_span, s->span);
+    LLabelId lend, ldef = 0;
+    LLabelId *arm;
+    LStmt *sw;
+    LExpr *v;
+    if (!s->switch_.value) {
+        lower_ice(L, s->span, "switch without a value");
+        return;
+    }
+    v = once(L, s->span, lower_expr(L, s->switch_.value));
+    if (!ltype_is_int(v->type) && v->type != LT_BOOL) {
+        lower_ice(L, s->switch_.value->span, "switch value is not an integer or bool (sema guarantee S16)");
+        return;
+    }
+    lend = lir_new_label(f);
+    arm = ncases ? ARENA_NEW_ARRAY(a, LLabelId, ncases) : NULL;
+    sw = lir_stmt(a, f, LS_SWITCH, s->span);
+    sw->sw.value = v;
+    sw->sw.cases = NULL;
+    for (i = 0; i < ncases; i++) {
+        const SwitchCase *c = &s->switch_.cases[i];
+        arm[i] = lir_new_label(f);
+        if (c->is_default) {
+            if (!ldef) ldef = arm[i];
+            continue;
+        }
+        for (j = 0; j < vec_len(c->values); j++) {
+            const Expr *cv = c->values[j];
+            LCase lc;
+            if (!cv || !cv->cv.known) {
+                lower_ice(L, cv ? cv->span : c->span, "case value is not a folded constant (sema guarantee S16)");
+                continue;
+            }
+            lc.value = case_bits(v->type, cv->cv.bits);
+            lc.target = arm[i];
+            vec_push(a, sw->sw.cases, lc);
+        }
+    }
+    sw->sw.default_label = ldef ? ldef : lend;
+    for (i = 0; i < ncases; i++) {
+        const SwitchCase *c = &s->switch_.cases[i];
+        Span cs = or_span(c->span, s->span);
+        if (diag_should_stop(&L->c->diag)) return;
+        lower_emit_label(L, cs, arm[i]);
+        lower_block(L, &c->body);
+        /* no fallthrough: every arm leaves the switch */
+        lower_emit_jump(L, end, lend);
+    }
+    lower_emit_label(L, end, lend);
+}
+
+static void lower_jump_stmt(Lowerer *L, const Stmt *s) {
+    size_t i = vec_len(L->loops);
+    const Stmt *target = s->jump.target;
+    while (i > 0 && L->loops[i - 1].loop != target) i--;
+    if (!target || i == 0) {
+        lower_ice(L, s->span, "break / continue without an enclosing target loop (sema guarantee S15)");
+        return;
+    }
+    if (s->kind == STMT_BREAK) {
+        lower_emit_jump(L, s->span, L->loops[i - 1].brk);
+        return;
+    }
+    if (!L->loops[i - 1].cont) L->loops[i - 1].cont = lir_new_label(L->fn);
+    lower_emit_jump(L, s->span, L->loops[i - 1].cont);
+}
+
+static void lower_exit(Lowerer *L, const Stmt *s) {
+    LExpr *code = s->exit_.code ? lower_coerce(L, LT_I32, lower_expr(L, s->exit_.code)) : lir_int(arena(L), LT_I32, 0);
+    LStmt *ls = lir_stmt(arena(L), L->fn, LS_EXIT, s->span);
+    ls->exit_.code = code;
+}
+
+void lower_stmt(Lowerer *L, const Stmt *s) {
     L->stmt_span = s->span;
     switch (s->kind) {
     case STMT_ERROR: lower_ice(L, s->span, "error node reached lowering (sema guarantee G7)"); return;
@@ -363,10 +712,16 @@ static void lower_stmt(Lowerer *L, const Stmt *s) {
     case STMT_WHILE: lower_while(L, s); return;
     case STMT_CALL: lower_call_stmt(L, s); return;
     case STMT_RETURN: lower_return(L, s); return;
+    case STMT_FOR: lower_for(L, s); return;
+    case STMT_DO_WHILE: lower_do_while(L, s); return;
+    case STMT_BREAK:
+    case STMT_CONTINUE: lower_jump_stmt(L, s); return;
+    case STMT_SWITCH: lower_switch(L, s); return;
+    case STMT_EXIT: lower_exit(L, s); return;
     }
 }
 
-static void lower_block(Lowerer *L, const Block *b) {
+void lower_block(Lowerer *L, const Block *b) {
     size_t i;
     for (i = 0; i < vec_len(b->stmts); i++) {
         if (diag_should_stop(&L->c->diag)) return;
@@ -374,8 +729,24 @@ static void lower_block(Lowerer *L, const Block *b) {
     }
 }
 
+/* The LIR return type of a function: from its signature (M3: sema.h S14;
+ * main gives LT_I32 only with GIVE THESE PEOPLE AIR i32), or for a
+ * hand-built AST without a signature the M1 rule (i32 iff GIVE THESE PEOPLE
+ * AIR, main void). */
+static LType func_ret(Lowerer *L, const FuncDecl *fd, bool is_main) {
+    LType t;
+    if (!fd->sig) return !is_main && fd->returns_value ? LT_I32 : LT_VOID;
+    t = fd->sig->ret ? ltype_of(fd->sig->ret) : LT_VOID;
+    if (is_main && t != LT_VOID && t != LT_I32) {
+        lower_ice(L, fd->open_span, "main returns a type other than i32 (sema guarantee S14)");
+        return LT_VOID;
+    }
+    return t;
+}
+
 /* Create the LFunc for a declaration: name, return type and every local
- * (params first), so that calls can target it before its body is lowered. */
+ * (params first, typed by their symbols), so that calls can target it
+ * before its body is lowered. */
 static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     Arena *a = &L->c->arena;
     const FuncDecl *fd = &d->func;
@@ -383,11 +754,10 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     size_t i;
     f->name = is_main ? NULL : fd->name.name;
     f->is_main = is_main;
-    f->ret = !is_main && fd->returns_value ? LT_I32 : LT_VOID;
+    f->ret = func_ret(L, fd, is_main);
     f->span = fd->open_span;
-    if (fd->ret_type) lower_unsupported(L, fd->ret_type->span, "typed return values");
-    for (i = 0; i < vec_len(fd->params); i++)
-        if (fd->params[i].type) lower_unsupported(L, fd->params[i].type->span, "typed parameters");
+    if (fd->sig && fd->sig->nparams != vec_len(fd->params))
+        lower_ice(L, fd->open_span, "signature does not match the parameters (sema guarantee S14)");
     for (i = 0; i < vec_len(fd->locals); i++) {
         const Symbol *sym = fd->locals[i];
         if (!sym || sym->index != i || (i < vec_len(fd->params)) != (sym->kind == SYM_PARAM)) {
@@ -406,26 +776,73 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     return f;
 }
 
+/* The value a function returns when control reaches its closing line. */
+static LExpr *fall_off_value(Lowerer *L, const FuncDecl *fd, const LFunc *f) {
+    Arena *a = &L->c->arena;
+    if (f->ret == LT_VOID) return NULL;
+    /* main with GIVE THESE PEOPLE AIR i32: exit status 0 (§4.6) */
+    if (f->is_main) return lir_int(a, f->ret, 0);
+    /* the legacy ICONST_1/IRETURN quirk (W0502 is sema's) */
+    if (!fd->sig || fd->sig->legacy) return lir_int(a, f->ret, 1);
+    /* any other typed function cannot get here (E0501), but C needs a
+     * return: a zero of the type (dead code) */
+    if (ltype_is_float(f->ret)) return lir_float(a, f->ret, 0.0);
+    return lir_int(a, f->ret, 0);
+}
+
 static void lower_body(Lowerer *L, const Decl *d, LFunc *f) {
     const FuncDecl *fd = &d->func;
     Span end = span_is_none(fd->close_span) ? fd->open_span : fd->close_span;
     LStmt *ret;
     L->fn = f;
     L->decl = d;
+    L->loops = NULL;
     lower_block(L, &fd->body);
-    /* Fallthrough: the legacy ICONST_1/IRETURN for value-returning methods
-     * (W0502 is sema's), RETURN otherwise. Emitted even after an explicit
-     * return (dead code is harmless in C). */
+    /* Fallthrough return, emitted even after an explicit return (dead code
+     * is harmless in C). */
     ret = lir_stmt(&L->c->arena, f, LS_RETURN, end);
-    ret->ret.value = f->ret == LT_VOID ? NULL : lir_int(&L->c->arena, LT_I32, 1);
+    ret->ret.value = fall_off_value(L, fd, f);
     L->fn = NULL;
     L->decl = NULL;
+}
+
+/* M3: LProgram.globals, one entry per AstModule.globals (LGlobalId ==
+ * Symbol.index), constants included; initialisers are folded constants of
+ * the global's type (sema.h S17 / S18). */
+static void declare_globals(Lowerer *L) {
+    Arena *a = &L->c->arena;
+    size_t i;
+    for (i = 0; i < vec_len(L->m->globals); i++) {
+        const Decl *d = L->m->globals[i];
+        const VarDecl *v = &d->var;
+        const Symbol *sym = v->sym;
+        LGlobal g;
+        memset(&g, 0, sizeof g);
+        g.name = v->name.name;
+        g.span = d->span;
+        g.is_const = v->is_const;
+        g.type = sym && sym->type ? ltype_of(sym->type) : LT_VOID;
+        if (d->kind != DECL_VAR || !sym || sym->index != i || (sym->kind != SYM_GLOBAL && sym->kind != SYM_CONST) ||
+            g.type == LT_VOID) {
+            lower_ice(L, d->span, "global without a resolved symbol and type (sema guarantee S18)");
+            g.type = LT_I32;
+        } else if (v->init) {
+            if (!v->init->cv.known || !v->init->type || ltype_of(v->init->type) != g.type)
+                lower_ice(L, v->init->span, "global initialiser is not a folded constant of its type (sema S17/S18)");
+            else
+                g.init = lower_const(L, v->init, g.type);
+        } else if (g.is_const) {
+            lower_ice(L, d->span, "constant without an initialiser (sema guarantee S17)");
+        }
+        vec_push(a, L->prog->globals, g);
+    }
 }
 
 LProgram *lower_program(Compiler *c, const AstModule *m) {
     Lowerer L;
     const Decl *main_decl = m->main;
     size_t i, n = vec_len(m->decls);
+    memset(&L, 0, sizeof L);
     L.c = c;
     L.m = m;
     L.fn = NULL;
@@ -435,6 +852,7 @@ LProgram *lower_program(Compiler *c, const AstModule *m) {
     L.prog->src = m->src;
     L.prog->module_path = "";
     L.by_decl = n ? ARENA_NEW_ARRAY(&c->arena, LFunc *, n) : NULL;
+    declare_globals(&L);
     /* Without sema (unit tests of the M0 subset) m->main is unset: the
      * first IT'S SHOWTIME is the main, as sema would decide (G1). */
     for (i = 0; !main_decl && i < n; i++)

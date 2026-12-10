@@ -15,7 +15,33 @@
  *                                computed in the unsigned type of the same
  *                                width and converted back; >> on signed types
  *                                is arithmetic
- *        ar_f2i_<t>              saturating float -> int, NaN -> 0
+ *        ar_f2i_<t>_f32, ar_f2i_<t>_f64   (M3, API 3)
+ *                                saturating float -> int: NaN -> 0, x <=
+ *                                min -> min, x >= max -> max, otherwise C's
+ *                                truncation toward zero. Correct BY
+ *                                CONSTRUCTION, never by the hardware's
+ *                                out-of-range conversion (x86-64 cvttsd2si
+ *                                gives INT_MIN, arm64 fcvtzs saturates): the
+ *                                bounds are powers of two (2^(BITS-1) for a
+ *                                signed type, 2^BITS for an unsigned one),
+ *                                which are exactly representable in f32 and
+ *                                f64, the NaN test comes first, and the only
+ *                                C conversion left is of a value whose
+ *                                truncation is in range (defined behaviour)
+ *        ar_f64_to_f32           (M3) f64 -> f32 with explicit overflow to
+ *                                +-inf (Annex F behaviour, spelled out so it
+ *                                never relies on the ISO-undefined
+ *                                out-of-range conversion)
+ *        ar_f32_from_bits, ar_f64_from_bits
+ *                                (M3) a float from its IEEE-754 encoding
+ *                                (union punning, defined in C11): how
+ *                                emit_c writes NaN and +-inf constants, which
+ *                                have no C literal without <math.h>; finite
+ *                                constants are written as exact hexadecimal
+ *                                float literals ("%a", C99)
+ *        ar_eq_f .. ar_ge_f      (M3) float comparisons on double operands
+ *                                (an f32 promotes exactly), IEEE: every
+ *                                comparison with NaN is false except !=
  *        ar_add_u, ar_sub_u, ar_mul_u, ar_neg_u
  *                                wrapping + - * and unary minus in uint64_t
  *                                (the caller converts the result back to
@@ -51,7 +77,9 @@
 #include <stdbool.h>
 #include <stdarg.h>
 
-#define AR_RT_API_VERSION 2 /* 2 (M2): column in panics, isize/usize helpers, ar_write_* */
+#define AR_RT_API_VERSION 3 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
+                               3 (M3): ar_f2i_<t>_f32/_f64, float compare and bits
+                               helpers, ar_fmod_*, float printing, ar_exit */
 
 /* ---- attribute macros ------------------------------------------------------ */
 #if defined(__GNUC__) || defined(__clang__)
@@ -86,7 +114,8 @@ enum {
     AR_PANIC_NULL,          /* null dereference */
     AR_PANIC_ASSERT,        /* failed TRUST ME: msg = condition source */
     AR_PANIC_OOM,           /* out of memory */
-    AR_PANIC_ZERO_STEP,     /* TWO WEEKS ... BY 0 at run time */
+    AR_PANIC_ZERO_STEP,     /* TWO WEEKS ... BY 0 at run time (M3; text "TWO WEEKS
+                               with a zero step"; col = the BY expression) */
     AR_PANIC_SIGNAL,        /* SIGSEGV/SIGBUS: null dereference or stack overflow */
     AR_PANIC_MOD_ZERO,      /* "I LET HIM GO BY ZERO" (modulo by zero) */
     AR_PANIC_LEGACY_LOAD,   /* --std=t1: the 1.x JVM could not load or start the
@@ -121,6 +150,55 @@ void ar_write_u64(int stream, uint64_t v);
 void ar_write_bool(int stream, bool v);
 void ar_write_newline(int stream);
 
+/* ---- M3: floating point (implemented in arnold_rt.c) ------------------------
+ * Printing (§4.11): the SHORTEST decimal that reads back exactly (strtod
+ * for f64, strtof for f32, so 0.1f prints 0.1, not 0.100000001), and among
+ * the shortest the one closest to v. For N = 1 .. 17 (f32: 9) the runtime
+ * tries snprintf("%.*e", N - 1, v), the correctly rounded N-digit decimal,
+ * and, when that does not read back, its neighbours one unit in the last
+ * digit away (at an exact power of two the round-trip interval is
+ * asymmetric: 2^-24 prints 5.960464477539063e-08, whose correctly rounded
+ * 16-digit form ...062e-08 does not read back; arnold_rt.c). Those N significant digits
+ * d1 d2 ... dN with decimal exponent e (v = d1.d2...dN x 10^e) are laid out
+ * like JavaScript's Number::toString:
+ *   -6 <= e < 21   plain decimal, never a trailing ".0" or trailing zeros
+ *                  after the point:
+ *                    e >= N - 1   the digits then e - N + 1 zeros
+ *                                 (100.0 -> "100", 1e16 -> "10000000000000000")
+ *                    0 <= e < N-1 d1..d(e+1) "." d(e+2)..dN   (123.5 -> "123.5")
+ *                    e < 0        "0." then -e - 1 zeros then the digits
+ *                                 (0.1 -> "0.1", 1e-6 -> "0.000001")
+ *   otherwise      exponent form as C prints it: d1, then "." d2..dN only if
+ *                  N > 1, then "e", the exponent's sign and at least two
+ *                  digits (1e21 -> "1e+21", 1e300 -> "1e+300", 1.5e-7 ->
+ *                  "1.5e-07", 1e-7 -> "1e-07")
+ *   a leading "-" for negative values, negative zero included (-0.0 ->
+ *   "-0"; 0.0 -> "0"). NaN (any sign or payload) prints "nan", infinities
+ *   "inf" / "-inf", on every platform (handled before formatting, so
+ *   glibc's "-nan" never appears).
+ * ar_format_f32 / ar_format_f64 write that text into buf (always
+ * NUL-terminated when cap > 0) and return its length; AR_FLOAT_BUF bytes
+ * are always enough. They exist so the formatter can be unit-tested
+ * without capturing stdout. */
+#define AR_FLOAT_BUF 32
+size_t ar_format_f32(char *buf, size_t cap, float v);
+size_t ar_format_f64(char *buf, size_t cap, double v);
+void ar_print_f32(float v);
+void ar_print_f64(double v);
+void ar_write_f32(int stream, float v);
+void ar_write_f64(int stream, double v);
+/* % on floats (§4.2): C's fmod / fmodf (result has the dividend's sign;
+ * x % 0.0 is NaN, never a panic). Defined in arnold_rt.c, which may include
+ * <math.h>; the driver links -lm. The generated TU never declares a libm
+ * function itself. */
+float ar_fmod_f32(float a, float b);
+double ar_fmod_f64(double a, double b);
+
+/* ---- M3: process exit ---------------------------------------------------------
+ * I WON'T BE BACK [code]: flush stdout (and stderr), then exit(code). Pending
+ * defers (M7) are deliberately not run. The OS keeps the low 8 bits. */
+AR_NORETURN void ar_exit(int32_t code);
+
 /* Legacy read-int (§4.11): skip ASCII whitespace, optional sign, 1+ digits,
  * ending at whitespace/EOF; anything else, overflow of i32 or EOF before a
  * digit panics with AR_PANIC_BAD_INPUT. The delimiter is not consumed. */
@@ -142,6 +220,28 @@ void *ar_stderr(void);
 int *ar_errno_location(void);
 
 /* ---- arithmetic helpers -------------------------------------------------------- */
+/* Saturating float -> integer (M3, see the header comment). LIM is 2^(BITS-1)
+ * for a signed type and 2^BITS for an unsigned one, computed from a uint64_t
+ * power of two (so it is exact in float and double; BITS may be a constant
+ * expression such as sizeof(ptrdiff_t) * 8). Order matters: NaN first, then
+ * the bounds, then the in-range truncation (the only C conversion, defined
+ * because -LIM < x < LIM, resp. 0 < x < LIM). */
+#define AR__F2I_SIGNED(N, T, BITS, TMIN, TMAX, F, FN)                                    \
+    static inline AR_UNUSED T ar_f2i_##N##_##FN(F x) {                                   \
+        const F lim_ = (F)((uint64_t)1 << ((BITS) - 1));                                 \
+        if (x != x) return (T)0;                                                         \
+        if (x >= lim_) return (TMAX);                                                    \
+        if (x <= -lim_) return (TMIN);                                                   \
+        return (T)x;                                                                     \
+    }
+#define AR__F2I_UNSIGNED(N, T, BITS, TMAX, F, FN)                                        \
+    static inline AR_UNUSED T ar_f2i_##N##_##FN(F x) {                                   \
+        const F lim_ = (F)2 * (F)((uint64_t)1 << ((BITS) - 1));                          \
+        if (x != x || x <= (F)0) return (T)0;                                            \
+        if (x >= lim_) return (TMAX);                                                    \
+        return (T)x;                                                                     \
+    }
+
 #define AR__SIGNED_HELPERS(N, T, UT, BITS, TMIN, TMAX)                                 \
     static inline AR_UNUSED T ar_div_##N(T a, T b, const char *file, int line, int col) {        \
         if (b == 0) ar_panic(AR_PANIC_DIV_ZERO, file, line, col, (const char *)0);     \
@@ -162,12 +262,8 @@ int *ar_errno_location(void);
         if (a < 0) return (T)(UT)~(UT)((UT)~(UT)a >> c_);                               \
         return (T)((UT)a >> c_);                                                        \
     }                                                                                   \
-    static inline AR_UNUSED T ar_f2i_##N(double x) {                                              \
-        if (x != x) return (T)0;                                                        \
-        if (x <= (double)(TMIN)) return (TMIN);                                         \
-        if (x >= (double)(TMAX)) return (TMAX);                                         \
-        return (T)x;                                                                    \
-    }
+    AR__F2I_SIGNED(N, T, BITS, TMIN, TMAX, float, f32)                                  \
+    AR__F2I_SIGNED(N, T, BITS, TMIN, TMAX, double, f64)
 
 #define AR__UNSIGNED_HELPERS(N, T, BITS, TMAX)                                          \
     static inline AR_UNUSED T ar_div_##N(T a, T b, const char *file, int line, int col) {        \
@@ -186,11 +282,8 @@ int *ar_errno_location(void);
         unsigned c_ = (unsigned)(n & (uint64_t)((BITS) - 1));                           \
         return (T)(a >> c_);                                                            \
     }                                                                                   \
-    static inline AR_UNUSED T ar_f2i_##N(double x) {                                              \
-        if (x != x || x <= 0.0) return (T)0;                                            \
-        if (x >= (double)(TMAX)) return (TMAX);                                         \
-        return (T)x;                                                                    \
-    }
+    AR__F2I_UNSIGNED(N, T, BITS, TMAX, float, f32)                                      \
+    AR__F2I_UNSIGNED(N, T, BITS, TMAX, double, f64)
 
 AR__SIGNED_HELPERS(i8,  int8_t,  uint8_t,  8,  INT8_MIN,  INT8_MAX)
 AR__SIGNED_HELPERS(i16, int16_t, uint16_t, 16, INT16_MIN, INT16_MAX)
@@ -207,11 +300,39 @@ AR__UNSIGNED_HELPERS(usize, size_t, (int)(sizeof(size_t) * 8), SIZE_MAX)
 
 #undef AR__SIGNED_HELPERS
 #undef AR__UNSIGNED_HELPERS
+#undef AR__F2I_SIGNED
+#undef AR__F2I_UNSIGNED
+
+/* ---- M3: float helpers -------------------------------------------------------------- */
+static inline AR_UNUSED float ar_f32_from_bits(uint32_t b) {
+    union { uint32_t u; float f; } x;
+    x.u = b;
+    return x.f;
+}
+static inline AR_UNUSED double ar_f64_from_bits(uint64_t b) {
+    union { uint64_t u; double f; } x;
+    x.u = b;
+    return x.f;
+}
+/* f64 -> f32, round to nearest even; finite values at or beyond FLT_MAX +
+ * half an ulp (2^128 - 2^103) round to +-inf, values between FLT_MAX and that
+ * bound to +-FLT_MAX; NaN stays NaN. */
+static inline AR_UNUSED float ar_f64_to_f32(double x) {
+    const double inf_bound_ = 340282356779733661637539395458142568448.0; /* 2^128 - 2^103 */
+    const double flt_max_ = 340282346638528859811704183484516925440.0;   /* FLT_MAX */
+    if (x != x) return (float)x;
+    if (x >= inf_bound_) return ar_f32_from_bits(0x7f800000u);
+    if (x <= -inf_bound_) return ar_f32_from_bits(0xff800000u);
+    if (x > flt_max_) return (float)flt_max_;
+    if (x < -flt_max_) return (float)-flt_max_;
+    return (float)x;
+}
 
 /* ---- comparisons and truth tests ------------------------------------------------- */
 #define AR__CMP_HELPERS(N, OP)                                                          \
     static inline AR_UNUSED bool ar_##N##_s(int64_t a, int64_t b) { return a OP b; }   \
-    static inline AR_UNUSED bool ar_##N##_u(uint64_t a, uint64_t b) { return a OP b; }
+    static inline AR_UNUSED bool ar_##N##_u(uint64_t a, uint64_t b) { return a OP b; } \
+    static inline AR_UNUSED bool ar_##N##_f(double a, double b) { return a OP b; }
 AR__CMP_HELPERS(eq, ==)
 AR__CMP_HELPERS(ne, !=)
 AR__CMP_HELPERS(lt, <)

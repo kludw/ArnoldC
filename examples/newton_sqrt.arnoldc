@@ -1,0 +1,58 @@
+// Newton's square root in f64 (§8 M3 exit): x <- (x + a / x) / 2 from a
+// starting point above the root, until the estimate stops decreasing (at
+// most 100 steps). Prints the root, its square and the number of steps;
+// negative input gives NaN and the infinities pass through unchanged.
+IT'S SHOWTIME
+DO IT NOW show(2.0)
+DO IT NOW show(10.0)
+DO IT NOW show(0.25)
+DO IT NOW show(1e10)
+DO IT NOW show(12345.678)
+DO IT NOW show(1e-6)
+DO IT NOW show(0.0)
+DO IT NOW show(-4.0)
+HEY CHRISTMAS TREE z: f64
+DO IT NOW show(1.0 HE HAD TO SPLIT z)
+HEY CHRISTMAS TREE total: f64
+TWO WEEKS k FROM 1 UNTIL 11
+    GET TO THE CHOPPER total GET UP root(I'M A COP YOU IDIOT(f64, k))
+CHILL
+TALK TO THE HAND "sum of sqrt(1..10) = ", total
+YOU HAVE BEEN TERMINATED
+
+HEY CHRISTMAS TREE steps: i32
+
+LISTEN TO ME VERY CAREFULLY root(a: f64) GIVE THESE PEOPLE AIR f64
+    GET TO THE CHOPPER steps HERE IS MY INVITATION 0
+    BECAUSE I'M GOING TO SAY PLEASE a < 0.0
+        I'LL BE BACK 0.0 / 0.0
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE a == 0.0 CONSIDER THAT A DIVORCE a > @max(f64)
+        I'LL BE BACK a
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE x: f64 YOU SET US UP IF IT BLEEDS a > 1.0 WE CAN KILL IT a BULLSHIT 1.0
+    STICK AROUND steps < 100 ONE MORE REP IT'S TURBO TIME steps
+        HEY CHRISTMAS TREE next: f64 YOU SET US UP (x GET UP a HE HAD TO SPLIT x) HE HAD TO SPLIT 2.0
+        BECAUSE I'M GOING TO SAY PLEASE next >= x
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER x HERE IS MY INVITATION next
+    CHILL
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY show(a: f64)
+    HEY CHRISTMAS TREE r: f64 YOU SET US UP root(a)
+    TALK TO THE HAND "sqrt(", a, ") = ", r, " (squared ", r YOU'RE FIRED r, ", ", steps, " steps)"
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// sqrt(2) = 1.414213562373095 (squared 1.9999999999999996, 5 steps)
+// sqrt(10) = 3.162277660168379 (squared 9.999999999999998, 6 steps)
+// sqrt(0.25) = 0.5 (squared 0.25, 6 steps)
+// sqrt(10000000000) = 100000 (squared 10000000000, 21 steps)
+// sqrt(12345.678) = 111.11110655555547 (squared 12345.678000000002, 12 steps)
+// sqrt(0.000001) = 0.001 (squared 0.000001, 15 steps)
+// sqrt(0) = 0 (squared 0, 0 steps)
+// sqrt(-4) = nan (squared nan, 0 steps)
+// sqrt(inf) = inf (squared inf, 0 steps)
+// sum of sqrt(1..10) = 22.468278186204095
+// EXPECT-STDOUT-END

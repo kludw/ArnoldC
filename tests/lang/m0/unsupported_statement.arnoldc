@@ -1,7 +1,7 @@
-// Syntax from later milestones (here: M4's address-of and dereference, M3's
-// float literals and calls inside expressions) is a clean E0199 "not
-// supported yet in this milestone" error per construct, never a crash, and
-// parsing goes on after each one. (At M0 this test used a plain legacy
+// Syntax from later milestones (M4's address-of) is a clean E0199 "not
+// supported yet in this milestone" error, never a crash, and parsing goes on
+// after it; lines 10-11 (float literal, call in an expression) were E0199
+// through M2 and parse cleanly since M3. (At M0 this test used a plain legacy
 // declaration, which M1 supports; at M1 it used M2's same-line initialiser,
 // compound assignment and multi-argument print.)
 IT'S SHOWTIME
@@ -18,5 +18,3 @@ GIVE THESE PEOPLE AIR
 I'LL BE BACK a
 HASTA LA VISTA, BABY
 // EXPECT-ERROR E0199 @9
-// EXPECT-ERROR E0199 @10
-// EXPECT-ERROR E0199 @11

@@ -1,0 +1,9 @@
+// main's exit status line `GIVE THESE PEOPLE AIR i32` must come directly
+// after IT'S SHOWTIME; later in main it is E0101 naming that position (with a
+// fix-it moving the line), not the method-header message.
+IT'S SHOWTIME
+TALK TO THE HAND 1
+GIVE THESE PEOPLE AIR i32
+I'LL BE BACK 3
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0101 @6:1 "must come directly after `IT'S SHOWTIME`"

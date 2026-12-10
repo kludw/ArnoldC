@@ -36,9 +36,35 @@
  *   int_lit.value always holds the final value of a legacy literal (G6).
  *
  * Calls (§4.4 "separate namespaces"): see scope.h for the lookup order.
- * Legacy methods take and return `int`, so arguments, returned values and
- * MARS targets are checked against i32.
+ * M3: every function has a FuncSig (resolve.c); arguments convert to the
+ * parameter types (E0318), the result has sig->ret, and a void call used
+ * as a value is E0308 (calls inside expressions: check_call_expr).
+ *
+ * M3 FLOATS AND CONSTANTS: see sema_internal.h "M3 ADDITIONS" and THE
+ * KIND RULE below (materialize_float). The kind of a pending tree is decided
+ * bottom-up, like Go's untyped constants: an operator over untyped integers
+ * only is INTEGER arithmetic, folded exactly (I128) and converted to the
+ * float type it meets once (`x: f64 YOU SET US UP 7 HE HAD TO SPLIT 2` is
+ * 3, `x * (7 / 2)` is x * 3.0, `0 * -5` is +0.0, `1 << 70` is 2^70; shifts,
+ * bitwise operators and `~` are integer operators there; a division by
+ * zero in it is E0316, a value beyond 128 bits E0310); an operator with an
+ * untyped float operand is a float operation, and the float-kind part of a
+ * tree materialised at f32 / f64 is folded operation by operation AT THAT
+ * TYPE when fully constant: at f32 every leaf and every intermediate result
+ * is rounded to f32 (`u: f32 YOU SET US UP 1e8 GET UP 1.0 GET DOWN 1e8` is
+ * 0, as in the chain form and with typed f32 operands; `(7 / 2) + 0.5` is
+ * 3.5). A lone float literal at f32 is rounded once from its text
+ * (float_lit.value_f32). E0310 when a finite literal is infinite at the
+ * target type, or when an operation on finite operands overflows it
+ * (`1e300 * 1e300` at f64, `1e30 * 1e30` at f32; float_op_overflows) - an
+ * infinity from a float division by zero (`1.0 HE HAD TO SPLIT 0.0`, also
+ * `1.0 HE HAD TO SPLIT 0`) or from an infinite operand is IEEE and never an
+ * error. An INTEGER target is unchanged (§4.2 rule 3): the tree takes the
+ * target's type and wraps there (`b: u8 YOU SET US UP 200 GET UP 100` is
+ * 44, W0311); in const contexts a pending integer tree is folded exactly
+ * (I128) and only its result is range-checked.
  */
+#include <float.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -68,6 +94,10 @@ static DiagEngine *E(Sema *s) { return &s->c->diag; }
 
 static bool untyped_num(const Type *t) { return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL); }
 static bool concrete(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
+/* M3: a pending (untyped int / bool / float) type; a value type. */
+static bool pending(const Type *t) { return sema_pending_t(t); }
+static bool value_t(const Type *t) { return sema_value_t(t); }
+static bool untyped_float(const Type *t) { return t && t->kind == TY_UNTYPED_FLOAT; }
 
 /* "`i32`", "a string literal", ... for messages. */
 static const char *tdesc(Sema *s, const Type *t) {
@@ -75,6 +105,8 @@ static const char *tdesc(Sema *s, const Type *t) {
     if (t->kind == TY_UNTYPED_STR) return "a string literal";
     if (t->kind == TY_UNTYPED_INT) return "an untyped integer constant";
     if (t->kind == TY_UNTYPED_BOOL) return "an untyped boolean constant";
+    if (t->kind == TY_UNTYPED_FLOAT) return "an untyped floating-point constant";
+    if (t->kind == TY_VOID) return "nothing (`void`)";
     return arena_printf(&s->c->arena, "`%s`", type_name(t));
 }
 
@@ -133,10 +165,447 @@ static void report_e0310(Sema *s, const Expr *e, IntConst v, const Type *T) {
 
 /* ---- materialisation of pending (untyped) trees ------------------------------------------ */
 
+static void materialize(Sema *s, Expr *e, const Type *T);
+static bool leaves_fit(const Sema *s, const Expr *e, const Type *t);
+
+/* ---- M3: exact integer constants ---------------------------------------------------- */
+
+/* PX_DIVZERO: *at is a `/` or `%` whose divisor folds to 0. */
+typedef enum PxResult { PX_OK, PX_NONCONST, PX_OVERFLOW, PX_DIVZERO } PxResult;
+
+static void fold_here(Sema *s, Expr *e) {
+    if (s->const_ctx) sema_fold_const(s, e);
+    else sema_fold(s, e);
+}
+
+/* Two results combined, left to right: the first error (PX_OVERFLOW /
+ * PX_DIVZERO) wins, then PX_NONCONST. */
+static PxResult px_join(PxResult a, PxResult b) {
+    if (a == PX_OVERFLOW || a == PX_DIVZERO) return a;
+    if (b == PX_OVERFLOW || b == PX_DIVZERO) return b;
+    return a == PX_NONCONST ? a : b;
+}
+
+/* The exact value of a pending integer tree (I128); *at: the operation that
+ * overflowed 128 bits (or shifted by a negative count), or that divides by
+ * zero. PX_NONCONST: a ternary condition or a shift count known only at
+ * run time. Every constant subtree is checked whatever the order of the
+ * operands, also beside a non-constant one and in both branches of a
+ * ternary whose condition is known only at run time: an error anywhere wins
+ * over PX_NONCONST (the leftmost error is reported). */
+static PxResult pend_exact(Sema *s, Expr *e, I128 *v, Expr **at) {
+    I128 a, b;
+    PxResult r, r2;
+    if (!e) return PX_NONCONST;
+    switch (e->kind) {
+    case EXPR_INT:
+        *v = i128_of_const(intconst_make(e->int_lit.magnitude, e->int_lit.negative));
+        return PX_OK;
+    case EXPR_BOOL:
+        *v = i128_of_const(intconst_make(e->bool_lit.value ? 1u : 0u, false));
+        return PX_OK;
+    case EXPR_UNARY:
+        if ((r = pend_exact(s, e->unary.operand, &a, at)) != PX_OK) return r;
+        if (e->unary.op == UN_BITNOT) {
+            *v = i128_not(a);
+            return PX_OK;
+        }
+        if (e->unary.op != UN_NEG) return PX_NONCONST;
+        if (i128_neg(a, v)) return PX_OK;
+        *at = e;
+        return PX_OVERFLOW;
+    case EXPR_BINARY: {
+        OpClass k = binop_class(e->binary.op);
+        r = pend_exact(s, e->binary.lhs, &a, at);
+        if (r == PX_OVERFLOW || r == PX_DIVZERO) return r;
+        if (k == OPC_SHIFT) {
+            Expr *c = e->binary.rhs;
+            Exact n;
+            if (c) fold_here(s, c);
+            if (r != PX_OK || !c || !c->cv.known || !concrete(c->type)) return PX_NONCONST;
+            n = exact_of_bits(c->type, c->cv.bits);
+            if (i128_shift(e->binary.op, a, n.mag, n.neg, v)) return PX_OK;
+            *at = e;
+            return PX_OVERFLOW;
+        }
+        if (k != OPC_ARITH && k != OPC_BITWISE) return PX_NONCONST;
+        r2 = pend_exact(s, e->binary.rhs, &b, at);
+        if (r != PX_OK || r2 != PX_OK) return px_join(r, r2);
+        if (i128_binary(e->binary.op, a, b, v)) return PX_OK;
+        *at = e;
+        if ((e->binary.op == BIN_DIV || e->binary.op == BIN_MOD) && b.hi == 0 && b.lo == 0) return PX_DIVZERO;
+        return PX_OVERFLOW;
+    }
+    case EXPR_TERNARY:
+        if (!e->ternary.cond || !type_is_bool(e->ternary.cond->type)) return PX_NONCONST;
+        fold_here(s, e->ternary.cond);
+        if (!e->ternary.cond->cv.known) {
+            /* either branch may run: both must be valid */
+            r = pend_exact(s, e->ternary.then_, &a, at);
+            if (r == PX_OVERFLOW || r == PX_DIVZERO) return r;
+            r2 = pend_exact(s, e->ternary.else_, &b, at);
+            return px_join(PX_NONCONST, r2);
+        }
+        return pend_exact(s, e->ternary.cond->cv.bits ? e->ternary.then_ : e->ternary.else_, v, at);
+    default:
+        return PX_NONCONST;
+    }
+}
+
+/* E0310 for PX_OVERFLOW at `at`. */
+static void report_exact_overflow(Sema *s, Expr *at) {
+    Diagnostic *dg;
+    if (at->kind == EXPR_BINARY && binop_class(at->binary.op) == OPC_SHIFT && at->binary.rhs &&
+        at->binary.rhs->cv.known && concrete(at->binary.rhs->type) &&
+        exact_of_bits(at->binary.rhs->type, at->binary.rhs->cv.bits).neg) {
+        dg = diag_report(E(s), DIAG_E0310, at->span,
+                         "constant expression `%s` shifts by a negative count", sema_span_text(s, at->span));
+        diag_primary_label(E(s), dg, "a constant integer expression is computed exactly; the count must be 0 or more");
+        return;
+    }
+    dg = diag_report(E(s), DIAG_E0310, at->span,
+                     "constant expression `%s` is beyond the 128-bit range of constant arithmetic",
+                     sema_span_text(s, at->span));
+    diag_primary_label(E(s), dg, "this overflows");
+}
+
+/* Every node of a pending integer tree gets T; leaves their (wrapped) bits. */
+static void shape_int(Expr *e, const Type *T) {
+    if (!e || !untyped_num(e->type)) return;
+    e->type = T;
+    switch (e->kind) {
+    case EXPR_INT:
+        e->cv.known = true;
+        e->cv.bits = intconst_bits(intconst_make(e->int_lit.magnitude, e->int_lit.negative), T);
+        return;
+    case EXPR_BOOL:
+        e->cv.known = true;
+        e->cv.bits = e->bool_lit.value ? 1u : 0u;
+        return;
+    case EXPR_UNARY:
+        shape_int(e->unary.operand, T);
+        return;
+    case EXPR_BINARY:
+        shape_int(e->binary.lhs, T);
+        if (binop_class(e->binary.op) != OPC_SHIFT) shape_int(e->binary.rhs, T);
+        return;
+    case EXPR_TERNARY:
+        shape_int(e->ternary.then_, T);
+        shape_int(e->ternary.else_, T);
+        return;
+    default:
+        return;
+    }
+}
+
+/* Const context, integer or bool target: fold the compound pending tree `e`
+ * exactly, then range-check the result (E0310). false: it is not constant
+ * (the M2 rules apply, and the const check reports E0316 later, also for a
+ * division by zero). */
+static bool materialize_exact(Sema *s, Expr *e, const Type *T) {
+    I128 v;
+    Expr *at = e;
+    PxResult r = pend_exact(s, e, &v, &at);
+    Diagnostic *dg;
+    if (r == PX_NONCONST || r == PX_DIVZERO) return false;
+    if (r == PX_OVERFLOW) {
+        report_exact_overflow(s, at);
+        e->type = s->t_poison;
+        return true;
+    }
+    if (!i128_fits(v, T)) {
+        dg = diag_report(E(s), DIAG_E0310, e->span, "constant expression `%s` is %s, which does not fit in `%s`",
+                         sema_span_text(s, e->span), i128_str(&s->c->arena, v), type_name(T));
+        diag_primary_label(E(s), dg, "`%s` holds %s", type_name(T), range_str(s, T));
+        e->type = s->t_poison;
+        return true;
+    }
+    shape_int(e, T);
+    e->cv.known = true;
+    e->cv.bits = i128_bits(v, T);
+    return true;
+}
+
+/* ---- M3: pending trees at float types ----------------------------------------------- */
+
+/* THE KIND RULE (decision (1) of the M3 review, like Go's untyped
+ * constants): the kind of a pending tree is decided bottom-up by its types -
+ * an operator whose operands are all untyped integers (or bools) is an
+ * untyped INTEGER operation (TY_UNTYPED_INT), one with an untyped float
+ * operand an untyped FLOAT operation (TY_UNTYPED_FLOAT; conv_common). When
+ * the tree meets a float type T:
+ *   - every maximal integer-kind subtree is computed as an INTEGER: folded
+ *     exactly (I128: / truncates, % takes the dividend's sign, shifts and
+ *     bitwise operators as integers), then converted to T once, rounded to
+ *     nearest (i128_to_float). A division or remainder by zero in it is
+ *     E0316, a value beyond 128 bits E0310. In place, the subtree becomes
+ *     EXPR_CONV(T, cv.known) over itself shaped at i64 (u64 when a literal
+ *     needs it), whose nodes lowering never visits. Not constant (a ternary
+ *     condition or a shift count known only at run time): a ternary at the
+ *     top of the subtree becomes a T-typed ternary whose branches meet T
+ *     each on its own (recursively), so `c ? A : B` gives the same values
+ *     as with a constant condition; any other non-constant subtree (a
+ *     run-time ternary under an operator, `1 << k`) is materialised at
+ *     i64 / u64 and computed at run time as an integer there (wrapping like
+ *     any i64 arithmetic), then converted (EXPR_CONV). Its constant parts are
+ *     still checked first: a division by zero or a 128-bit overflow anywhere
+ *     in the subtree, in either operand order and in either branch of a
+ *     run-time ternary, is E0316 / E0310. A lone literal just gets T and its value
+ *     (S2'). So `x * (7 / 2)` is x * 3.0, `(7 / 2) + 0.5` is 3.5 and
+ *     `0 * -5` is +0.0;
+ *   - the float-kind operations are then computed at T operation by
+ *     operation (at f32 every leaf and intermediate result rounded to f32;
+ *     an integer operand converted to T first), folded when the whole tree
+ *     is constant: E0310 when an operation on finite operands overflows T. */
+
+/* A copy of e takes e's place under a new EXPR_CONV to T, which e becomes
+ * (so every pointer to e now points at the conversion). Returns the copy. */
+static Expr *conv_in_place(Sema *s, Expr *e, const Type *T) {
+    Expr *inner = ast_new_expr(&s->c->arena, e->kind, e->span);
+    *inner = *e;
+    inner->parens = 0;
+    inner->paren_span = span_none();
+    memset(&e->cv, 0, sizeof e->cv);
+    e->kind = EXPR_CONV;
+    e->sym = NULL;
+    e->type = T;
+    e->conv.operand = inner;
+    return inner;
+}
+
+/* The integer type an integer-kind subtree computes in at run time (or is
+ * shaped at when folded): i64, or u64 when a literal needs it. */
+static const Type *int_tree_type(Sema *s, const Expr *e) {
+    const Type *i64 = type_scalar(s->tt, TY_I64), *u64 = type_scalar(s->tt, TY_U64);
+    return leaves_fit(s, e, i64) || !leaves_fit(s, e, u64) ? i64 : u64;
+}
+
+/* The integer-kind pending tree e meets the float type T (see THE KIND RULE). */
+static void int_at_float(Sema *s, Expr *e, const Type *T) {
+    I128 v;
+    Expr *at = e, *inner;
+    PxResult r;
+    Diagnostic *dg;
+    if (e->kind == EXPR_INT || e->kind == EXPR_BOOL) {
+        /* a lone literal: one rounding from its value */
+        e->type = T;
+        e->cv.known = true;
+        e->cv.bits = 0;
+        if (e->kind == EXPR_BOOL) e->cv.f = e->bool_lit.value ? 1.0 : 0.0;
+        else e->cv.f = i128_to_float(i128_of_const(intconst_make(e->int_lit.magnitude, e->int_lit.negative)), T);
+        return;
+    }
+    r = pend_exact(s, e, &v, &at);
+    if (r == PX_OVERFLOW) {
+        report_exact_overflow(s, at);
+        e->type = s->t_poison;
+        return;
+    }
+    if (r == PX_DIVZERO) {
+        dg = diag_report(E(s), DIAG_E0316, at->binary.op_span,
+                         "`%s` divides by zero: an integer constant expression needs a value",
+                         sema_span_text(s, at->span));
+        diag_primary_label(E(s), dg, "the divisor is 0");
+        diag_note(E(s), dg, span_none(),
+                  "untyped integer constants are computed as integers, also when the result becomes `%s`",
+                  type_name(T));
+        diag_help(E(s), dg, "for a floating-point division make an operand a float: `1.0 HE HAD TO SPLIT 0` is "
+                            "infinity, `0.0 HE HAD TO SPLIT 0` NaN");
+        e->type = s->t_poison;
+        return;
+    }
+    if (r == PX_NONCONST && e->kind == EXPR_TERNARY) {
+        /* a run-time choice between integer-kind trees: each branch meets T
+         * on its own (exact, converted once), so `c ? A : B` is
+         * `c ? (T)A : (T)B` - the same values a constant condition gives */
+        int_at_float(s, e->ternary.then_, T);
+        int_at_float(s, e->ternary.else_, T);
+        e->type = type_is_poison(e->ternary.then_->type) || type_is_poison(e->ternary.else_->type) ? s->t_poison : T;
+        return;
+    }
+    inner = conv_in_place(s, e, T);
+    if (r == PX_OK) {
+        shape_int(inner, int_tree_type(s, inner));
+        e->cv.known = true;
+        e->cv.bits = 0;
+        e->cv.f = i128_to_float(v, T); /* always finite: |v| <= 2^127 */
+        return;
+    }
+    materialize(s, inner, int_tree_type(s, inner)); /* computed at run time */
+    if (type_is_poison(inner->type)) e->type = s->t_poison;
+}
+
+/* Every maximal integer-kind subtree of the float-kind pending tree e meets
+ * T; false when one of them had an error. */
+static bool ints_at_float(Sema *s, Expr *e, const Type *T) {
+    bool ok = true;
+    if (!e || !pending(e->type)) return true;
+    if (!untyped_float(e->type)) {
+        int_at_float(s, e, T);
+        return !type_is_poison(e->type);
+    }
+    switch (e->kind) {
+    case EXPR_UNARY:
+        return ints_at_float(s, e->unary.operand, T);
+    case EXPR_BINARY:
+        ok = ints_at_float(s, e->binary.lhs, T);
+        return ints_at_float(s, e->binary.rhs, T) && ok;
+    case EXPR_TERNARY:
+        ok = ints_at_float(s, e->ternary.then_, T);
+        return ints_at_float(s, e->ternary.else_, T) && ok;
+    default:
+        return true;
+    }
+}
+
+/* The value of a fully constant float-kind pending tree at the float type T
+ * (after ints_at_float: its integer-kind subtrees are T-typed, known or
+ * computed at run time). Every operation is rounded to T. PF_NONCONST: not
+ * fully constant; PF_OVERFLOW: *at is the leaf or operation whose finite
+ * operands overflow T. */
+typedef enum PfResult { PF_OK, PF_NONCONST, PF_OVERFLOW } PfResult;
+
+static PfResult pend_float(Sema *s, Expr *e, const Type *T, double *v, Expr **at) {
+    double a, b;
+    PfResult r;
+    if (!e) return PF_NONCONST;
+    if (!pending(e->type)) {
+        if (!e->cv.known || !type_is_float(e->type)) return PF_NONCONST;
+        *v = e->cv.f;
+        return PF_OK;
+    }
+    switch (e->kind) {
+    case EXPR_FLOAT:
+        *v = T->kind == TY_F32 ? (double)e->float_lit.value_f32 : e->float_lit.value;
+        if (*v > DBL_MAX || *v < -DBL_MAX) {
+            *at = e;
+            return PF_OVERFLOW;
+        }
+        return PF_OK;
+    case EXPR_UNARY:
+        if (e->unary.op != UN_NEG) return PF_NONCONST;
+        if ((r = pend_float(s, e->unary.operand, T, &a, at)) != PF_OK) return r;
+        *v = -a;
+        return PF_OK;
+    case EXPR_BINARY:
+        if (binop_class(e->binary.op) != OPC_ARITH) return PF_NONCONST;
+        if ((r = pend_float(s, e->binary.lhs, T, &a, at)) != PF_OK) return r;
+        if ((r = pend_float(s, e->binary.rhs, T, &b, at)) != PF_OK) return r;
+        if (!fold_float_binary(e->binary.op, T, a, b, v)) return PF_NONCONST;
+        if (float_op_overflows(e->binary.op, a, b, *v)) {
+            *at = e;
+            return PF_OVERFLOW;
+        }
+        return PF_OK;
+    case EXPR_TERNARY:
+        if (!e->ternary.cond || !type_is_bool(e->ternary.cond->type)) return PF_NONCONST;
+        fold_here(s, e->ternary.cond);
+        if (!e->ternary.cond->cv.known) return PF_NONCONST;
+        return pend_float(s, e->ternary.cond->cv.bits ? e->ternary.then_ : e->ternary.else_, T, v, at);
+    default:
+        return PF_NONCONST;
+    }
+}
+
+/* E0310: the literal or operation `at` of a constant expression gives a
+ * value beyond the range of T (it would be infinite). */
+static void report_float_range(Sema *s, const Expr *at, double v, const Type *T) {
+    Diagnostic *dg;
+    if (at->kind == EXPR_FLOAT)
+        dg = diag_report(E(s), DIAG_E0310, at->span,
+                         "floating-point constant `%s` (%.9g) is beyond the range of `%s`: it would be infinite",
+                         sema_span_text(s, at->span), v, type_name(T));
+    else
+        dg = diag_report(E(s), DIAG_E0310, at->span,
+                         "constant expression `%s` overflows `%s`: computed in `%s`, it would be infinite",
+                         sema_span_text(s, at->span), type_name(T), type_name(T));
+    diag_primary_label(E(s), dg, "`%s` holds finite values up to %.9g", type_name(T), type_float_max(T));
+    if (T->kind == TY_F32)
+        diag_help(E(s), dg, "use `f64`, or write the infinity you mean as `1.0 HE HAD TO SPLIT 0.0`");
+    else
+        diag_help(E(s), dg, "write the infinity you mean as `1.0 HE HAD TO SPLIT 0.0`");
+}
+
+/* Give every float-kind node of a pending tree the float type T; float
+ * literal leaves get their value at T (`leaves`: and must be finite there,
+ * E0310). Integer-kind subtrees were converted by ints_at_float. */
+static void shape_float(Sema *s, Expr *e, const Type *T, bool leaves) {
+    if (!e || !pending(e->type)) return;
+    e->type = T;
+    switch (e->kind) {
+    case EXPR_FLOAT: {
+        double v = T->kind == TY_F32 ? (double)e->float_lit.value_f32 : e->float_lit.value;
+        bool inf = v > DBL_MAX || v < -DBL_MAX;
+        if (leaves && inf) {
+            report_float_range(s, e, e->float_lit.value, T);
+            e->type = s->t_poison;
+            return;
+        }
+        e->cv.known = true;
+        e->cv.bits = 0;
+        e->cv.f = v;
+        return;
+    }
+    case EXPR_UNARY:
+        shape_float(s, e->unary.operand, T, leaves);
+        return;
+    case EXPR_BINARY:
+        shape_float(s, e->binary.lhs, T, leaves);
+        shape_float(s, e->binary.rhs, T, leaves);
+        return;
+    case EXPR_TERNARY:
+        shape_float(s, e->ternary.then_, T, leaves);
+        shape_float(s, e->ternary.else_, T, leaves);
+        return;
+    default:
+        return;
+    }
+}
+
+static void materialize_float(Sema *s, Expr *e, const Type *T) {
+    double v;
+    Expr *at = e;
+    PfResult r;
+    if (!untyped_float(e->type)) {
+        int_at_float(s, e, T);
+        return;
+    }
+    if (!ints_at_float(s, e, T)) {
+        e->type = s->t_poison;
+        return;
+    }
+    if (e->kind == EXPR_FLOAT) {
+        shape_float(s, e, T, true); /* one rounding from the literal */
+        return;
+    }
+    r = pend_float(s, e, T, &v, &at);
+    if (r == PF_NONCONST) {
+        shape_float(s, e, T, true); /* computed at T at run time */
+        return;
+    }
+    if (r == PF_OVERFLOW) {
+        report_float_range(s, at, at->kind == EXPR_FLOAT ? at->float_lit.value : v, T);
+        e->type = s->t_poison;
+        return;
+    }
+    shape_float(s, e, T, false);
+    e->cv.known = true;
+    e->cv.bits = 0;
+    e->cv.f = v;
+}
+
 /* Give the pending tree `e` the concrete type T (see the file comment). The
  * caller has checked conv_implicit(e->type, T) (or chosen T as a default). */
 static void materialize(Sema *s, Expr *e, const Type *T) {
-    if (!e || !untyped_num(e->type) || !concrete(T)) return;
+    if (!e || !pending(e->type) || !value_t(T)) return;
+    if (type_is_float(T)) {
+        materialize_float(s, e, T);
+        return;
+    }
+    if (untyped_float(e->type)) return; /* never implicit (the caller reported E0302) */
+    if (s->const_ctx && type_is_integer(T) && e->kind != EXPR_INT && e->kind != EXPR_BOOL &&
+        materialize_exact(s, e, T))
+        return;
     switch (e->kind) {
     case EXPR_INT: {
         IntConst v = literal_value(s, e, T);
@@ -208,12 +677,13 @@ static const Type *pick_default2(Sema *s, const Expr *a, const Expr *b, bool wid
 
 static const Type *pick_default(Sema *s, const Expr *e, bool wide) {
     if (e->type && e->type->kind == TY_UNTYPED_BOOL) return s->t_int;
+    if (untyped_float(e->type)) return s->t_f64;
     return pick_default2(s, e, NULL, wide);
 }
 
 void sema_default(Sema *s, Expr **pe, bool wide) {
     Expr *e = *pe;
-    if (!e || !untyped_num(e->type)) return;
+    if (!e || !pending(e->type)) return;
     materialize(s, e, pick_default(s, e, wide));
 }
 
@@ -234,12 +704,23 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     const char *ft = tdesc(s, from);
     switch (t->kind) {
     case TGT_ARG:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot pass %s as an `%s` argument of `%s`", ft,
+        dg = diag_report(E(s), DIAG_E0318, e->span, "mismatched types: cannot pass %s as an `%s` argument of `%s`", ft,
                          type_name(to), t->fname ? t->fname : "?");
+        if (t->param && t->param->name.name)
+            diag_note(E(s), dg, t->param->name.span, "parameter `%s` is `%s`", t->param->name.name, type_name(to));
         break;
     case TGT_RETURN:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot return %s from `%s`, which returns `%s`",
+        dg = diag_report(E(s), DIAG_E0319, e->span, "mismatched types: cannot return %s from `%s`, which returns `%s`",
                          ft, t->fname ? t->fname : "?", type_name(to));
+        break;
+    case TGT_CASE:
+        dg = diag_report(E(s), DIAG_E0302, e->span,
+                         "mismatched types: a case value of %s cannot match a switch value of type `%s`", ft,
+                         type_name(to));
+        break;
+    case TGT_BOUND:
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot bound a counting loop over `%s`", ft,
+                         type_name(to));
         break;
     case TGT_RESULT:
         dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to `%s`", ft, type_name(to));
@@ -258,6 +739,12 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     } else if (from && from->kind == TY_UNTYPED_INT && type_is_bool(to)) {
         diag_help(E(s), dg, "write `@NO PROBLEMO` or `@I LIED`, or compare: `%s IT'S NOT A TUMOR 0`",
                   sema_span_text(s, e->span));
+    } else if ((type_is_float(from) || untyped_float(from)) && type_is_bool(to)) {
+        diag_help(E(s), dg, "compare: `%s IT'S NOT A TUMOR 0.0`", sema_span_text(s, e->span));
+    } else if (type_is_bool(from) && type_is_float(to)) {
+        diag_help(E(s), dg, "a bool never converts to a float; cast through an integer: "
+                            "`I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
+                  type_name(to), sema_span_text(s, e->span));
     } else if (conv_cast_ok(from, to)) {
         diag_help(E(s), dg, "convert explicitly: `I'M A COP YOU IDIOT(%s, %s)`", type_name(to),
                   sema_span_text(s, e->span));
@@ -273,12 +760,12 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
     from = e->type;
     if (!from || !to || type_is_poison(from) || type_is_poison(to)) return;
     if (from == to) return;
-    if (untyped_num(from)) {
+    if (pending(from)) {
         if (conv_implicit(from, to)) materialize(s, e, to);
         else report_e0302(s, e, t);
         return;
     }
-    if (concrete(from) && conv_implicit(from, to)) {
+    if (value_t(from) && conv_implicit(from, to)) {
         wrap_conv(s, pe, to);
         return;
     }
@@ -290,8 +777,8 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
 static void to_operand(Sema *s, Expr **pe, const Type *to) {
     Expr *e = *pe;
     if (!e || !e->type || !to || type_is_poison(e->type) || type_is_poison(to)) return;
-    if (untyped_num(to)) return; /* still pending */
-    if (untyped_num(e->type)) {
+    if (pending(to)) return; /* still pending */
+    if (pending(e->type)) {
         materialize(s, e, to);
         return;
     }
@@ -326,6 +813,9 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what) {
                                           : "%s needs a `bool` or integer operand, not %s",
                                      what, tdesc(s, t));
         diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
+        if (type_is_float(t) || untyped_float(t))
+            diag_help(E(s), dg, "floats are not truth values; compare explicitly: `%s IT'S NOT A TUMOR 0.0`",
+                      sema_span_text(s, e->span));
         e->type = s->t_poison;
     }
 }
@@ -345,8 +835,8 @@ const Type *sema_type_expr(Sema *s, TypeExpr *te) {
     t = type_lookup(s->tt, te->name.name);
     te->type = t;
     if (!t && te->name.name) {
-        static const char *const names[] = {"i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
-                                            "int", "bool"};
+        static const char *const names[] = {"i8",  "i16",   "i32", "i64",  "isize", "u8",  "u16",
+                                            "u32", "u64",   "usize", "int", "bool", "f32", "f64"};
         StrId cands[sizeof names / sizeof names[0]];
         size_t i;
         StrId sug;
@@ -355,7 +845,20 @@ const Type *sema_type_expr(Sema *s, TypeExpr *te) {
         sug = suggest_name(te->name.name, cands, sizeof names / sizeof names[0]);
         diag_primary_label(E(s), dg, "not a type");
         if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
-        else diag_help(E(s), dg, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32) and bool");
+        else diag_help(E(s), dg, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32), bool, f32 and f64");
+    }
+    return t;
+}
+
+const Type *sema_value_type(Sema *s, TypeExpr *te, const char *what) {
+    const Type *t;
+    if (!te) return NULL;
+    t = sema_type_expr(s, te);
+    if (!t) return s->t_poison;
+    if (type_is_void(t)) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0307, te->span, "`void` is not a value type: %s cannot be `void`", what);
+        diag_primary_label(E(s), dg, "only a function's return type can be `void`");
+        return s->t_poison;
     }
     return t;
 }
@@ -368,11 +871,15 @@ static StrId suggest_visible(Sema *s, StrId name) {
     const FuncDecl *f;
     StrId *cands = NULL;
     size_t i;
-    if (!s->fn) return NULL;
-    f = &s->fn->func;
+    static const FuncDecl none;
+    f = s->fn ? &s->fn->func : &none;
     for (i = 0; i < vec_len(f->locals); i++) {
         Symbol *l = f->locals[i];
         if (scope_lookup_value(s->scope, l->name) == l) vec_push(&s->c->arena, cands, l->name);
+    }
+    for (i = 0; i < vec_len(s->m->globals); i++) { /* M3: globals and constants */
+        const Symbol *g = s->m->globals[i]->var.sym;
+        if (g && scope_lookup_value(s->scope, g->name) == g) vec_push(&s->c->arena, cands, g->name);
     }
     return suggest_name(name, cands, vec_len(cands));
 }
@@ -471,6 +978,20 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
                   sema_span_text(s, type_is_signed(sug) == type_is_signed(l->type) ? r->span : l->span));
         return;
     }
+    if (err == DIAG_E0312) {
+        const Expr *fl = type_is_float(l->type) || untyped_float(l->type) ? l : r, *in = fl == l ? r : l;
+        dg = diag_report(E(s), DIAG_E0312, op_span, "cannot mix floating-point and integer operands in %s: %s and %s",
+                         ctx ? ctx : arena_printf(&s->c->arena, "`%s`", ot), tdesc(s, l->type), tdesc(s, r->type));
+        diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
+        diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
+        diag_note(E(s), dg, span_none(), "an integer never converts implicitly to a float, nor a float to an integer");
+        if (type_is_float(fl->type))
+            diag_help(E(s), dg, "convert the integer: `I'M A COP YOU IDIOT(%s, %s)`", type_name(fl->type),
+                      sema_span_text(s, in->span));
+        else
+            diag_help(E(s), dg, "convert one operand with `I'M A COP YOU IDIOT(T, ...)`");
+        return;
+    }
     dg = diag_report(E(s), DIAG_E0313, op_span, "mismatched operand types in %s: %s and %s",
                      ctx ? ctx : arena_printf(&s->c->arena, "`%s`", ot), tdesc(s, l->type), tdesc(s, r->type));
     diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
@@ -486,6 +1007,10 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
  * as print arguments and conditions; sema.h "no target"). `other` is the
  * other operand (or NULL). */
 static void settle_operand(Sema *s, Expr **pe, const Type *typing, const Expr *other) {
+    if (untyped_float(typing)) {
+        materialize(s, *pe, s->t_f64);
+        return;
+    }
     if (!typing || !untyped_num(typing)) {
         to_operand(s, pe, typing);
         return;
@@ -517,7 +1042,7 @@ static const Type *check_binary(Sema *s, Expr *e) {
         sema_to_bool(s, &e->binary.rhs, false, ot);
         return s->t_bool;
     }
-    if (untyped_num(ty.result)) {
+    if (pending(ty.result)) {
         /* every operand is untyped: the tree stays pending; a shift count
          * takes its own type (an untyped count: int) now */
         if (k == OPC_SHIFT) to_operand(s, &e->binary.rhs, ty.rhs);
@@ -527,8 +1052,10 @@ static const Type *check_binary(Sema *s, Expr *e) {
         settle_operand(s, &e->binary.lhs, ty.lhs, NULL);
         to_operand(s, &e->binary.rhs, ty.rhs);
     } else {
-        /* both pending (a comparison of constants): one type for both */
-        const Type *both = untyped_num(ty.lhs) && untyped_num(ty.rhs) &&
+        /* both pending (a comparison of constants): one type for both
+         * (M3: f64 when either is an untyped float) */
+        const Type *both = untyped_float(ty.lhs) || untyped_float(ty.rhs) ? s->t_f64
+                           : untyped_num(ty.lhs) && untyped_num(ty.rhs) &&
                                    !(ty.lhs->kind == TY_UNTYPED_BOOL && ty.rhs->kind == TY_UNTYPED_BOOL)
                                ? pick_default2(s, e->binary.lhs, e->binary.rhs, true)
                                : NULL;
@@ -562,7 +1089,7 @@ static const Type *check_unary(Sema *s, Expr *e) {
         diag_primary_label(E(s), dg, "this is %s", tdesc(s, ot));
         return s->t_poison;
     }
-    if (untyped_num(ty.result)) return ty.result; /* pending (an untyped bool operand counts as 1 / 0) */
+    if (pending(ty.result)) return ty.result; /* pending (an untyped bool operand counts as 1 / 0) */
     to_operand(s, &e->unary.operand, ty.lhs);
     return ty.result;
 }
@@ -589,31 +1116,46 @@ static const Type *check_ternary(Sema *s, Expr *e) {
                              "the branches of `IF IT BLEEDS`");
         return s->t_poison;
     }
-    if (untyped_num(common)) return common; /* pending */
+    if (pending(common)) return common; /* pending */
     to_operand(s, &e->ternary.then_, common);
     to_operand(s, &e->ternary.else_, common);
     return common;
 }
 
 static const Type *check_cast(Sema *s, Expr *e) {
-    const Type *to = sema_type_expr(s, e->cast.to), *from;
+    const Type *to = sema_value_type(s, e->cast.to, "a cast"), *from;
     if (!e->cast.operand) return s->t_poison;
     from = sema_expr(s, e->cast.operand);
-    if (!to) return s->t_poison;
+    if (!to || type_is_poison(to)) return s->t_poison;
     if (type_is_poison(from)) return to;
-    if (!concrete(to) || !conv_cast_ok(from, to)) {
+    if (!value_t(to) || !conv_cast_ok(from, to)) {
         Diagnostic *dg = diag_report(E(s), DIAG_E0304, e->span, "invalid cast from %s to `%s`", tdesc(s, from),
                                      type_name(to));
         diag_label(E(s), dg, e->cast.operand->span, "this is %s", tdesc(s, from));
         if (from->kind == TY_UNTYPED_STR)
             diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
+        else if (type_is_bool(to) && (type_is_float(from) || untyped_float(from)))
+            diag_help(E(s), dg, "floats are not truth values; compare: `%s IT'S NOT A TUMOR 0.0`",
+                      sema_span_text(s, e->cast.operand->span));
+        else if (type_is_float(to) && (type_is_bool(from) || from->kind == TY_UNTYPED_BOOL))
+            diag_help(E(s), dg, "cast through an integer: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
+                      type_name(to), sema_span_text(s, e->cast.operand->span));
         return to;
     }
-    if (from->kind == TY_UNTYPED_BOOL) {
+    if (untyped_float(from)) {
+        /* to a float: the constant at that type (one rounding); to an
+         * integer: as f64, then saturating (§4.2) */
+        materialize(s, e->cast.operand, type_is_float(to) ? to : s->t_f64);
+    } else if (from->kind == TY_UNTYPED_BOOL) {
         materialize(s, e->cast.operand, type_is_bool(to) ? to : s->t_bool);
+    } else if (from->kind == TY_UNTYPED_INT && type_is_float(to)) {
+        /* a float target: the kind rule, as for any float context - folded
+         * exactly as an integer, converted once (`I'M A COP YOU IDIOT(f64,
+         * 1 << 70)` is 2^70, `(f64, 1 / 0)` is E0316) */
+        materialize(s, e->cast.operand, to);
     } else if (from->kind == TY_UNTYPED_INT) {
-        /* the constant is taken as i64 (u64 if it needs it), then converted
-         * like any value: I'M A COP YOU IDIOT(u8, 300) is 44 */
+        /* to an integer: the constant is taken as i64 (u64 if it needs it),
+         * then converted like any value: I'M A COP YOU IDIOT(u8, 300) is 44 */
         const Type *i64 = type_scalar(s->tt, TY_I64), *u64 = type_scalar(s->tt, TY_U64);
         materialize(s, e->cast.operand, leaves_fit(s, e->cast.operand, i64) ? i64
                                         : leaves_fit(s, e->cast.operand, u64) ? u64 : i64);
@@ -626,8 +1168,14 @@ static const Type *check_intrinsic(Sema *s, Expr *e) {
     if (e->intrinsic.which != INTR_MIN && e->intrinsic.which != INTR_MAX) return s->t_poison; /* E0009 / E0199 */
     t = sema_type_expr(s, e->intrinsic.type_arg);
     if (!t) return s->t_poison;
+    if (type_is_float(t)) { /* M3: the finite extremes (S25) */
+        e->cv.known = true;
+        e->cv.bits = 0;
+        e->cv.f = e->intrinsic.which == INTR_MIN ? -type_float_max(t) : type_float_max(t);
+        return t;
+    }
     if (!type_is_integer(t)) {
-        Diagnostic *dg = diag_report(E(s), DIAG_E0303, e->intrinsic.type_arg->span, "`@%s` needs an integer type, not `%s`",
+        Diagnostic *dg = diag_report(E(s), DIAG_E0303, e->intrinsic.type_arg->span, "`@%s` needs an integer or floating-point type, not `%s`",
                                      e->intrinsic.name ? e->intrinsic.name : (e->intrinsic.which == INTR_MIN ? "min" : "max"),
                                      type_name(t));
         diag_primary_label(E(s), dg, "this is `%s`", type_name(t));
@@ -638,6 +1186,16 @@ static const Type *check_intrinsic(Sema *s, Expr *e) {
     e->cv.bits = e->intrinsic.which == INTR_MIN ? type_min_bits(t) : type_max_bits(t);
     return t;
 }
+
+/* Only statements hold these (STMT_CALL, ASSIGN_CHAIN); the parser never
+ * puts them in an expression, so this is defensive. */
+static const Type *not_an_operand(Sema *s, const Expr *e) {
+    Diagnostic *dg = diag_report(E(s), DIAG_E0199, e->span, "this form cannot be used inside an expression");
+    diag_help(E(s), dg, "call it on its own line: `GET YOUR ASS TO MARS r` / `DO IT NOW f a b`, or write `f(a, b)`");
+    return s->t_poison;
+}
+
+static const Type *check_call_expr(Sema *s, Expr *e);
 
 const Type *sema_expr(Sema *s, Expr *e) {
     const Type *t = s->t_poison;
@@ -661,9 +1219,24 @@ const Type *sema_expr(Sema *s, Expr *e) {
     case EXPR_STRING:
         t = s->t_ustr;
         break;
-    case EXPR_NAME:
-        sema_resolve_value(s, e, true);
+    case EXPR_NAME: {
+        Symbol *sym = sema_resolve_value(s, e, true);
+        if (sym && sym->kind == SYM_CONST) {
+            /* M3: every use of a constant is its value (S2', S17) */
+            if (!type_is_poison(e->type) && sym->var && sym->var->init && sym->var->init->cv.known)
+                e->cv = sym->var->init->cv;
+            else e->type = s->t_poison;
+        } else if (sym && s->const_ctx) {
+            Diagnostic *dg = diag_report(E(s), DIAG_E0316, e->span, "`%s` is not a compile-time constant", sym->name);
+            diag_primary_label(E(s), dg, "this is a %s", sym->kind == SYM_GLOBAL ? "global variable"
+                                                         : sym->kind == SYM_PARAM ? "parameter" : "variable");
+            diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
+            diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
+                                "casts and operators");
+            e->type = s->t_poison;
+        }
         return e->type;
+    }
     case EXPR_UNARY:
         t = check_unary(s, e);
         break;
@@ -681,17 +1254,16 @@ const Type *sema_expr(Sema *s, Expr *e) {
         break;
     case EXPR_CONV:
         return e->type; /* created by sema: already typed */
-    case EXPR_CALL:
-    case EXPR_CHAIN:
-    case EXPR_READ_INT: {
-        /* only statements hold these (STMT_CALL, ASSIGN_CHAIN); calls in
-         * expressions arrive with typed functions in M3 (the parser reports
-         * them), so this is defensive */
-        Diagnostic *dg = diag_report(E(s), DIAG_E0199, e->span, "calls inside expressions are not supported yet (M3)");
-        diag_help(E(s), dg, "call it on its own line: `GET YOUR ASS TO MARS r` / `DO IT NOW f a b`");
-        t = s->t_poison;
+    case EXPR_FLOAT:
+        t = s->t_ufloat; /* materialised (cv) when it meets its type */
         break;
-    }
+    case EXPR_CALL:
+        t = e->call.form == CALL_PAREN ? check_call_expr(s, e) : not_an_operand(s, e);
+        break;
+    case EXPR_CHAIN:
+    case EXPR_READ_INT:
+        t = not_an_operand(s, e);
+        break;
     }
     e->type = t;
     return t;
@@ -740,6 +1312,16 @@ void sema_check_chain(Sema *s, Expr *chain, const Target *acc) {
         }
         if (k == OPC_SHIFT) {
             to_operand(s, &st->operand, ty.rhs);
+            continue;
+        }
+        if ((k == OPC_REL || k == OPC_EQ) && type_is_float(T)) {
+            /* M3: the step's bool result cannot go back into a float */
+            Diagnostic *dg = diag_report(E(s), DIAG_E0302, st->op_span,
+                                         "mismatched types: this `%s` step gives a `bool`, which cannot be stored in "
+                                         "the `%s` accumulator",
+                                         op_text(s, st->op_span, st->op), type_name(T));
+            diag_label(E(s), dg, acc->span, "this is `%s`", type_name(T));
+            diag_help(E(s), dg, "compare in a one-line expression and store the result in a `bool`");
             continue;
         }
         if (ty.lhs != T) {
@@ -839,63 +1421,115 @@ static void resplit_fixit(Sema *s, const Expr *call) {
     diag_fixit(e, d, whole, strbuf_cstr(&fix));
 }
 
-/* The MARS target receives the call's `int` result. */
-static void check_result_target(Sema *s, Expr *target, Symbol *tsym, const char *fname) {
+/* The MARS target receives the call's result (type `rt`: i32 for a legacy
+ * method or a read, M3: the callee's return type). */
+static void check_result_target(Sema *s, Expr *target, Symbol *tsym, const char *fname, const Type *rt) {
     const Type *T;
     Diagnostic *dg;
-    if (!tsym) return;
+    if (!tsym || !rt || type_is_poison(rt)) return;
     T = tsym->type;
-    if (!T || type_is_poison(T) || conv_implicit(s->t_int, T)) return;
-    dg = diag_report(E(s), DIAG_E0302, target->span, "mismatched types: cannot assign `i32` (the result of %s) to `%s`",
-                     fname, type_name(T));
+    if (!T || type_is_poison(T) || conv_implicit(rt, T)) return;
+    dg = diag_report(E(s), DIAG_E0302, target->span, "mismatched types: cannot assign `%s` (the result of %s) to `%s`",
+                     type_name(rt), fname, type_name(T));
     diag_primary_label(E(s), dg, "this is `%s`", type_name(T));
     diag_note(E(s), dg, tsym->decl_span, "`%s` declared here", tsym->name);
-    diag_help(E(s), dg, "receive it in an `int` variable, then convert with `I'M A COP YOU IDIOT(%s, ...)`",
-              type_name(T));
+    diag_help(E(s), dg, "receive it in a variable of type `%s`, then convert with `I'M A COP YOU IDIOT(%s, ...)`",
+              type_name(rt), type_name(T));
+}
+
+bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym) {
+    Diagnostic *dg;
+    if (!sym || sym->kind != SYM_CONST) return false;
+    dg = diag_report(E(s), DIAG_E0210, target->span, "cannot assign to `%s`: it is a constant (`ICE TO SEE YOU`)",
+                     sym->name);
+    diag_primary_label(E(s), dg, "a constant never changes");
+    diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
+    diag_help(E(s), dg, "declare it with `HEY CHRISTMAS TREE` to make it a variable");
+    return true;
+}
+
+/* Arguments of a call to `fn` (NULL: unresolved, already reported): each is
+ * converted to its parameter's type (S13; E0318, E0310 for an untyped
+ * constant); then the arity (E0207, legacy wording, every form). */
+static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
+    const FuncSig *sig = fn ? fn->sig : NULL;
+    size_t i, nargs = vec_len(call->call.args);
+    bool saved_paren = s->paren_arg, saved_atoms = s->legacy_atoms;
+    s->paren_arg = call->call.form == CALL_PAREN;
+    s->legacy_atoms = call->call.form == CALL_LEGACY;
+    for (i = 0; i < nargs; i++) {
+        Expr **pa = &call->call.args[i];
+        if (!*pa) continue;
+        sema_expr(s, *pa);
+        if (sig && i < sig->nparams) {
+            Target t;
+            memset(&t, 0, sizeof t);
+            t.kind = TGT_ARG;
+            t.type = sig->params[i];
+            t.span = span_none();
+            t.fname = fn->name;
+            t.param = i < vec_len(fn->owner->func.params) ? &fn->owner->func.params[i] : NULL;
+            sema_coerce(s, pa, &t);
+        } else {
+            sema_default(s, pa, false);
+        }
+        sema_fold(s, *pa);
+    }
+    s->paren_arg = saved_paren;
+    s->legacy_atoms = saved_atoms;
+    if (sig && nargs != sig->nparams) {
+        unsigned want = (unsigned)sig->nparams;
+        Diagnostic *dg = diag_report(E(s), DIAG_E0207, call->span,
+                                     "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: %s (EXPECTED: %u, GOT: %u)",
+                                     fn->name, want, (unsigned)nargs);
+        if (nargs > 0 && !span_is_none(call->call.args_span)) {
+            diag_label(E(s), dg, call->call.args_span, "%u argument%s given", (unsigned)nargs, nargs == 1 ? "" : "s");
+        }
+        diag_note(E(s), dg, fn->decl_span, "`%s` takes %u parameter%s", fn->name, want, want == 1 ? "" : "s");
+    }
+}
+
+/* M3: f(a, b) inside an expression: a value of the callee's return type. */
+static const Type *check_call_expr(Sema *s, Expr *e) {
+    Symbol *fn;
+    Diagnostic *dg;
+    if (s->const_ctx) {
+        dg = diag_report(E(s), DIAG_E0316, e->span, "a function call is not a compile-time constant");
+        diag_primary_label(E(s), dg, "calls run at run time");
+        diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
+                            "casts and operators");
+        return s->t_poison;
+    }
+    fn = resolve_callee(s, e);
+    check_call_args(s, e, fn);
+    if (!fn || !fn->sig || type_is_poison(fn->sig->ret)) return s->t_poison;
+    if (type_is_void(fn->sig->ret)) {
+        dg = diag_report(E(s), DIAG_E0308, e->span, "`%s` returns no value, but its call is used as one", fn->name);
+        diag_primary_label(E(s), dg, "this call gives nothing");
+        diag_note(E(s), dg, fn->decl_span, "`%s` has no `GIVE THESE PEOPLE AIR` type (it is `void`)", fn->name);
+        diag_help(E(s), dg, "call it as a statement: `DO IT NOW %s(...)`, or make it return a value", fn->name);
+        return s->t_poison;
+    }
+    return fn->sig->ret;
 }
 
 void sema_check_call_stmt(Sema *s, Stmt *st) {
     Expr *call = st->call.call;
     Expr *target = st->call.target;
     Symbol *fn = NULL, *tsym;
-    size_t i, nargs;
     const char *fname = "the read";
+    const Type *rt = NULL;
 
     if (call && call->kind == EXPR_CALL) {
-        bool saved_paren = s->paren_arg, saved_atoms = s->legacy_atoms;
-        Target t;
         if (call->call.form == CALL_LEGACY && call->call.resplit) resplit_fixit(s, call);
         fn = resolve_callee(s, call);
-        nargs = vec_len(call->call.args);
-        memset(&t, 0, sizeof t);
-        t.kind = TGT_ARG;
-        t.type = s->t_int; /* legacy parameters are `int` */
-        t.span = span_none();
-        t.fname = fn ? fn->name : (call->call.callee ? call->call.callee->name.name : NULL);
-        s->paren_arg = call->call.form == CALL_PAREN;
-        s->legacy_atoms = call->call.form == CALL_LEGACY;
-        for (i = 0; i < nargs; i++) {
-            sema_expr(s, call->call.args[i]);
-            sema_coerce(s, &call->call.args[i], &t);
-            sema_fold(s, call->call.args[i]);
-        }
-        s->paren_arg = saved_paren;
-        s->legacy_atoms = saved_atoms;
-        call->type = fn && symbol_returns_value(fn) ? s->t_int : NULL;
-        if (fn && nargs != symbol_arity(fn)) {
-            unsigned want = (unsigned)symbol_arity(fn);
-            Diagnostic *dg = diag_report(E(s), DIAG_E0207, call->span,
-                                         "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: %s (EXPECTED: %u, GOT: %u)",
-                                         fn->name, want, (unsigned)nargs);
-            if (nargs > 0 && !span_is_none(call->call.args_span)) {
-                diag_label(E(s), dg, call->call.args_span, "%u argument%s given", (unsigned)nargs,
-                           nargs == 1 ? "" : "s");
-            }
-            diag_note(E(s), dg, fn->decl_span, "`%s` takes %u parameter%s", fn->name, want, want == 1 ? "" : "s");
-        }
+        check_call_args(s, call, fn);
+        /* S13: the call's type is the callee's return type (void included) */
+        call->type = fn && fn->sig ? fn->sig->ret : s->t_poison;
+        rt = call->type;
         if (fn) fname = arena_printf(&s->c->arena, "`%s`", fn->name);
     } else if (call) {
-        if (call->kind == EXPR_READ_INT) call->type = s->t_int;
+        if (call->kind == EXPR_READ_INT) call->type = rt = s->t_int;
         if (call->kind == EXPR_READ_INT && !target && s->d.t1) {
             /* CallReadMethodNode("") looked up the variable "" */
             Diagnostic *dg = diag_report(E(s), DIAG_E0109, st->span,
@@ -914,7 +1548,8 @@ void sema_check_call_stmt(Sema *s, Stmt *st) {
         return;
     }
     tsym = sema_resolve_value(s, target, false);
-    if (fn && !symbol_returns_value(fn)) {
+    if (sema_reject_const_target(s, target, tsym)) return;
+    if (fn && fn->sig && type_is_void(fn->sig->ret)) {
         Diagnostic *dg = diag_report(E(s), DIAG_E0301, target->span,
                                      "CANNOT ASSIGN VALUE TO VARIABLE %s, METHOD %s IS A TYPE OF VOID",
                                      target->name.name ? target->name.name : "?", fn->name);
@@ -923,5 +1558,75 @@ void sema_check_call_stmt(Sema *s, Stmt *st) {
                   target->name.name ? target->name.name : "?", fn->name);
         return;
     }
-    if (call && (call->kind == EXPR_READ_INT || fn)) check_result_target(s, target, tsym, fname);
+    if (call && (call->kind == EXPR_READ_INT || fn)) check_result_target(s, target, tsym, fname, rt);
+}
+
+/* ---- M3: constant expressions ---------------------------------------------------------- */
+
+/* The innermost node of a constant expression that did not fold. */
+static void blame_nonconst(Sema *s, Expr *e) {
+    Diagnostic *dg;
+    for (;;) {
+        Expr *next = NULL;
+        switch (e->kind) {
+        case EXPR_UNARY:
+            next = e->unary.operand;
+            break;
+        case EXPR_BINARY:
+            next = e->binary.lhs && !e->binary.lhs->cv.known ? e->binary.lhs : e->binary.rhs;
+            break;
+        case EXPR_TERNARY:
+            next = e->ternary.cond && !e->ternary.cond->cv.known ? e->ternary.cond
+                   : e->ternary.cond && e->ternary.cond->cv.bits ? e->ternary.then_
+                                                                 : e->ternary.else_;
+            break;
+        case EXPR_CAST:
+            next = e->cast.operand;
+            break;
+        case EXPR_CONV:
+            next = e->conv.operand;
+            break;
+        default:
+            break;
+        }
+        if (!next || next->cv.known) break;
+        e = next;
+    }
+    if (e->kind == EXPR_BINARY && (e->binary.op == BIN_DIV || e->binary.op == BIN_MOD) && e->binary.rhs &&
+        e->binary.rhs->cv.known && !type_is_float(e->binary.rhs->type)) {
+        dg = diag_report(E(s), DIAG_E0316, e->binary.op_span, "`%s` divides by zero: not a compile-time constant",
+                         sema_span_text(s, e->span));
+        diag_primary_label(E(s), dg, "the divisor is 0");
+        return;
+    }
+    dg = diag_report(E(s), DIAG_E0316, e->span, "`%s` is not a compile-time constant", sema_span_text(s, e->span));
+    diag_primary_label(E(s), dg, "its value is only known at run time");
+}
+
+const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t) {
+    bool saved = s->const_ctx;
+    uint32_t errs = s->c->diag.error_count;
+    const Type *ty;
+    Expr *e;
+    if (!*pe) return s->t_poison;
+    s->const_ctx = true;
+    ty = sema_expr(s, *pe);
+    if (ty && ty->kind == TY_UNTYPED_STR) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0302, (*pe)->span, "mismatched types: a constant cannot hold a string literal");
+        diag_primary_label(E(s), dg, "this is a string literal");
+        diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
+        (*pe)->type = s->t_poison;
+    } else if (t && t->type) {
+        sema_coerce(s, pe, t);
+    } else {
+        sema_default(s, pe, false);
+    }
+    e = *pe;
+    if (s->c->diag.error_count == errs && e->type && !type_is_poison(e->type)) {
+        sema_fold_const(s, e);
+        if (s->c->diag.error_count == errs && !e->cv.known) blame_nonconst(s, e);
+    }
+    s->const_ctx = saved;
+    if (s->c->diag.error_count != errs || !e->type) return s->t_poison;
+    return e->type;
 }

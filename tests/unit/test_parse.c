@@ -11,7 +11,7 @@
  *   - §4.1: soft BULLSHIT / CHILL, atom-list re-splitting with W0001 and its
  *     fix-it (default dialect only), negative-literal atoms, E0011, E0107,
  *     E0008, and the --std=t1 rejections (E0109);
- *   - M3+ syntax: exactly one E0199 per construct, with recovery (the M2
+ *   - M4+ syntax: exactly one E0199 per construct, with recovery (the M2
  *     syntax is tested in test_parse_expr.c, which also checks that every
  *     ArnoldC 2 form is one E0109 under --std=t1);
  *   - block-stack errors (E0103 naming the opener and what was found,
@@ -718,17 +718,21 @@ static void test_unsupported(TestState *ts) {
          * E0103): in M2 it is an expression missing its operand */
         {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 19, 1},
         {"IT'S SHOWTIME\nTALK TO THE HAND (1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0113, 2, 20, 1},
-        /* calls inside expressions (M3) */
-        {"IT'S SHOWTIME\nTALK TO THE HAND f(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 19, 1},
-        /* typed headers */
-        {"LISTEN TO ME VERY CAREFULLY f(a: i64)\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", DIAG_E0199, 1, 30, 1},
-        {"LISTEN TO ME VERY CAREFULLY f\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a: i32\n"
-         "TALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
-         DIAG_E0199, 2, 53, 1},
-        {"LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR i64\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
-         DIAG_E0199, 2, 23, 1},
-        {"IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 1,
+        /* calls of anything but a function name (function values, M5); M3
+         * accepts `f(1)` inside expressions */
+        {"IT'S SHOWTIME\nTALK TO THE HAND (f)(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 21,
          1},
+        /* M3 accepts typed headers, main's exit status and THERE IS NO BATHROOM
+         * (void); these stay later (`*void` is M4) */
+        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK THERE IS NO BATHROOM\nTALK TO THE HAND \"a\"\n"
+         "HASTA LA VISTA, BABY\n",
+         DIAG_E0199, 1, 55, 1},
+        {"IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\nTALK TO THE HAND \"a\"\n"
+         "YOU HAVE BEEN TERMINATED\n",
+         DIAG_E0199, 2, 1, 1},
+        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 13,
+         1},
+        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 1, 1},
         /* the 2.0 panic statement */
         {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
          DIAG_E0199, 2, 1, 1},

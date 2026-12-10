@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_conv_tests.py - the conversion-matrix corpus (REWRITE_PLAN §4.2, §8 M2 exit).
+"""gen_conv_tests.py - the conversion-matrix corpus (REWRITE_PLAN §4.2, §8 M2 and M3 exits).
 
 Writes tests/lang/m2/conv/*.arnoldc, one group of tests per ROW of the integer
 and bool conversion matrix (src/sema/conv.c, conv_table), so that every cell
@@ -51,17 +51,63 @@ rules in §4.2: implicit conversions are lossless widenings (same signedness to
 a wider type, unsigned to a strictly wider signed type, isize/usize counting as
 32..64 bits) and bool -> integer; casts follow C.
 
+M3 (floats) writes tests/lang/m3/conv/*.arnoldc for the f32 / f64 rows and
+columns of the same matrix (cells 'I' integer -> float, 'S' saturating float
+-> integer, 'R' f64 -> f32, 'W' f32 -> f64, '-' bool <-> float), leaving the
+M2 files untouched:
+    implicit_ok_<f>.arnoldc      the implicit cells of a float row (f32 -> f32,
+                                 f64; f64 -> f64), as initialiser and as
+                                 assignment, with boundary values (NaN, +-inf,
+                                 -0, subnormals, FLT_MAX, ...) printed in the
+                                 shortest round-trip form (§4.11)
+    implicit_err_<f>.arnoldc     every other cell of a float row: E0302
+    implicit_err_to_float.arnoldc  every integer / bool row into f32 and f64:
+                                 E0302 (only untyped constants convert to a
+                                 float implicitly)
+    implicit_use_err_<f>.arnoldc a failing test per implicit cell: the 'W'
+                                 cell's widened result cannot go back into f32
+                                 (E0302); identity: an f32 constant out of
+                                 range (E0310), f64 bitwise (E0303)
+    cast_<f>.arnoldc             every cell of a float row but bool through a
+                                 cast: saturating float -> integer (NaN -> 0,
+                                 +-inf and out of range -> the type's
+                                 extremes, otherwise truncation toward zero),
+                                 f64 -> f32 rounding (overflow -> +-inf)
+    cast_to_float.arnoldc        every integer row cast to f32 and f64 (round
+                                 to nearest, ties to even)
+    cast_err_float.arnoldc       bool <-> float casts and untyped bool / float
+                                 constants cast across the '-' cells: E0304
+    operand_ok_<f>.arnoldc       == and < between f32 and f64 (the f32
+                                 widens), NaN compares unequal
+    operand_err_<f>.arnoldc      a float next to every integer type (E0312),
+                                 next to a bool (== : E0313, + : E0303), and
+                                 the operators floats do not have (E0303)
+    truthiness_err_float.arnoldc a float as a condition (E0306) or logical
+                                 operand (E0303)
+    untyped_float.arnoldc / untyped_float_err.arnoldc
+                                 untyped constants with float targets
+The float arithmetic is exact: literals are parsed into fractions and rounded
+to binary32 / binary64 here (round to nearest, ties to even, with subnormals and
+overflow), and the shortest round-trip text of §4.11 is searched digit count by
+digit count against that rounding, so nothing depends on the host's strtof.
+
 The output is committed; rerun after changing the matrix:
-    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/
+    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/ and m3/conv/
     python3 tools/gen_conv_tests.py --check    # verify the committed files match
-Only the standard library is used.
+The script also parses the table in src/sema/conv.c and stops if it disagrees
+with the rules here. Only the standard library is used.
 """
 
+import math
 import os
+import re
 import sys
+from fractions import Fraction
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO, "tests", "lang", "m2", "conv")
+OUT_DIR_M3 = os.path.join(REPO, "tests", "lang", "m3", "conv")
+CONV_C = os.path.join(REPO, "src", "sema", "conv.c")
 
 # name: (bits, signed, (min_bits, max_bits) for the implicit rules)
 TYPES = [
@@ -82,20 +128,25 @@ NAMES = [t[0] for t in TYPES]
 INTS = NAMES[1:]
 
 # The matrix as written in src/sema/conv.c, checked against the rules below
-# (a drift between the two is reported, not silently followed).
+# (a drift between the two is reported, not silently followed). The first 11
+# columns are the M2 integer and bool matrix; f32 and f64 joined in M3.
 CONV_C_TABLE = [
-    "=BBBBBBBBBB",
-    "T=WWWWccccc",
-    "Tc=WWWccccc",
-    "Tcc=WWccccc",
-    "Tccc=cccccc",
-    "TcccW=ccccc",
-    "TcWWWW=WWWW",
-    "TccWWWc=WWW",
-    "TcccWccc=WW",
-    "Tcccccccc=c",
-    "TccccccccW=",
+    "=BBBBBBBBBB--",
+    "T=WWWWcccccII",
+    "Tc=WWWcccccII",
+    "Tcc=WWcccccII",
+    "Tccc=ccccccII",
+    "TcccW=cccccII",
+    "TcWWWW=WWWWII",
+    "TccWWWc=WWWII",
+    "TcccWccc=WWII",
+    "Tcccccccc=cII",
+    "TccccccccW=II",
+    "-SSSSSSSSSS=W",
+    "-SSSSSSSSSSR=",
 ]
+FLOATS = ["f32", "f64"]
+NAMES3 = NAMES + FLOATS
 
 
 def widens(s, t):
@@ -440,13 +491,558 @@ def truthiness_err():
     return p
 
 
+# ---------------------------------------------------------------------------
+# M3: floats (tests/lang/m3/conv)
+# ---------------------------------------------------------------------------
+
+def cell3(s, t):
+    """The 13x13 matrix (bool, integers, f32, f64) from the M3 rules."""
+    if s in NAMES and t in NAMES:
+        return cell(s, t)
+    if s == t:
+        return "="
+    if s == "bool" or t == "bool":
+        return "-"
+    if s in FLOATS and t in FLOATS:
+        return "W" if s == "f32" else "R"
+    return "I" if t in FLOATS else "S"
+
+
+def implicit3(s, t):
+    return cell3(s, t) in "=WB"
+
+
+def parse_conv_c():
+    """The rows of conv_table in src/sema/conv.c (format documented in conv.h)."""
+    try:
+        with open(CONV_C, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    rows = {}
+    for m in re.finditer(r'/\*\s*(\w+)\s*\*/\s*"([^"]*)"', text):
+        rows[m.group(1)] = m.group(2)
+    return rows
+
+
+INF = float("inf")
+NAN = float("nan")
+
+# binary32 / binary64: (precision, minimum normal exponent, maximum exponent)
+FMT = {"f32": (24, -126, 127), "f64": (53, -1022, 1023)}
+
+
+def round_bin(x, t):
+    """Round the exact value x (a Fraction) to type t (round to nearest, ties
+    to even, subnormals, overflow to +-inf). Returns a Python float, which
+    holds every f32 / f64 value exactly. -0.0 is never produced here (callers
+    keep track of a negative zero themselves)."""
+    p, emin, emax = FMT[t]
+    if x == 0:
+        return 0.0
+    neg = x < 0
+    a = -x if neg else x
+    e = a.numerator.bit_length() - a.denominator.bit_length()
+    if Fraction(2) ** e > a:
+        e -= 1
+    while Fraction(2) ** (e + 1) <= a:
+        e += 1
+    e = max(e, emin)
+    q = Fraction(2) ** (e - p + 1)
+    m = a / q
+    n = m.numerator // m.denominator
+    rem = m - n
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and n % 2 == 1):
+        n += 1
+    r = n * q
+    if r >= Fraction(2) ** (emax + 1):
+        return -INF if neg else INF
+    v = float(r)  # exact
+    return -v if neg else v
+
+
+def flit(text, t):
+    """The value of the float literal `text` (possibly with a leading '-') at
+    type t: one rounding from the decimal text (strtof / strtod)."""
+    neg = text.startswith("-")
+    body = text[1:] if neg else text
+    v = round_bin(Fraction(body.replace("_", "")), t)
+    return -v if neg else v  # -0.0 for "-0.0"
+
+
+def to_f32(v):
+    """f64 -> f32 ('R'): round to nearest; NaN stays NaN, +-inf stay."""
+    if math.isnan(v) or math.isinf(v):
+        return v
+    if v == 0:
+        return v
+    return round_bin(Fraction(v), "f32")
+
+
+def fmt_float(v, t):
+    """The runtime's shortest round-trip text (§4.11, arnold_rt_api.h): the
+    fewest significant digits that read back as v, and among those the
+    decimal closest to v (ties: the even last digit). Exact arithmetic: for
+    n = 1, 2, ... the only n-digit candidates are the floor and the ceiling
+    of v on the n-digit grid of v's decade (the decimals that read back as v
+    form an interval around v)."""
+    if math.isnan(v):
+        return "nan"
+    if math.isinf(v):
+        return "inf" if v > 0 else "-inf"
+    sign = "-" if math.copysign(1.0, v) < 0 else ""
+    a = Fraction(abs(v))
+    if a == 0:
+        return sign + "0"
+    d = 0  # the decade: 10^d <= a < 10^(d+1)
+    while Fraction(10) ** (d + 1) <= a:
+        d += 1
+    while Fraction(10) ** d > a:
+        d -= 1
+    for n in range(1, (9 if t == "f32" else 17) + 1):
+        unit = Fraction(10) ** (d - n + 1)
+        lo = (a / unit).numerator // (a / unit).denominator
+        cands = [lo] if lo * unit == a else [lo, lo + 1]
+        ok = [m for m in cands if round_bin(m * unit, t) == abs(v)]
+        if ok:
+            break
+    else:
+        raise AssertionError("no round-trip text for %r" % v)
+    if len(ok) == 2:
+        dl, dh = a - ok[0] * unit, ok[1] * unit - a
+        m = ok[0] if dl < dh or (dl == dh and ok[0] % 2 == 0) else ok[1]
+    else:
+        m = ok[0]
+    digits = str(m)
+    e = d - n + 1 + len(digits) - 1  # m may have n + 1 digits (a carry)
+    digits = digits.rstrip("0")
+    n = len(digits)
+    if -6 <= e < 21:
+        if e >= n - 1:
+            out = digits + "0" * (e - n + 1)
+        elif e >= 0:
+            out = digits[:e + 1] + "." + digits[e + 1:]
+        else:
+            out = "0." + "0" * (-e - 1) + digits
+    else:
+        out = digits[0] + ("." + digits[1:] if n > 1 else "") + "e" + ("-" if e < 0 else "+") + "%02d" % abs(e)
+    return sign + out
+
+
+def f2i(v, t):
+    """Saturating float -> integer ('S'): NaN -> 0, out of range -> the
+    nearest extreme, otherwise truncation toward zero."""
+    if math.isnan(v):
+        return 0
+    if v >= hi(t) + 1:
+        return hi(t)
+    if v <= lo(t) - 1:
+        return lo(t)
+    return int(v)  # truncation toward zero (exact for floats)
+
+
+def i2f(n, t):
+    """Integer -> float ('I'): round to nearest, ties to even."""
+    return round_bin(Fraction(n), t)
+
+
+def fval_text(t, v):
+    """Expected print text of a value of type t (integer or float)."""
+    if t in FLOATS:
+        return fmt_float(v, t)
+    return "%d" % v
+
+
+# Source values of a float row: (label, ArnoldC initialiser, value at f64).
+# Special values come from run-time arithmetic on a zero variable (`zero`),
+# so no constant folding is involved.
+F_SPECIAL = [("nan", "zero HE HAD TO SPLIT zero", NAN),
+             ("inf", "1.0 HE HAD TO SPLIT zero", INF),
+             ("ninf", "-1.0 HE HAD TO SPLIT zero", -INF)]
+F_TEXTS = ["0.0", "-0.0", "0.5", "-0.5", "0.999", "-0.999", "1.5", "-1.5", "2.5", "-2.5", "127.9", "128.0",
+           "-128.0", "-129.0", "255.9", "256.0", "-32768.5", "32767.5", "65535.99", "65536.0", "2147483647.0",
+           "2147483648.0", "-2147483648.0", "-2147483649.5", "4294967295.0", "4294967296.0",
+           "9223372036854775807.0", "-9223372036854775808.0", "9223372036854777856.0", "18446744073709551615.0",
+           "18446744073709555712.0", "1e30", "-1e30", "0.1", "16777217.0", "3.4028235e38", "1e39", "1e-40",
+           "1e-300", "5e-324", "1.7976931348623157e308"]
+
+
+def float_sources(t):
+    """(name, initialiser, value at t) for the source variables of row t;
+    duplicates (after rounding to t) are dropped."""
+    out, seen = [], []
+    for label, init, v in F_SPECIAL:
+        out.append(("s_" + label, init, v))
+    k = 0
+    for text in F_TEXTS:
+        if t == "f32" and abs(Fraction(text.lstrip("-"))) > Fraction("1e39"):
+            continue  # an f32 literal out of range is E0310 (untyped_float_err)
+        if t == "f32" and text == "1e39":
+            continue
+        v = flit(text, t)
+        key = (v, math.copysign(1.0, v))
+        if key in seen:
+            continue
+        seen.append(key)
+        out.append(("s%d" % k, text, v))
+        k += 1
+    return out
+
+
+FALIASES = {"f64": "THE ICE AGE"}
+
+
+def float_decls(p, t, srcs):
+    p.add("HEY CHRISTMAS TREE zero: %s" % t)
+    for n, init, _ in srcs:
+        p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %s" % (n, t, init))
+
+
+def implicit_ok_float(frm):
+    targets = [t for t in NAMES3 if implicit3(frm, t)]
+    p = Prog(["Conversion matrix row `%s`: every implicit conversion it allows" % frm,
+              "(cells %s), as an initialiser and as an assignment, with" %
+              ", ".join("%s->%s '%s'" % (frm, t, cell3(frm, t)) for t in targets),
+              "boundary values printed in the shortest round-trip form (§4.11)."])
+    p.add("IT'S SHOWTIME")
+    srcs = float_sources(frm)
+    float_decls(p, frm, srcs)
+    for t in targets:
+        d = "dst_%s" % t
+        n0, _, v0 = srcs[0]
+        p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %s" % (d, t, n0))
+        p.add("TALK TO THE HAND \"%s<-%s \", %s" % (t, n0, d))
+        p.out.append("%s<-%s %s" % (t, n0, fmt_float(v0, t)))
+        for n, _, v in srcs[1:]:
+            p.add("GET TO THE CHOPPER %s HERE IS MY INVITATION %s" % (d, n))
+            p.add("TALK TO THE HAND \"%s<-%s \", %s" % (t, n, d))
+            p.out.append("%s<-%s %s" % (t, n, fmt_float(v, t)))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def implicit_err_float(frm):
+    targets = [t for t in NAMES3 if not implicit3(frm, t)]
+    p = Prog(["Conversion matrix row `%s`: every cell that is not implicit" % frm,
+              "(%s)" % ", ".join("%s->%s '%s'" % (frm, t, cell3(frm, t)) for t in targets),
+              "is E0302 as an initialiser and as an assignment."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE src: %s YOU SET US UP 1.5" % frm)
+    for t in targets:
+        d = "dst_%s" % t
+        line = "HEY CHRISTMAS TREE %s: %s YOU SET US UP src" % (d, t)
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR E0302 @%d:%d" % (ln, line.index("YOU SET US UP src") + len("YOU SET US UP ") + 1))
+        line = "GET TO THE CHOPPER %s HERE IS MY INVITATION src" % d
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR E0302 @%d:%d" % (ln, line.index("INVITATION src") + len("INVITATION ") + 1))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def implicit_err_to_float():
+    p = Prog(["Conversion matrix columns f32 and f64: no typed integer or bool converts to a",
+              "float implicitly (cells 'I' and '-'): E0302 as an initialiser and as an",
+              "assignment (untyped integer constants do convert: untyped_float.arnoldc)."],
+             flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    for frm in NAMES:
+        p.add("HEY CHRISTMAS TREE src_%s: %s YOU SET US UP %s" % (frm, frm, lit(frm, 1)))
+    for t in FLOATS:
+        p.add("HEY CHRISTMAS TREE dst_%s: %s" % (t, t))
+    for frm in NAMES:
+        for t in FLOATS:
+            line = "HEY CHRISTMAS TREE d_%s_%s: %s YOU SET US UP src_%s" % (frm, t, t, frm)
+            ln = p.add(line)
+            p.expects.append("// EXPECT-ERROR E0302 @%d:%d" % (ln, line.index("UP src_") + 4))
+            line = "GET TO THE CHOPPER dst_%s HERE IS MY INVITATION src_%s" % (t, frm)
+            ln = p.add(line)
+            p.expects.append("// EXPECT-ERROR E0302 @%d:%d" % (ln, line.index("INVITATION src") + len("INVITATION ") + 1))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def implicit_use_err_float(frm):
+    targets = [t for t in NAMES3 if implicit3(frm, t)]
+    p = Prog(["Conversion matrix row `%s`: a failing test for every implicit cell" % frm,
+              "(%s): the 'W' cell's widened `src GET UP dst` is f64 and cannot be" %
+              ", ".join("%s->%s '%s'" % (frm, t, cell3(frm, t)) for t in targets),
+              "stored back into an f32 (E0302); the identity cell's test is a constant",
+              "outside f32 (E0310), for f64 an operator floats do not have (E0303)."],
+             flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE src: %s YOU SET US UP 1.5" % frm)
+    for t in targets:
+        if t == frm:
+            if frm == "f32":
+                line = "HEY CHRISTMAS TREE same: f32 YOU SET US UP 1e39"
+                ln = p.add(line)
+                p.expects.append("// EXPECT-ERROR E0310 @%d:%d" % (ln, line.index("UP ") + 4))
+            else:
+                ln = p.add("TALK TO THE HAND src THEY WERE ALL BAD src")
+                p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+            continue
+        p.add("HEY CHRISTMAS TREE dst_%s: %s YOU SET US UP 2.5" % (t, t))
+        line = "GET TO THE CHOPPER src HERE IS MY INVITATION src GET UP dst_%s" % t
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR E0302 @%d:%d" % (ln, line.index("INVITATION src") + len("INVITATION ") + 1))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def cast_float_row(frm):
+    targets = [t for t in NAMES3 if cell3(frm, t) != "-"]
+    p = Prog(["Conversion matrix row `%s`: every cell but bool ('-') through" % frm,
+              "I'M A COP YOU IDIOT(to, x): float -> integer saturates ('S': NaN -> 0, +-inf and",
+              "out-of-range values -> the type's extremes, else truncation toward zero, the",
+              "same on every platform), f64 -> f32 rounds ('R', overflow -> +-inf),",
+              "f32 -> f64 is exact ('W')."])
+    p.add("IT'S SHOWTIME")
+    srcs = float_sources(frm)
+    float_decls(p, frm, srcs)
+    k = 0
+    for t in targets:
+        for n, _, v in srcs:
+            spell = FALIASES[t] if (t in FALIASES and k % 2) else (ALIASES[t] if (t in ALIASES and k % 2) else t)
+            k += 1
+            p.add("TALK TO THE HAND \"%s(%s) \", I'M A COP YOU IDIOT(%s, %s)" % (t, n, spell, n))
+            if t in FLOATS:
+                r = v if t == frm or t == "f64" else to_f32(v)
+            else:
+                r = f2i(v, t)
+            p.out.append("%s(%s) %s" % (t, n, fval_text(t, r)))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def cast_to_float():
+    p = Prog(["Conversion matrix columns f32 and f64: every integer row through",
+              "I'M A COP YOU IDIOT(f32 / f64, x) ('I': round to nearest, ties to even), with",
+              "boundary values printed in the shortest round-trip form (§4.11)."])
+    p.add("IT'S SHOWTIME")
+    k = 0
+    for frm in INTS:
+        vals = values(frm) + [v for v in (16777217, -16777217, 9007199254740993, (1 << 24) + 3)
+                              if lo(frm) <= v <= hi(frm)]
+        seen = []
+        for v in vals:
+            if v in seen:
+                continue
+            seen.append(v)
+            n = "%s_%d" % (frm, len(seen) - 1)
+            p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %d" % (n, frm, v))
+            for t in FLOATS:
+                spell = FALIASES[t] if (t in FALIASES and k % 2) else t
+                k += 1
+                p.add("TALK TO THE HAND \"%s(%s) \", I'M A COP YOU IDIOT(%s, %s)" % (t, n, spell, n))
+                p.out.append("%s(%s) %s" % (t, n, fmt_float(i2f(v, t), t)))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def cast_err_float():
+    p = Prog(["Casts across the '-' cells of the matrix (bool <-> float) are E0304, for",
+              "typed values and for untyped constants (@NO PROBLEMO, 1.5)."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE b: bool YOU SET US UP @NO PROBLEMO")
+    for t in FLOATS:
+        p.add("HEY CHRISTMAS TREE x_%s: %s YOU SET US UP 1.5" % (t, t))
+    for t in FLOATS:
+        for line in ("TALK TO THE HAND I'M A COP YOU IDIOT(%s, b)" % t,
+                     "TALK TO THE HAND I'M A COP YOU IDIOT(bool, x_%s)" % t,
+                     "TALK TO THE HAND I'M A COP YOU IDIOT(%s, @NO PROBLEMO)" % t):
+            ln = p.add(line)
+            p.expects.append("// EXPECT-ERROR E0304 @%d" % ln)
+    ln = p.add("TALK TO THE HAND I'M A COP YOU IDIOT(bool, 1.5)")
+    p.expects.append("// EXPECT-ERROR E0304 @%d" % ln)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+F_CMP_TEXTS = ["-1.5", "0.1", "0.5", "16777217.0"]
+
+
+def operand_ok_float(a):
+    others = [b for b in FLOATS]
+    p = Prog(["Operand conversions for `%s`: `a == b` and `a < b` for every type b that has a" % a,
+              "common type with %s: %s (f32 with f64 widens to f64, exactly)." % (a, ", ".join(others)),
+              "f32 0.1 is not f64 0.1; NaN compares unequal to everything, itself included."])
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE zero_%s: %s" % (a, a))
+    xs = [(t, flit(t, a)) for t in F_CMP_TEXTS]
+    for i, (text, _) in enumerate(xs):
+        p.add("HEY CHRISTMAS TREE x%d: %s YOU SET US UP %s" % (i, a, text))
+    p.add("HEY CHRISTMAS TREE xnan: %s YOU SET US UP zero_%s HE HAD TO SPLIT zero_%s" % (a, a, a))
+    xs.append(("nan", NAN))
+    for b in others:
+        if b != a:
+            p.add("HEY CHRISTMAS TREE zero_%s: %s" % (b, b))
+        ys = [(t, flit(t, b)) for t in F_CMP_TEXTS]
+        for j, (text, _) in enumerate(ys):
+            p.add("HEY CHRISTMAS TREE y_%s_%d: %s YOU SET US UP %s" % (b, j, b, text))
+        p.add("HEY CHRISTMAS TREE y_%s_nan: %s YOU SET US UP zero_%s HE HAD TO SPLIT zero_%s" % (b, b, b, b))
+        ys.append(("nan", NAN))
+        for i, (_, x) in enumerate(xs):
+            xn = "x%d" % i if i < len(F_CMP_TEXTS) else "xnan"
+            for j, (_, y) in enumerate(ys):
+                yn = "y_%s_%s" % (b, j if j < len(F_CMP_TEXTS) else "nan")
+                p.add("TALK TO THE HAND \"%s==%s \", %s YOU ARE NOT YOU YOU ARE ME %s, \" < \", %s YOU HIT LIKE A VEGETARIAN %s, \" != \", %s IT'S NOT A TUMOR %s"
+                      % (xn, yn, xn, yn, xn, yn, xn, yn))
+                p.out.append("%s==%s %d < %d != %d" % (xn, yn, 1 if x == y else 0, 1 if x < y else 0, 1 if x != y else 0))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def operand_err_float(a):
+    p = Prog(["Operand conversions for `%s`: a float next to every integer type is E0312" % a,
+              "(cast one of them), next to a bool E0313 for == and E0303 for arithmetic;",
+              "& | ^ << >> ~ NOT TO BE KNOCK KNOCK CONSIDER THAT A DIVORCE on a float are E0303."],
+             flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE x: %s YOU SET US UP 1.5" % a)
+    for b in INTS:
+        p.add("HEY CHRISTMAS TREE y_%s: %s YOU SET US UP 1" % (b, b))
+        ln = p.add("TALK TO THE HAND x YOU ARE NOT YOU YOU ARE ME y_%s" % b)
+        p.expects.append("// EXPECT-ERROR E0312 @%d" % ln)
+        ln = p.add("TALK TO THE HAND y_%s GET UP x" % b)
+        p.expects.append("// EXPECT-ERROR E0312 @%d" % ln)
+    p.add("HEY CHRISTMAS TREE y_bool: bool YOU SET US UP @NO PROBLEMO")
+    ln = p.add("TALK TO THE HAND x YOU ARE NOT YOU YOU ARE ME y_bool")
+    p.expects.append("// EXPECT-ERROR E0313 @%d" % ln)
+    ln = p.add("TALK TO THE HAND x GET UP y_bool")
+    p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+    for line in ("TALK TO THE HAND x THEY WERE ALL BAD x", "TALK TO THE HAND x COOL PARTY x",
+                 "TALK TO THE HAND x ONLY THEIR MOTHER CAN TELL THEM APART x", "TALK TO THE HAND x WHAT A HOTHEAD 1",
+                 "TALK TO THE HAND x EVERYBODY CHILL 1", "TALK TO THE HAND TONIGHT HELL FREEZES OVER x",
+                 "TALK TO THE HAND NOT TO BE x", "TALK TO THE HAND x KNOCK KNOCK @NO PROBLEMO",
+                 "TALK TO THE HAND @I LIED CONSIDER THAT A DIVORCE x"):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def truthiness_err_float():
+    p = Prog(["Floats are not truth-testable (§4.2, M3): a float condition (if, else-if, while,",
+              "do-while, ternary) is E0306; compare with 0.0 instead."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE x: f64 YOU SET US UP 1.5")
+    p.add("HEY CHRISTMAS TREE y: f32 YOU SET US UP 0.0")
+    ln = p.add("BECAUSE I'M GOING TO SAY PLEASE x")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    ln = p.add("BULLSHIT BECAUSE I'M GOING TO SAY PLEASE y")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    p.add("YOU HAVE NO RESPECT FOR LOGIC")
+    ln = p.add("STICK AROUND y")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    p.add("CHILL")
+    p.add("COME ON DO IT")
+    ln = p.add("DO IT AGAIN x")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    ln = p.add("TALK TO THE HAND IF IT BLEEDS x WE CAN KILL IT 1 BULLSHIT 2")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    ln = p.add("TALK TO THE HAND IF IT BLEEDS 1.5 WE CAN KILL IT 1 BULLSHIT 2")
+    p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def untyped_float():
+    p = Prog(["Untyped constants with float targets (§4.2, conv.h): an untyped float",
+              "defaults to f64 and converts implicitly to f32 / f64 (one rounding from the",
+              "literal text: f32 0.1 prints 0.1); an untyped integer converts implicitly to",
+              "a float (rounded to nearest: 16777217 -> f32 16777216); in a cast to an",
+              "integer an untyped float saturates like an f64 ('S')."])
+    p.add("IT'S SHOWTIME")
+    cases = [("f32", "0.1"), ("f64", "0.1"), ("f32", "16777217"), ("f64", "9007199254740993"),
+             ("f32", "1e-45"), ("f32", "3.4028235e38"), ("f64", "1.7976931348623157e308"), ("f64", "5e-324"),
+             ("f32", "-0.0"), ("f64", "2.5e-3"), ("f64", "1_000.5"), ("f32", "123456789"), ("f64", "1e21"),
+             ("f64", "1e-7")]
+    for i, (t, text) in enumerate(cases):
+        p.add("HEY CHRISTMAS TREE c%d: %s YOU SET US UP %s" % (i, t, text))
+        p.add("TALK TO THE HAND \"%s %s \", c%d" % (t, text, i))
+        if "." in text or "e" in text:
+            v = flit(text, t)
+        else:
+            v = i2f(int(text), t)
+        p.out.append("%s %s %s" % (t, text, fmt_float(v, t)))
+    p.add("HEY CHRISTMAS TREE inferred YOU SET US UP 0.1")
+    p.add("TALK TO THE HAND \"inferred \", inferred, \" \", inferred GET UP 0.2")
+    p.out.append("inferred 0.1 %s" % fmt_float(flit("0.1", "f64") + flit("0.2", "f64"), "f64"))
+    p.add("HEY CHRISTMAS TREE h: f32 YOU SET US UP 0.1")
+    p.add("TALK TO THE HAND \"h*2 \", h YOU'RE FIRED 2, \" h+0.2 \", h GET UP 0.2")
+    h = flit("0.1", "f32")
+    p.out.append("h*2 %s h+0.2 %s" % (fmt_float(round_bin(Fraction(h) * 2, "f32"), "f32"),
+                                       fmt_float(round_bin(Fraction(h) + Fraction(flit("0.2", "f32")), "f32"), "f32")))
+    for t, text in [("u8", "300.5"), ("u8", "-1.5"), ("i32", "-1.5"), ("i32", "1e10"), ("i8", "-1e10"),
+                    ("u64", "1e30"), ("i64", "-9.3e18"), ("u32", "4294967295.9")]:
+        p.add("TALK TO THE HAND \"%s(%s) \", I'M A COP YOU IDIOT(%s, %s)" % (t, text, t, text))
+        p.out.append("%s(%s) %d" % (t, text, f2i(flit(text, "f64"), t)))
+    for t, text in [("f32", "0.1"), ("f64", "16777217"), ("f32", "16777217")]:
+        p.add("TALK TO THE HAND \"%s(%s) \", I'M A COP YOU IDIOT(%s, %s)" % (t, text, t, text))
+        v = flit(text, t) if "." in text else i2f(int(text), t)
+        p.out.append("%s(%s) %s" % (t, text, fmt_float(v, t)))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def untyped_float_err():
+    p = Prog(["Untyped float constants that do not convert: to an integer or bool target",
+              "(E0302, cast instead), a finite f32 constant out of range (E0310), and an",
+              "untyped float next to a typed integer (E0312)."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE i: i32 YOU SET US UP 1")
+    for line, code in (("HEY CHRISTMAS TREE a: i32 YOU SET US UP 1.5", "E0302"),
+                       ("HEY CHRISTMAS TREE b: u8 YOU SET US UP 2.0", "E0302"),
+                       ("HEY CHRISTMAS TREE c: bool YOU SET US UP 0.0", "E0302"),
+                       ("GET TO THE CHOPPER i HERE IS MY INVITATION 1e3", "E0302"),
+                       ("HEY CHRISTMAS TREE d: f32 YOU SET US UP 1e39", "E0310"),
+                       ("HEY CHRISTMAS TREE e: f32 YOU SET US UP -3.5e38", "E0310"),
+                       ("TALK TO THE HAND i GET UP 1.5", "E0312"),
+                       ("TALK TO THE HAND 2.5 YOU'RE FIRED i", "E0312")):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def m3_files():
+    files = {}
+    for frm in FLOATS:
+        files["implicit_ok_%s.arnoldc" % frm] = implicit_ok_float(frm)
+        files["implicit_err_%s.arnoldc" % frm] = implicit_err_float(frm)
+        files["implicit_use_err_%s.arnoldc" % frm] = implicit_use_err_float(frm)
+        files["cast_%s.arnoldc" % frm] = cast_float_row(frm)
+        files["operand_ok_%s.arnoldc" % frm] = operand_ok_float(frm)
+        files["operand_err_%s.arnoldc" % frm] = operand_err_float(frm)
+    files["implicit_err_to_float.arnoldc"] = implicit_err_to_float()
+    files["cast_to_float.arnoldc"] = cast_to_float()
+    files["cast_err_float.arnoldc"] = cast_err_float()
+    files["truthiness_err_float.arnoldc"] = truthiness_err_float()
+    files["untyped_float.arnoldc"] = untyped_float()
+    files["untyped_float_err.arnoldc"] = untyped_float_err()
+    return {k: v.text() for k, v in files.items()}
+
+
+def check_rules():
+    # the script's rules must reproduce the 13x13 table, and the table must be
+    # the one in src/sema/conv.c
+    for i, s in enumerate(NAMES3):
+        row = "".join(cell3(s, t) for t in NAMES3)
+        if row != CONV_C_TABLE[i]:
+            sys.exit("gen_conv_tests: rules disagree with the table for row %s: %s vs %s" % (s, row, CONV_C_TABLE[i]))
+    rows = parse_conv_c()
+    if rows is None:
+        sys.exit("gen_conv_tests: cannot read %s" % CONV_C)
+    for i, s in enumerate(NAMES3):
+        if rows.get(s) != CONV_C_TABLE[i]:
+            sys.exit("gen_conv_tests: src/sema/conv.c row %s is %r, the script expects %r"
+                     % (s, rows.get(s), CONV_C_TABLE[i]))
+
+
 def all_files():
     files = {}
-    # the script's rules must reproduce conv.c's table exactly
-    for i, s in enumerate(NAMES):
-        row = "".join(cell(s, t) for t in NAMES)
-        if row != CONV_C_TABLE[i]:
-            sys.exit("gen_conv_tests: rules disagree with conv.c for row %s: %s vs %s" % (s, row, CONV_C_TABLE[i]))
+    check_rules()
     for frm in NAMES:
         files["implicit_ok_%s.arnoldc" % frm] = implicit_ok(frm)
         files["implicit_use_err_%s.arnoldc" % frm] = implicit_use_err(frm)
@@ -461,11 +1057,12 @@ def all_files():
     files["cast_err.arnoldc"] = cast_err()
     files["truthiness.arnoldc"] = truthiness()
     files["truthiness_err.arnoldc"] = truthiness_err()
-    return {k: v.text() for k, v in files.items()}
+    return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files()}
 
 
 USAGE = """usage: gen_conv_tests.py [--check]
-  (no argument)  (re)write tests/lang/m2/conv/ (only files whose text changed)
+  (no argument)  (re)write tests/lang/m2/conv/ and tests/lang/m3/conv/
+                 (only files whose text changed)
   --check        verify the committed files match; exit 1 if any differ
   -h, --help     show this help"""
 
@@ -481,39 +1078,44 @@ def main(argv=None):
         sys.stderr.write("gen_conv_tests.py: unknown argument %s\n%s\n" % (unknown[0], USAGE))
         return 2
     check = "--check" in args
-    files = all_files()
+    dirs = all_files()
+    total = sum(len(f) for f in dirs.values())
     if check:
         bad = 0
+        for out_dir, files in sorted(dirs.items()):
+            for name, text in sorted(files.items()):
+                path = os.path.join(out_dir, name)
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        if f.read() != text:
+                            print("differs: " + path)
+                            bad += 1
+                except OSError:
+                    print("missing: " + path)
+                    bad += 1
+            extra = [n for n in os.listdir(out_dir) if n.endswith(".arnoldc") and n not in files] \
+                if os.path.isdir(out_dir) else []
+            for n in extra:
+                print("not generated: " + os.path.join(out_dir, n))
+                bad += 1
+        print("gen_conv_tests: %d files, %d problems" % (total, bad))
+        return 1 if bad else 0
+    written = 0
+    for out_dir, files in sorted(dirs.items()):
+        os.makedirs(out_dir, exist_ok=True)
         for name, text in sorted(files.items()):
-            path = os.path.join(OUT_DIR, name)
+            path = os.path.join(out_dir, name)
             try:
                 with open(path, encoding="utf-8") as f:
-                    if f.read() != text:
-                        print("differs: " + path)
-                        bad += 1
+                    if f.read() == text:
+                        continue
             except OSError:
-                print("missing: " + path)
-                bad += 1
-        extra = [n for n in os.listdir(OUT_DIR) if n.endswith(".arnoldc") and n not in files] if os.path.isdir(OUT_DIR) else []
-        for n in extra:
-            print("not generated: " + os.path.join(OUT_DIR, n))
-            bad += 1
-        print("gen_conv_tests: %d files, %d problems" % (len(files), bad))
-        return 1 if bad else 0
-    os.makedirs(OUT_DIR, exist_ok=True)
-    written = 0
-    for name, text in sorted(files.items()):
-        path = os.path.join(OUT_DIR, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                if f.read() == text:
-                    continue
-        except OSError:
-            pass
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-        written += 1
-    print("gen_conv_tests: %d files, %d written to %s" % (len(files), written, os.path.relpath(OUT_DIR, REPO)))
+                pass
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            written += 1
+    print("gen_conv_tests: %d files, %d written to %s" % (
+        total, written, ", ".join(os.path.relpath(d, REPO) for d in sorted(dirs))))
     return 0
 
 

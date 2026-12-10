@@ -1,0 +1,25 @@
+// Break and continue INSIDE A SWITCH inside a STICK AROUND loop (§8 M3 exit):
+// they target the loop, never the switch (§4.5: a switch has no fallthrough,
+// so there is nothing to break out of).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+STICK AROUND i < 10
+    IT'S TURBO TIME i
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i % 4
+    MY DADDY IS 0
+        WHISPER TO THE HAND "[skip ", i, "] "
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 1
+        WHISPER TO THE HAND "one "
+    YOU LACK DISCIPLINE
+        BECAUSE I'M GOING TO SAY PLEASE i == 7
+            WHISPER TO THE HAND "[stop] "
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        WHISPER TO THE HAND "other "
+    STOP WHINING
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| i=", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: one 1 other 2 other 3 [skip 4] one 5 other 6 [stop] | i=7

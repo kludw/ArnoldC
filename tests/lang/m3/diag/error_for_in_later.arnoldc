@@ -1,0 +1,8 @@
+// for-in loops (TWO WEEKS x IN xs, TWO WEEKS i, x IN xs) come with arrays and
+// slices in a later milestone: E0199 "not supported yet".
+IT'S SHOWTIME
+HEY CHRISTMAS TREE xs: i32
+TWO WEEKS x IN xs
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0199 @5

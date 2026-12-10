@@ -1,0 +1,19 @@
+// I'LL BE BACK with a lone literal in main with an exit status, and in a
+// function with a one-line header, is an ArnoldC 2 literal (no W0005); only
+// a method with the multi-line header is a 1.x form.
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+TALK TO THE HAND big()
+I'LL BE BACK 40000
+YOU HAVE BEEN TERMINATED
+LISTEN TO ME VERY CAREFULLY big() GIVE THESE PEOPLE AIR int
+I'LL BE BACK 100000
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY legacy
+GIVE THESE PEOPLE AIR
+I'LL BE BACK 40000
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0005 @14:14
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 100000
+// EXPECT-EXIT 64

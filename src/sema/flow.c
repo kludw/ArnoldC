@@ -1,4 +1,5 @@
-/* flow.c - pass 3, legacy subset (§4.6): the implicit `return 1`.
+/* flow.c - pass 3 (§4.6): the implicit `return 1` of legacy methods, and
+ * (M3) E0501 for typed functions and W0507 for unreachable code.
  *
  * 1.x ended every value-returning method with ICONST_1 / IRETURN
  * (MethodNode.generate), so falling off the end returned 1. That is kept:
@@ -7,11 +8,35 @@
  * BABY. Reachability is structural: a block's end is unreachable once one
  * of its statements is I'LL BE BACK or an if/else whose two branches both
  * end unreachable. A while loop never makes the end unreachable (not even
- * STICK AROUND @NO PROBLEMO), and main never gets the warning.
- * (Unreachable-code warnings and goto/defer/break legality join in M2+.)
+ * STICK AROUND @NO PROBLEMO), and main never gets the warning. M3: only
+ * sig->legacy functions follow this rule (`I WON'T BE BACK` also ends a
+ * block here: 1.x programs never contain it, so no legacy diagnostic
+ * changes).
+ *
+ * M3, every other value-returning function except main: E0501 when its body
+ * "can complete normally" (sema.h M3 FLOW, Java's rule reduced to M3):
+ *   I'LL BE BACK, I WON'T BE BACK, GET OUT, DON'T DISTURB ...   never;
+ *   a block: iff every statement in it can (a statement that cannot makes
+ *     the rest of the block unreachable: W0507 below);
+ *   if without else: always; if / else-if / else: iff some branch can;
+ *   switch: iff it has no default or some arm's body can;
+ *   STICK AROUND: iff its condition is not the constant true or some
+ *     GET OUT targets it;
+ *   COME ON DO IT: iff ((its body can or some DON'T DISTURB targets it) and
+ *     DO IT AGAIN's condition is not the constant true) or some GET OUT
+ *     targets it;
+ *   TWO WEEKS: always (it may run zero times); anything else: always.
+ * W0507: the first statement that directly follows an I'LL BE BACK, I WON'T
+ * BE BACK, GET OUT or DON'T DISTURB ... in the same block, once per block,
+ * in source order; not after an I'LL BE BACK of a sig->legacy function or
+ * of a main without GIVE THESE PEOPLE AIR (1.x programs do that, and the
+ * legacy tests must stay warning-free).
+ * Block nesting is bounded by the parser (E0111), so the walks recurse over
+ * blocks but iterate over else-if chains, which are unbounded.
  *
  * Pass 4 (--std=t1 only), below: the 1.x class-load verdict (W0506).
  */
+#include <stdlib.h>
 #include <string.h>
 
 #include "sema/sema_internal.h"
@@ -28,6 +53,7 @@ static bool stmt_terminates(const Stmt *st) {
     if (!st) return false;
     switch (st->kind) {
     case STMT_RETURN:
+    case STMT_EXIT: /* M3 (never in a 1.x program) */
         return true;
     case STMT_IF:
         /* an else-if chain terminates when every arm and the final else do;
@@ -52,12 +78,178 @@ bool sema_block_terminates(const Block *b) {
     return false;
 }
 
+/* ---- M3: can complete normally, unreachable code ------------------------------------------------ */
+
+typedef struct Flow {
+    Sema *s;
+    Map broken;     /* loop Stmt* -> non-NULL: some GET OUT targets it */
+    Map continued;  /* loop Stmt* -> non-NULL: some DON'T DISTURB ... targets it */
+    bool legacy_returns; /* I'LL BE BACK does not trigger W0507 */
+    bool want_unreach;   /* W0507 is enabled: collect the pairs */
+    Stmt **unreach; /* vec: pairs (terminator, first unreachable statement) */
+} Flow;
+
+static bool block_ccn(Flow *fl, const Block *b);
+
+static bool const_true(const Expr *c) { return c && c->cv.known && c->cv.bits != 0 && type_is_bool(c->type); }
+
+static bool stmt_ccn(Flow *fl, const Stmt *st) {
+    size_t i;
+    switch (st->kind) {
+    case STMT_RETURN:
+    case STMT_EXIT:
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        return false;
+    case STMT_IF:
+        for (;;) {
+            const Stmt *next;
+            if (!st->if_.has_else || block_ccn(fl, &st->if_.then_block)) return true;
+            next = else_if_arm(st);
+            if (!next) return block_ccn(fl, &st->if_.else_block);
+            st = next;
+        }
+    case STMT_SWITCH:
+        if (st->switch_.default_index < 0) return true;
+        for (i = 0; i < vec_len(st->switch_.cases); i++)
+            if (block_ccn(fl, &st->switch_.cases[i].body)) return true;
+        return false;
+    case STMT_WHILE:
+        return !const_true(st->while_.cond) || map_get(&fl->broken, st) != NULL;
+    case STMT_DO_WHILE:
+        return ((block_ccn(fl, &st->do_.body) || map_get(&fl->continued, st) != NULL) && !const_true(st->do_.cond)) ||
+               map_get(&fl->broken, st) != NULL;
+    default:
+        return true;
+    }
+}
+
+static bool block_ccn(Flow *fl, const Block *b) {
+    size_t i;
+    for (i = 0; i < vec_len(b->stmts); i++)
+        if (!stmt_ccn(fl, b->stmts[i])) return false;
+    return true;
+}
+
+static bool is_jump_terminator(const Flow *fl, const Stmt *st) {
+    switch (st->kind) {
+    case STMT_RETURN:
+        return !fl->legacy_returns;
+    case STMT_EXIT:
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        return true; /* even after E0508 / E0212: the statement still jumps */
+    default:
+        return false;
+    }
+}
+
+/* Every block of the body: record break / continue targets and the W0507
+ * candidates (explicit stack of blocks; an else-if arm's else block is
+ * just another block on it). */
+static void flow_scan(Flow *fl, const Block *body) {
+    Arena *a = &fl->s->c->arena;
+    const Block **stack = NULL;
+    size_t i, j;
+    vec_push(a, stack, body);
+    while (vec_len(stack)) {
+        const Block *b = vec_pop(stack);
+        bool reported = false;
+        for (i = 0; i < vec_len(b->stmts); i++) {
+            Stmt *st = b->stmts[i];
+            if (fl->want_unreach && !reported && i + 1 < vec_len(b->stmts) && is_jump_terminator(fl, st)) {
+                vec_push(a, fl->unreach, st);
+                vec_push(a, fl->unreach, b->stmts[i + 1]);
+                reported = true;
+            }
+            switch (st->kind) {
+            case STMT_BREAK:
+                if (st->jump.target) map_put(&fl->broken, st->jump.target, st);
+                break;
+            case STMT_CONTINUE:
+                if (st->jump.target) map_put(&fl->continued, st->jump.target, st);
+                break;
+            case STMT_IF:
+                vec_push(a, stack, &st->if_.then_block);
+                if (st->if_.has_else) vec_push(a, stack, &st->if_.else_block);
+                break;
+            case STMT_WHILE:
+                vec_push(a, stack, &st->while_.body);
+                break;
+            case STMT_FOR:
+                vec_push(a, stack, &st->for_.body);
+                break;
+            case STMT_DO_WHILE:
+                vec_push(a, stack, &st->do_.body);
+                break;
+            case STMT_SWITCH:
+                for (j = 0; j < vec_len(st->switch_.cases); j++) vec_push(a, stack, &st->switch_.cases[j].body);
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
+static const char *terminator_phrase(const Stmt *st) {
+    switch (st->kind) {
+    case STMT_RETURN: return "I'LL BE BACK";
+    case STMT_EXIT: return "I WON'T BE BACK";
+    case STMT_BREAK: return "GET OUT";
+    default: return "DON'T DISTURB MY FRIEND HE'S DEAD TIRED";
+    }
+}
+
+/* qsort order of (terminator, unreachable statement) pairs: the source
+ * position of the unreachable statement (distinct for distinct pairs). */
+static int cmp_unreach_pair(const void *x, const void *y) {
+    const Stmt *const *a = x, *const *b = y;
+    uint32_t la = a[1]->span.lo, lb = b[1]->span.lo;
+    return la < lb ? -1 : la > lb;
+}
+
+static void report_unreachable(Flow *fl) {
+    DiagEngine *de = &fl->s->c->diag;
+    size_t n = vec_len(fl->unreach) / 2, i;
+    /* source order of the unreachable statements (flow_scan visits blocks
+     * depth-first, siblings in reverse): O(n log n) however many blocks */
+    if (n > 1) qsort(fl->unreach, n, 2 * sizeof fl->unreach[0], cmp_unreach_pair);
+    for (i = 0; i < n; i++) {
+        const Stmt *term = fl->unreach[2 * i], *st = fl->unreach[2 * i + 1];
+        Diagnostic *dg = diag_report(de, DIAG_W0507, st->span, "unreachable code after `%s`", terminator_phrase(term));
+        diag_primary_label(de, dg, "unreachable");
+        diag_note(de, dg, term->span, "control never gets past this `%s`", terminator_phrase(term));
+        diag_help(de, dg, "remove the dead statements; -Wno-unreachable silences this");
+    }
+}
+
 void sema_flow_func(Sema *s, Decl *d) {
     FuncDecl *f = &d->func;
+    const FuncSig *sig = f->sig;
     Diagnostic *dg;
     Span at;
+    Flow fl;
     f->implicit_return = false;
-    if (d->kind != DECL_FUNC || !f->returns_value) return;
+    memset(&fl, 0, sizeof fl);
+    fl.s = s;
+    map_init(&fl.broken, &s->c->arena);
+    map_init(&fl.continued, &s->c->arena);
+    fl.legacy_returns = !sig || sig->legacy;
+    fl.want_unreach = diag_is_enabled(&s->c->diag, DIAG_W0507);
+    flow_scan(&fl, &f->body);
+    if (d->kind == DECL_FUNC && sig && !sig->legacy && !type_is_void(sig->ret) && !type_is_poison(sig->ret) &&
+        block_ccn(&fl, &f->body)) {
+        at = span_is_none(f->close_span) ? f->open_span : f->close_span;
+        dg = diag_report(&s->c->diag, DIAG_E0501, at,
+                         "function `%s` can reach `HASTA LA VISTA, BABY` without returning a value", sema_func_name(d));
+        diag_primary_label(&s->c->diag, dg, "the end of `%s` is reachable", sema_func_name(d));
+        diag_note(&s->c->diag, dg, f->ret_type ? f->ret_type->span : f->returns_span, "`%s` returns `%s`",
+                  sema_func_name(d), type_name(sig->ret));
+        diag_help(&s->c->diag, dg, "end every path with `I'LL BE BACK <value>` (or `I WON'T BE BACK`)");
+    }
+    report_unreachable(&fl);
+    if (d->kind != DECL_FUNC || !sig || !sig->legacy || type_is_void(sig->ret)) return;
     if (sema_block_terminates(&f->body)) return;
     f->implicit_return = true;
     at = span_is_none(f->close_span) ? f->open_span : f->close_span;
@@ -344,6 +536,13 @@ static void jv_stmt(JvmSim *v, const Stmt *st) {
         return;
     case STMT_ERROR:
         return;
+    case STMT_FOR:
+    case STMT_DO_WHILE:
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+    case STMT_SWITCH:
+    case STMT_EXIT:
+        return; /* M3 forms never reach the --std=t1 replay (E0109) */
     }
 }
 

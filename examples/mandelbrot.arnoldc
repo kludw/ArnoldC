@@ -1,0 +1,93 @@
+// The Mandelbrot set in ASCII (§8 M3 exit): f64 arithmetic, typed functions,
+// constants, counting loops and an early GET OUT. Each character shows how
+// many iterations of z = z^2 + c it takes |z| to exceed 2 (@ never does).
+ICE TO SEE YOU WIDTH YOU SET US UP 72
+ICE TO SEE YOU HEIGHT YOU SET US UP 28
+ICE TO SEE YOU MAX_ITER YOU SET US UP 60
+ICE TO SEE YOU LEFT: f64 YOU SET US UP -2.2
+ICE TO SEE YOU RIGHT: f64 YOU SET US UP 0.8
+ICE TO SEE YOU TOP: f64 YOU SET US UP 1.2
+ICE TO SEE YOU BOTTOM: f64 YOU SET US UP -1.2
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE inside: i32
+TWO WEEKS row FROM 0 UNTIL HEIGHT
+    HEY CHRISTMAS TREE ci: f64 YOU SET US UP TOP GET DOWN I'M A COP YOU IDIOT(f64, row) YOU'RE FIRED ((TOP - BOTTOM) / I'M A COP YOU IDIOT(f64, HEIGHT - 1))
+    TWO WEEKS col FROM 0 UNTIL WIDTH
+        HEY CHRISTMAS TREE cr: f64 YOU SET US UP LEFT GET UP I'M A COP YOU IDIOT(f64, col) YOU'RE FIRED ((RIGHT - LEFT) / I'M A COP YOU IDIOT(f64, WIDTH - 1))
+        HEY CHRISTMAS TREE n: i32 YOU SET US UP escape_time(cr, ci)
+        BECAUSE I'M GOING TO SAY PLEASE n == MAX_ITER
+            IT'S TURBO TIME inside
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW glyph(n)
+    CHILL
+    TALK TO THE HAND ""
+CHILL
+TALK TO THE HAND inside, " of ", WIDTH YOU'RE FIRED HEIGHT, " points never escape"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY escape_time(cr: f64, ci: f64) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE zr: THE ICE AGE
+    HEY CHRISTMAS TREE zi: THE ICE AGE
+    TWO WEEKS n FROM 0 UNTIL MAX_ITER
+        HEY CHRISTMAS TREE zr2: f64 YOU SET US UP zr YOU'RE FIRED zr
+        HEY CHRISTMAS TREE zi2: f64 YOU SET US UP zi YOU'RE FIRED zi
+        BECAUSE I'M GOING TO SAY PLEASE zr2 GET UP zi2 > 4.0
+            I'LL BE BACK n
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER zi HERE IS MY INVITATION 2.0 YOU'RE FIRED zr YOU'RE FIRED zi GET UP ci
+        GET TO THE CHOPPER zr HERE IS MY INVITATION zr2 GET DOWN zi2 GET UP cr
+    CHILL
+    I'LL BE BACK MAX_ITER
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY glyph(n: i32)
+    BECAUSE I'M GOING TO SAY PLEASE n == MAX_ITER
+        WHISPER TO THE HAND "@"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 30
+        WHISPER TO THE HAND "%"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 15
+        WHISPER TO THE HAND "*"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 9
+        WHISPER TO THE HAND "+"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 6
+        WHISPER TO THE HAND "="
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 4
+        WHISPER TO THE HAND "-"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n >= 3
+        WHISPER TO THE HAND ":"
+    BULLSHIT
+        WHISPER TO THE HAND "."
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// ..........................::::::::::::::::::::::::::::::................
+// .....................::::::::::::::::::::------+=------:::::............
+// ..................:::::::::::::::::::---------==**===------::::.........
+// ...............:::::::::::::::::::------------==++*+==-------:::::......
+// .............:::::::::::::::::::-----------==*%**@%**==-------::::::....
+// ...........::::::::::::::::::----------======+*@@@@@%+====------::::::..
+// ..........:::::::::::::::::---------==*++++%+***@@@**++*+====*=--:::::::
+// .........:::::::::::::::----------====+@@@%@@@@@@@@@@@@@%+%@%%=---::::::
+// ........::::::::::::------------====+**@@@@@@@@@@@@@@@@@@@@@*==----:::::
+// .......::::::::------=+============++%@@@@@@@@@@@@@@@@@@@@@@@+++---:::::
+// ......::::----------===***++*+*++++*@@@@@@@@@@@@@@@@@@@@@@@@@@%=----::::
+// ......:------------===++*@@@@@@@*++@@@@@@@@@@@@@@@@@@@@@@@@@@@*=----::::
+// .....:--------=====++++*@@@@@@@@@@*@@@@@@@@@@@@@@@@@@@@@@@@@@@==-----:::
+// .....---==+======++*%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*==------:::
+// .....---==+======++*%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@*==------:::
+// .....:--------=====++++*@@@@@@@@@@*@@@@@@@@@@@@@@@@@@@@@@@@@@@==-----:::
+// ......:------------===++*@@@@@@@*++@@@@@@@@@@@@@@@@@@@@@@@@@@@*=----::::
+// ......::::----------===***++*+*++++*@@@@@@@@@@@@@@@@@@@@@@@@@@%=----::::
+// .......::::::::------=+============++%@@@@@@@@@@@@@@@@@@@@@@@+++---:::::
+// ........::::::::::::------------====+**@@@@@@@@@@@@@@@@@@@@@*==----:::::
+// .........:::::::::::::::----------====+@@@%@@@@@@@@@@@@@%+%@%%=---::::::
+// ..........:::::::::::::::::---------==*++++%+***@@@**++*+====*=--:::::::
+// ...........::::::::::::::::::----------======+*@@@@@%+====------::::::..
+// .............:::::::::::::::::::-----------==*%**@%**==-------::::::....
+// ...............:::::::::::::::::::------------==++*+==-------:::::......
+// ..................:::::::::::::::::::---------==**===------::::.........
+// .....................::::::::::::::::::::------+=------:::::............
+// ..........................::::::::::::::::::::::::::::::................
+// 412 of 2016 points never escape
+// EXPECT-STDOUT-END

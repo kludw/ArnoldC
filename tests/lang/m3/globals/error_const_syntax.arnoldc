@@ -1,0 +1,8 @@
+// ICE TO SEE YOU needs an initialiser (E0119), at top level and in a body.
+// FLAGS: --error-limit=0
+ICE TO SEE YOU NOTHING: i32
+IT'S SHOWTIME
+ICE TO SEE YOU LOCAL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0119 @3
+// EXPECT-ERROR E0119 @5

@@ -1,0 +1,19 @@
+// A user function named `main` (or after other C names such as exit) is
+// mangled like any other, so it never clashes with the C entry point or libc
+// (§4.6).
+IT'S SHOWTIME
+TALK TO THE HAND main(20), " ", exit(1), " ", printf()
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY main(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x GET UP 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY exit(code: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK code YOU'RE FIRED 100
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY printf() GIVE THESE PEOPLE AIR u8
+    I'LL BE BACK 'p'
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: 21 100 112

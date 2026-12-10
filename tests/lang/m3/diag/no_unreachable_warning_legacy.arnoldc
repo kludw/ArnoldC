@@ -1,0 +1,36 @@
+// No W0507 after I'LL BE BACK in a legacy method (multi-line header, all
+// untyped, no return type) or in a main without GIVE THESE PEOPLE AIR: 1.x
+// programs do that (tests/legacy/method/evalute_*_unreachable_code), and they
+// keep their diagnostics. Such a legacy method still returns 1 when it falls
+// off the end (W0502).
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r
+GET YOUR ASS TO MARS r
+DO IT NOW early 4
+TALK TO THE HAND r
+GET YOUR ASS TO MARS r
+DO IT NOW falls 4
+TALK TO THE HAND r
+I'LL BE BACK
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY early
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x
+GIVE THESE PEOPLE AIR
+I'LL BE BACK x
+TALK TO THE HAND "never"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY falls
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x
+GIVE THESE PEOPLE AIR
+TALK TO THE HAND x
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0502 @30
+// EXPECT-STDOUT-BEGIN
+// 4
+// 4
+// 1
+// EXPECT-STDOUT-END

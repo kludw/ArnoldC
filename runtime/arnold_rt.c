@@ -4,8 +4,10 @@
  * (driver/rtcache.c) and linked into every program. Unlike generated code it
  * may include libc headers; the generated TU only sees arnold_rt_api.h.
  *
- * Contents: printing, the legacy read-int, panics, the SIGSEGV/SIGBUS handler
- * on an alternate signal stack, ar_alloc, and the stdio/errno shims.
+ * Contents: printing (M3: floats in the shortest round-trip form), the
+ * legacy read-int, panics, the SIGSEGV/SIGBUS handler on an alternate signal
+ * stack, ar_alloc, the stdio/errno shims and (M3) ar_fmod_* and ar_exit. It
+ * uses libm (fmod / fmodf): the driver links -lm.
  * Every exported symbol starts with ar_.
  *
  * This file is the runtime, not the compiler: the "no mutable globals" rule
@@ -27,7 +29,9 @@
 #include "arnold_rt_api.h"
 
 #include <errno.h>
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -188,6 +192,216 @@ void ar_write_u64(int stream, uint64_t v) { fprintf(ar_stream(stream), "%" PRIu6
 void ar_write_bool(int stream, bool v) { fputc(v ? '1' : '0', ar_stream(stream)); }
 
 void ar_write_newline(int stream) { fputc('\n', ar_stream(stream)); }
+
+/* ---- float printing (M3, §4.11; layout rules in arnold_rt_api.h) ------------------ */
+
+/* Copy the n bytes of s into buf (truncated to cap - 1, always terminated
+ * when cap > 0); returns n. */
+static size_t ar_fmt_copy(char *buf, size_t cap, const char *s, size_t n) {
+    if (cap > 0) {
+        size_t k = n < cap - 1 ? n : cap - 1;
+        memcpy(buf, s, k);
+        buf[k] = '\0';
+    }
+    return n;
+}
+
+/* Lay out the significant digits d[0..nd) (no trailing zeros, nd >= 1) of a
+ * value d0.d1d2... x 10^e like JavaScript's Number::toString, with C's
+ * exponent spelling (sign and at least two digits). */
+static size_t ar_fmt_layout(char *buf, size_t cap, bool neg, const char *d, int nd, int e) {
+    char out[AR_FLOAT_BUF + 16];
+    size_t n = 0;
+    int i;
+    if (neg) out[n++] = '-';
+    if (e >= -6 && e < 21) {
+        if (e >= nd - 1) {
+            for (i = 0; i < nd; i++) out[n++] = d[i];
+            for (i = 0; i < e - nd + 1; i++) out[n++] = '0';
+        } else if (e >= 0) {
+            for (i = 0; i <= e; i++) out[n++] = d[i];
+            out[n++] = '.';
+            for (i = e + 1; i < nd; i++) out[n++] = d[i];
+        } else {
+            out[n++] = '0';
+            out[n++] = '.';
+            for (i = 0; i < -e - 1; i++) out[n++] = '0';
+            for (i = 0; i < nd; i++) out[n++] = d[i];
+        }
+    } else {
+        unsigned ae = (unsigned)(e < 0 ? -e : e);
+        out[n++] = d[0];
+        if (nd > 1) {
+            out[n++] = '.';
+            for (i = 1; i < nd; i++) out[n++] = d[i];
+        }
+        out[n++] = 'e';
+        out[n++] = e < 0 ? '-' : '+';
+        if (ae >= 100) out[n++] = (char)('0' + ae / 100);
+        out[n++] = (char)('0' + ae / 10 % 10);
+        out[n++] = (char)('0' + ae % 10);
+    }
+    return ar_fmt_copy(buf, cap, out, n);
+}
+
+/* nan / inf / -inf / 0 / -0: 0 when v is finite and nonzero. */
+static size_t ar_fmt_special(char *buf, size_t cap, double v, bool sign) {
+    if (v != v) return ar_fmt_copy(buf, cap, "nan", 3);
+    if (v == 0.0) return sign ? ar_fmt_copy(buf, cap, "-0", 2) : ar_fmt_copy(buf, cap, "0", 1);
+    if (v > DBL_MAX) return ar_fmt_copy(buf, cap, "inf", 3);
+    if (v < -DBL_MAX) return ar_fmt_copy(buf, cap, "-inf", 4);
+    return 0;
+}
+
+/* SHORTEST ROUND-TRIP DIGITS (§4.11: "the shortest form that round-trips",
+ * closest to the value among the shortest).
+ *
+ * For n = 1, 2, ... the n-significant-digit decimals nearest to v on either
+ * side - the floor and the ceiling of v on the n-digit grid of v's decade -
+ * are the only n-digit candidates: the set of decimals that read back as v
+ * is an interval around v, so if any n-digit decimal is in it, the floor or
+ * the ceiling is too. C's "%.*e" gives c0, the correctly rounded n-digit
+ * decimal, which is one of the two (the one closer to v; ties to even). The
+ * other is c0 with its last digit decreased or increased by one, except
+ * when the rounding carried into the next decade (c0 = 1.00..e(E) while
+ * v < 10^E): then the floor is 9.99..9e(E-1) with n nines. At an exact power
+ * of two the interval is asymmetric (the gap below is half the gap above),
+ * so the shortest decimal may be a neighbour of c0: 2^-24 is exactly
+ * 5.9604644775390625e-08; the correctly rounded 16-digit c0 ...062e-08 lies
+ * below the interval, its neighbour ...063e-08 reads back, so 16 digits
+ * suffice where trying c0 alone needs 17 (46 powers of two among the
+ * doubles, 3 among the floats: tests/lang/m3/float/
+ * print_powers_of_two.arnoldc). Preference among the candidates that read
+ * back as v: c0 (it is the closest); else the carried floor (closer to c0
+ * than c0 - 1); else c0 - 1; else c0 + 1 (at most one of the last two can
+ * read back when c0 does not: they lie on opposite sides of c0).
+ *
+ * A candidate is m x 10^s with m < 10^18 (uint64_t). */
+typedef struct ArDec {
+    uint64_t m;
+    int s;
+} ArDec;
+
+/* "d.ddde+XX" (no sign; v is positive) -> m (n digits) and the scale s. */
+static ArDec ar_dec_parse(const char *t) {
+    ArDec d;
+    int nd = 0, e = 0, esign = 1;
+    d.m = 0;
+    for (; *t && *t != 'e' && *t != 'E'; t++)
+        if (*t >= '0' && *t <= '9') {
+            d.m = d.m * 10u + (uint64_t)(*t - '0');
+            nd++;
+        }
+    if (*t) t++;
+    if (*t == '-' || *t == '+') {
+        if (*t == '-') esign = -1;
+        t++;
+    }
+    for (; *t >= '0' && *t <= '9'; t++) e = e * 10 + (*t - '0');
+    d.s = esign * e - (nd - 1);
+    return d;
+}
+
+/* Does the decimal d read back as v (f32: as the float v)? */
+static bool ar_dec_roundtrips(ArDec d, double v, bool f32) {
+    char t[48];
+    if (d.m == 0) return false;
+    snprintf(t, sizeof t, "%" PRIu64 "e%d", d.m, d.s);
+    if (f32) return (double)strtof(t, NULL) == v;
+    return strtod(t, NULL) == v;
+}
+
+/* The shortest closest decimal of the finite positive v (f32: v is a float
+ * widened exactly to double), laid out per arnold_rt_api.h. */
+static size_t ar_fmt_shortest(char *buf, size_t cap, bool neg, double v, bool f32) {
+    char t[48], d[24];
+    int n, nd, i;
+    ArDec c0, cand[4], best;
+    uint64_t p10 = 1, m;
+    bool done = false;
+    best.m = 0;
+    best.s = 0;
+    for (n = 1; n <= (f32 ? 9 : 17) && !done; n++, p10 *= 10u) {
+        int k = 0;
+        snprintf(t, sizeof t, "%.*e", n - 1, v);
+        c0 = ar_dec_parse(t);
+        cand[k++] = c0;
+        if (c0.m == p10) { /* 1.00..0: the floor may lie in the decade below */
+            cand[k].m = p10 * 10u - 1u;
+            cand[k++].s = c0.s - 1;
+        }
+        cand[k].m = c0.m - 1u; /* 0 when c0.m == 1 (never round-trips) */
+        cand[k++].s = c0.s;
+        cand[k].m = c0.m + 1u;
+        cand[k++].s = c0.s;
+        best = c0; /* 17 (9) digits always read back: never kept unchecked */
+        for (i = 0; i < k && !done; i++) {
+            if (ar_dec_roundtrips(cand[i], v, f32)) {
+                best = cand[i];
+                done = true;
+            }
+        }
+    }
+    m = best.m;
+    while (m % 10u == 0 && m != 0) {
+        m /= 10u;
+        best.s++;
+    }
+    nd = 0;
+    for (; m != 0 && nd < (int)sizeof d; m /= 10u) d[nd++] = (char)('0' + (int)(m % 10u));
+    for (i = 0; i < nd / 2; i++) {
+        char c = d[i];
+        d[i] = d[nd - 1 - i];
+        d[nd - 1 - i] = c;
+    }
+    return ar_fmt_layout(buf, cap, neg, d, nd, best.s + nd - 1);
+}
+
+size_t ar_format_f64(char *buf, size_t cap, double v) {
+    uint64_t bits;
+    size_t s;
+    memcpy(&bits, &v, sizeof bits);
+    if ((s = ar_fmt_special(buf, cap, v, (bits >> 63) != 0)) != 0) return s;
+    return ar_fmt_shortest(buf, cap, v < 0, v < 0 ? -v : v, false);
+}
+
+size_t ar_format_f32(char *buf, size_t cap, float v) {
+    uint32_t bits;
+    size_t s;
+    memcpy(&bits, &v, sizeof bits);
+    if ((s = ar_fmt_special(buf, cap, (double)v, (bits >> 31) != 0)) != 0) return s;
+    /* (double)v is exact, so "%.*e" of it is the correctly rounded n-digit
+     * form of the float itself */
+    return ar_fmt_shortest(buf, cap, v < 0, v < 0 ? -(double)v : (double)v, true);
+}
+
+void ar_write_f64(int stream, double v) {
+    char b[AR_FLOAT_BUF];
+    size_t n = ar_format_f64(b, sizeof b, v);
+    fwrite(b, 1, n, ar_stream(stream));
+}
+
+void ar_write_f32(int stream, float v) {
+    char b[AR_FLOAT_BUF];
+    size_t n = ar_format_f32(b, sizeof b, v);
+    fwrite(b, 1, n, ar_stream(stream));
+}
+
+void ar_print_f64(double v) { ar_write_f64(AR_STREAM_STDOUT, v); }
+
+void ar_print_f32(float v) { ar_write_f32(AR_STREAM_STDOUT, v); }
+
+/* ---- float remainder (M3, §4.2) ------------------------------------------------------ */
+float ar_fmod_f32(float a, float b) { return fmodf(a, b); }
+
+double ar_fmod_f64(double a, double b) { return fmod(a, b); }
+
+/* ---- exit (M3: I WON'T BE BACK) ------------------------------------------------------ */
+void ar_exit(int32_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit((int)code);
+}
 
 /* ---- read-int (§4.11) ------------------------------------------------------------ */
 static bool ar_is_space(int ch) {

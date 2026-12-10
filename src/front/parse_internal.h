@@ -1,7 +1,8 @@
 /* parse_internal.h - state and helpers shared by the parser files: parse.c
  * (top level, blocks, statements), parse_legacy.c (1.x shapes: atoms,
  * chains, calls, atom lists), parse_expr.c (the Pratt expression parser,
- * M2) and parse_type.c (types, M2). Private to the parser (see parse.h for
+ * M2; calls and floats M3) and parse_type.c (types, M2; floats and void
+ * M3). Private to the parser (see parse.h for
  * the M1 grammar and parse_expr.h for the M2 grammar).
  */
 #ifndef ARNOLDC_FRONT_PARSE_INTERNAL_H
@@ -43,6 +44,18 @@ typedef struct Parser {
                            "expected ... after this" diagnostics point) */
     unsigned expr_nesting; /* parse_expr.c: current recursion depth */
     bool expr_too_deep; /* parse_expr.c: E0111 reported for this expression */
+    /* M3: the TWO WEEKS header (parse_expr.h "M3 GRAMMAR"). While for_header
+     * is set, an IDENT spelled FROM / UNTIL / BY / IN in operand position is
+     * E0117 unless a bracket opened inside the header expression is still
+     * open (hdr_brackets > 0: parentheses, call arguments, cast and
+     * intrinsic parentheses), and phrase-typo recovery is off at bracket
+     * depth 0 (the header words are ALL-CAPS identifiers). */
+    bool for_header;
+    unsigned hdr_brackets;
+    /* M3: the function whose body is being parsed (NULL outside one): a
+     * literal returned by I'LL BE BACK is a 1.x literal (W0005) only in a
+     * multi-line (legacy) method header, the only place 1.x accepted it. */
+    const FuncDecl *cur_func;
 } Parser;
 
 /* ---- token helpers (parse.c) ------------------------------------------------ */
@@ -183,6 +196,14 @@ Expr *parse_int_literal(Parser *p, bool negative, Span minus_span);
  * `_` literals included) is left alone. Returns false after reporting
  * E0008. */
 bool p_finish_legacy_literal(Parser *p, Expr *e);
+/* M3: EXPR_FLOAT from a TK_FLOAT token, negated (and its span extended
+ * over the `-` / GET DOWN at `minus_span`) when `negative`. parse_expr.c. */
+Expr *p_float_expr(Parser *p, const Token *ft, bool negative, Span minus_span);
+/* M3: is `t` the IDENT `word` (exact spelling; the contextual words FROM,
+ * UNTIL, BY, IN of the TWO WEEKS header)? parse_expr.c. */
+bool p_ident_is(const Token *t, const char *word);
+/* M3: is `t` one of the TWO WEEKS header words (FROM UNTIL BY IN)? */
+bool p_is_header_word(const Token *t);
 /* EXPR_NAME from an IDENT or soft-keyword token; EXPR_BOOL from an
  * @-literal token. */
 Expr *p_name_expr(Parser *p, const Token *t);

@@ -1,0 +1,14 @@
+// A misspelt mid-line ONE MORE REP gets the phrase suggestion (E0110, §7)
+// and is parsed as ONE MORE REP, so the loop has no other error.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x YOU SET US UP 0
+STICK AROUND x < 3 ONE MOR REP IT'S TURBO TIME x
+TALK TO THE HAND x
+CHILL
+STICK AROUND x < 6 ONE MORE RE x GET UP 1
+TALK TO THE HAND x
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0110 @6:20 "unknown phrase `ONE MOR REP`"
+// EXPECT-ERROR E0110 @9:20 "unknown phrase `ONE MORE RE`"

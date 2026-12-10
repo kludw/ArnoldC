@@ -1,0 +1,24 @@
+// In a TWO WEEKS header a header word (FROM, UNTIL, BY, IN) where a value is
+// expected is a name when what follows it can follow a value; followed by
+// another value, the value in front of it is missing (E0117, reported at the
+// header word; parsing resumes on the next line). The valid forms are in
+// tests/lang/m3/loops/for_header_word_operands.arnoldc.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE UNTIL: i32 YOU SET US UP 3
+HEY CHRISTMAS TREE BY: i32 YOU SET US UP 1
+TWO WEEKS i FROM UNTIL 3
+CHILL
+TWO WEEKS i FROM 0 UNTIL BY 2
+CHILL
+TWO WEEKS i FROM 0 UNTIL 1 GET UP UNTIL 5
+CHILL
+TWO WEEKS i FROM GET DOWN UNTIL x
+CHILL
+TWO WEEKS i FROM 0 UNTIL (UNTIL) BY (BY)
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0117 @10:18 "found the header word `UNTIL`"
+// EXPECT-ERROR E0117 @12:26 "found the header word `BY`"
+// EXPECT-ERROR E0117 @14:35
+// EXPECT-ERROR E0117 @16:27

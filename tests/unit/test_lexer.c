@@ -170,8 +170,8 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 57); /* M2: 24 new phrases */
-    CHECK(ts, TK_KEYWORD_COUNT == 57);
+    CHECK(ts, n == 71); /* M2: 24 new phrases; M3 contract: 14 more */
+    CHECK(ts, TK_KEYWORD_COUNT == 71);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -756,12 +756,14 @@ static void test_integers(TestState *ts) {
     CHECK_STR(ts, kinds(&c, v), "HEY_CHRISTMAS_TREE ERROR NEWLINE EOF");
     CHECK(ts, v[1].span.lo == 19 && v[1].span.hi == 23);
     CHECK(ts, count_code(&c, DIAG_E0008) == 1 && count_code(&c, DIAG_E0012) == 1);
-    /* M2: hex, binary and `_` separators are integers; floats stay E0199 */
+    /* M2: hex, binary and `_` separators are integers; M3: floats are TK_FLOAT */
     v = lex_all(&c, add_src(&c, "0x1F 0b101 1_000 1.5 2e9 3.25e-3 1_000.5"));
-    CHECK_STR(ts, kinds(&c, v), "INT INT INT ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK_STR(ts, kinds(&c, v), "INT INT INT FLOAT FLOAT FLOAT FLOAT NEWLINE EOF");
     CHECK(ts, v[0].v.i == 31 && v[0].radix == 16 && v[1].v.i == 5 && v[1].radix == 2);
     CHECK(ts, v[2].v.i == 1000 && v[2].radix == 10);
-    CHECK(ts, count_code(&c, DIAG_E0199) == 4);
+    CHECK(ts, v[3].v.f == 1.5 && v[4].v.f == 2e9 && v[5].v.f == 3.25e-3 && v[6].v.f == 1000.5);
+    CHECK(ts, (v[6].flags & TF_DIGIT_SEP) && !(v[5].flags & TF_DIGIT_SEP));
+    CHECK(ts, count_code(&c, DIAG_E0199) == 0);
     CHECK(ts, count_code(&c, DIAG_E0008) == 1 && count_code(&c, DIAG_E0012) == 1);
     compiler_free(&c);
 }
@@ -774,6 +776,127 @@ static const char *lex1(Compiler *c, const char *text, DiagCode code, size_t *nc
     if (ncode) *ncode = count_code(c, code) - before;
     if (tok0) *tok0 = v[0];
     return kinds(c, v);
+}
+
+/* M3: float literals (lexer.h TK_FLOAT) and their errors. */
+static void test_floats(TestState *ts) {
+    Compiler c;
+    Token *v, t;
+    size_t n;
+    const Diagnostic *d;
+    new_compiler(&c);
+    /* the grammar: digits '.' digits [exp] | digits exp; leading zeros */
+    v = lex_all(&c, add_src(&c, "1.5 1e9 2.5e-3 1_000.5 1E+3 007.5 0.0 6.02e23 1e0_1"));
+    CHECK_STR(ts, kinds(&c, v), "FLOAT FLOAT FLOAT FLOAT FLOAT FLOAT FLOAT FLOAT FLOAT NEWLINE EOF");
+    CHECK(ts, v[0].v.f == 1.5 && v[1].v.f == 1e9 && v[2].v.f == 2.5e-3 && v[3].v.f == 1000.5);
+    CHECK(ts, v[4].v.f == 1000.0 && v[5].v.f == 7.5 && v[6].v.f == 0.0 && v[7].v.f == 6.02e23 && v[8].v.f == 1e1);
+    CHECK(ts, v[0].span.lo == 0 && v[0].span.hi == 3 && v[3].span.hi - v[3].span.lo == 7);
+    CHECK(ts, (v[3].flags & TF_DIGIT_SEP) && (v[8].flags & TF_DIGIT_SEP) && !(v[0].flags & TF_DIGIT_SEP));
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* f32: rounded once from the text; +inf when only f32 overflows; a
+     * subnormal or zero underflow is accepted silently */
+    v = lex_all(&c, add_src(&c, "0.1 16777217.0 3.4028235e38 1e39 1e-400 4.9e-324"));
+    CHECK_STR(ts, kinds(&c, v), "FLOAT FLOAT FLOAT FLOAT FLOAT FLOAT NEWLINE EOF");
+    CHECK(ts, v[0].f32 == 0.1f && v[0].v.f == 0.1);
+    CHECK(ts, v[1].f32 == 16777216.0f && v[1].v.f == 16777217.0);
+    CHECK(ts, v[2].f32 == 3.4028235e38f);
+    CHECK(ts, v[3].v.f == 1e39 && v[3].f32 > 3.4028235e38f);
+    CHECK(ts, v[4].v.f == 0.0 && v[5].v.f > 0.0);
+    CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* a minus is its own token, flagged digit-after */
+    v = lex_all(&c, add_src(&c, "-1.5 a -2e3"));
+    CHECK_STR(ts, kinds(&c, v), "MINUS FLOAT IDENT MINUS FLOAT NEWLINE EOF");
+    CHECK(ts, (v[0].flags & TF_DIGIT_AFTER) && (v[3].flags & TF_DIGIT_AFTER) && (v[3].flags & TF_SPACE_BEFORE));
+    /* E0014: `1.`, `.5`, an exponent without digits, misplaced `_`, overflow */
+    CHECK_STR(ts, lex1(&c, "1. x", DIAG_E0014, &n, &t), "ERROR IDENT NEWLINE EOF");
+    CHECK(ts, n == 1 && t.span.lo == 0 && t.span.hi == 2);
+    d = c.diag.diags[vec_len(c.diag.diags) - 1];
+    CHECK(ts, d->span.lo == 1 && vec_len(d->fixits) == 1 && strcmp(d->fixits[0].replacement, "0") == 0);
+    CHECK_STR(ts, lex1(&c, "1.e5 7.x", DIAG_E0014, &n, NULL), "ERROR ERROR NEWLINE EOF");
+    CHECK(ts, n == 2);
+    CHECK_STR(ts, lex1(&c, ".5 + .25e1", DIAG_E0014, &n, &t), "ERROR PLUS ERROR NEWLINE EOF");
+    CHECK(ts, n == 2 && t.span.lo == 0 && t.span.hi == 2);
+    d = c.diag.diags[vec_len(c.diag.diags) - 1];
+    CHECK(ts, vec_len(d->fixits) == 1 && d->fixits[0].span.lo == d->fixits[0].span.hi);
+    CHECK_STR(ts, lex1(&c, "1e 1e+ 2E- x", DIAG_E0014, &n, NULL), "ERROR ERROR ERROR IDENT NEWLINE EOF");
+    CHECK(ts, n == 3);
+    CHECK_STR(ts, lex1(&c, "1_.5 1._5 1.5_ 1__0.5 1e_5", DIAG_E0014, &n, NULL), "ERROR ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK(ts, n == 5);
+    CHECK_STR(ts, lex1(&c, "1e400 1.7976931348623159e308 -1e999", DIAG_E0014, &n, NULL),
+              "ERROR ERROR MINUS ERROR NEWLINE EOF");
+    CHECK(ts, n == 3);
+    CHECK_STR(ts, lex1(&c, "1.7976931348623157e308", DIAG_E0014, &n, &t), "FLOAT NEWLINE EOF");
+    CHECK(ts, n == 0 && t.v.f > 1.7e308);
+    /* a `.` after an operand is member access, not `.5` */
+    CHECK_STR(ts, lex_kinds(&c, "a.5 (x).5 a[0].5 a._5"),
+              "IDENT DOT INT LPAREN IDENT RPAREN DOT INT IDENT LBRACKET INT RBRACKET DOT INT IDENT DOT IDENT NEWLINE EOF");
+    /* `...` stays an ellipsis */
+    CHECK_STR(ts, lex_kinds(&c, "f(a, ...)"), "IDENT LPAREN IDENT COMMA ELLIPSIS RPAREN NEWLINE EOF");
+    /* E0012: a float running into letters (no suffixes); `1Ex` is a name error */
+    CHECK_STR(ts, lex1(&c, "1.5x 1e5f 2.0f32 1Ex", DIAG_E0012, &n, NULL), "ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK(ts, n == 4);
+    /* E0008: hexadecimal floats are not supported (with a note) */
+    CHECK_STR(ts, lex1(&c, "0x1p3 0x1.8p+3 0X1P-2 0xFF", DIAG_E0008, &n, &t), "ERROR ERROR ERROR INT NEWLINE EOF");
+    CHECK(ts, n == 3 && t.span.hi == 5);
+    d = find_diag(&c, DIAG_E0008);
+    CHECK(ts, d && strstr(d->msg, "hexadecimal floating-point") != NULL && vec_len(d->notes) == 1);
+    CHECK(ts, count_code(&c, DIAG_E0199) == 0);
+    compiler_free(&c);
+    /* the token dump: %.17g and f32=%.9g */
+    new_compiler(&c);
+    CHECK_STR(ts, dump(&c, "0.1 1e39 -2.5"),
+              "1:1-1:4 FLOAT 0.10000000000000001 f32=0.100000001\n"
+              "1:5-1:9 FLOAT 9.9999999999999994e+38 f32=inf\n"
+              "1:10-1:11 MINUS space-before digit-after\n"
+              "1:11-1:14 FLOAT 2.5 f32=2.5\n"
+              "1:14-1:14 NEWLINE\n"
+              "1:14-1:14 EOF\n");
+    compiler_free(&c);
+}
+
+/* M3 phrases: the prefix conflicts named in keywords.def spelled out, and
+ * the contextual words FROM / UNTIL / BY / IN are always identifiers. */
+static void test_m3_phrases(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "GET OUT GET UP GET DOWN GET"), "GET_OUT GET_UP GET_DOWN IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "DO IT AGAIN x"), "DO_IT_AGAIN IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "DO IT NOW\nDO IT"), "DO_IT_NOW NEWLINE IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "I WON'T BE BACK 3"), "I_WONT_BE_BACK INT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "I'LL BE BACK I LET HIM GO"), "ILL_BE_BACK I_LET_HIM_GO NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "YOU LACK DISCIPLINE YOU SET US UP"), "YOU_LACK_DISCIPLINE YOU_SET_US_UP NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "LET'S PARTY a LET OFF SOME STEAM BENNET"), "LETS_PARTY IDENT LET_OFF_SOME_STEAM_BENNET NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "COME ON DO IT NOW"), "COME_ON_DO_IT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "COME ON DO IT AGAIN"), "COME_ON_DO_IT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "x: THE ICE AGE"), "IDENT COLON THE_ICE_AGE NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "THE ICE x ONE MORE x ICE TO SEE"), "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "STICK AROUND x ONE MORE REP x GET UP 1"),
+              "STICK_AROUND IDENT ONE_MORE_REP IDENT GET_UP INT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1, 2\nSTOP WHINING"),
+              "WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO IDENT NEWLINE MY_DADDY_IS INT COMMA INT NEWLINE STOP_WHINING "
+              "NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer"),
+              "DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED IDENT NEWLINE EOF");
+    CHECK(ts, !diag_has_errors(&c.diag));
+    /* the contextual words are plain identifiers everywhere */
+    {
+        Token *v = lex_all(&c, add_src(&c, "TWO WEEKS IN FROM FROM UNTIL UNTIL BY BY"));
+        size_t i;
+        CHECK_STR(ts, kinds(&c, v), "TWO_WEEKS IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF");
+        for (i = 1; i < 8 && i < vec_len(v); i++) CHECK(ts, v[i].v.s != NULL);
+    }
+    /* an apostrophe word that starts no complete M3 phrase is E0006 with the
+     * phrase suggested */
+    {
+        Token *v = lex_all(&c, add_src(&c, "DON'T DISTURB MY FRIEND HE'S DEAD TIRD"));
+        const Diagnostic *d = find_diag(&c, DIAG_E0006);
+        CHECK(ts, v[0].kind == TK_ERROR && d != NULL);
+        CHECK(ts, d && vec_len(d->fixits) == 1 &&
+                      strcmp(d->fixits[0].replacement, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED") == 0);
+    }
+    /* a statement phrase at a line start ends an unclosed bracket */
+    CHECK_STR(ts, lex_kinds(&c, "f(1\nGET OUT\nx"), "IDENT LPAREN INT NEWLINE GET_OUT NEWLINE IDENT NEWLINE EOF");
+    compiler_free(&c);
 }
 
 static void test_integer_forms(TestState *ts) {
@@ -827,7 +950,7 @@ static void test_integer_forms(TestState *ts) {
     d = c.diag.diags[vec_len(c.diag.diags) - 1];
     CHECK(ts, d->code == DIAG_E0008 && d->span.lo == 18 && d->span.hi == 19);
     /* decimal digits running into letters stay E0012 (1VAR), also 0o17 */
-    CHECK_STR(ts, lex1(&c, "1VAR 0o17 1_000x 9e", DIAG_E0012, &n, NULL), "ERROR ERROR ERROR ERROR NEWLINE EOF");
+    CHECK_STR(ts, lex1(&c, "1VAR 0o17 1_000x 9ex", DIAG_E0012, &n, NULL), "ERROR ERROR ERROR ERROR NEWLINE EOF");
     CHECK(ts, n == 4);
     /* a literal ends at a non-word character */
     CHECK_STR(ts, lex_kinds(&c, "0xFF)0b1,1_0("), "INT RPAREN INT COMMA INT LPAREN NEWLINE EOF");
@@ -1568,6 +1691,8 @@ int main(int argc, char **argv) {
     test_symbols(&ts);
     test_integers(&ts);
     test_integer_forms(&ts);
+    test_floats(&ts);
+    test_m3_phrases(&ts);
     test_char_literals(&ts);
     test_intrinsics(&ts);
     test_strings(&ts);

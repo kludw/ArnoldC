@@ -30,6 +30,33 @@
  *                                                         chain has the same end_span
  *   SHUT UP text / // text                              no node (comments)
  *
+ * M3 shapes -> node (parser: P1; grammar in parse_expr.h "M3 GRAMMAR"):
+ *   1.5, 1e9, 2.5e-3 (and -1.5: the minus folds)         EXPR_FLOAT float_lit
+ *   f(a, b) inside an expression                         EXPR_CALL CALL_PAREN (args: any
+ *                                                         expressions; callee EXPR_NAME)
+ *   LISTEN TO ME VERY CAREFULLY f(a: i64, b) GIVE THESE PEOPLE AIR i64 / ... /
+ *     HASTA LA VISTA, BABY                               DECL_FUNC, header FUNC_HEADER_COMPACT
+ *   LISTEN TO ME VERY CAREFULLY f / I NEED ... x: i32 /
+ *     GIVE THESE PEOPLE AIR i64 / ...                    DECL_FUNC, header FUNC_HEADER_LEGACY,
+ *                                                         typed Param.type / ret_type
+ *   IT'S SHOWTIME / GIVE THESE PEOPLE AIR i32 / ...      DECL_MAIN with returns_value, ret_type
+ *   HEY CHRISTMAS TREE g[: T] [YOU SET US UP e]  (top level)  DECL_VAR in AstModule.globals
+ *   ICE TO SEE YOU K[: T] YOU SET US UP e        (top level)  DECL_VAR, var.is_const
+ *   ICE TO SEE YOU K[: T] YOU SET US UP e        (in a body)  STMT_DECL, decl.is_const
+ *   STICK AROUND c ONE MORE REP <tail> / ... / CHILL     STMT_WHILE with while_.step
+ *   TWO WEEKS i[: T] FROM a UNTIL b [BY s] / ... / CHILL STMT_FOR
+ *   COME ON DO IT / ... / DO IT AGAIN c                  STMT_DO_WHILE
+ *   LET'S PARTY name / <loop>                            the loop's LoopInfo.label (no node
+ *                                                         of its own; a LET'S PARTY that is
+ *                                                         not followed by a loop is E0199)
+ *   GET OUT [name]                                       STMT_BREAK jump
+ *   DON'T DISTURB MY FRIEND HE'S DEAD TIRED [name]       STMT_CONTINUE jump
+ *   WHO IS YOUR DADDY AND WHAT DOES HE DO e /
+ *     MY DADDY IS 1, 2 / ... / YOU LACK DISCIPLINE / ... /
+ *     STOP WHINING                                       STMT_SWITCH switch_
+ *   I WON'T BE BACK [code]                               STMT_EXIT exit_
+ *   I'LL BE BACK [expr]                                  STMT_RETURN (any expression)
+ *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
  *   LISTEN TO ME VERY CAREFULLY f / I NEED YOUR ... x /
@@ -173,8 +200,10 @@ typedef enum ExprKind {
     EXPR_TERNARY,   /* ternary: IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b */
     EXPR_CAST,      /* cast: I'M A COP YOU IDIOT(T, e) */
     EXPR_INTRINSIC, /* intrinsic: @min(T), @max(T) */
-    EXPR_CONV       /* conv: [sema only] implicit conversion of conv.operand to
+    EXPR_CONV,      /* conv: [sema only] implicit conversion of conv.operand to
                        Expr.type (never produced by the parser) */
+    /* M3 */
+    EXPR_FLOAT      /* float_lit: 1.5, 1e9 (an untyped float constant) */
 } ExprKind;
 
 /* How an integer literal was written (dumps, messages, fmt). */
@@ -187,19 +216,30 @@ typedef enum IntLitForm {
 
 typedef enum IntrinsicKind {
     INTR_UNKNOWN,   /* E0009 reported by the parser */
-    INTR_MIN,       /* @min(T): smallest value of integer type T (a constant of type T) */
-    INTR_MAX        /* @max(T): largest value of integer type T */
+    INTR_MIN,       /* @min(T): smallest value of integer type T (a constant of type T);
+                       M3: for f32 / f64 the most negative FINITE value (-FLT_MAX /
+                       -DBL_MAX), not -inf and not a subnormal */
+    INTR_MAX        /* @max(T): largest value of integer type T; M3: FLT_MAX / DBL_MAX */
 } IntrinsicKind;
 
 /* [sema] compile-time value of an expression. */
 typedef struct ExprConst {
     bool known;     /* the value is known at compile time (every literal, every
-                       @min/@max, and every operator/conversion whose operands
+                       @min/@max, every reference to an ICE TO SEE YOU constant
+                       (M3), and every operator/conversion whose operands
                        are known and which cannot panic); lowering may emit
-                       lir_int(type, bits) instead of evaluating the tree */
-    uint64_t bits;  /* the value AT Expr.type: two's complement, truncated to
-                       the type's width, then sign-extended (signed types) or
-                       zero-extended (unsigned, bool 0/1) to 64 bits */
+                       lir_int(type, bits) / lir_float(type, f) instead of
+                       evaluating the tree */
+    uint64_t bits;  /* integer and bool types: the value AT Expr.type: two's
+                       complement, truncated to the type's width, then
+                       sign-extended (signed types) or zero-extended
+                       (unsigned, bool 0/1) to 64 bits. Float types: 0
+                       (unused; `f` is authoritative). */
+    double f;       /* M3, float types (f32, f64, untyped float): the value.
+                       For f32 it is exactly representable as a float (sema
+                       rounds with type_float_round); NaN, +-inf and -0.0 are
+                       kept exactly. Untyped float constants are folded in
+                       double. 0 for other types. */
 } ExprConst;
 
 typedef enum CallForm {
@@ -228,7 +268,10 @@ struct Expr {
     ExprConst cv;      /* [sema] compile-time value, see ExprConst */
     struct Symbol *sym;/* [sema] EXPR_NAME only: the resolved symbol. SYM_VAR/SYM_PARAM
                           for operands, assignment and MARS targets; SYM_FUNC for
-                          the callee of an EXPR_CALL. NULL elsewhere. */
+                          the callee of an EXPR_CALL. M3: also SYM_GLOBAL (a
+                          top-level HEY CHRISTMAS TREE: operand or target) and
+                          SYM_CONST (an ICE TO SEE YOU: operand only, always
+                          with cv.known). NULL elsewhere. */
     union {
         struct {
             uint64_t magnitude; /* absolute value as written (0..UINT64_MAX) */
@@ -257,6 +300,19 @@ struct Expr {
         struct {
             bool value;
         } bool_lit;
+        struct {
+            double value;       /* M3: the literal's value as a double (Token.v.f),
+                                   negated when `negative`; finite */
+            float value_f32;    /* the same decimal text rounded directly to float
+                                   (Token.f32, negated when `negative`): what the
+                                   literal becomes at type f32 (one rounding, not
+                                   two). +-inf when the text overflows f32: sema
+                                   reports E0310 if the literal ends up as f32. */
+            bool negative;      /* a prefix `-` / GET DOWN applied directly to the
+                                   unparenthesised literal was folded into it (as
+                                   for integers), so `-0.0` is negative zero and
+                                   dumps show the sign */
+        } float_lit;
         struct {
             StrId bytes;        /* decoded bytes (interned) */
             size_t len;         /* == intern_len(bytes) */
@@ -306,10 +362,16 @@ struct Expr {
         } chain;
         struct {
             CallForm form;
-            Expr *callee;       /* EXPR_NAME (always, in M1); callee->span = name word,
+            Expr *callee;       /* EXPR_NAME (always; M3 too: only a function name can
+                                   be called, `(f)(x)` is E0199 until function values,
+                                   M5); callee->span = name word,
                                    callee->sym = [sema] SYM_FUNC */
-            Expr **args;        /* vec of atoms (EXPR_INT / EXPR_NAME / EXPR_BOOL), in
-                                   source order; may be empty */
+            Expr **args;        /* vec in source order; may be empty. CALL_LEGACY:
+                                   atoms (EXPR_INT / EXPR_NAME / EXPR_BOOL);
+                                   CALL_PAREN: any expressions (M2 statement form,
+                                   M3 also inside expressions). [sema] each argument
+                                   is converted to its parameter's type (sema.h S13);
+                                   sema may replace an element by an EXPR_CONV */
             bool resplit;       /* CALL_LEGACY: some phrase in the callee/atom list was
                                    re-split into identifiers (W0001 already reported) */
             struct Diagnostic *resplit_diag; /* that W0001 (one per call; NULL if it
@@ -330,20 +392,77 @@ typedef struct Block {
     Span span;        /* from the opener line to the closer (inclusive) */
     uint32_t scope_id;/* [sema] id of the Scope its declarations live in (>= 1).
                          Default dialect: a fresh scope per block (function body,
-                         then-branch, else-branch, while body). --std=t1: every
-                         block of a function shares the function body's scope. */
+                         then-branch, else-branch, while body; M3: counting-loop,
+                         do-while and every case body too). --std=t1: every
+                         block of a function shares the function body's scope
+                         (M3 blocks never occur under t1: E0109). */
 } Block;
+
+/* ---- M3: variable / constant declarations (locals, globals, constants) ----- */
+
+typedef struct VarDecl {
+    Ident name;
+    TypeExpr *type;     /* `: T` (M2); NULL: legacy/inferred (§4.2 inference:
+                           the init's type, untyped integer constants and
+                           @-literals infer `int`, untyped float constants
+                           `f64` (M3); no init and no type: `int`) */
+    Expr *init;         /* NULL: no initialiser, zero-initialised (default
+                           dialect only; E0109 under --std=t1; for a constant
+                           E0119 from the parser). Two-line form: an atom (t1)
+                           or any expression (default); same-line form (M2):
+                           any expression. Globals and constants (M3): a
+                           constant expression (sema E0316 otherwise). */
+    Span init_span;     /* the YOU SET US UP phrase (none when init == NULL) */
+    bool init_next_line;/* legacy two-line form; false for the same-line form */
+    Span colon_span;    /* M2: the `:` before the type (none if untyped) */
+    bool is_const;      /* M3: ICE TO SEE YOU (never assignable: E0210) */
+    struct Symbol *sym; /* [sema] the SYM_VAR (local), SYM_GLOBAL (top-level
+                           HEY CHRISTMAS TREE) or SYM_CONST (ICE TO SEE YOU, at
+                           any level) this declares */
+} VarDecl;
+
+/* ---- M3: loops ---------------------------------------------------------------- */
+
+/* Shared by every loop statement (STMT_WHILE, STMT_FOR, STMT_DO_WHILE). */
+typedef struct LoopInfo {
+    Ident label;        /* LET'S PARTY name on the line(s) just before the loop
+                           (only blank and comment lines may come between);
+                           name NULL: unlabelled */
+    Span label_span;    /* the whole `LET'S PARTY name` line (none if unlabelled) */
+    uint32_t loop_id;   /* [sema] >= 1, unique within the function, in source
+                           order of the loop openers (lowering may key its
+                           break / continue labels by it or by the Stmt*) */
+} LoopInfo;
 
 typedef enum StmtKind {
     STMT_ERROR,       /* placeholder after a reported error */
-    STMT_DECL,        /* decl */
+    STMT_DECL,        /* decl (M3: also a local ICE TO SEE YOU, decl.is_const) */
     STMT_ASSIGN,      /* assign */
     STMT_PRINT,       /* print */
     STMT_IF,          /* if_ */
-    STMT_WHILE,       /* while_ */
+    STMT_WHILE,       /* while_ (M3: optional ONE MORE REP step, loop label) */
     STMT_CALL,        /* call */
-    STMT_RETURN       /* ret */
+    STMT_RETURN,      /* ret */
+    /* M3 */
+    STMT_FOR,         /* for_: TWO WEEKS counting loop */
+    STMT_DO_WHILE,    /* do_: COME ON DO IT ... DO IT AGAIN cond */
+    STMT_BREAK,       /* jump: GET OUT [label] */
+    STMT_CONTINUE,    /* jump: DON'T DISTURB MY FRIEND HE'S DEAD TIRED [label] */
+    STMT_SWITCH,      /* switch_: WHO IS YOUR DADDY AND WHAT DOES HE DO */
+    STMT_EXIT         /* exit_: I WON'T BE BACK [code] */
 } StmtKind;
+
+/* M3: one arm of a switch. */
+typedef struct SwitchCase {
+    Expr **values;      /* vec: MY DADDY IS v1, v2, ... (>= 1, constant
+                           expressions; [sema] each converted to the switch
+                           value's type and folded, cv.known); NULL/empty for
+                           YOU LACK DISCIPLINE */
+    bool is_default;    /* YOU LACK DISCIPLINE */
+    Span span;          /* the MY DADDY IS / YOU LACK DISCIPLINE line */
+    Block body;         /* the statements up to the next arm or STOP WHINING
+                           (may be empty); its own scope; no fallthrough */
+} SwitchCase;
 
 typedef enum AssignForm {
     ASSIGN_CHAIN,     /* legacy multi-line chain; value is EXPR_CHAIN */
@@ -364,20 +483,9 @@ struct Stmt {
     StmtKind kind;
     Span span;        /* the statement's first line (the keyword phrase through EOL) */
     union {
-        struct {
-            Ident name;
-            TypeExpr *type;     /* `: T` (M2); NULL: legacy/inferred (§4.2 inference:
-                                   the init's type, untyped constants and @-literals
-                                   infer `int`; no init and no type: `int`) */
-            Expr *init;         /* NULL: no initialiser, zero-initialised (default
-                                   dialect only; E0109 under --std=t1). Two-line form:
-                                   an atom (t1) or any expression (default); same-line
-                                   form (M2): any expression */
-            Span init_span;     /* the YOU SET US UP phrase (none when init == NULL) */
-            bool init_next_line;/* legacy two-line form; false for the same-line form */
-            Span colon_span;    /* M2: the `:` before the type (none if untyped) */
-            struct Symbol *sym; /* [sema] the SYM_VAR this declares */
-        } decl;
+        VarDecl decl;           /* HEY CHRISTMAS TREE / ICE TO SEE YOU inside a body
+                                   (field names unchanged from M2: decl.name,
+                                   decl.type, decl.init, ..., decl.sym) */
         struct {
             AssignForm form;
             Expr *target;       /* EXPR_NAME in M2 (sym: [sema] VAR/PARAM); M4 adds
@@ -412,7 +520,72 @@ struct Stmt {
             Expr *cond;
             Block body;
             Span end_span;      /* CHILL */
+            /* M3 */
+            Stmt *step;         /* ONE MORE REP <tail>: an STMT_ASSIGN of form
+                                   ONE_LINE, COMPOUND, INC or DEC (Stmt.span = the
+                                   tail); NULL without a step. Runs after the body
+                                   and on every continue (C `for`). Lives in the
+                                   scope ENCLOSING the loop (it cannot see the
+                                   body's locals). */
+            Span step_span;     /* the ONE MORE REP phrase (none without a step) */
+            LoopInfo loop;
         } while_;
+        struct {
+            /* TWO WEEKS var[: type] FROM from UNTIL until [BY by] (M3, §4.5):
+             * half-open, a, b, s evaluated once, left to right; trip count
+             * precomputed in u64 (lir.h "counting loop"). */
+            Ident var;          /* the loop variable: a FRESH variable of the
+                                   loop's own scope (enclosing the body), any
+                                   identifier (FROM/UNTIL/BY/IN included) */
+            TypeExpr *type;     /* `: T`, or NULL: inferred from from/until like a
+                                   binary operator's common type (untyped -> int) */
+            Span colon_span;
+            Expr *from;         /* a */
+            Expr *until;        /* b (exclusive bound) */
+            Expr *by;           /* s; NULL: step 1 */
+            Span from_span;     /* the contextual words FROM / UNTIL / BY (by_span
+                                   none without BY) */
+            Span until_span;
+            Span by_span;
+            Block body;
+            Span end_span;      /* CHILL */
+            LoopInfo loop;
+            struct Symbol *sym; /* [sema] SYM_VAR of `var` (in FuncDecl.locals) */
+            int step_sign;      /* [sema] +1 / -1 when the step is known (BY absent
+                                   or by->cv.known; never 0: a constant zero step
+                                   is E0410); 0 when the sign is tested at run
+                                   time (a signed step that is not constant; an
+                                   unsigned step is +1) */
+        } for_;
+        struct {
+            Block body;         /* COME ON DO IT ... (its own scope) */
+            Expr *cond;         /* DO IT AGAIN cond: evaluated after each pass, in
+                                   the scope ENCLOSING the loop (it cannot see the
+                                   body's locals) */
+            Span cond_span;     /* the DO IT AGAIN phrase (the block's closer) */
+            LoopInfo loop;
+        } do_;
+        struct {
+            Ident label;        /* GET OUT name / DON'T DISTURB ... name; name NULL:
+                                   the innermost enclosing loop */
+            Stmt *target;       /* [sema] the loop statement left / continued
+                                   (STMT_WHILE, STMT_FOR or STMT_DO_WHILE of the
+                                   same function), never a switch (§4.5) */
+        } jump;
+        struct {
+            Expr *value;        /* the switched value ([sema] bool or an integer) */
+            SwitchCase *cases;  /* vec, in source order (the default where written) */
+            int default_index;  /* index of the first YOU LACK DISCIPLINE in cases,
+                                   -1 if none (a second one is E0416 from the
+                                   parser and is still kept in cases) */
+            Span end_span;      /* STOP WHINING */
+        } switch_;
+        struct {
+            Expr *code;         /* I WON'T BE BACK code; NULL: exit status 0.
+                                   [sema] converted to i32 (any integer or bool
+                                   value; C conversion modulo 2^32, the OS keeps
+                                   the low 8 bits) */
+        } exit_;
         struct {
             Expr *target;       /* GET YOUR ASS TO MARS target (EXPR_NAME, sym: [sema]
                                    VAR/PARAM), NULL if absent. A read-int without a
@@ -422,7 +595,9 @@ struct Stmt {
                                    I WANT TO ASK YOU ... IMMEDIATELY phrase) */
         } call;
         struct {
-            Expr *value;        /* atom; NULL: bare I'LL BE BACK */
+            Expr *value;        /* atom (t1) / any expression; NULL: bare I'LL BE
+                                   BACK. [sema] M3: converted to the function's
+                                   return type (S14) */
         } ret;
     };
 };
@@ -436,13 +611,30 @@ typedef struct Param {
     struct Symbol *sym; /* [sema] the SYM_PARAM */
 } Param;
 
+/* M3: how a function header was written. */
+typedef enum FuncHeaderForm {
+    FUNC_HEADER_MAIN,     /* IT'S SHOWTIME [/ GIVE THESE PEOPLE AIR i32] */
+    FUNC_HEADER_LEGACY,   /* LISTEN TO ME VERY CAREFULLY f / I NEED ... x[: T] /
+                             GIVE THESE PEOPLE AIR [T] (multi-line) */
+    FUNC_HEADER_COMPACT   /* LISTEN TO ME VERY CAREFULLY f(a: T, b) [GIVE THESE
+                             PEOPLE AIR [T]] (one line, M3) */
+} FuncHeaderForm;
+
 typedef struct FuncDecl {
     Ident name;           /* DECL_MAIN: name.name == NULL, span = IT'S SHOWTIME */
-    Param *params;        /* vec */
-    bool returns_value;   /* GIVE THESE PEOPLE AIR present */
+    Param *params;        /* vec (main: always empty in M3; `args: []str` is M4) */
+    bool returns_value;   /* GIVE THESE PEOPLE AIR present (even `... AIR void`:
+                             use sig->ret / sema to know whether a value is
+                             returned) */
     Span returns_span;
-    TypeExpr *ret_type;   /* NULL: legacy (int when returns_value) */
-    bool legacy_header;   /* multi-line legacy header (implicit `return 1` rule) */
+    TypeExpr *ret_type;   /* NULL: none written (int when returns_value); M3:
+                             any type, `void` included; for main sema accepts
+                             only i32/int (E0309) */
+    bool legacy_header;   /* multi-line legacy header (header == FUNC_HEADER_LEGACY);
+                             whether the implicit `return 1` rule applies is
+                             sig->legacy (sema) */
+    FuncHeaderForm header;/* M3 */
+    Span params_span;     /* M3, FUNC_HEADER_COMPACT: `(` through `)` */
     Block body;
     Span open_span;       /* IT'S SHOWTIME / LISTEN TO ME VERY CAREFULLY */
     Span close_span;      /* YOU HAVE BEEN TERMINATED / HASTA LA VISTA, BABY
@@ -455,25 +647,41 @@ typedef struct FuncDecl {
                              also the LIR LLocalId (lir.h). */
     bool implicit_return; /* legacy quirk: returns_value and the end of the body
                              is reachable, so it returns 1 there like the JVM's
-                             ICONST_1/IRETURN (W0502 reported) */
+                             ICONST_1/IRETURN (W0502 reported). M3: only for
+                             sig->legacy functions; never for main */
+    const struct FuncSig *sig; /* [sema] M3: resolved signature (sema/types.h);
+                             also Symbol.sig of a DECL_FUNC. Main: ret i32 with
+                             a GIVE THESE PEOPLE AIR line, else void. */
 } FuncDecl;
 
 typedef enum DeclKind {
     DECL_MAIN,            /* func (IT'S SHOWTIME) */
-    DECL_FUNC             /* func (LISTEN TO ME VERY CAREFULLY) */
+    DECL_FUNC,            /* func (LISTEN TO ME VERY CAREFULLY) */
+    DECL_VAR              /* var (M3): top-level HEY CHRISTMAS TREE (global) or
+                             ICE TO SEE YOU (constant). Lives in
+                             AstModule.globals, NEVER in AstModule.decls. */
 } DeclKind;
 
 struct Decl {
     DeclKind kind;
     Span span;
     union {
-        FuncDecl func;
+        FuncDecl func;    /* DECL_MAIN, DECL_FUNC */
+        VarDecl var;      /* DECL_VAR */
     };
 };
 
 typedef struct AstModule {
     const SourceFile *src;
-    Decl **decls;         /* vec, in source order */
+    Decl **decls;         /* vec, in source order: DECL_MAIN and DECL_FUNC ONLY
+                             (every pass that walks it may keep using ->func) */
+    Decl **globals;       /* M3: vec, in source order: every top-level DECL_VAR
+                             (globals and constants). Kept apart from decls so
+                             no function walker sees a non-function; a dump
+                             that wants one source order merges the two vecs
+                             by Decl.span.lo. Symbol.index of a SYM_GLOBAL /
+                             top-level SYM_CONST is its position here, which is
+                             also its LGlobalId (lir.h). */
     Decl *main;           /* [sema] the (single) DECL_MAIN, NULL if none (W0504) */
     Decl *legacy_entry;   /* [sema] no DECL_MAIN, but a void DECL_FUNC named `main`:
                              the entry point, called with 0 for each parameter

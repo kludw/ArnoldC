@@ -1,0 +1,24 @@
+// A switch with no arm is valid: the value is evaluated (once), nothing else
+// happens. The value of a switch with arms is evaluated exactly once too.
+IT'S SHOWTIME
+WHO IS YOUR DADDY AND WHAT DOES HE DO noisy(1)
+STOP WHINING
+WHO IS YOUR DADDY AND WHAT DOES HE DO noisy(2)
+MY DADDY IS 1
+    TALK TO THE HAND "one"
+MY DADDY IS 2
+    TALK TO THE HAND "two"
+YOU LACK DISCIPLINE
+    TALK TO THE HAND "other"
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY noisy(v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "evaluated ", v
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// evaluated 1
+// evaluated 2
+// two
+// EXPECT-STDOUT-END

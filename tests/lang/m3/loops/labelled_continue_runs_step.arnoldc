@@ -1,0 +1,23 @@
+// A labelled continue that targets an outer STICK AROUND ... ONE MORE REP
+// loop runs THAT loop's step; blank and comment lines may separate a LET'S
+// PARTY label from its loop.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+LET'S PARTY outer
+
+// the label names the loop below
+SHUT UP still the same label
+STICK AROUND i < 30 ONE MORE REP i GET UP 10
+    HEY CHRISTMAS TREE j: i32
+    STICK AROUND j < 100 ONE MORE REP IT'S TURBO TIME j
+        BECAUSE I'M GOING TO SAY PLEASE j == 2
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+        YOU HAVE NO RESPECT FOR LOGIC
+        WHISPER TO THE HAND i GET UP j, " "
+    CHILL
+CHILL
+TALK TO THE HAND "| i=", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 1 10 11 20 21 | i=30
+// EXPECT-STDOUT-END

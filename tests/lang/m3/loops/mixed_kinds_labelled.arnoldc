@@ -1,0 +1,35 @@
+// Every loop kind nested in every other with labelled jumps across them: a
+// do-while continuing an outer while-step loop (whose step runs), a counting
+// loop breaking out of an enclosing do-while, and an unlabelled continue in
+// the innermost loop.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+LET'S PARTY stepper
+STICK AROUND i < 4 ONE MORE REP i GET UP 1
+    HEY CHRISTMAS TREE d: i32
+    LET'S PARTY repeat
+    COME ON DO IT
+        IT'S TURBO TIME d
+        TWO WEEKS k FROM 0 UNTIL 5
+            BECAUSE I'M GOING TO SAY PLEASE k == 1
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+            BECAUSE I'M GOING TO SAY PLEASE k == 3 KNOCK KNOCK i == 1
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED stepper
+            YOU HAVE NO RESPECT FOR LOGIC
+            BECAUSE I'M GOING TO SAY PLEASE k == 3 KNOCK KNOCK d == 2
+                GET OUT repeat
+            YOU HAVE NO RESPECT FOR LOGIC
+            WHISPER TO THE HAND i, d, k, " "
+        CHILL
+    DO IT AGAIN d < 3
+    TALK TO THE HAND "| i=", i, " d=", d
+CHILL
+TALK TO THE HAND "end i=", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 010 012 013 014 020 022 | i=0 d=2
+// 110 112 210 212 213 214 220 222 | i=2 d=2
+// 310 312 313 314 320 322 | i=3 d=2
+// end i=4
+// EXPECT-STDOUT-END

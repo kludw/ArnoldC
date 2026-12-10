@@ -1,0 +1,38 @@
+// Float arithmetic (§4.2): + - * / on f64 and f32 with IEEE round to nearest
+// (f32 operations round to f32 after every operation, f64 ones to f64), unary
+// minus, f32 op f64 widening the f32 operand exactly, untyped constants taking
+// the float's type. Expected values computed with exact rational arithmetic.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: f64 YOU SET US UP 0.1
+HEY CHRISTMAS TREE b: f64 YOU SET US UP 0.2
+HEY CHRISTMAS TREE x: f32 YOU SET US UP 0.1
+HEY CHRISTMAS TREE y: f32 YOU SET US UP 0.2
+TALK TO THE HAND "f64 a+b ", a GET UP b, " a*b ", a YOU'RE FIRED b, " b-a ", b GET DOWN a, " a/b ", a HE HAD TO SPLIT b
+TALK TO THE HAND "f32 x+y ", x GET UP y, " x*y ", x YOU'RE FIRED y, " y-x ", y GET DOWN x, " x/y ", x HE HAD TO SPLIT y
+TALK TO THE HAND "mixed x+a ", x GET UP a, " y*b ", y YOU'RE FIRED b
+TALK TO THE HAND "untyped a*3 ", a YOU'RE FIRED 3, " x*3 ", x YOU'RE FIRED 3, " 1/a ", 1 HE HAD TO SPLIT a, " -x ", -x, " GET DOWN a ", GET DOWN a
+HEY CHRISTMAS TREE acc: f64
+HEY CHRISTMAS TREE acc32: f32
+TWO WEEKS i FROM 0 UNTIL 10
+    GET TO THE CHOPPER acc GET UP 0.1
+    GET TO THE CHOPPER acc32 GET UP 0.1
+CHILL
+TALK TO THE HAND "ten times 0.1: ", acc, " f32 ", acc32, " == 1.0: ", acc == 1.0, " ", acc32 == 1.0
+TALK TO THE HAND "precedence ", 1.5 GET UP 2.0 YOU'RE FIRED 3.0 GET DOWN 0.5 HE HAD TO SPLIT 0.25
+HEY CHRISTMAS TREE huge: f64 YOU SET US UP 1e308
+HEY CHRISTMAS TREE tiny: f64 YOU SET US UP 5e-324
+HEY CHRISTMAS TREE e16: f64 YOU SET US UP 1e16
+TALK TO THE HAND "big ", huge YOU'RE FIRED 10.0, " small ", tiny HE HAD TO SPLIT 2.0, " cancel ", e16 GET UP 1.0 GET DOWN e16, " -small ", GET DOWN tiny HE HAD TO SPLIT 4.0
+HEY CHRISTMAS TREE big32: f32 YOU SET US UP 3e38
+TALK TO THE HAND "f32 overflow ", big32 YOU'RE FIRED 2.0, " f32 widened ", I'M A COP YOU IDIOT(f64, big32) YOU'RE FIRED 2.0
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// f64 a+b 0.30000000000000004 a*b 0.020000000000000004 b-a 0.1 a/b 0.5
+// f32 x+y 0.3 x*y 0.020000001 y-x 0.1 x/y 0.5
+// mixed x+a 0.20000000149011612 y*b 0.04000000059604645
+// untyped a*3 0.30000000000000004 x*3 0.3 1/a 10 -x -0.1 GET DOWN a -0.1
+// ten times 0.1: 0.9999999999999999 f32 1.0000001 == 1.0: 0 0
+// precedence 5.5
+// big inf small 0 cancel 0 -small -0
+// f32 overflow inf f32 widened 6.0000000109955115e+38
+// EXPECT-STDOUT-END

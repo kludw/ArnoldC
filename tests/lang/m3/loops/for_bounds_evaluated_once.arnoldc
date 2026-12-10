@@ -1,0 +1,38 @@
+// FROM, UNTIL and BY are evaluated once, left to right, before the first
+// iteration; assigning to the loop variable or to the bounds' variables in the
+// body changes neither the trip count nor the values i takes.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+TWO WEEKS i FROM lo(0) UNTIL hi(n) BY step(1)
+    TALK TO THE HAND "body i=", i
+    GET TO THE CHOPPER n HERE IS MY INVITATION 100
+    GET TO THE CHOPPER i HERE IS MY INVITATION 50
+    TALK TO THE HAND "set i=", i
+CHILL
+TALK TO THE HAND "n=", n
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY lo(v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "FROM ", v
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY hi(v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "UNTIL ", v
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY step(v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "BY ", v
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// FROM 0
+// UNTIL 3
+// BY 1
+// body i=0
+// set i=50
+// body i=1
+// set i=50
+// body i=2
+// set i=50
+// n=100
+// EXPECT-STDOUT-END

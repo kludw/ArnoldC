@@ -13,6 +13,25 @@
  *   (assign @l:c inc T) / (assign @l:c dec T)
  *   (if @l:c else-if C ...)    the else-if arm inside the outer (else ...)
  *
+ * M3 forms (globals and constants are printed among the functions in
+ * source order):
+ *   (float 1.5) (float -0) (float 1500) (float 1e+300)  the shortest
+ *                              %.Ng text that reads back as the same double
+ *                              (exponent form only from 1e17 or below 1e-4)
+ *   (call paren (name f) A B)  a call, as a statement or inside an expression
+ *   (global @l:c g (type i64) INIT) / (const @l:c K INIT)   top level
+ *   (const @l:c K (type u8) INIT)                           local constant
+ *   (func @l:c f (params (a (type i64)) b) (returns (type i64)) compact)
+ *   (main @l:c (returns (type i32)) ...)
+ *   (while @l:c (label outer) C (step (assign @l:c inc (name i))) ...)
+ *   (for @l:c (label l) i (type u8) (from A) (until B) (by S) ...)
+ *   (do-while @l:c (label l) C ...)   C is the DO IT AGAIN condition
+ *   (break @l:c) (break @l:c outer) (continue @l:c) (continue @l:c outer)
+ *   (switch @l:c V
+ *     (case @l:c A B ...)
+ *     (default @l:c ...))
+ *   (exit @l:c) (exit @l:c CODE)
+ *
  * Declarations and statements get one line each, indented by two spaces per
  * level and tagged with "@line:col" of their span start; expressions are
  * printed inline after their statement. The module is named by the basename
@@ -24,6 +43,8 @@
  */
 #include "front/ast.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "util/path.h"
@@ -90,6 +111,33 @@ static void dump_type(Dumper *d, const TypeExpr *t) {
 
 static void dump_expr_inner(Dumper *d, const Expr *e);
 
+/* The shortest %.Ng (N = 1..17) text of v that strtod reads back exactly:
+ * deterministic on glibc and macOS (both print correctly rounded). */
+static void dump_double(Dumper *d, double v) {
+    char buf[40];
+    int prec;
+    const char *ex;
+    for (prec = 1; prec <= 17; prec++) {
+        snprintf(buf, sizeof buf, "%.*g", prec, v);
+        if (strtod(buf, NULL) == v) break;
+    }
+    /* %g switches to an exponent once the exponent reaches the precision:
+     * print integral values below 1e17 in full (1500, not 1.5e+03) */
+    ex = strchr(buf, 'e');
+    if (ex) {
+        int x = atoi(ex + 1);
+        if (x >= 0 && x < 17) snprintf(buf, sizeof buf, "%.*g", x + 1 > prec ? x + 1 : prec, v);
+    }
+    strbuf_puts(d->out, buf);
+}
+
+static void dump_label(Dumper *d, const LoopInfo *li) {
+    if (!li->label.name) return;
+    strbuf_puts(d->out, " (label ");
+    ident(d, li->label);
+    strbuf_push(d->out, ')');
+}
+
 /* One "(paren ...)" per pair of parentheses around e. */
 static void dump_expr(Dumper *d, const Expr *e) {
     unsigned i;
@@ -107,6 +155,11 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
     switch (e->kind) {
     case EXPR_ERROR:
         strbuf_puts(d->out, "(error)");
+        break;
+    case EXPR_FLOAT:
+        strbuf_puts(d->out, "(float ");
+        dump_double(d, e->float_lit.value);
+        strbuf_push(d->out, ')');
         break;
     case EXPR_INT:
         if (e->int_lit.form == INTLIT_CHAR) {
@@ -222,7 +275,7 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
         strbuf_push(d->out, ')');
         break;
     case STMT_DECL:
-        strbuf_puts(d->out, "(decl");
+        strbuf_puts(d->out, s->decl.is_const ? "(const" : "(decl");
         pos(d, s->span);
         strbuf_push(d->out, ' ');
         ident(d, s->decl.name);
@@ -304,8 +357,14 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
     case STMT_WHILE:
         strbuf_puts(d->out, "(while");
         pos(d, s->span);
+        dump_label(d, &s->while_.loop);
         strbuf_push(d->out, ' ');
         dump_expr(d, s->while_.cond);
+        if (s->while_.step) {
+            strbuf_puts(d->out, " (step ");
+            dump_stmt(d, s->while_.step, depth);
+            strbuf_push(d->out, ')');
+        }
         dump_block_stmts(d, &s->while_.body, depth + 1);
         strbuf_push(d->out, ')');
         break;
@@ -330,6 +389,77 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
         }
         strbuf_push(d->out, ')');
         break;
+    case STMT_FOR:
+        strbuf_puts(d->out, "(for");
+        pos(d, s->span);
+        dump_label(d, &s->for_.loop);
+        strbuf_push(d->out, ' ');
+        ident(d, s->for_.var);
+        if (s->for_.type) {
+            strbuf_push(d->out, ' ');
+            dump_type(d, s->for_.type);
+        }
+        strbuf_puts(d->out, " (from ");
+        dump_expr(d, s->for_.from);
+        strbuf_puts(d->out, ") (until ");
+        dump_expr(d, s->for_.until);
+        strbuf_push(d->out, ')');
+        if (s->for_.by) {
+            strbuf_puts(d->out, " (by ");
+            dump_expr(d, s->for_.by);
+            strbuf_push(d->out, ')');
+        }
+        dump_block_stmts(d, &s->for_.body, depth + 1);
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_DO_WHILE:
+        strbuf_puts(d->out, "(do-while");
+        pos(d, s->span);
+        dump_label(d, &s->do_.loop);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, s->do_.cond);
+        dump_block_stmts(d, &s->do_.body, depth + 1);
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        strbuf_puts(d->out, s->kind == STMT_BREAK ? "(break" : "(continue");
+        pos(d, s->span);
+        if (s->jump.label.name) {
+            strbuf_push(d->out, ' ');
+            ident(d, s->jump.label);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_SWITCH:
+        strbuf_puts(d->out, "(switch");
+        pos(d, s->span);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, s->switch_.value);
+        for (i = 0; i < vec_len(s->switch_.cases); i++) {
+            const SwitchCase *c = &s->switch_.cases[i];
+            size_t j;
+            newline_indent(d, depth + 1);
+            strbuf_puts(d->out, c->is_default ? "(default" : "(case");
+            pos(d, c->span);
+            for (j = 0; j < vec_len(c->values); j++) {
+                strbuf_push(d->out, ' ');
+                dump_expr(d, c->values[j]);
+            }
+            dump_block_stmts(d, &c->body, depth + 2);
+            strbuf_push(d->out, ')');
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_EXIT:
+        strbuf_puts(d->out, "(exit");
+        pos(d, s->span);
+        if (s->exit_.code) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, s->exit_.code);
+        }
+        strbuf_push(d->out, ')');
+        break;
     }
 }
 
@@ -340,6 +470,14 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
     case DECL_MAIN:
         strbuf_puts(d->out, "(main");
         pos(d, f->open_span);
+        if (f->returns_value) { /* M3: GIVE THESE PEOPLE AIR i32 */
+            strbuf_puts(d->out, " (returns");
+            if (f->ret_type) {
+                strbuf_push(d->out, ' ');
+                dump_type(d, f->ret_type);
+            }
+            strbuf_push(d->out, ')');
+        }
         break;
     case DECL_FUNC:
         strbuf_puts(d->out, "(func");
@@ -369,7 +507,27 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
             strbuf_push(d->out, ')');
         }
         if (f->legacy_header) strbuf_puts(d->out, " legacy");
+        if (f->header == FUNC_HEADER_COMPACT) strbuf_puts(d->out, " compact");
         break;
+    case DECL_VAR: {
+        /* M3: a top-level HEY CHRISTMAS TREE / ICE TO SEE YOU (from
+         * AstModule.globals, merged into source order by ast_dump) */
+        const VarDecl *v = &decl->var;
+        strbuf_puts(d->out, v->is_const ? "(const" : "(global");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        ident(d, v->name);
+        if (v->type) {
+            strbuf_push(d->out, ' ');
+            dump_type(d, v->type);
+        }
+        if (v->init) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, v->init);
+        }
+        strbuf_push(d->out, ')');
+        return;
+    }
     }
     dump_block_stmts(d, &f->body, depth + 1);
     strbuf_push(d->out, ')');
@@ -387,9 +545,19 @@ void ast_dump(const AstModule *m, StrBuf *out) {
     } else {
         strbuf_puts(out, "\"<input>\"");
     }
-    for (i = 0; i < vec_len(m->decls); i++) {
-        newline_indent(&d, 1);
-        dump_decl(&d, m->decls[i], 1);
+    {
+        /* functions and (M3) globals / constants, merged by source position */
+        size_t j = 0, nd = vec_len(m->decls), ng = vec_len(m->globals);
+        i = 0;
+        while (i < nd || j < ng) {
+            const Decl *next;
+            if (j >= ng || (i < nd && m->decls[i]->span.lo <= m->globals[j]->span.lo))
+                next = m->decls[i++];
+            else
+                next = m->globals[j++];
+            newline_indent(&d, 1);
+            dump_decl(&d, next, 1);
+        }
     }
     strbuf_puts(out, ")\n");
 }

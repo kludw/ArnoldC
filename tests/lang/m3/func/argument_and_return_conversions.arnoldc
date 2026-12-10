@@ -1,0 +1,38 @@
+// Arguments convert implicitly to the parameter types and returned values to
+// the result type (the conversion matrix: widening, bool -> integer, f32 ->
+// f64, untyped constants range-checked and materialised at the target).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE small: u8 YOU SET US UP 255
+HEY CHRISTMAS TREE flag: bool YOU SET US UP @NO PROBLEMO
+HEY CHRISTMAS TREE half: f32 YOU SET US UP 0.5
+TALK TO THE HAND wide(small, flag, half)
+TALK TO THE HAND wide(65535, @I LIED, 2)
+TALK TO THE HAND wide(200 GET UP 100, 1 GET UP 1, 0.25)
+TALK TO THE HAND narrow_result(7), " ", untyped_result(), " ", as_f64(half)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY wide(a: u16, b: i32, c: f64) GIVE THESE PEOPLE AIR i64
+    TALK TO THE HAND "a=", a, " b=", b, " c=", c
+    I'LL BE BACK a GET UP b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY narrow_result(v: u8) GIVE THESE PEOPLE AIR u64
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY untyped_result() GIVE THESE PEOPLE AIR i8
+    I'LL BE BACK -128
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY as_f64(x: f32) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK x GET UP 0.1
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// a=255 b=1 c=0.5
+// 256
+// a=65535 b=0 c=2
+// 65535
+// a=300 b=2 c=0.25
+// 302
+// 7 -128 0.6000000238418579
+// EXPECT-STDOUT-END

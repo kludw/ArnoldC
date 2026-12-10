@@ -1,0 +1,31 @@
+// TWO WEEKS i FROM a UNTIL b [BY s]: half-open ranges counting up (positive
+// or no step) and down (negative step).
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL 5
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| up"
+TWO WEEKS i FROM 5 UNTIL 0 BY -1
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| down"
+TWO WEEKS i FROM 0 UNTIL 10 BY 3
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| by 3"
+TWO WEEKS i FROM 10 UNTIL 0 BY GET DOWN 3
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| by -3"
+TWO WEEKS i FROM -3 UNTIL 3 BY 2
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| -3 to 3 by 2"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 1 2 3 4 | up
+// 5 4 3 2 1 | down
+// 0 3 6 9 | by 3
+// 10 7 4 1 | by -3
+// -3 -1 1 | -3 to 3 by 2
+// EXPECT-STDOUT-END

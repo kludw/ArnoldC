@@ -1,14 +1,19 @@
 /* sema_internal.h - state and helpers shared by the sema passes (private to
  * src/sema/; the public contract is sema.h).
  *
- *   resolve.c      pass 1: collect methods + main (order-independent)
- *   check_stmt.c   pass 2: function scopes, declarations, statements
+ *   resolve.c      pass 1: collect methods + main (order-independent), M3:
+ *                  function signatures, globals and constants (module
+ *                  scope), pass 1b: constants in dependency order (E0213)
+ *                  and global initialisers
+ *   check_stmt.c   pass 2: function scopes, declarations, statements; M3:
+ *                  loops, labels, break / continue, switch, exit, returns
  *   check_expr.c   typed expressions (M2): synthesis, untyped constants,
  *                  implicit conversions (EXPR_CONV), casts, @min/@max,
  *                  legacy literals (W0005 / t1 truncation), chains, calls
  *   consteval.c    constant folding of typed trees (Expr.cv) and W0311;
  *                  exact sign-magnitude arithmetic
- *   flow.c         pass 3 (legacy subset): implicit `return 1` + W0502;
+ *   flow.c         pass 3: implicit `return 1` + W0502 (legacy functions),
+ *                  M3: E0501 (typed functions), W0507 unreachable code;
  *                  pass 4 (--std=t1): the 1.x class-load verdict (W0506)
  *   sema.c         sema_check: drives the passes
  *
@@ -30,6 +35,35 @@
  *      Each may replace *e by an EXPR_CONV wrapper (sema.h S3).
  *   3. sema_fold(s, e) (consteval.c) on every statement-level root: fills
  *      Expr.cv bottom-up and reports W0311 at most once per root.
+ *
+ * M3 ADDITIONS
+ *   - Pending trees may be untyped floats (TY_UNTYPED_FLOAT); "pending"
+ *     means any untyped int / bool / float type. THE KIND RULE (check_expr.c
+ *     materialize_float): when a pending tree meets f32 / f64, each maximal
+ *     subtree of untyped INTEGER kind (an operator over untyped integers
+ *     only) is integer arithmetic folded exactly in 128 bits and converted
+ *     to the float type once (E0316 for a division by zero in it, E0310
+ *     beyond 128 bits; in place it becomes an EXPR_CONV with cv.known over
+ *     itself shaped at i64 / u64, or, when a ternary condition or a shift
+ *     count is known only at run time, an EXPR_CONV over the tree
+ *     materialised at i64 / u64);
+ *     the float-kind rest, when fully constant, is folded operation by
+ *     operation at the float type (the root gets cv.known; sema.h S2'),
+ *     E0310 when an operation on finite operands overflows it.
+ *   - CONST CONTEXTS (ICE TO SEE YOU and global initialisers, case labels):
+ *     sema_const_expr. Sema.const_ctx is set while the expression is
+ *     synthesised and converted: a name must be a constant (E0316
+ *     otherwise), a call is E0316, and a pending integer tree is folded
+ *     EXACTLY (128-bit two's complement, I128 below) before it is range-
+ *     checked against its target (E0310): intermediate values never wrap.
+ *     Typed operations still compute at their type, but where the M2 folder
+ *     would warn W0311 a const context reports E0310 (the constant would
+ *     not be the exact value). The root must fold (cv.known), else E0316
+ *     at the innermost operation that does not (a division by zero, a
+ *     runtime ternary condition).
+ *   - Already-known nodes are not refolded (sema_fold skips a node whose
+ *     cv.known is set, except leaves), so a pending root folded at
+ *     materialisation keeps its exact / once-rounded value.
  */
 #ifndef ARNOLDC_SEMA_SEMA_INTERNAL_H
 #define ARNOLDC_SEMA_SEMA_INTERNAL_H
@@ -57,7 +91,10 @@ typedef struct Sema {
     const Type *t_uint;     /* untyped integer constant */
     const Type *t_ubool;    /* untyped boolean constant */
     const Type *t_ustr;     /* string literal */
-    Scope *module_scope;    /* id 0, no values in M1/M2 */
+    const Type *t_ufloat;   /* M3: untyped float constant */
+    const Type *t_void;     /* M3: void (FuncSig.ret, calls of void functions) */
+    const Type *t_f64;      /* M3 */
+    Scope *module_scope;    /* id 0: M3 globals and top-level constants */
     Map funcs;              /* FUNCTION namespace: StrId -> Symbol* (SYM_FUNC) */
     uint32_t next_scope_id; /* next Scope.id (>= 1) */
     uint32_t next_block_id; /* next lexical block id (>= 1), Symbol.block_id */
@@ -74,6 +111,13 @@ typedef struct Sema {
     /* --std=t1 and the parser reported no error: sema reports E0109 for any
      * M2-only form that reached it (defensive; the parser owns E0109). */
     bool t1_guard;
+    /* M3 */
+    bool const_ctx;         /* checking a constant expression (sema_const_expr) */
+    Stmt **loops;           /* vec: loop statements enclosing the statement
+                               being checked, outermost first (current function) */
+    uint32_t switch_depth;  /* switches enclosing it (E0508 help) */
+    uint32_t next_loop_id;  /* LoopInfo.loop_id counter of the current function */
+    Map labels;             /* current function: label StrId -> loop Stmt* (E0211) */
 } Sema;
 
 /* Display name of a function in legacy messages: the method name, or
@@ -83,7 +127,14 @@ static inline bool sema_stop(const Sema *s) { return diag_should_stop(&s->c->dia
 
 /* resolve.c */
 void sema_collect(Sema *s);
+/* Pass 1b (M3): every top-level constant and global, each after the
+ * constants its initialiser mentions (E0213 for a cycle), otherwise in
+ * source order. */
+void sema_check_globals(Sema *s);
 Symbol *sema_lookup_func(const Sema *s, StrId name);
+/* W0205 when a function has the name of the value `name` declares; `what`
+ * labels the declaration ("variable declared here"). */
+void sema_warn_shadows_func(Sema *s, const Ident *name, const char *what);
 
 /* check_stmt.c */
 void sema_check_func(Sema *s, Decl *d);
@@ -98,8 +149,11 @@ typedef enum TargetKind {
     TGT_ASSIGN,   /* GET TO THE CHOPPER x HERE IS MY INVITATION e, compound, chain */
     TGT_INIT,     /* HEY CHRISTMAS TREE x: T YOU SET US UP e */
     TGT_ARG,      /* DO IT NOW f a b / f(a, b): parameters are `int` */
-    TGT_RETURN,   /* I'LL BE BACK e: legacy methods return `int` */
-    TGT_RESULT    /* GET YOUR ASS TO MARS x: the call's result goes into x */
+    TGT_RETURN,   /* I'LL BE BACK e: the function's return type (M3: E0319) */
+    TGT_RESULT,   /* GET YOUR ASS TO MARS x: the call's result goes into x */
+    /* M3 */
+    TGT_CASE,     /* MY DADDY IS v: the switch value's type */
+    TGT_BOUND     /* TWO WEEKS i: T FROM a UNTIL b: the loop variable's type */
 } TargetKind;
 
 typedef struct Target {
@@ -108,6 +162,7 @@ typedef struct Target {
     Span span;              /* labelled "this is `T`" (none: no label) */
     const Symbol *sym;      /* "`x` declared here" note (NULL: none) */
     const char *fname;      /* TGT_ARG / TGT_RETURN / TGT_RESULT: the method */
+    const Param *param;     /* M3, TGT_ARG: the parameter (note at its name) */
 } Target;
 
 /* Synthesise e's type (step 1 above); sets and returns e->type. */
@@ -121,19 +176,38 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what);
 /* Synthesise and convert a condition (sema_expr + sema_to_bool + fold). */
 void sema_condition(Sema *s, Expr **pe, const char *what);
 /* Give an untyped *pe its default type: int; with `wide` (print arguments,
- * cast operands' fallback) i64 or u64 when a literal does not fit int. */
+ * cast operands' fallback) i64 or u64 when a literal does not fit int.
+ * M3: an untyped float constant defaults to f64. */
 void sema_default(Sema *s, Expr **pe, bool wide);
 /* Resolve a type expression (E0305); NULL if unknown (TypeExpr.type too). */
 const Type *sema_type_expr(Sema *s, TypeExpr *te);
+/* M3: the type of a value (variable, parameter, constant, cast target):
+ * sema_type_expr plus E0307 for `void` (`what` names the slot, "a
+ * variable"). NULL when te is NULL; the poison type after an error. */
+const Type *sema_value_type(Sema *s, TypeExpr *te, const char *what);
+/* M3: check *pe as a CONSTANT expression (see "M3 ADDITIONS") converted to
+ * t->type, or, when t is NULL, given its inferred type (untyped int -> int,
+ * untyped float -> f64). Folds it; reports E0316 when it is not constant.
+ * Returns the final type (poison after an error). */
+const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t);
+/* M3: is t a value type of the language (bool, an integer, f32 / f64)? */
+static inline bool sema_value_t(const Type *t) { return type_is_bool(t) || type_is_integer(t) || type_is_float(t); }
+/* M3: an untyped int / bool / float (a pending tree's type). */
+static inline bool sema_pending_t(const Type *t) {
+    return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL || t->kind == TY_UNTYPED_FLOAT);
+}
 /* Resolve an EXPR_NAME in the value namespace; E0202 if absent. `read`:
  * marks the symbol used (and read_outside_block when appropriate). Sets
  * e->sym and e->type (poison when unresolved). */
 Symbol *sema_resolve_value(Sema *s, Expr *e, bool read);
 /* A legacy chain into a target of type T (sema.h S7). */
 void sema_check_chain(Sema *s, Expr *chain, const Target *acc);
-/* STMT_CALL: callee lookup (E0206 / E0208), arity (E0207), args (int), MARS
- * target (E0202, E0301, E0302); read-int target. */
+/* STMT_CALL: callee lookup (E0206 / E0208), arity (E0207), args converted
+ * to the parameter types (E0318), MARS target (E0202, E0210, E0301, E0302);
+ * read-int target. */
 void sema_check_call_stmt(Sema *s, Stmt *st);
+/* M3: an assignment / MARS target that names a constant: E0210 (true). */
+bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym);
 /* The source text of a span ("?" when unavailable), for messages. */
 const char *sema_span_text(Sema *s, Span sp);
 
@@ -167,8 +241,53 @@ const char *bits_str(Arena *a, const Type *t, uint64_t bits);
 /* Fold the typed tree `e` (every node concrete or poison): set Expr.cv on
  * every node whose value is known and which cannot panic, report W0311 for
  * the first operation that visibly wraps (at most once per call). Legacy
- * chains are not folded across steps (their operands are). */
+ * chains are not folded across steps (their operands are). M3: floats are
+ * folded too (IEEE, never W0311); a node already known is kept. */
 void sema_fold(Sema *s, Expr *e);
+/* M3: the same in a const context: where sema_fold would warn W0311 this
+ * reports E0310 (a constant must be exact; once per call). */
+void sema_fold_const(Sema *s, Expr *e);
+
+/* M3: exact 128-bit two's complement integers for constant expressions
+ * (const contexts fold untyped integer trees in this, then range-check the
+ * result; every context folds an untyped integer subtree that meets a float
+ * type in this, the kind rule). Every operation reports overflow beyond 128 bits through its
+ * bool result (false: overflow, or a zero divisor for div / mod). */
+typedef struct I128 {
+    uint64_t hi, lo;
+} I128;
+I128 i128_of_const(IntConst v);
+I128 i128_of_bits(const Type *t, uint64_t bits); /* ExprConst.bits at t */
+bool i128_binary(BinOp op, I128 a, I128 b, I128 *out); /* + - * / % & | ^ */
+bool i128_shift(BinOp op, I128 a, uint64_t count, bool count_neg, I128 *out);
+bool i128_neg(I128 a, I128 *out);
+I128 i128_not(I128 a);
+bool i128_fits(I128 v, const Type *t); /* within t's range (bool: 0 / 1) */
+uint64_t i128_bits(I128 v, const Type *t); /* wrapped to t (ExprConst.bits) */
+const char *i128_str(Arena *a, I128 v);   /* decimal */
+/* M3: v converted to the float type t (f32 / f64), rounded once to nearest
+ * (ties to even) directly from the exact value (never through double for
+ * f32); 0 is +0.0. Always finite: |v| <= 2^127 < FLT_MAX. */
+double i128_to_float(I128 v, const Type *t);
+
+/* M3 float folding helpers (exposed for test_conv.c). */
+/* Saturating float -> integer (the ar_f2i_* helpers): NaN -> 0, below the
+ * minimum -> minimum, above the maximum -> maximum, else truncation toward
+ * zero. Result in ExprConst.bits form at `to` (an integer type). */
+uint64_t fold_f2i(double v, const Type *to);
+/* Integer (or bool) bits at `from` -> float type `to`, rounded once. */
+double fold_i2f(const Type *from, uint64_t bits, const Type *to);
+/* IEEE fmod, computed exactly (no libm): x - trunc(x / y) * y. */
+double fold_fmod(double x, double y);
+/* One float operation at type t (f32: computed in double, rounded once,
+ * which equals f32 arithmetic for + - * / and fmod). Comparisons return
+ * 1.0 / 0.0. false for operators that floats do not have. */
+bool fold_float_binary(BinOp op, const Type *t, double a, double b, double *out);
+/* true when the float operation `a op b` = r (at its type) overflowed: both
+ * operands finite, r infinite, and not a division by zero (an infinity
+ * written on purpose, `1.0 / 0.0`). E0310 in const contexts and in
+ * materialised constant trees. */
+bool float_op_overflows(BinOp op, double a, double b, double r);
 /* W0311 for a shift by a known count outside [0, width) of `shifted` whose
  * shifted value is not known (compound `x <<= 9`; sema_fold covers the
  * operators and chain steps inside an expression). `what` quotes it. */

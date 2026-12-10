@@ -1,0 +1,15 @@
+(module "m3_statements.arnoldc"
+  (main @5:1
+    (const @6:1 K (type f32) (float -0))
+    (decl @7:1 i (type i32))
+    (while @9:1 (label outer) (binary lt (name i) (int 3)) (step (assign @9:33 compound-add (name i) (int 1)))
+      (for @10:5 j (type u8) (from (int 3)) (until (int 0)) (by (int -1))
+        (switch @11:9 (name j)
+          (case @12:9 (int 1) (int 2)
+            (continue @13:13 outer))
+          (default @14:9
+            (break @15:13)))))
+    (do-while @19:1 (binary gt (name i) (int 0))
+      (assign @20:5 dec (name i)))
+    (print @22:1 (name K) (string " ") (float 0.0015) (string " ") (float 2000.25) (string " ") (float -10000000000))
+    (exit @23:1 (name i))))

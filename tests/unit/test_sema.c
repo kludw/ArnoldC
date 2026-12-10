@@ -22,7 +22,19 @@
  * chains, multi-argument prints, else-if, int-typed calls / returns / MARS
  * targets, and W0209 shadowing (t1: E0201). check_guarantees() also verifies
  * sema.h S1-S10 on every program that passes.
+ *
+ * M3: typed functions (compact and legacy headers, recursion, order
+ * independence), calls inside expressions (E0207 E0208 E0206 E0308 E0318
+ * E0310), returns (E0503 E0319, main's exit status, E0309), E0501 / W0502 /
+ * W0507 flow analysis, floats (E0312 E0313 E0303 E0306 E0304 E0310 folding
+ * in double, f32 rounding), globals and constants (order independence,
+ * E0201 W0205 E0210 E0213 E0316 E0310 exact const folding, E0307), counting
+ * loops (E0414 E0410 step_sign, contextual words), while steps, do-while,
+ * labels and jumps (E0211 E0212 E0508), switch (E0415 E0416 E0417 E0316),
+ * I WON'T BE BACK; check_guarantees() also verifies sema.h S1'/S2' and
+ * S13-S25 on every program that passes.
  */
+#include <float.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,6 +169,12 @@ typedef struct GCtx {
     const AstModule *m;
     const Decl *fn;
     bool ok;
+    /* M3 */
+    const Type *i32;
+    const Stmt *loops[64]; /* enclosing loops of the statement being checked */
+    size_t nloops;
+    uint32_t ids[256];     /* loop ids seen in the current function */
+    size_t nids;
 } GCtx;
 
 static void g_fail(GCtx *g, const char *what, const Expr *e) {
@@ -168,35 +186,14 @@ static bool in_locals(const Decl *fn, const Symbol *sym) {
     return sym && sym->index < vec_len(fn->func.locals) && fn->func.locals[sym->index] == sym && sym->owner == fn;
 }
 
-static void g_value(GCtx *g, const Expr *e) {
-    size_t i;
-    if (!e) return;
-    switch (e->kind) {
-    case EXPR_NAME:
-        if (!e->sym || (e->sym->kind != SYM_VAR && e->sym->kind != SYM_PARAM)) g_fail(g, "operand sym", e);
-        else if (!in_locals(g->fn, e->sym)) g_fail(g, "operand from another function", e);
-        break;
-    case EXPR_INT:
-        if (e->int_lit.value < INT32_MIN || e->int_lit.value > INT32_MAX) g_fail(g, "literal range", e);
-        break;
-    case EXPR_CHAIN:
-        g_value(g, e->chain.init);
-        for (i = 0; i < vec_len(e->chain.steps); i++) g_value(g, e->chain.steps[i].operand);
-        break;
-    case EXPR_ERROR:
-        g_fail(g, "error node", e);
-        break;
-    default:
-        break;
-    }
-}
-
-/* ---- M2 guarantees S1-S10 (sema.h) ------------------------------------------------ */
+/* ---- M2/M3 guarantees S1-S25 (sema.h) ------------------------------------------- */
 
 static bool concrete_t(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
+/* S1': a value type (M3: floats too) */
+static bool value_t(const Type *t) { return concrete_t(t) || type_is_float(t); }
 
-/* Every value expression: S1 (concrete type), S2 (constants known), S3
- * (operand shapes), S10 (no identity conversion). */
+/* Every value expression: S1' (value type), S2' (constants known), S3 /
+ * S19 (operand shapes), S10 (no identity conversion), S13 (calls). */
 static void s_expr(GCtx *g, const Expr *e) {
     size_t i;
     if (!e) return;
@@ -214,32 +211,50 @@ static void s_expr(GCtx *g, const Expr *e) {
         }
         return;
     }
-    if (!concrete_t(e->type)) {
-        g_fail(g, "S1 concrete type", e);
+    if (!value_t(e->type)) {
+        g_fail(g, "S1' value type", e);
         return;
     }
     switch (e->kind) {
     case EXPR_INT:
     case EXPR_BOOL:
     case EXPR_INTRINSIC:
+    case EXPR_FLOAT:
         if (!e->cv.known) g_fail(g, "S2 constant known", e);
+        if (type_is_float(e->type)) {
+            if (e->cv.bits != 0) g_fail(g, "S2' float constant bits 0", e);
+            if (e->type->kind == TY_F32 && e->cv.f == e->cv.f && (double)(float)e->cv.f != e->cv.f)
+                g_fail(g, "S2' f32 value representable", e);
+            break;
+        }
+        if (e->kind == EXPR_FLOAT) g_fail(g, "S2' float literal type", e);
         if (e->cv.known && e->cv.bits != type_wrap_bits(e->type, e->cv.bits)) g_fail(g, "S2 normalised bits", e);
         if (e->kind == EXPR_INT && e->int_lit.legacy && type_is_signed(e->type) && type_bits(e->type) == 32)
             if ((uint64_t)e->int_lit.value != e->cv.bits) g_fail(g, "S2/G6 legacy value", e);
+        if (e->kind == EXPR_INTRINSIC && type_is_float(e->type) &&
+            e->cv.f != (e->intrinsic.which == INTR_MIN ? -type_float_max(e->type) : type_float_max(e->type)))
+            g_fail(g, "S25 float limits", e);
         break;
     case EXPR_CONV:
         if (!e->conv.operand || e->conv.operand->type == e->type) g_fail(g, "S10 identity conversion", e);
         else if (!conv_cast_ok(e->conv.operand->type, e->type)) g_fail(g, "conversion allowed", e);
+        else if ((type_is_bool(e->type) && type_is_float(e->conv.operand->type)) ||
+                 (type_is_float(e->type) && type_is_bool(e->conv.operand->type)))
+            g_fail(g, "S19 bool <-> float", e);
         s_expr(g, e->conv.operand);
         break;
     case EXPR_CAST:
         if (!e->cast.to || e->cast.to->type != e->type) g_fail(g, "S3 cast type", e);
+        else if (e->cast.operand && !conv_cast_ok(e->cast.operand->type, e->type)) g_fail(g, "S3 cast allowed", e);
         s_expr(g, e->cast.operand);
         break;
     case EXPR_UNARY:
         s_expr(g, e->unary.operand);
+        if (e->cv.known) break; /* a folded pending root (S2') */
         if (e->unary.op == UN_NOT ? !(type_is_bool(e->type) && type_is_bool(e->unary.operand->type))
-                                  : !(type_is_integer(e->type) && e->unary.operand->type == e->type))
+            : e->unary.op == UN_NEG ? !((type_is_integer(e->type) || type_is_float(e->type)) &&
+                                       e->unary.operand->type == e->type)
+                                    : !(type_is_integer(e->type) && e->unary.operand->type == e->type))
             g_fail(g, "S3 unary", e);
         break;
     case EXPR_BINARY: {
@@ -247,11 +262,14 @@ static void s_expr(GCtx *g, const Expr *e) {
         const Type *l = e->binary.lhs->type, *r = e->binary.rhs->type;
         s_expr(g, e->binary.lhs);
         s_expr(g, e->binary.rhs);
-        if ((k == OPC_ARITH && !(type_is_integer(e->type) && l == e->type && r == e->type)) ||
-            (k == OPC_BITWISE && !(l == e->type && r == e->type)) ||
+        if (type_is_float(l) &&
+            !(k == OPC_ARITH || k == OPC_REL || k == OPC_EQ))
+            g_fail(g, "S19 float operator", e);
+        if ((k == OPC_ARITH && !((type_is_integer(e->type) || type_is_float(e->type)) && l == e->type && r == e->type)) ||
+            (k == OPC_BITWISE && !(concrete_t(e->type) && l == e->type && r == e->type)) ||
             (k == OPC_SHIFT && !(type_is_integer(e->type) && l == e->type && type_is_integer(r))) ||
             ((k == OPC_REL || k == OPC_EQ) && !(type_is_bool(e->type) && l == r)) ||
-            (k == OPC_REL && !type_is_integer(l)) ||
+            (k == OPC_REL && !(type_is_integer(l) || type_is_float(l))) ||
             (k == OPC_LOGICAL && !(type_is_bool(e->type) && type_is_bool(l) && type_is_bool(r))))
             g_fail(g, "S3 binary", e);
         break;
@@ -266,30 +284,78 @@ static void s_expr(GCtx *g, const Expr *e) {
         break;
     case EXPR_NAME:
         if (e->sym && e->sym->type != e->type) g_fail(g, "name type", e);
+        if (e->sym && e->sym->kind == SYM_CONST && !e->cv.known) g_fail(g, "S2' constant use known", e);
         break;
+    case EXPR_CALL: {
+        const Symbol *f = e->call.callee ? e->call.callee->sym : NULL;
+        if (!f || f->kind != SYM_FUNC || !f->sig) {
+            g_fail(g, "S13 callee", e);
+            break;
+        }
+        if (vec_len(e->call.args) != f->sig->nparams) g_fail(g, "S13 arity", e);
+        if (e->type != f->sig->ret) g_fail(g, "S13 call type", e);
+        for (i = 0; i < vec_len(e->call.args) && i < f->sig->nparams; i++) {
+            s_expr(g, e->call.args[i]);
+            if (e->call.args[i]->type != f->sig->params[i]) g_fail(g, "S13 argument type", e->call.args[i]);
+        }
+        break;
+    }
     default:
         break;
     }
 }
 
-static void s_stmt(GCtx *g, const Stmt *st) {
+/* S13 for a statement call (its type may be void). */
+static void s_call_stmt(GCtx *g, const Stmt *st) {
+    const Expr *c = st->call.call;
+    const Symbol *f = c->call.callee ? c->call.callee->sym : NULL;
     size_t i;
+    if (!f || f->kind != SYM_FUNC || !f->sig) {
+        g_fail(g, "S13 callee", c);
+        return;
+    }
+    if (c->type != f->sig->ret) g_fail(g, "S13 statement call type", c);
+    if (vec_len(c->call.args) != f->sig->nparams) g_fail(g, "S13 arity", c);
+    for (i = 0; i < vec_len(c->call.args) && i < f->sig->nparams; i++) {
+        s_expr(g, c->call.args[i]);
+        if (c->call.args[i]->type != f->sig->params[i]) g_fail(g, "S13 argument type", c->call.args[i]);
+    }
+    if (st->call.target) {
+        const Symbol *t = st->call.target->sym;
+        if (type_is_void(c->type) || !conv_implicit(c->type, st->call.target->type)) g_fail(g, "S13 MARS", c);
+        if (!t || !(t->kind == SYM_VAR || t->kind == SYM_PARAM || t->kind == SYM_GLOBAL)) g_fail(g, "S13 MARS target", c);
+    }
+}
+
+static void s_stmt(GCtx *g, const Stmt *st) {
+    size_t i, j;
     switch (st->kind) {
     case STMT_DECL:
-        if (!st->decl.sym || !concrete_t(st->decl.sym->type)) g_fail(g, "S5/S6 decl type", NULL);
+        if (st->decl.is_const) {
+            const Symbol *k = st->decl.sym;
+            if (!k || k->kind != SYM_CONST || k->index != UINT32_MAX || !value_t(k->type)) g_fail(g, "S17 local const", NULL);
+            else if (!st->decl.init || !st->decl.init->cv.known || st->decl.init->type != k->type)
+                g_fail(g, "S17 const init", st->decl.init);
+            s_expr(g, st->decl.init);
+            break;
+        }
+        if (!st->decl.sym || !value_t(st->decl.sym->type)) g_fail(g, "S5/S6 decl type", NULL);
         else if (st->decl.init && st->decl.init->type != st->decl.sym->type) g_fail(g, "S5 init type", st->decl.init);
         s_expr(g, st->decl.init);
         break;
     case STMT_ASSIGN: {
         const Type *t = st->assign.target ? st->assign.target->type : NULL;
-        if (!concrete_t(t)) g_fail(g, "S1 target type", st->assign.target);
+        if (!value_t(t)) g_fail(g, "S1 target type", st->assign.target);
+        if (st->assign.target && st->assign.target->sym && st->assign.target->sym->kind == SYM_CONST)
+            g_fail(g, "S17 const target", st->assign.target);
         s_expr(g, st->assign.value);
         if (st->assign.form == ASSIGN_ONE_LINE && st->assign.value->type != t) g_fail(g, "S5 one-line", NULL);
         if (st->assign.form == ASSIGN_COMPOUND &&
             (binop_class(st->assign.op) == OPC_SHIFT ? !type_is_integer(st->assign.value->type)
                                                      : st->assign.value->type != t))
             g_fail(g, "S5 compound", NULL);
-        if ((st->assign.form == ASSIGN_INC || st->assign.form == ASSIGN_DEC) && !type_is_integer(t))
+        if ((st->assign.form == ASSIGN_INC || st->assign.form == ASSIGN_DEC) && !type_is_integer(t) &&
+            !type_is_float(t))
             g_fail(g, "S5 inc/dec", NULL);
         if (st->assign.form == ASSIGN_CHAIN && st->assign.value->type != t) g_fail(g, "S7 chain type", NULL);
         break;
@@ -308,24 +374,145 @@ static void s_stmt(GCtx *g, const Stmt *st) {
     case STMT_WHILE:
         if (!type_is_bool(st->while_.cond->type)) g_fail(g, "S4 while condition", st->while_.cond);
         s_expr(g, st->while_.cond);
+        if (st->while_.step) {
+            const Stmt *sp = st->while_.step;
+            if (sp->kind != STMT_ASSIGN || sp->assign.form == ASSIGN_CHAIN) g_fail(g, "S21 while step form", NULL);
+            else s_stmt(g, sp);
+        }
         break;
     case STMT_CALL:
-        if (st->call.call->kind == EXPR_CALL)
-            for (i = 0; i < vec_len(st->call.call->call.args); i++) {
-                const Expr *a = st->call.call->call.args[i];
-                s_expr(g, a);
-                if (!type_is_signed(a->type) || type_bits(a->type) != 32) g_fail(g, "call argument int", a);
-            }
+        if (st->call.call->kind == EXPR_CALL) s_call_stmt(g, st);
         break;
-    case STMT_RETURN:
+    case STMT_RETURN: {
+        const FuncSig *sig = g->fn->func.sig;
+        if (!sig) g_fail(g, "S14 sig", NULL);
+        else if ((st->ret.value != NULL) == type_is_void(sig->ret)) g_fail(g, "S14 return value presence", NULL);
+        else if (st->ret.value && st->ret.value->type != sig->ret) g_fail(g, "S14 return type", st->ret.value);
         s_expr(g, st->ret.value);
         break;
+    }
+    case STMT_FOR: {
+        const Symbol *v = st->for_.sym;
+        const Expr *by = st->for_.by;
+        if (!v || v->kind != SYM_VAR || !in_locals(g->fn, v) || !type_is_integer(v->type)) g_fail(g, "S20 loop var", NULL);
+        else if (st->for_.from->type != v->type || st->for_.until->type != v->type) g_fail(g, "S20 bounds", NULL);
+        if (by && !type_is_integer(by->type)) g_fail(g, "S20 step type", by);
+        if (!by || by->cv.known || type_is_unsigned(by->type)) {
+            int want = !by || type_is_unsigned(by->type) ? 1 : ((by->cv.bits >> 63) ? -1 : 1);
+            if (st->for_.step_sign != want) g_fail(g, "S20 step_sign", by);
+            if (by && by->cv.known && by->cv.bits == 0) g_fail(g, "S20 zero step", by);
+        } else if (st->for_.step_sign != 0) {
+            g_fail(g, "S20 step_sign runtime", by);
+        }
+        s_expr(g, st->for_.from);
+        s_expr(g, st->for_.until);
+        s_expr(g, by);
+        break;
+    }
+    case STMT_DO_WHILE:
+        if (!type_is_bool(st->do_.cond->type)) g_fail(g, "S23 do-while condition", st->do_.cond);
+        s_expr(g, st->do_.cond);
+        break;
+    case STMT_SWITCH: {
+        const Type *t = st->switch_.value->type;
+        int defaults = 0;
+        if (!concrete_t(t)) g_fail(g, "S16 switch value type", st->switch_.value);
+        s_expr(g, st->switch_.value);
+        for (i = 0; i < vec_len(st->switch_.cases); i++) {
+            const SwitchCase *c = &st->switch_.cases[i];
+            if (c->is_default) {
+                defaults++;
+                if (st->switch_.default_index != (int)i) g_fail(g, "S16 default_index", NULL);
+            }
+            if (c->body.scope_id < 1) g_fail(g, "S16 case scope", NULL);
+            for (j = 0; j < vec_len(c->values); j++) {
+                const Expr *v = c->values[j];
+                size_t k, l;
+                if (!v->cv.known || v->type != t) g_fail(g, "S16 case value", v);
+                for (k = 0; k <= i; k++)
+                    for (l = 0; l < vec_len(st->switch_.cases[k].values); l++) {
+                        const Expr *o = st->switch_.cases[k].values[l];
+                        if (o != v && (k < i || l < j) && o->cv.bits == v->cv.bits) g_fail(g, "S16 distinct", v);
+                    }
+                s_expr(g, v);
+            }
+        }
+        if (defaults > 1 || (defaults == 0 && st->switch_.default_index != -1)) g_fail(g, "S16 defaults", NULL);
+        break;
+    }
+    case STMT_EXIT:
+        if (st->exit_.code && st->exit_.code->type != g->i32) g_fail(g, "S22 exit code type", st->exit_.code);
+        s_expr(g, st->exit_.code);
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE: {
+        bool found = false;
+        for (i = 0; i < g->nloops; i++) found = found || g->loops[i] == st->jump.target;
+        if (!found) g_fail(g, "S15 jump target encloses", NULL);
+        break;
+    }
     case STMT_ERROR:
         break;
     }
 }
 
+/* The value-expression walk of the M1 guarantees (G3): names resolve to the
+ * same function's locals, or (M3) to a global or a constant. */
+static void g_value(GCtx *g, const Expr *e) {
+    size_t i;
+    if (!e) return;
+    switch (e->kind) {
+    case EXPR_NAME:
+        if (!e->sym) g_fail(g, "operand sym", e);
+        else if (e->sym->kind == SYM_GLOBAL || (e->sym->kind == SYM_CONST && e->sym->index != UINT32_MAX)) {
+            if (e->sym->index >= vec_len(g->m->globals) || g->m->globals[e->sym->index]->var.sym != e->sym)
+                g_fail(g, "global sym index", e);
+        } else if (e->sym->kind == SYM_CONST) {
+            if (e->sym->owner != g->fn) g_fail(g, "local const of another function", e);
+        } else if (e->sym->kind != SYM_VAR && e->sym->kind != SYM_PARAM) {
+            g_fail(g, "operand sym kind", e);
+        } else if (!in_locals(g->fn, e->sym)) {
+            g_fail(g, "operand from another function", e);
+        }
+        break;
+    case EXPR_INT:
+        if (e->int_lit.value < INT32_MIN || e->int_lit.value > INT32_MAX) g_fail(g, "literal range", e);
+        break;
+    case EXPR_CHAIN:
+        g_value(g, e->chain.init);
+        for (i = 0; i < vec_len(e->chain.steps); i++) g_value(g, e->chain.steps[i].operand);
+        break;
+    case EXPR_UNARY:
+        g_value(g, e->unary.operand);
+        break;
+    case EXPR_BINARY:
+        g_value(g, e->binary.lhs);
+        g_value(g, e->binary.rhs);
+        break;
+    case EXPR_TERNARY:
+        g_value(g, e->ternary.cond);
+        g_value(g, e->ternary.then_);
+        g_value(g, e->ternary.else_);
+        break;
+    case EXPR_CAST:
+        g_value(g, e->cast.operand);
+        break;
+    case EXPR_CONV:
+        g_value(g, e->conv.operand);
+        break;
+    case EXPR_CALL:
+        for (i = 0; i < vec_len(e->call.args); i++) g_value(g, e->call.args[i]);
+        break;
+    case EXPR_ERROR:
+        g_fail(g, "error node", e);
+        break;
+    default:
+        break;
+    }
+}
+
 static void g_block(GCtx *g, const Block *b);
+static void g_loop(GCtx *g, const Stmt *st, const LoopInfo *li, const Block *body);
 
 static void g_stmt(GCtx *g, const Stmt *st) {
     s_stmt(g, st);
@@ -335,8 +522,11 @@ static void g_stmt(GCtx *g, const Stmt *st) {
         g_fail(g, "error stmt", NULL);
         break;
     case STMT_DECL:
-        if (!in_locals(g->fn, st->decl.sym) || st->decl.sym->kind != SYM_VAR || st->decl.sym->decl_stmt != st)
+        if (st->decl.is_const) {
+            if (!st->decl.sym || st->decl.sym->decl_stmt != st) g_fail(g, "const decl sym", NULL);
+        } else if (!in_locals(g->fn, st->decl.sym) || st->decl.sym->kind != SYM_VAR || st->decl.sym->decl_stmt != st) {
             g_fail(g, "decl sym", NULL);
+        }
         g_value(g, st->decl.init);
         break;
     case STMT_ASSIGN:
@@ -353,7 +543,28 @@ static void g_stmt(GCtx *g, const Stmt *st) {
         break;
     case STMT_WHILE:
         g_value(g, st->while_.cond);
-        g_block(g, &st->while_.body);
+        if (st->while_.step) g_stmt(g, st->while_.step);
+        g_loop(g, st, &st->while_.loop, &st->while_.body);
+        break;
+    case STMT_FOR:
+        g_value(g, st->for_.from);
+        g_value(g, st->for_.until);
+        g_value(g, st->for_.by);
+        g_loop(g, st, &st->for_.loop, &st->for_.body);
+        break;
+    case STMT_DO_WHILE:
+        g_loop(g, st, &st->do_.loop, &st->do_.body);
+        g_value(g, st->do_.cond);
+        break;
+    case STMT_SWITCH:
+        g_value(g, st->switch_.value);
+        for (i = 0; i < vec_len(st->switch_.cases); i++) g_block(g, &st->switch_.cases[i].body);
+        break;
+    case STMT_EXIT:
+        g_value(g, st->exit_.code);
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
         break;
     case STMT_CALL:
         if (st->call.target) g_value(g, st->call.target);
@@ -363,12 +574,12 @@ static void g_stmt(GCtx *g, const Stmt *st) {
             if (!f || f->kind != SYM_FUNC || f->index >= vec_len(g->m->decls) || g->m->decls[f->index] != f->owner)
                 g_fail(g, "callee sym", c);
             else if (symbol_arity(f) != vec_len(c->call.args)) g_fail(g, "arity", c);
-            else if (st->call.target && !symbol_returns_value(f)) g_fail(g, "MARS void", c);
+            else if (st->call.target && type_is_void(f->sig->ret)) g_fail(g, "MARS void", c);
             for (i = 0; i < vec_len(c->call.args); i++) g_value(g, c->call.args[i]);
         }
         break;
     case STMT_RETURN: {
-        bool rv = g->fn->kind == DECL_FUNC && g->fn->func.returns_value;
+        bool rv = !type_is_void(g->fn->func.sig->ret); /* G5, M3: main may return its exit status */
         if ((st->ret.value != NULL) != rv) g_fail(g, "return value", st->ret.value);
         g_value(g, st->ret.value);
         break;
@@ -382,16 +593,57 @@ static void g_block(GCtx *g, const Block *b) {
     for (i = 0; i < vec_len(b->stmts); i++) g_stmt(g, b->stmts[i]);
 }
 
+/* S15: a loop's id is >= 1 and distinct within its function; its body sees
+ * it as an enclosing loop. */
+static void g_loop(GCtx *g, const Stmt *st, const LoopInfo *li, const Block *body) {
+    size_t i;
+    if (li->loop_id < 1) g_fail(g, "S15 loop id", NULL);
+    for (i = 0; i < g->nids; i++)
+        if (g->ids[i] == li->loop_id) g_fail(g, "S15 distinct loop ids", NULL);
+    if (g->nids < sizeof g->ids / sizeof g->ids[0]) g->ids[g->nids++] = li->loop_id;
+    if (g->nloops < sizeof g->loops / sizeof g->loops[0]) g->loops[g->nloops++] = st;
+    g_block(g, body);
+    g->nloops--;
+}
+
 static void check_guarantees(TestState *ts, Fixture *fx) {
     GCtx g;
     size_t i, j, mains = 0;
     g.ts = ts;
     g.m = fx->m;
     g.ok = true;
+    g.i32 = type_scalar(types_get(&fx->c), TY_I32);
+    g.nloops = 0;
+    /* S17 / S18: globals and constants */
+    for (i = 0; i < vec_len(fx->m->globals); i++) {
+        const Decl *gd = fx->m->globals[i];
+        const VarDecl *v = &gd->var;
+        if (gd->kind != DECL_VAR || !v->sym || v->sym->index != i || !value_t(v->sym->type)) {
+            g_fail(&g, "S18 global sym", NULL);
+            continue;
+        }
+        if (v->sym->kind != (v->is_const ? SYM_CONST : SYM_GLOBAL)) g_fail(&g, "S17/S18 kind", NULL);
+        if (v->is_const && (!v->init || !v->init->cv.known)) g_fail(&g, "S17 const init known", v->init);
+        if (v->init && (!v->init->cv.known || v->init->type != v->sym->type)) g_fail(&g, "S18 init", v->init);
+        g.fn = NULL;
+        if (v->init) s_expr(&g, v->init);
+    }
     for (i = 0; i < vec_len(fx->m->decls); i++) {
         const Decl *d = fx->m->decls[i];
         const FuncDecl *f = &d->func;
         g.fn = d;
+        g.nids = 0;
+        /* S14 */
+        if (!f->sig || f->sig->nparams != vec_len(f->params)) {
+            g_fail(&g, "S14 sig", NULL);
+            continue;
+        }
+        for (j = 0; j < vec_len(f->params); j++)
+            if (!f->params[j].sym || f->params[j].sym->type != f->sig->params[j] ||
+                (f->params[j].type && !f->params[j].type->type))
+                g_fail(&g, "S14 param type", NULL);
+        if (d->kind == DECL_MAIN && !(type_is_void(f->sig->ret) || f->sig->ret == g.i32)) g_fail(&g, "S14 main", NULL);
+        if (d->kind == DECL_FUNC && f->sym && f->sym->sig != f->sig) g_fail(&g, "S14 sym sig", NULL);
         if (d->kind == DECL_MAIN) {
             mains++;
             if (fx->m->main != d || f->sym) g_fail(&g, "main", NULL);
@@ -411,7 +663,7 @@ static void check_guarantees(TestState *ts, Fixture *fx) {
         }
         if (vec_len(f->locals) < vec_len(f->params)) g_fail(&g, "locals count", NULL);
         for (j = 0; j < vec_len(f->locals); j++)
-            if (!concrete_t(f->locals[j]->type)) g_fail(&g, "S6 symbol type", NULL);
+            if (!value_t(f->locals[j]->type)) g_fail(&g, "S6 symbol type", NULL);
         g_block(&g, &f->body);
     }
     if (mains > 1 || (mains == 0 && fx->m->main)) g_fail(&g, "G1 main", NULL);
@@ -1995,7 +2247,8 @@ static void test_m2_statements(TestState *ts) {
                 "CHILL\n"),
            "E0306:7 E0306:14");
 
-    /* returns, arguments and MARS targets are `int` (legacy methods) */
+    /* returns, arguments and MARS targets are `int` (legacy methods); M3
+     * gives argument and return mismatches their own codes */
     expect(ts, DEF,
            "IT'S SHOWTIME\n"
            "HEY CHRISTMAS TREE w: i64\n"            /* 2 */
@@ -2015,9 +2268,9 @@ static void test_m2_statements(TestState *ts) {
            "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE p\n"
            "GIVE THESE PEOPLE AIR\n"
            "HEY CHRISTMAS TREE big: i64 YOU SET US UP p\n"
-           "I'LL BE BACK big\n"                     /* 19 E0302 */
+           "I'LL BE BACK big\n"                     /* 19 E0319 */
            "HASTA LA VISTA, BABY\n",
-           "E0302:5 E0302:7 E0302:11 E0302:19");
+           "E0318:5 E0302:7 E0302:11 E0319:19"); /* M3: arguments E0318, returns E0319 */
 }
 
 /* Shadowing (decision (b)): W0209 by default for an enclosing block's
@@ -2101,6 +2354,901 @@ static void test_one_line_quotes(TestState *ts) {
     }
 }
 
+/* ==== M3 ================================================================================ */
+
+/* The first sema diagnostic with `code` (NULL if none). */
+static const Diagnostic *diag_of(Fixture *fx, DiagCode code) {
+    size_t i;
+    for (i = fx->nparse; i < vec_len(fx->c.diag.diags); i++)
+        if (fx->c.diag.diags[i]->code == code) return fx->c.diag.diags[i];
+    return NULL;
+}
+
+/* "line:col" of the primary span of the first sema diagnostic with `code`. */
+static const char *pos_of(Fixture *fx, DiagCode code) {
+    const Diagnostic *d = diag_of(fx, code);
+    LineCol lc;
+    if (!d || d->span.file != fx->src->id) return "none";
+    lc = source_line_col(fx->src, d->span.lo);
+    return arena_printf(&fx->c.arena, "%u:%u", (unsigned)lc.line, (unsigned)lc.col);
+}
+
+/* Find the n-th (0-based) statement of `kind` in a block, depth first. */
+static const Stmt *find_stmt_in(const Block *b, StmtKind kind, int *n);
+static const Stmt *find_in_stmt(const Stmt *st, StmtKind kind, int *n) {
+    const Stmt *r = NULL;
+    size_t i;
+    if (st->kind == kind && (*n)-- == 0) return st;
+    switch (st->kind) {
+    case STMT_IF:
+        r = find_stmt_in(&st->if_.then_block, kind, n);
+        if (!r && st->if_.has_else) r = find_stmt_in(&st->if_.else_block, kind, n);
+        return r;
+    case STMT_WHILE: return find_stmt_in(&st->while_.body, kind, n);
+    case STMT_FOR: return find_stmt_in(&st->for_.body, kind, n);
+    case STMT_DO_WHILE: return find_stmt_in(&st->do_.body, kind, n);
+    case STMT_SWITCH:
+        for (i = 0; i < vec_len(st->switch_.cases) && !r; i++) r = find_stmt_in(&st->switch_.cases[i].body, kind, n);
+        return r;
+    default: return NULL;
+    }
+}
+static const Stmt *find_stmt_in(const Block *b, StmtKind kind, int *n) {
+    size_t i;
+    const Stmt *r = NULL;
+    for (i = 0; i < vec_len(b->stmts) && !r; i++) r = find_in_stmt(b->stmts[i], kind, n);
+    return r;
+}
+static const Stmt *find_stmt(Fixture *fx, size_t decl, StmtKind kind, int n) {
+    if (!fx->m || decl >= vec_len(fx->m->decls)) return NULL;
+    return find_stmt_in(&fx->m->decls[decl]->func.body, kind, &n);
+}
+
+static void test_m3_functions(TestState *ts) {
+    Fixture fx;
+    /* compact and legacy typed headers, order independence, recursion,
+     * mutual recursion, calls inside expressions with conversions */
+    static const char OK[] =
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE b: u8 YOU SET US UP 7\n"
+        "TALK TO THE HAND gcd(48, 18) GET UP twice(b) GET UP isEven(10)\n"
+        "TALK TO THE HAND half(3)\n"
+        "DO IT NOW gcd(1, 2)\n"
+        "GET YOUR ASS TO MARS b\n"
+        "DO IT NOW small\n"
+        "YOU HAVE BEEN TERMINATED\n"
+        "LISTEN TO ME VERY CAREFULLY gcd(a: i64, b: i64) GIVE THESE PEOPLE AIR i64\n"
+        "BECAUSE I'M GOING TO SAY PLEASE b == 0\n"
+        "I'LL BE BACK a\n"
+        "YOU HAVE NO RESPECT FOR LOGIC\n"
+        "I'LL BE BACK gcd(b, a % b)\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY twice\n"
+        "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x: i32\n"
+        "GIVE THESE PEOPLE AIR i64\n"
+        "I'LL BE BACK x * 2\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY isEven(n: u32) GIVE THESE PEOPLE AIR bool\n"
+        "BECAUSE I'M GOING TO SAY PLEASE n == 0\n"
+        "I'LL BE BACK @NO PROBLEMO\n"
+        "YOU HAVE NO RESPECT FOR LOGIC\n"
+        "I'LL BE BACK isOdd(n - 1)\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY isOdd(n: u32) GIVE THESE PEOPLE AIR bool\n"
+        "BECAUSE I'M GOING TO SAY PLEASE n == 0\n"
+        "I'LL BE BACK @I LIED\n"
+        "YOU HAVE NO RESPECT FOR LOGIC\n"
+        "I'LL BE BACK isEven(n - 1)\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY half(x: f64) GIVE THESE PEOPLE AIR f64\n"
+        "I'LL BE BACK x / 2\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY small() GIVE THESE PEOPLE AIR u8\n"
+        "I'LL BE BACK 200\n"
+        "HASTA LA VISTA, BABY\n";
+    expect(ts, DEF, OK, "");
+    fx_run(ts, &fx, DEF, OK);
+    if (fx.sema_ok && vec_len(fx.m->decls) == 6) {
+        const FuncSig *g = fx.m->decls[1]->func.sig, *tw = fx.m->decls[2]->func.sig, *sm = fx.m->decls[5]->func.sig;
+        const FuncSig *mn = fx.m->decls[0]->func.sig;
+        CHECK(ts, g && g->nparams == 2 && g->ret->kind == TY_I64 && g->params[0]->kind == TY_I64 && !g->legacy);
+        CHECK(ts, tw && tw->nparams == 1 && tw->ret->kind == TY_I64 && !tw->legacy); /* typed legacy header */
+        CHECK(ts, sm && sm->nparams == 0 && sm->ret->kind == TY_U8 && !sm->legacy);
+        CHECK(ts, mn && type_is_void(mn->ret) && mn->legacy);
+        CHECK(ts, fx.m->decls[1]->func.sym->sig == g);
+    }
+    compiler_free(&fx.c);
+
+    /* legacy shapes: untyped params int, bare GIVE int, none void */
+    fx_run(ts, &fx, DEF,
+           "IT'S SHOWTIME\nDO IT NOW f 1\nDO IT NOW g\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x\n"
+           "GIVE THESE PEOPLE AIR\nI'LL BE BACK x\nHASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY g\nTALK TO THE HAND 1\nHASTA LA VISTA, BABY\n");
+    CHECK(ts, fx.sema_ok);
+    if (fx.sema_ok) {
+        const FuncSig *f = fx.m->decls[1]->func.sig, *g = fx.m->decls[2]->func.sig;
+        CHECK(ts, f->legacy && f->ret->kind == TY_I32 && f->params[0]->kind == TY_I32);
+        CHECK(ts, g->legacy && type_is_void(g->ret));
+        check_guarantees(ts, &fx);
+    }
+    compiler_free(&fx.c);
+
+    /* call errors inside expressions */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE x: i64 YOU SET US UP 1\n"     /* 2 */
+           "TALK TO THE HAND f(1, 2)\n"                       /* 3 E0207 */
+           "TALK TO THE HAND f(x)\n"                          /* 4 E0318 (i64 -> i32) */
+           "TALK TO THE HAND f(3000000000)\n"                 /* 5 E0310 */
+           "TALK TO THE HAND v() GET UP 1\n"                  /* 6 E0308 */
+           "HEY CHRISTMAS TREE y YOU SET US UP v()\n"         /* 7 E0308 */
+           "TALK TO THE HAND nope(1)\n"                       /* 8 E0206 */
+           "TALK TO THE HAND x(1)\n"                          /* 9 E0208 */
+           "BECAUSE I'M GOING TO SAY PLEASE v()\n"            /* 10 E0308 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "TALK TO THE HAND f(1.5)\n"                        /* 12 E0318 */
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f(a: i32) GIVE THESE PEOPLE AIR i32\n"
+           "I'LL BE BACK a\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY v()\n"
+           "HASTA LA VISTA, BABY\n",
+           "E0207:3 E0318:4 E0310:5 E0308:6 E0308:7 E0206:8 E0208:9 E0308:10 E0318:12");
+    fx_run(ts, &fx, DEF,
+           "IT'S SHOWTIME\nTALK TO THE HAND f(1, 2)\nTALK TO THE HAND nope(1)\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f(a: i32) GIVE THESE PEOPLE AIR i32\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0207), "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: f (EXPECTED: 1, GOT: 2)");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0206), "METHOD: nope NOT DECLARED!");
+    compiler_free(&fx.c);
+
+    /* header types: E0307 void parameter, E0305 unknown, `void` result ok */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nDO IT NOW f(1)\nDO IT NOW g(1)\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f(a: void) GIVE THESE PEOPLE AIR void\n" /* 5 E0307 */
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY g(a: i33)\n"                             /* 7 E0305 */
+           "HASTA LA VISTA, BABY\n",
+           "E0307:5 E0305:7");
+
+    /* MARS: the result converts implicitly; legacy E0301 wording kept; a
+     * constant target is E0210 */
+    expect(ts, DEF,
+           "ICE TO SEE YOU K YOU SET US UP 1\n"
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE w: i64\n"
+           "HEY CHRISTMAS TREE n: i32\n"
+           "GET YOUR ASS TO MARS w\n"   /* 5 ok: i32 -> i64 */
+           "DO IT NOW f(1)\n"
+           "GET YOUR ASS TO MARS n\n"   /* 7 E0302: i64 -> i32 */
+           "DO IT NOW g(1)\n"
+           "GET YOUR ASS TO MARS n\n"   /* 9 E0301 */
+           "DO IT NOW v\n"
+           "GET YOUR ASS TO MARS K\n"   /* 11 E0210 */
+           "DO IT NOW f(1)\n"
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f(a: i32) GIVE THESE PEOPLE AIR i32\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY g(a: i32) GIVE THESE PEOPLE AIR i64\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY v\nHASTA LA VISTA, BABY\n",
+           "E0302:7 E0301:9 E0210:11");
+}
+
+static void test_m3_returns(TestState *ts) {
+    Fixture fx;
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f(a: i32) GIVE THESE PEOPLE AIR u8\n" /* 3 */
+           "BECAUSE I'M GOING TO SAY PLEASE a\n"
+           "I'LL BE BACK a\n"                                               /* 5 E0319 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "BECAUSE I'M GOING TO SAY PLEASE a == 2\n"
+           "I'LL BE BACK 300\n"                                             /* 8 E0310 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "BECAUSE I'M GOING TO SAY PLEASE a == 3\n"
+           "I'LL BE BACK\n"                                                 /* 11 E0503 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "I'LL BE BACK 1.5\n"                                             /* 13 E0319 */
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY g() GIVE THESE PEOPLE AIR void\n"
+           "I'LL BE BACK 1\n"                                               /* 16 E0503 */
+           "HASTA LA VISTA, BABY\n",
+           "E0319:5 E0310:8 E0503:11 E0319:13 E0503:16");
+    fx_run(ts, &fx, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR u8\nI'LL BE BACK\nHASTA LA VISTA, BABY\n");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0503), "NON VOID METHOD: f MUST RETURN AN ARGUMENT");
+    compiler_free(&fx.c);
+
+    /* main: GIVE THESE PEOPLE AIR i32 makes I'LL BE BACK n the exit status;
+     * falling off the end is fine (no E0501) */
+    expect(ts, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nI'LL BE BACK 3\nYOU HAVE BEEN TERMINATED\n", "");
+    expect(ts, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR int\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n", "");
+    expect(ts, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR\nI'LL BE BACK 0\nYOU HAVE BEEN TERMINATED\n", "");
+    expect(ts, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i64\nYOU HAVE BEEN TERMINATED\n", "E0309:2");
+    expect(ts, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nI'LL BE BACK\nYOU HAVE BEEN TERMINATED\n", "E0503:3");
+    expect(ts, DEF, "IT'S SHOWTIME\nI'LL BE BACK 4\nYOU HAVE BEEN TERMINATED\n", "E0503:2");
+    expect(ts, DEF, "IT'S SHOWTIME\nI'LL BE BACK\nYOU HAVE BEEN TERMINATED\n", "");
+    /* the E0503 help offers the exit status line only where it exists:
+     * --std=t1 rejects it (E0109) */
+    fx_run(ts, &fx, DEF, "IT'S SHOWTIME\nI'LL BE BACK 4\nYOU HAVE BEEN TERMINATED\n");
+    CHECK(ts, has_note(&fx, DIAG_E0503,
+                       "`IT'S SHOWTIME` returns nothing; use a bare `I'LL BE BACK`, or add `GIVE THESE PEOPLE AIR "
+                       "i32` after `IT'S SHOWTIME` to return an exit status"));
+    compiler_free(&fx.c);
+    fx_run(ts, &fx, T1, "IT'S SHOWTIME\nI'LL BE BACK 4\nYOU HAVE BEEN TERMINATED\n");
+    CHECK(ts, has_note(&fx, DIAG_E0503, "`IT'S SHOWTIME` returns nothing; use a bare `I'LL BE BACK`"));
+    compiler_free(&fx.c);
+    fx_run(ts, &fx, DEF, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nI'LL BE BACK 3\nYOU HAVE BEEN TERMINATED\n");
+    if (fx.sema_ok) {
+        const FuncSig *sig = fx.m->decls[0]->func.sig;
+        CHECK(ts, sig && sig->ret->kind == TY_I32 && !sig->legacy);
+    }
+    compiler_free(&fx.c);
+}
+
+static void test_m3_flow(TestState *ts) {
+    Fixture fx;
+#define FN(hdr, body) "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY " hdr "\n" body "HASTA LA VISTA, BABY\n"
+    /* E0501 positives (the HASTA LA VISTA line) */
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", ""), "E0501:4");
+    expect(ts, DEF,
+           FN("f(a: bool) GIVE THESE PEOPLE AIR i32", "BECAUSE I'M GOING TO SAY PLEASE a\nI'LL BE BACK 1\n"
+                                                       "YOU HAVE NO RESPECT FOR LOGIC\n"),
+           "E0501:7");
+    expect(ts, DEF,
+           FN("f(a: bool) GIVE THESE PEOPLE AIR i32", "STICK AROUND a\nI'LL BE BACK 1\nCHILL\n"), "E0501:7");
+    expect(ts, DEF,
+           FN("f() GIVE THESE PEOPLE AIR i32", "TWO WEEKS i FROM 0 UNTIL 10\nI'LL BE BACK i\nCHILL\n"), "E0501:7");
+    expect(ts, DEF,
+           FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nSTOP WHINING\n"),
+           "E0501:8");
+    expect(ts, DEF,
+           FN("f() GIVE THESE PEOPLE AIR i32", "STICK AROUND @NO PROBLEMO\nGET OUT\nCHILL\n"), "E0501:7");
+    expect(ts, DEF,
+           FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
+              "TALK TO THE HAND 2\nSTOP WHINING\n"),
+           "E0501:10");
+    /* a typed legacy header (typed parameter or written result) is not legacy */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f\n"
+           "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x: i32\nGIVE THESE PEOPLE AIR\nHASTA LA VISTA, BABY\n",
+           "E0501:6");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR i32\n"
+           "HASTA LA VISTA, BABY\n",
+           "E0501:5");
+    /* the legacy method keeps W0502 (and returns 1) */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR\n"
+           "HASTA LA VISTA, BABY\n",
+           "W0502:5");
+    fx_run(ts, &fx, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR\n"
+           "HASTA LA VISTA, BABY\n");
+    CHECK(ts, fx.sema_ok && fx.m->decls[1]->func.implicit_return);
+    compiler_free(&fx.c);
+    /* E0501 negatives */
+    expect(ts, DEF,
+           FN("f(a: bool) GIVE THESE PEOPLE AIR i32", "BECAUSE I'M GOING TO SAY PLEASE a\nI'LL BE BACK 1\n"
+                                                       "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO\n"
+                                                       "I WON'T BE BACK 2\nBULLSHIT\nI'LL BE BACK 3\n"
+                                                       "YOU HAVE NO RESPECT FOR LOGIC\n"),
+           "");
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "STICK AROUND @NO PROBLEMO\nTALK TO THE HAND 1\nCHILL\n"), "");
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "STICK AROUND 1\nCHILL\n"), "");
+    expect(ts, DEF,
+           FN("f() GIVE THESE PEOPLE AIR i32",
+              "STICK AROUND @NO PROBLEMO\nTWO WEEKS i FROM 0 UNTIL 3\nGET OUT\nCHILL\nCHILL\n"),
+           ""); /* the GET OUT leaves the inner loop only */
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "COME ON DO IT\nTALK TO THE HAND 1\nDO IT AGAIN @NO PROBLEMO\n"), "");
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "COME ON DO IT\nI'LL BE BACK 1\nDO IT AGAIN @I LIED\n"), "");
+    expect(ts, DEF,
+           FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
+              "I WON'T BE BACK 1\nSTOP WHINING\n"),
+           "");
+    expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "I WON'T BE BACK 2\n"), "");
+    /* do-while whose body ends normally only through a continue */
+    expect(ts, DEF,
+           FN("f(a: bool) GIVE THESE PEOPLE AIR i32",
+              "COME ON DO IT\nBECAUSE I'M GOING TO SAY PLEASE a\nDON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
+              "YOU HAVE NO RESPECT FOR LOGIC\nI'LL BE BACK 1\nDO IT AGAIN a\n"),
+           "E0501:10");
+
+    /* W0507 unreachable code: once per block, at the first dead statement */
+    expect(ts, DEF,
+           FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
+              "STICK AROUND a\n"                                /* 4 */
+              "GET OUT\n"                                       /* 5 */
+              "TALK TO THE HAND 1\n"                            /* 6 W0507 */
+              "TALK TO THE HAND 2\n"
+              "CHILL\n"
+              "TWO WEEKS i FROM 0 UNTIL 3\n"
+              "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
+              "TALK TO THE HAND i\n"                            /* 11 W0507 */
+              "CHILL\n"
+              "I'LL BE BACK 1\n"
+              "TALK TO THE HAND 3\n"),                          /* 14 W0507 */
+           "W0507:6 W0507:11 W0507:14");
+    /* reported in source order however the blocks nest (sibling blocks are
+     * scanned in reverse; the pairs are sorted) */
+    expect(ts, DEF,
+           FN("f(a: bool) GIVE THESE PEOPLE AIR i32",
+              "BECAUSE I'M GOING TO SAY PLEASE a\nI'LL BE BACK 1\nTALK TO THE HAND 1\n"      /* 4..6 W0507:6 */
+              "BULLSHIT\nI'LL BE BACK 2\nTALK TO THE HAND 2\nYOU HAVE NO RESPECT FOR LOGIC\n" /* 7..10 W0507:9 */
+              "BECAUSE I'M GOING TO SAY PLEASE a\nI'LL BE BACK 3\nTALK TO THE HAND 3\n"      /* 11..13 W0507:13 */
+              "BECAUSE I'M GOING TO SAY PLEASE a\nI WON'T BE BACK 4\nTALK TO THE HAND 4\n"   /* 14..16 W0507:16 */
+              "YOU HAVE NO RESPECT FOR LOGIC\nYOU HAVE NO RESPECT FOR LOGIC\n"
+              "I'LL BE BACK 5\nTALK TO THE HAND 5\n"),                                         /* 19..20 W0507:20 */
+           "W0507:6 W0507:9 W0507:13 W0507:16 W0507:20");
+    fx_run(ts, &fx, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "I WON'T BE BACK 2\nTALK TO THE HAND 1\nI'LL BE BACK 1\n"));
+    CHECK_STR(ts, codes(&fx), "W0507:5");
+    CHECK_STR(ts, msg_of(&fx, DIAG_W0507), "unreachable code after `I WON'T BE BACK`");
+    CHECK(ts, has_note(&fx, DIAG_W0507, "control never gets past this `I WON'T BE BACK`"));
+    compiler_free(&fx.c);
+    /* not after I'LL BE BACK in a legacy method or a legacy main */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nI'LL BE BACK\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR\nI'LL BE BACK 1\nTALK TO THE HAND 2\n"
+           "HASTA LA VISTA, BABY\n",
+           "");
+    expect_both(ts,
+                "IT'S SHOWTIME\nDO IT NOW f\nYOU HAVE BEEN TERMINATED\n"
+                "LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR\nI'LL BE BACK 1\nTALK TO THE HAND 2\n"
+                "HASTA LA VISTA, BABY\n",
+                "");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nI'LL BE BACK 1\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n",
+           "W0507:4");
+    /* -Wno-unreachable */
+    {
+        static const char *NO[] = {"no-unreachable"};
+        fx_run_opts(ts, &fx, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "I'LL BE BACK 1\nTALK TO THE HAND 1\n"), NO, 1);
+        CHECK_STR(ts, codes(&fx), "");
+        compiler_free(&fx.c);
+    }
+#undef FN
+}
+
+static void test_m3_floats(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE x: f64 YOU SET US UP 1.5\n"          /* 2 */
+        "HEY CHRISTMAS TREE y YOU SET US UP 2.5\n"               /* 3 f64 */
+        "HEY CHRISTMAS TREE h: f32 YOU SET US UP 0.1\n"          /* 4 */
+        "HEY CHRISTMAS TREE q: f64 YOU SET US UP 7 HE HAD TO SPLIT 2\n" /* 5 3.0: an integer division */
+        "HEY CHRISTMAS TREE z: f64 YOU SET US UP x * 2 GET UP h\n"  /* 6 f32 widens */
+        "HEY CHRISTMAS TREE m: f64 YOU SET US UP x % 1.0\n"
+        "HEY CHRISTMAS TREE i: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, x)\n"
+        "HEY CHRISTMAS TREE u: u8 YOU SET US UP I'M A COP YOU IDIOT(u8, 300.5)\n"  /* 9 saturates: 255 */
+        "HEY CHRISTMAS TREE c: f32 YOU SET US UP I'M A COP YOU IDIOT(f32, x)\n"
+        "HEY CHRISTMAS TREE k: f64 YOU SET US UP I'M A COP YOU IDIOT(f64, i)\n"
+        "HEY CHRISTMAS TREE lo: f64 YOU SET US UP @min(f64)\n"   /* 12 */
+        "HEY CHRISTMAS TREE hi: f32 YOU SET US UP @max(f32)\n"
+        "HEY CHRISTMAS TREE t: f32 YOU SET US UP 0.1 GET UP 0.2\n" /* 14 folded once */
+        "HEY CHRISTMAS TREE nz: f64 YOU SET US UP -0.0\n"
+        "HEY CHRISTMAS TREE inf: f64 YOU SET US UP 1.0 HE HAD TO SPLIT 0.0\n" /* 16 IEEE */
+        "HEY CHRISTMAS TREE sh: f64 YOU SET US UP (1 << 3) GET UP 0.5\n" /* 17 8.5: integer subtree */
+        "HEY CHRISTMAS TREE rt: f64 YOU SET US UP x * ((IF IT BLEEDS x > y WE CAN KILL IT 7 BULLSHIT 9) / 2)\n"
+        "IT'S TURBO TIME x\n"
+        "GET TO THE CHOPPER x YOU'RE FIRED 3\n"
+        "GET TO THE CHOPPER h GET UP 1.25\n"
+        "TALK TO THE HAND x, y, h, x < y, x == y, 1.5, -x\n"
+        "BECAUSE I'M GOING TO SAY PLEASE x != 0.0\n"
+        "YOU HAVE NO RESPECT FOR LOGIC\n"
+        "YOU HAVE BEEN TERMINATED\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Block *b = &fx.m->decls[0]->func.body;
+        const Stmt *q = b->stmts[3], *u = b->stmts[7], *lo = b->stmts[10], *hi = b->stmts[11], *t = b->stmts[12];
+        const Stmt *nz = b->stmts[13], *inf = b->stmts[14], *y = b->stmts[1], *h = b->stmts[2];
+        check_guarantees(ts, &fx);
+        CHECK(ts, y->decl.sym->type->kind == TY_F64);
+        CHECK(ts, h->decl.init->cv.known && h->decl.init->cv.f == (double)0.1f);
+        CHECK(ts, q->decl.init->cv.known && q->decl.init->cv.f == 3.0);
+        CHECK(ts, u->decl.init->cv.known && u->decl.init->cv.bits == 255);
+        CHECK(ts, lo->decl.init->cv.known && lo->decl.init->cv.f == -DBL_MAX);
+        CHECK(ts, hi->decl.init->cv.known && hi->decl.init->cv.f == (double)FLT_MAX);
+        CHECK(ts, t->decl.init->cv.known && t->decl.init->cv.f == (double)(float)(0.1 + 0.2));
+        CHECK(ts, nz->decl.init->cv.known && nz->decl.init->cv.f == 0.0 && 1.0 / nz->decl.init->cv.f < 0);
+        CHECK(ts, inf->decl.init->cv.known && inf->decl.init->cv.f > DBL_MAX);
+        {
+            /* M3 decision (1): integer-kind subtrees become EXPR_CONV over
+             * an integer tree (folded: known; else computed at i64) */
+            const Expr *sh = b->stmts[15]->decl.init, *rt = b->stmts[16]->decl.init, *r;
+            CHECK(ts, sh->cv.known && sh->cv.f == 8.5);
+            CHECK(ts, sh->kind == EXPR_BINARY && sh->binary.lhs->kind == EXPR_CONV &&
+                          sh->binary.lhs->cv.known && sh->binary.lhs->cv.f == 8.0 &&
+                          sh->binary.lhs->conv.operand->type->kind == TY_I64);
+            r = rt->kind == EXPR_BINARY ? rt->binary.rhs : NULL;
+            CHECK(ts, r && r->kind == EXPR_CONV && r->type->kind == TY_F64 && !r->cv.known &&
+                          r->conv.operand->type->kind == TY_I64 && r->conv.operand->kind == EXPR_BINARY);
+        }
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE x: f64 YOU SET US UP 1.5\n"
+           "HEY CHRISTMAS TREE i: i32 YOU SET US UP 1\n"
+           "HEY CHRISTMAS TREE b: bool YOU SET US UP @NO PROBLEMO\n"
+           "TALK TO THE HAND x * i\n"                                  /* 5 E0312 */
+           "TALK TO THE HAND i GET UP 1.5\n"                           /* 6 E0312 */
+           "GET TO THE CHOPPER i GET UP 1.5\n"                         /* 7 E0312 */
+           "TALK TO THE HAND x & 1\n"                                  /* 8 E0303 */
+           "TALK TO THE HAND x << 1\n"                                 /* 9 E0303 */
+           "TALK TO THE HAND ~x\n"                                     /* 10 E0303 */
+           "TALK TO THE HAND NOT TO BE x\n"                            /* 11 E0303 */
+           "BECAUSE I'M GOING TO SAY PLEASE x\n"                       /* 12 E0306 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "TALK TO THE HAND x == b\n"                                 /* 14 E0313 */
+           "TALK TO THE HAND I'M A COP YOU IDIOT(bool, x)\n"           /* 15 E0304 */
+           "TALK TO THE HAND I'M A COP YOU IDIOT(f64, b)\n"            /* 16 E0304 */
+           "HEY CHRISTMAS TREE f: f32 YOU SET US UP 1e39\n"            /* 17 E0310 */
+           "HEY CHRISTMAS TREE g: f32 YOU SET US UP x\n"               /* 18 E0302 (f64 -> f32) */
+           "HEY CHRISTMAS TREE j: i32 YOU SET US UP 2.5\n"             /* 19 E0302 */
+           "HEY CHRISTMAS TREE k: f64 YOU SET US UP 1 << 3\n"          /* 20 ok: an integer subtree, 8.0 */
+           "TALK TO THE HAND x KNOCK KNOCK b\n"                        /* 21 E0303 */
+           "HEY CHRISTMAS TREE l: f64 YOU SET US UP b\n"               /* 22 E0302 */
+           "HEY CHRISTMAS TREE n: f32 YOU SET US UP 1e30 YOU'RE FIRED 1e10\n" /* 23 E0310 */
+           "YOU HAVE BEEN TERMINATED\n",
+           "E0312:5 E0312:6 E0312:7 E0303:8 E0303:9 E0303:10 E0303:11 E0306:12 E0313:14 E0304:15 E0304:16 "
+           "E0310:17 E0302:18 E0302:19 E0303:21 E0302:22 E0310:23");
+    fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE x: f64 YOU SET US UP 1.5\nTALK TO THE HAND x * 2\n"
+                              "HEY CHRISTMAS TREE i: i64 YOU SET US UP 2\nTALK TO THE HAND x * i\n"));
+    CHECK_STR(ts, codes(&fx), "E0312:5");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0312), "cannot mix floating-point and integer operands in `*`: `f64` and `i64`");
+    CHECK(ts, has_note(&fx, DIAG_E0312, "convert the integer: `I'M A COP YOU IDIOT(f64, i)`"));
+    compiler_free(&fx.c);
+}
+
+static void test_m3_globals(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "ICE TO SEE YOU B YOU SET US UP A GET UP 1\n"              /* 1: uses A before its declaration */
+        "IT'S SHOWTIME\n"
+        "GET TO THE CHOPPER g HERE IS MY INVITATION g GET UP B\n"
+        "TALK TO THE HAND g, B, C, area(2.0)\n"
+        "HEY CHRISTMAS TREE g\n"                                    /* 5: a local shadows the global silently */
+        "YOU SET US UP 4\n"
+        "TALK TO THE HAND g\n"
+        "YOU HAVE BEEN TERMINATED\n"
+        "HEY CHRISTMAS TREE g: i64 YOU SET US UP B YOU'RE FIRED 2\n"
+        "ICE TO SEE YOU A: i32 YOU SET US UP 40\n"
+        "ICE TO SEE YOU C: i32 YOU SET US UP 2147483647 GET UP 1 GET DOWN 1\n" /* exact */
+        "ICE TO SEE YOU D: u8 YOU SET US UP 300 GET DOWN 100\n"
+        "ICE TO SEE YOU PI: f64 YOU SET US UP 3.14159\n"
+        "ICE TO SEE YOU E YOU SET US UP 1 << 40 >> 39\n"
+        "ICE TO SEE YOU F: i64 YOU SET US UP @max(i64) / 2 GET UP I'M A COP YOU IDIOT(i64, D)\n"
+        "HEY CHRISTMAS TREE zero: f32\n"
+        "LISTEN TO ME VERY CAREFULLY area(r: f64) GIVE THESE PEOPLE AIR f64\n"
+        "ICE TO SEE YOU TWO: f64 YOU SET US UP 2\n" /* constants are typed: `TWO` alone would be i32 */
+        "I'LL BE BACK PI * r * r * TWO\n"
+        "HASTA LA VISTA, BABY\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const AstModule *m = fx.m;
+        check_guarantees(ts, &fx);
+        CHECK(ts, vec_len(m->globals) == 9);
+        if (vec_len(m->globals) == 9) {
+            const VarDecl *b = &m->globals[0]->var, *g = &m->globals[1]->var, *c = &m->globals[3]->var;
+            const VarDecl *d = &m->globals[4]->var, *e = &m->globals[6]->var, *z = &m->globals[8]->var;
+            const VarDecl *f = &m->globals[7]->var;
+            CHECK(ts, b->sym->kind == SYM_CONST && b->sym->type->kind == TY_I32 && b->init->cv.bits == 41);
+            CHECK(ts, g->sym->kind == SYM_GLOBAL && g->sym->type->kind == TY_I64 && g->init->cv.bits == 82);
+            CHECK(ts, c->init->cv.bits == 2147483647);
+            CHECK(ts, d->init->cv.bits == 200);
+            CHECK(ts, e->sym->type->kind == TY_I32 && e->init->cv.bits == 2);
+            CHECK(ts, f->init->cv.bits == (uint64_t)INT64_MAX / 2 + 200);
+            CHECK(ts, z->sym->type->kind == TY_F32 && !z->init);
+            CHECK(ts, b->sym->index == 0 && g->sym->index == 1);
+        }
+        /* main's g is its own local; the first statement assigns the global */
+        if (vec_len(m->decls) == 2) {
+            const Block *body = &m->decls[0]->func.body;
+            CHECK(ts, body->stmts[0]->assign.target->sym->kind == SYM_GLOBAL);
+            CHECK(ts, body->stmts[3]->print.args[0]->sym->kind == SYM_VAR);
+            CHECK(ts, vec_len(m->decls[1]->func.locals) == 1); /* the local constant is not a local */
+        }
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "ICE TO SEE YOU K: i32 YOU SET US UP 2147483647 GET UP 1\n"  /* 1 E0310 */
+           "ICE TO SEE YOU L: u8 YOU SET US UP M GET UP 100\n"          /* 2 E0310 (typed u8 wraps) */
+           "ICE TO SEE YOU M: u8 YOU SET US UP 200\n"
+           "HEY CHRISTMAS TREE v: i32 YOU SET US UP 1\n"
+           "ICE TO SEE YOU N YOU SET US UP v GET UP 1\n"                /* 5 E0316 */
+           "HEY CHRISTMAS TREE w YOU SET US UP v\n"                     /* 6 E0316 */
+           "ICE TO SEE YOU P YOU SET US UP 1 HE HAD TO SPLIT 0\n"      /* 7 E0316 */
+           "ICE TO SEE YOU Q YOU SET US UP f()\n"                       /* 8 E0316 */
+           "ICE TO SEE YOU R: void YOU SET US UP 1\n"                   /* 9 E0307 */
+           "ICE TO SEE YOU S YOU SET US UP \"s\"\n"                     /* 10 E0302 */
+           "ICE TO SEE YOU T: f32 YOU SET US UP 1e39\n"                 /* 11 E0310 */
+           "ICE TO SEE YOU U YOU SET US UP 1 << 200\n"                  /* 12 E0310 (beyond 128 bits) */
+           "IT'S SHOWTIME\n"
+           "GET TO THE CHOPPER M HERE IS MY INVITATION 1\n"             /* 14 E0210 */
+           "IT'S TURBO TIME M\n"                                        /* 15 E0210 */
+           "ICE TO SEE YOU X YOU SET US UP 1\n"
+           "GET TO THE CHOPPER X GET UP 1\n"                            /* 17 E0210 */
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32\nI'LL BE BACK 1\nHASTA LA VISTA, BABY\n",
+           "E0310:1 E0310:2 E0316:5 E0316:6 E0316:7 E0316:8 E0307:9 E0302:10 E0310:11 E0310:12 E0210:14 E0210:15 "
+           "E0210:17");
+    /* cycles (E0213), duplicates (E0201), W0205 */
+    expect(ts, DEF,
+           "ICE TO SEE YOU A YOU SET US UP B GET UP 1\n"  /* 1 */
+           "ICE TO SEE YOU B YOU SET US UP C\n"
+           "ICE TO SEE YOU C YOU SET US UP A\n"           /* 3 E0213 (C -> A closes the cycle) */
+           "ICE TO SEE YOU S YOU SET US UP S\n"           /* 4 E0213 */
+           "ICE TO SEE YOU OK YOU SET US UP A GET UP 1\n" /* silent: A is poison */
+           "HEY CHRISTMAS TREE d\n"
+           "HEY CHRISTMAS TREE d\n"                       /* 7 E0201 */
+           "HEY CHRISTMAS TREE f\n"                       /* 8 W0205 */
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f\nHASTA LA VISTA, BABY\n",
+           "E0201:7 W0205:8 E0213:3 E0213:4");
+    fx_run(ts, &fx, DEF,
+           "ICE TO SEE YOU A YOU SET US UP B\nICE TO SEE YOU B YOU SET US UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "constants defined in terms of each other: A -> B -> A");
+    compiler_free(&fx.c);
+    /* a long dependency chain is handled iteratively: K0 = K1 + 1, ..., the
+     * last one 0 (declared in the order that makes the search deepest) */
+    {
+        enum { N = 100000 };
+        StrBuf sb;
+        Arena a;
+        int k;
+        arena_init(&a, 0);
+        strbuf_init(&sb, &a);
+        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "ICE TO SEE YOU K%d: i64 YOU SET US UP K%d GET UP 1\n", k, k + 1);
+        strbuf_printf(&sb, "ICE TO SEE YOU K%d: i64 YOU SET US UP 0\n", N - 1);
+        strbuf_puts(&sb, "IT'S SHOWTIME\nTALK TO THE HAND K0\nYOU HAVE BEEN TERMINATED\n");
+        fx_run(ts, &fx, DEF, strbuf_cstr(&sb));
+        CHECK_STR(ts, codes(&fx), "");
+        if (fx.sema_ok) CHECK(ts, fx.m->globals[0]->var.init->cv.bits == (uint64_t)(N - 1));
+        compiler_free(&fx.c);
+        arena_free(&a);
+    }
+    /* a chain whose every constant also mentions K0 (N back edges into one
+     * component) and one long cycle: one E0213 per component, found in
+     * linear time, its path abbreviated */
+    {
+        enum { N = 50000 };
+        StrBuf sb;
+        Arena a;
+        int k;
+        const char *m;
+        arena_init(&a, 0);
+        strbuf_init(&sb, &a);
+        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "ICE TO SEE YOU K%d YOU SET US UP K%d GET UP K0\n", k, k + 1);
+        strbuf_printf(&sb, "ICE TO SEE YOU K%d YOU SET US UP 0\n", N - 1);
+        for (k = 0; k < N; k++) strbuf_printf(&sb, "ICE TO SEE YOU L%d YOU SET US UP L%d\n", k, (k + 1) % N);
+        strbuf_puts(&sb, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+        fx_run(ts, &fx, DEF, strbuf_cstr(&sb));
+        CHECK_STR(ts, codes(&fx), "E0213:1 E0213:100000");
+        m = vec_len(fx.c.diag.diags) == 2 ? fx.c.diag.diags[1]->msg : "";
+        CHECK_STR(ts, m, "constants defined in terms of each other: L0 -> L1 -> L2 -> L3 -> L4 -> L5 -> ... (49993 "
+                         "more) -> L49999 -> L0");
+        compiler_free(&fx.c);
+        arena_free(&a);
+    }
+}
+
+static void test_m3_loops(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE UNTIL YOU SET US UP 10\n"           /* 2: the contextual words are plain names */
+        "HEY CHRISTMAS TREE BY: i8 YOU SET US UP -2\n"
+        "HEY CHRISTMAS TREE IN YOU SET US UP UNTIL GET UP BY\n"
+        "TWO WEEKS i FROM 0 UNTIL (UNTIL)\n"                     /* 5: int */
+        "TALK TO THE HAND i\n"
+        "CHILL\n"
+        "TWO WEEKS j: u8 FROM 250 UNTIL 255 BY 10\n"             /* 8: u8, +1 */
+        "CHILL\n"
+        "TWO WEEKS k FROM (IN) UNTIL 0 BY (BY)\n"                /* 10: runtime sign: 0 */
+        "CHILL\n"
+        "TWO WEEKS m: i64 FROM 10 UNTIL 0 BY -3\n"               /* 12: -1 */
+        "CHILL\n"
+        "TWO WEEKS n: u64 FROM 0 UNTIL 5 BY 18446744073709551615\n" /* 14: step u64 */
+        "CHILL\n"
+        "HEY CHRISTMAS TREE s: u16 YOU SET US UP 2\n"
+        "TWO WEEKS p FROM 0 UNTIL 9 BY s\n"                      /* 17: unsigned step: +1 */
+        "CHILL\n"
+        "TWO WEEKS FROM FROM 1 UNTIL 2\n"                        /* 19: a loop variable named FROM */
+        "TALK TO THE HAND FROM\n"
+        "CHILL\n"
+        "YOU HAVE BEEN TERMINATED\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Stmt *f0 = find_stmt(&fx, 0, STMT_FOR, 0), *f1 = find_stmt(&fx, 0, STMT_FOR, 1);
+        const Stmt *f2 = find_stmt(&fx, 0, STMT_FOR, 2), *f3 = find_stmt(&fx, 0, STMT_FOR, 3);
+        const Stmt *f4 = find_stmt(&fx, 0, STMT_FOR, 4), *f5 = find_stmt(&fx, 0, STMT_FOR, 5);
+        check_guarantees(ts, &fx);
+        CHECK(ts, f0 && f0->for_.sym->type->kind == TY_I32 && f0->for_.step_sign == 1 && !f0->for_.by);
+        CHECK(ts, f1 && f1->for_.sym->type->kind == TY_U8 && f1->for_.step_sign == 1 && f1->for_.by->type->kind == TY_I64);
+        CHECK(ts, f2 && f2->for_.step_sign == 0 && f2->for_.by->type->kind == TY_I8);
+        CHECK(ts, f3 && f3->for_.step_sign == -1 && f3->for_.sym->type->kind == TY_I64);
+        CHECK(ts, f4 && f4->for_.by->type->kind == TY_U64 && f4->for_.step_sign == 1);
+        CHECK(ts, f5 && f5->for_.step_sign == 1 && f5->for_.by->type->kind == TY_U16);
+        CHECK(ts, f0 && f1 && f0->for_.loop.loop_id == 1 && f1->for_.loop.loop_id == 2);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE x: f64 YOU SET US UP 1.5\n"
+           "HEY CHRISTMAS TREE u: u32 YOU SET US UP 1\n"
+           "HEY CHRISTMAS TREE z: i32 YOU SET US UP 0\n"
+           "TWO WEEKS i FROM 0 UNTIL x\n"                    /* 5 E0414 */
+           "CHILL\n"
+           "TWO WEEKS i: f64 FROM 0 UNTIL 1\n"               /* 7 E0414 */
+           "CHILL\n"
+           "TWO WEEKS i FROM 0 UNTIL 10 BY 0\n"              /* 9 E0410 */
+           "CHILL\n"
+           "TWO WEEKS i FROM 0 UNTIL 10 BY 1.5\n"            /* 11 E0414 */
+           "CHILL\n"
+           "TWO WEEKS i FROM z UNTIL u\n"                    /* 13 E0315 */
+           "CHILL\n"
+           "TWO WEEKS i: u8 FROM 0 UNTIL 300\n"              /* 15 E0310 */
+           "CHILL\n"
+           "TWO WEEKS i: bool FROM 0 UNTIL 1\n"              /* 17 E0414 */
+           "CHILL\n"
+           "TWO WEEKS i FROM 0 UNTIL 3\n"
+           "CHILL\n"
+           "TALK TO THE HAND i\n"                            /* 21 E0202: the loop variable is gone */
+           "TWO WEEKS i FROM 0 UNTIL 10 BY 5 GET DOWN 5\n"   /* 22 E0410 (folded) */
+           "CHILL\n"
+           "YOU HAVE BEEN TERMINATED\n",
+           "E0414:5 E0414:7 E0410:9 E0414:11 E0315:13 E0310:15 E0414:17 E0202:21 E0410:22");
+    /* the loop variable shadows an outer local (W0209); FROM sees the outer one */
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE i YOU SET US UP 5\nTWO WEEKS i FROM i UNTIL 10\nCHILL\n"), "W0209:3");
+
+    /* while steps and do-while conditions live in the enclosing scope */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE i: i64 YOU SET US UP 0\n"
+           "HEY CHRISTMAS TREE f: f32 YOU SET US UP 0.0\n"
+           "STICK AROUND i < 10 ONE MORE REP IT'S TURBO TIME i\n"
+           "CHILL\n"
+           "STICK AROUND i < 20 ONE MORE REP i GET UP 2\n"
+           "CHILL\n"
+           "STICK AROUND f < 2.0 ONE MORE REP f HERE IS MY INVITATION f GET UP 0.5\n"
+           "CHILL\n"
+           "STICK AROUND i < 30 ONE MORE REP t HERE IS MY INVITATION 1\n" /* 10 E0202 */
+           "HEY CHRISTMAS TREE t YOU SET US UP 0\n"
+           "CHILL\n"
+           "COME ON DO IT\n"
+           "HEY CHRISTMAS TREE d YOU SET US UP 1\n"
+           "DO IT AGAIN d\n"                                                                /* 15 E0202 */
+           "COME ON DO IT\n"
+           "DO IT AGAIN f\n"                                                                /* 17 E0306 */
+           "STICK AROUND i < 40 ONE MORE REP i GET UP 1.5\n"            /* 18 E0312 */
+           "CHILL\n"
+           "YOU HAVE BEEN TERMINATED\n",
+           "E0202:10 E0202:15 E0306:17 E0312:18");
+
+    /* labels and jumps */
+    static const char JUMPS[] =
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE n YOU SET US UP 0\n"
+        "LET'S PARTY outer\n"
+        "STICK AROUND n < 10 ONE MORE REP IT'S TURBO TIME n\n"           /* 4: loop 1 */
+        "TWO WEEKS i FROM 0 UNTIL 5\n"                                   /* 5: loop 2 */
+        "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
+        "MY DADDY IS 1\n"
+        "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                      /* 8: -> loop 2 */
+        "MY DADDY IS 2\n"
+        "GET OUT\n"                                                      /* 10: -> loop 2 */
+        "MY DADDY IS 3\n"
+        "DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer\n"                /* 12: -> loop 1 */
+        "YOU LACK DISCIPLINE\n"
+        "GET OUT outer\n"                                                /* 14: -> loop 1 */
+        "STOP WHINING\n"
+        "CHILL\n"
+        "CHILL\n"
+        "LET'S PARTY again\n"
+        "COME ON DO IT\n"                                                /* 19: loop 3 */
+        "GET OUT again\n"
+        "DO IT AGAIN @NO PROBLEMO\n"
+        "YOU HAVE BEEN TERMINATED\n";
+    fx_run(ts, &fx, DEF, JUMPS);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Stmt *w = find_stmt(&fx, 0, STMT_WHILE, 0), *fo = find_stmt(&fx, 0, STMT_FOR, 0);
+        const Stmt *dw = find_stmt(&fx, 0, STMT_DO_WHILE, 0);
+        const Stmt *c0 = find_stmt(&fx, 0, STMT_CONTINUE, 0), *b0 = find_stmt(&fx, 0, STMT_BREAK, 0);
+        const Stmt *c1 = find_stmt(&fx, 0, STMT_CONTINUE, 1), *b1 = find_stmt(&fx, 0, STMT_BREAK, 1);
+        const Stmt *b2 = find_stmt(&fx, 0, STMT_BREAK, 2);
+        check_guarantees(ts, &fx);
+        CHECK(ts, w && fo && dw && c0 && b0 && c1 && b1 && b2);
+        if (w && fo && dw && c0 && b0 && c1 && b1 && b2) {
+            CHECK(ts, c0->jump.target == fo && b0->jump.target == fo);
+            CHECK(ts, c1->jump.target == w && b1->jump.target == w && b2->jump.target == dw);
+            CHECK(ts, w->while_.loop.loop_id == 1 && fo->for_.loop.loop_id == 2 && dw->do_.loop.loop_id == 3);
+        }
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "GET OUT\n"                                              /* 2 E0508 */
+           "WHO IS YOUR DADDY AND WHAT DOES HE DO 1\n"
+           "MY DADDY IS 1\n"
+           "GET OUT\n"                                              /* 5 E0508 */
+           "STOP WHINING\n"
+           "LET'S PARTY a\n"
+           "STICK AROUND @I LIED\n"
+           "CHILL\n"
+           "STICK AROUND @I LIED\n"
+           "GET OUT a\n"                                            /* 11 E0212 (a does not enclose) */
+           "DON'T DISTURB MY FRIEND HE'S DEAD TIRED b\n"            /* 12 E0212 */
+           "CHILL\n"
+           "LET'S PARTY a\n"                                        /* 14 E0211 (the label) */
+           "COME ON DO IT\n"
+           "DO IT AGAIN @I LIED\n"
+           "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"              /* 17 E0508 */
+           "YOU HAVE BEEN TERMINATED\n",
+           "E0508:2 E0508:5 E0212:11 E0212:12 E0211:14 E0508:17 W0507:3 W0507:12");
+    fx_run(ts, &fx, DEF, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 1\nGET OUT\nSTOP WHINING\n"));
+    CHECK(ts, has_note(&fx, DIAG_E0508, "a switch has no fallthrough, so nothing needs leaving: its arm ends at the "
+                                        "next `MY DADDY IS`"));
+    compiler_free(&fx.c);
+}
+
+static void test_m3_switch(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "ICE TO SEE YOU TEN: u8 YOU SET US UP 10\n"
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE c: u8 YOU SET US UP 'a'\n"
+        "WHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
+        "MY DADDY IS 'a', 'b'\n"
+        "HEY CHRISTMAS TREE x YOU SET US UP 1\n"
+        "MY DADDY IS TEN, TEN GET UP 1, @max(u8)\n"
+        "HEY CHRISTMAS TREE x YOU SET US UP 2\n"        /* own scope: no E0201 */
+        "YOU LACK DISCIPLINE\n"
+        "TALK TO THE HAND 0\n"
+        "STOP WHINING\n"
+        "WHO IS YOUR DADDY AND WHAT DOES HE DO c == 'a'\n"
+        "MY DADDY IS @NO PROBLEMO\n"
+        "MY DADDY IS @I LIED\n"
+        "STOP WHINING\n"
+        "WHO IS YOUR DADDY AND WHAT DOES HE DO 7\n"     /* an untyped value: int */
+        "STOP WHINING\n"
+        "YOU HAVE BEEN TERMINATED\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Stmt *sw = find_stmt(&fx, 0, STMT_SWITCH, 0), *sw3 = find_stmt(&fx, 0, STMT_SWITCH, 2);
+        check_guarantees(ts, &fx);
+        if (sw) {
+            CHECK(ts, sw->switch_.default_index == 2 && vec_len(sw->switch_.cases) == 3);
+            CHECK(ts, sw->switch_.cases[1].values[1]->cv.bits == 11 && sw->switch_.cases[1].values[2]->cv.bits == 255);
+        }
+        CHECK(ts, sw3 && sw3->switch_.value->type->kind == TY_I32);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE c: u8 YOU SET US UP 1\n"
+           "HEY CHRISTMAS TREE v YOU SET US UP 2\n"
+           "HEY CHRISTMAS TREE f: f64 YOU SET US UP 1.0\n"
+           "WHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
+           "MY DADDY IS 1, 2\n"
+           "MY DADDY IS 3, 1\n"                         /* 7 E0415 */
+           "MY DADDY IS 300\n"                          /* 8 E0310 */
+           "MY DADDY IS v\n"                            /* 9 E0316 */
+           "MY DADDY IS 2\n"                            /* 10 E0415 */
+           "MY DADDY IS 1.5\n"                          /* 11 E0302 */
+           "STOP WHINING\n"
+           "WHO IS YOUR DADDY AND WHAT DOES HE DO f\n"  /* 13 E0417 */
+           "MY DADDY IS 1\n"
+           "STOP WHINING\n"
+           "WHO IS YOUR DADDY AND WHAT DOES HE DO c == 1\n"
+           "MY DADDY IS 1\n"                            /* 17 E0302 (int -> bool) */
+           "STOP WHINING\n"
+           "YOU HAVE BEEN TERMINATED\n",
+           "E0415:7 E0310:8 E0316:9 E0415:10 E0302:11 E0417:13 E0302:17");
+    fx_run(ts, &fx, DEF,
+           MAIN("HEY CHRISTMAS TREE c: u8 YOU SET US UP 1\nWHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
+                "MY DADDY IS 1\nMY DADDY IS 0 GET UP 1\nSTOP WHINING\n"));
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0415), "duplicate case value 1 in this switch");
+    CHECK_STR(ts, pos_of(&fx, DIAG_E0415), "5:13");
+    compiler_free(&fx.c);
+}
+
+static void test_m3_exit(TestState *ts) {
+    Fixture fx;
+    fx_run(ts, &fx, DEF,
+           MAIN("HEY CHRISTMAS TREE w: i64 YOU SET US UP 300\nHEY CHRISTMAS TREE b: bool YOU SET US UP @I LIED\n"
+                "I WON'T BE BACK\nI WON'T BE BACK w\nI WON'T BE BACK b\nI WON'T BE BACK 3\n"));
+    CHECK_STR(ts, codes(&fx), "W0507:5");
+    if (fx.sema_ok) check_guarantees(ts, &fx);
+    compiler_free(&fx.c);
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE f: f64 YOU SET US UP 1.0\nI WON'T BE BACK f\n"), "E0302:3");
+    expect(ts, DEF, MAIN("I WON'T BE BACK 3000000000\n"), "E0310:2");
+    expect(ts, DEF, MAIN("I WON'T BE BACK 1.5\n"), "E0302:2");
+    /* from a function too */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nDO IT NOW stop(2)\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY stop(code: u8)\nI WON'T BE BACK code\nHASTA LA VISTA, BABY\n",
+           "");
+}
+
+/* Primary spans (line:col) of the M3 diagnostics. */
+static void expect_pos(TestState *ts, const char *text, DiagCode code, const char *pos) {
+    Fixture fx;
+    fx_run(ts, &fx, DEF, text);
+    if (strcmp(pos_of(&fx, code), pos) != 0)
+        fprintf(stderr, "position of %s differs for:\n%s%s\n", diag_info(code)->id, text, render_all(&fx));
+    CHECK_STR(ts, pos_of(&fx, code), pos);
+    compiler_free(&fx.c);
+}
+
+static void test_m3_spans(TestState *ts) {
+    /* E0310 at the literal; E0312 at the operator; E0303 at the bad operand */
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE f: f32 YOU SET US UP 1e39\n"), DIAG_E0310, "2:41");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: f64\nTALK TO THE HAND x GET UP 1 YOU'RE FIRED I'M A COP YOU IDIOT(i8, 1)\n"),
+               DIAG_E0312, "3:20"); /* the GET UP: 1 * i8 is an i8 */
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: f64\nTALK TO THE HAND 1 << x\n"), DIAG_E0303, "3:23");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: f64\nBECAUSE I'M GOING TO SAY PLEASE x\nYOU HAVE NO RESPECT FOR LOGIC\n"),
+               DIAG_E0306, "3:33");
+    /* calls: E0207 the call, E0318 the argument, E0308 the call, E0206 the name */
+    {
+        expect_pos(ts, "IT'S SHOWTIME\nTALK TO THE HAND 1 GET UP f(1, 2)\nYOU HAVE BEEN TERMINATED\n" "LISTEN TO ME VERY CAREFULLY f(a: u8) GIVE THESE PEOPLE AIR u8\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n",
+                   DIAG_E0207, "2:27");
+        expect_pos(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE w: u16\nTALK TO THE HAND f(w)\nYOU HAVE BEEN TERMINATED\n" "LISTEN TO ME VERY CAREFULLY f(a: u8) GIVE THESE PEOPLE AIR u8\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n",
+                   DIAG_E0318, "3:20");
+        expect_pos(ts, "IT'S SHOWTIME\nTALK TO THE HAND f(256)\nYOU HAVE BEEN TERMINATED\n" "LISTEN TO ME VERY CAREFULLY f(a: u8) GIVE THESE PEOPLE AIR u8\nI'LL BE BACK a\nHASTA LA VISTA, BABY\n",
+                   DIAG_E0310, "2:20");
+        expect_pos(ts, "IT'S SHOWTIME\nTALK TO THE HAND 1 GET UP v()\nYOU HAVE BEEN TERMINATED\n" "LISTEN TO ME VERY CAREFULLY v()\nHASTA LA VISTA, BABY\n",
+                   DIAG_E0308, "2:27");
+    }
+    /* returns and flow */
+    expect_pos(ts, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR u8\n"
+                   "I'LL BE BACK -1\nHASTA LA VISTA, BABY\n",
+               DIAG_E0310, "4:14");
+    expect_pos(ts, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i8\n"
+                   "  TALK TO THE HAND 1\nHASTA LA VISTA, BABY\n",
+               DIAG_E0501, "5:1");
+    expect_pos(ts, MAIN("I WON'T BE BACK 1\n  TALK TO THE HAND 1\n"), DIAG_W0507, "3:3");
+    expect_pos(ts, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR u8\nYOU HAVE BEEN TERMINATED\n", DIAG_E0309, "2:23");
+    /* globals and constants */
+    expect_pos(ts, "ICE TO SEE YOU A YOU SET US UP 1 GET UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n", DIAG_E0213, "1:41");
+    expect_pos(ts, "HEY CHRISTMAS TREE v YOU SET US UP 1\nICE TO SEE YOU A YOU SET US UP 2 YOU'RE FIRED v\n"
+                   "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+               DIAG_E0316, "2:47");
+    expect_pos(ts, "ICE TO SEE YOU A YOU SET US UP 1\nIT'S SHOWTIME\nHE'LL LIVE A\nYOU HAVE BEEN TERMINATED\n", DIAG_E0210,
+               "3:12");
+    expect_pos(ts, "ICE TO SEE YOU A: i8 YOU SET US UP 100 GET UP 100 GET DOWN 1\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+               DIAG_E0310, "1:36");
+    /* loops, jumps, switch */
+    expect_pos(ts, MAIN("TWO WEEKS i FROM 0 UNTIL 9 BY 2 GET DOWN 2\nCHILL\n"), DIAG_E0410, "2:31");
+    expect_pos(ts, MAIN("TWO WEEKS i FROM 0.5 UNTIL 9\nCHILL\n"), DIAG_E0414, "2:18");
+    expect_pos(ts, MAIN("LET'S PARTY a\nSTICK AROUND @I LIED\nCHILL\nLET'S PARTY a\nSTICK AROUND @I LIED\nCHILL\n"), DIAG_E0211,
+               "5:13");
+    expect_pos(ts, MAIN("STICK AROUND @I LIED\nGET OUT nope\nCHILL\n"), DIAG_E0212, "3:9");
+    expect_pos(ts, MAIN("  DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"), DIAG_E0508, "2:3");
+    expect_pos(ts, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1.5\nSTOP WHINING\n"), DIAG_E0417, "2:39");
+    expect_pos(ts, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 4, 2 GET UP 2\nSTOP WHINING\n"), DIAG_E0415,
+               "3:16");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE v YOU SET US UP 1\nWHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 4 GET UP v\n"
+                        "STOP WHINING\n"),
+               DIAG_E0316, "4:22");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: void\n"), DIAG_E0307, "2:23");
+}
+
 int main(void) {
     TestState ts = {0, 0};
     test_full_program(&ts);
@@ -2128,6 +3276,15 @@ int main(void) {
     test_m2_statements(&ts);
     test_m2_shadowing(&ts);
     test_one_line_quotes(&ts);
+    test_m3_functions(&ts);
+    test_m3_returns(&ts);
+    test_m3_flow(&ts);
+    test_m3_floats(&ts);
+    test_m3_globals(&ts);
+    test_m3_loops(&ts);
+    test_m3_switch(&ts);
+    test_m3_exit(&ts);
+    test_m3_spans(&ts);
     printf("test_sema: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;
 }

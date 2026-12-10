@@ -1,0 +1,11 @@
+// An unsigned step counts up, but a zero one is still checked at run time
+// (whatever the step's type), also when the range is empty.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: u16
+TWO WEEKS i FROM 5 UNTIL 5 BY s GET UP s
+    TALK TO THE HAND "never"
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: TWO WEEKS with a zero step (
+// EXPECT-STDERR-CONTAINS: for_runtime_zero_step_unsigned_panic.arnoldc:5:31)

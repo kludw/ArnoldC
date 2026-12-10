@@ -1,0 +1,88 @@
+// Typed functions whose end cannot be reached compile without E0501 (sema.h
+// M3 FLOW): if / else-if / else with a return in every branch, a
+// constant-true loop that only returns (also a labelled one whose GET OUT
+// targets an inner loop), a switch with a default where every arm returns,
+// a constant-true do-while, I WON'T BE BACK at the end.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+TALK TO THE HAND sign(-5), " ", sign(0), " ", sign(9)
+TALK TO THE HAND first_square_over(50)
+TALK TO THE HAND name_len(2), " ", name_len(7)
+TALK TO THE HAND halve_until_odd(48)
+TALK TO THE HAND nested_loops()
+TALK TO THE HAND or_exit(@NO PROBLEMO)
+TALK TO THE HAND or_exit(@I LIED)
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sign(x: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE x < 0
+        I'LL BE BACK -1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE x == 0
+        I'LL BE BACK 0
+    BULLSHIT
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY first_square_over(n: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE i: i32
+    STICK AROUND @NO PROBLEMO
+        BECAUSE I'M GOING TO SAY PLEASE i * i > n
+            I'LL BE BACK i * i
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME i
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY name_len(d: u8) GIVE THESE PEOPLE AIR u8
+    WHO IS YOUR DADDY AND WHAT DOES HE DO d
+    MY DADDY IS 1, 2, 6
+        I'LL BE BACK 3
+    MY DADDY IS 3
+        I'LL BE BACK 5
+    YOU LACK DISCIPLINE
+        I'LL BE BACK 4
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY halve_until_odd(x: u32) GIVE THESE PEOPLE AIR u32
+    COME ON DO IT
+        BECAUSE I'M GOING TO SAY PLEASE x % 2 == 1
+            I'LL BE BACK x
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER x / 2
+    DO IT AGAIN @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY nested_loops() GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE n: i32
+    LET'S PARTY outer
+    STICK AROUND @NO PROBLEMO
+        STICK AROUND @NO PROBLEMO
+            IT'S TURBO TIME n
+            BECAUSE I'M GOING TO SAY PLEASE n == 3
+                GET OUT
+            YOU HAVE NO RESPECT FOR LOGIC
+        CHILL
+        I'LL BE BACK n
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY or_exit(ok: bool) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE ok
+        I'LL BE BACK 7
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHISPER TO THE HAND "exiting with 9"
+    I WON'T BE BACK 9
+HASTA LA VISTA, BABY
+// EXPECT-EXIT 9
+// EXPECT-STDOUT-BEGIN
+// -1 0 1
+// 64
+// 3 4
+// 3
+// 3
+// 7
+// EXPECT-STDOUT-END
+// EXPECT-STDOUT-NO-EOL: exiting with 9

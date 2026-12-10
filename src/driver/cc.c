@@ -372,6 +372,17 @@ const char **cc_link_argv(Compiler *c, const CcInfo *cc, const char *c_path, con
     vec_push(&c->arena, v, "-std=c11");
     vec_push(&c->arena, v, "-fwrapv");
     vec_push(&c->arena, v, "-fno-strict-aliasing");
+    /* M3: `a * b + c` on floats rounds twice, as written (no fma); the
+     * generated TU also says so for clang (#pragma STDC FP_CONTRACT OFF) */
+    vec_push(&c->arena, v, "-ffp-contract=off");
+    /* M3: IEEE signed zeros are part of the semantics (§4.2), but gcc's
+     * expression folder applies sign-dependent rewrites such as
+     * `-(double)i - -0.0` -> -0.0 (IEEE: +0.0) unless it must honour
+     * sign-dependent rounding. -frounding-math only stops such folds (the
+     * program never changes the rounding mode, so every result is the
+     * round-to-nearest one); clang accepts the flag too. Regression test:
+     * tests/lang/m3/float/signed_zero.arnoldc. */
+    vec_push(&c->arena, v, "-frounding-math");
     vec_push(&c->arena, v, "-fno-delete-null-pointer-checks");
     /* No tail calls: at -O1/-O2 a self-recursive method would otherwise
      * become a loop, and unbounded recursion must still end in the

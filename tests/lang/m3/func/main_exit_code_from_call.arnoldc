@@ -1,0 +1,11 @@
+// The exit status comes from any i32 expression, here a call; values above
+// 255 keep their low 8 bits (the OS's rule): 300 exits 44.
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+I'LL BE BACK status()
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY status() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 300
+HASTA LA VISTA, BABY
+// EXPECT-EXIT 44

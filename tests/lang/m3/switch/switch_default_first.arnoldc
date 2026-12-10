@@ -1,0 +1,19 @@
+// The default arm may come first; it still runs only when no MY DADDY IS
+// matches. An arm may be empty.
+IT'S SHOWTIME
+TWO WEEKS i: i8 FROM -2 UNTIL 3
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    YOU LACK DISCIPLINE
+        TALK TO THE HAND i, " default"
+    MY DADDY IS -1
+    MY DADDY IS 0
+        TALK TO THE HAND i, " zero"
+    STOP WHINING
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// -2 default
+// 0 zero
+// 1 default
+// 2 default
+// EXPECT-STDOUT-END

@@ -1,0 +1,47 @@
+// Counting loops over the whole range of i8 in both directions and over i16
+// with a step that does not divide the range: the trip counts are exact and
+// the last value is the last one inside the half-open range.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32
+HEY CHRISTMAS TREE sum: i64
+HEY CHRISTMAS TREE last: i64
+TWO WEEKS i: i8 FROM -128 UNTIL 127
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER sum GET UP i
+    GET TO THE CHOPPER last HERE IS MY INVITATION i
+CHILL
+TALK TO THE HAND "i8 up: n=", n, " sum=", sum, " last=", last
+GET TO THE CHOPPER n HERE IS MY INVITATION 0
+GET TO THE CHOPPER sum HERE IS MY INVITATION 0
+TWO WEEKS i: i8 FROM 127 UNTIL -128 BY -1
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER sum GET UP i
+    GET TO THE CHOPPER last HERE IS MY INVITATION i
+CHILL
+TALK TO THE HAND "i8 down: n=", n, " sum=", sum, " last=", last
+GET TO THE CHOPPER n HERE IS MY INVITATION 0
+GET TO THE CHOPPER sum HERE IS MY INVITATION 0
+TWO WEEKS i: i16 FROM -32768 UNTIL 32767 BY 1000
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER sum GET UP i
+    GET TO THE CHOPPER last HERE IS MY INVITATION i
+CHILL
+TALK TO THE HAND "i16 by 1000: n=", n, " sum=", sum, " last=", last
+HEY CHRISTMAS TREE s: i8 YOU SET US UP -3
+TWO WEEKS i: u64 FROM 10 UNTIL 0 BY s
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| u64 counted down by an i8 step"
+HEY CHRISTMAS TREE big: u64 YOU SET US UP 10000000000
+TWO WEEKS i: u8 FROM 0 UNTIL 255 BY big
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| u8 with a u64 step"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// i8 up: n=255 sum=-255 last=126
+// i8 down: n=255 sum=0 last=-127
+// i16 by 1000: n=66 sum=-17688 last=32232
+// 10 7 4 1 | u64 counted down by an i8 step
+// 0 | u8 with a u64 step
+// EXPECT-STDOUT-END

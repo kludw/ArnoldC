@@ -1,0 +1,39 @@
+// I'LL BE BACK from deep inside nested loops and a switch leaves the
+// function at once (no loop label needed), and a constant-true loop is a
+// valid way to write a search.
+IT'S SHOWTIME
+TALK TO THE HAND find_pair(30), " ", find_pair(1000), " ", find_pair(2)
+TALK TO THE HAND first_digit_sum(7)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY find_pair(target: i32) GIVE THESE PEOPLE AIR i32
+    TWO WEEKS a FROM 1 UNTIL 20
+        HEY CHRISTMAS TREE b: i32 YOU SET US UP a
+        STICK AROUND b < 20 ONE MORE REP IT'S TURBO TIME b
+            WHO IS YOUR DADDY AND WHAT DOES HE DO a YOU'RE FIRED b GET DOWN target
+            MY DADDY IS 0
+                I'LL BE BACK a YOU'RE FIRED 100 GET UP b
+            STOP WHINING
+        CHILL
+    CHILL
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY first_digit_sum(want: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE n: i32 YOU SET US UP 10
+    STICK AROUND @NO PROBLEMO ONE MORE REP IT'S TURBO TIME n
+        HEY CHRISTMAS TREE s: i32
+        HEY CHRISTMAS TREE m: i32 YOU SET US UP n
+        COME ON DO IT
+            GET TO THE CHOPPER s GET UP m % 10
+            GET TO THE CHOPPER m / 10
+        DO IT AGAIN m > 0
+        BECAUSE I'M GOING TO SAY PLEASE s == want KNOCK KNOCK n % 2 == 0
+            I'LL BE BACK n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 215 -1 102
+// 16
+// EXPECT-STDOUT-END

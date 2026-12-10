@@ -1,0 +1,17 @@
+// Plain GET OUT and DON'T DISTURB ... in a TWO WEEKS loop: continue moves to
+// the next value of i (the counting goes on), break ends the loop and i's
+// last value stays where it was.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE seen: i32
+TWO WEEKS i FROM 1 UNTIL 100
+    BECAUSE I'M GOING TO SAY PLEASE i % 2 == 0
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE i > 9
+        GET OUT
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER seen HERE IS MY INVITATION seen YOU'RE FIRED 10 GET UP i
+CHILL
+TALK TO THE HAND "seen=", seen
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: seen=13579

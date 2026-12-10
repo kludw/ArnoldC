@@ -5,7 +5,8 @@
  *   gen_expr --seed S --count N --out DIR [--per-prog K] [--start I]
  *            [--arnoldc PATH] [--cc CC] [--jobs J] [--strict-c] [--keep]
  *            [--max-show M] [--timeout SECS] [--no-untyped-sub]
- *            [--no-stmts] [--no-ctrl] [--no-panics] [--quiet]
+ *            [--no-stmts] [--no-ctrl] [--no-panics] [--no-calls] [--no-floats]
+ *            [--quiet]
  *
  * N is the number of EXPRESSIONS (print arguments). They are batched K per
  * program (default 500), so N = 100,000 needs 200 programs. Program index i
@@ -74,8 +75,9 @@
  *     argument with no typed operand, a comparison of two constants - the
  *     type is the first of int, i64, u64 that holds every literal (both
  *     generated, the wide ones only when the generator's own pick agrees);
- *     a cast operand literal is materialised as i64 (u64 when it does not
- *     fit) first;
+ *     the operand literal of a cast to an INTEGER type is materialised as
+ *     i64 (u64 when it does not fit) first (a cast to a float type follows
+ *     the kind rule below);
  *   - every literal fits the type it is converted to (no E0310: compile
  *     errors are covered by tests/lang/m2);
  *   - char literals are u8; @NO PROBLEMO / @I LIED are untyped bools (1/0
@@ -109,6 +111,96 @@
  * HERE IS MY INVITATION) unless the target is int and the value fits 16
  * bits, so the legacy literal rules (W0005, decision (d)) never matter.
  *
+ * M3: SIDE-EFFECTING CALLS (unless --no-calls; REWRITE_PLAN §8 M3 exit,
+ * §4.2 "evaluation is strictly left to right, including function
+ * arguments"). Every program also declares, at top level and in random
+ * order around IT'S SHOWTIME (top-level names are order-independent):
+ *   ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31    a constant
+ *   HEY CHRISTMAS TREE trace: u64                     zero-initialised global
+ *   ICE TO SEE YOU GC_BASE ... / HEY CHRISTMAS TREE gc: i64 YOU SET US UP
+ *     <constant expression over GC_BASE>              a global counter
+ * and typed helper functions for every type T (compact one-line headers or
+ * legacy multi-line headers with typed I NEED ... lines; some before and
+ * some after main). Each helper first records its id K into the trace
+ * accumulator, `trace = trace * TRACE_MUL + K` (u64, wrapping), then:
+ *   id_T(v: T) -> T      returns v
+ *   bump_T(v: T) -> T    also adds K to gc, returns v
+ *   peek_T(v: T) -> T    returns v + (T)gc (its VALUE depends on order)
+ *   sub_T(a: T, b: T) -> T   returns a - b (bool: a ^ b)
+ *   gcnow() -> i64       returns gc (zero parameters)
+ *   tick()               void, zero parameters (statement calls only)
+ * Calls appear anywhere an operand of their type can: inside operands, as
+ * arguments of other calls (nested), in short-circuit operands and ternary
+ * arms (only the evaluated side's calls may happen), in conditions, chain
+ * steps and initialisers; arguments are sometimes of a narrower type that
+ * widens to the parameter, or untyped constants. `gc` itself is an i64
+ * operand and an assignment / compound / chain target, so `gc GET UP
+ * bump_i64(1)` must read gc before the call (§4.2: load, then the
+ * right-hand side, then store). Statement calls: DO IT NOW f(args),
+ * GET YOUR ASS TO MARS x / DO IT NOW f(args), the legacy atom form
+ * DO IT NOW f a b (variables only) and DO IT NOW tick. Lines
+ * `TALK TO THE HAND "trace ", trace, " gc ", gc` make the order visible.
+ * The C oracle does NOT rely on C's (unspecified) operand and argument
+ * order: every expression containing a call or a read of gc is rewritten
+ * into explicitly sequenced temporaries, left to right (anf()), with
+ * `&&` / `||` / ternaries turned into if statements so only the taken side
+ * runs; call-free subexpressions stay inline (they read only locals, which
+ * no helper writes). Values the generator must know while generating
+ * (divisors, short-circuit and ternary conditions it relies on) are
+ * evaluated speculatively without side effects and never contain a value
+ * that depends on order (peek_T, gcnow, gc).
+ *
+ * M3: FLOAT EXPRESSIONS (unless --no-floats). main also declares f64
+ * variables f0..f3 (literals such as 1e300, -0.0, 0.1) and fz (zero), and
+ * f32 variables h0, h1 (1e30, 16777217, 3.4e38, 1e-45, ...) and hz (zero).
+ * Float expressions use + - * / and unary minus, untyped float literals
+ * (1_000.5, -3.75, 1.5e-7), untyped integer constants (`f0 * 3`), casts of
+ * integer expressions to f64 / f32, casts between f64 and f32, f32 operands
+ * in f64 expressions (widening), calls of the float helpers id_T / bump_T /
+ * sub_T (T = f64, f32; arguments untyped, typed, or f32 widening to f64)
+ * and divisions by fz / hz (+-inf, NaN: IEEE, never a panic). They appear as
+ * print arguments (shortest round-trip text, §4.11: the fewest digits
+ * that read back with strtod for f64 / strtof for f32, the closest such
+ * decimal; the oracle finds it from the exact decimal expansion, the
+ * generator from C's correctly rounded text and its neighbours), as `GET TO THE CHOPPER fN HERE IS MY
+ * INVITATION ...`, in comparisons (bool operands, NaN unordered) and in
+ * saturating casts to every integer type (I'M A COP YOU IDIOT(u8, f) - NaN
+ * 0, out of range the extremes). Operator typing (§4.2): two typed operands
+ * give the wider float type; an untyped constant tree takes the type of the
+ * other operand or of its target (print arguments and cast operands: f64).
+ * THE KIND RULE (Go's untyped constants): an operator whose operands are all
+ * untyped integers is INTEGER arithmetic, folded exactly and converted to
+ * the float type once where it meets it (`0 * -5` is +0.0, `7 / 2` is 3,
+ * `-7 / 2` is -3, `7 % -2` is 1, `1 << 30` exact; gen_itree() generates
+ * such subtrees with + - * / % << >> & | ^, unary minus and ~, non-exact
+ * quotients and negative operands, values within 2^40, so integers beyond
+ * 2^24 round at f32). The same rule holds for the operand of a cast to a
+ * float type (N_FICAST) and for a ternary of such trees (N_ITERN) whose
+ * condition is usually known only at run time: each branch is exact and
+ * converted on its own. BIG trees (print arguments `I'M A COP YOU
+ * IDIOT(f32 | f64, tree)`) have literals up to 2^64 - 1, shift counts up to
+ * 100 and values up to 2^125, so they test exactness beyond 64 bits and a
+ * single rounding to f32 / f64 of values beyond 2^53; an operator with an
+ * untyped float operand is a float operation
+ * computed at the target type, its integer operand converted first, and at
+ * f32 every leaf and every intermediate result is rounded to f32 (`1e8 +
+ * 1.0 - 1e8` is 0; `(7 / 2) + 0.5` is 3.5). The oracle computes integer
+ * subtrees with C's int64_t operators and converts them with C's int64_t ->
+ * float / double conversion, BIG ones with its own two's complement 128-bit
+ * arithmetic (w128) and correctly rounded conversion; the generator's
+ * evali() works on 128-bit sign and magnitude and converts through the
+ * decimal text with strtod / strtof.
+ * Constant trees stay finite and bounded at both float types (sema folds
+ * them, and a constant operation on finite operands that overflows is
+ * E0310), and are never divided by a constant zero (an integer one would
+ * be E0316). Calls in float expressions and in their
+ * integer subexpressions are sequenced like every other call (anf()). The
+ * oracle computes in C float / double with one operator per IEEE operation
+ * (compiled with -ffp-contract=off) and has its own printer, f64 -> f32
+ * rounding and saturating conversions (pr_fx, d2f, f2s, f2u); the
+ * generator's model (evalf_at, rnd_f32, sat_f2i, fmt_float) is a third
+ * implementation.
+ *
  * Plain C11 + POSIX; no dependency on the compiler's sources. No mutable
  * globals: all state lives in Gen / Harness.
  */
@@ -120,6 +212,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -251,6 +344,10 @@ static bool pct(Rng *r, unsigned p) { return below(r, 100) < p; }
 /* ------------------------------------------------------------------------ */
 
 typedef enum Ty { T_BOOL, T_I8, T_I16, T_I32, T_I64, T_ISIZE, T_U8, T_U16, T_U32, T_U64, T_USIZE, T_COUNT } Ty;
+/* M3 floats: f64 and f32 nodes (never index TY[], which covers bool and
+ * the integers only; T_COUNT itself marks a void call). */
+#define T_F64 ((Ty)(T_COUNT + 1))
+#define T_F32 ((Ty)(T_COUNT + 2))
 
 typedef struct TyInfo {
     const char *name;  /* canonical ArnoldC spelling */
@@ -275,6 +372,10 @@ static const TyInfo TY[T_COUNT] = {
 };
 
 static bool is_int(Ty t) { return t != T_BOOL; }
+static bool is_fty(Ty t) { return t == T_F64 || t == T_F32; }
+/* The oracle C type and the canonical ArnoldC name of any value type. */
+static const char *ty_ctype(Ty t) { return t == T_F64 ? "double" : t == T_F32 ? "float" : TY[t].ctype; }
+static const char *ty_name(Ty t) { return t == T_F64 ? "f64" : t == T_F32 ? "f32" : TY[t].name; }
 
 /* Implicit widening S -> T (§4.2): same signedness to a wider type, or
  * unsigned to a strictly wider signed type; isize/usize count as 32..64. */
@@ -336,7 +437,23 @@ static bool lit_fits(Ty t, bool neg, uint64_t mag) {
 /* Expressions                                                              */
 /* ------------------------------------------------------------------------ */
 
-typedef enum NK { N_VAR, N_ACC, N_LIT, N_CHAR, N_ATLIT, N_MINMAX, N_CAST, N_UN, N_BIN, N_TERN } NK;
+/* N_CALL: a call of g->fns[fn] (arguments a, b); N_TEMP: an oracle
+ * temporary (anf(); var = its number). */
+/* M3 floats (f64 and f32, unless --no-floats): N_FVAR a float variable
+ * (Gen.fvars), N_FLIT an untyped float literal, N_FILIT an untyped integer
+ * literal in a float expression, N_FBIN + - * / (op), N_FNEG unary minus,
+ * N_FCAST I'M A COP YOU IDIOT(f64 | f32, integer expression), N_FCVT
+ * I'M A COP YOU IDIOT(f32, f64 expression) / (f64, f32 expression), N_FCALL
+ * a call of a float helper, N_F2I I'M A COP YOU IDIOT(T, float expression)
+ * (saturating), N_FCMP a float comparison, N_FICAST I'M A COP YOU
+ * IDIOT(f64 | f32, untyped integer tree) (the kind rule: the tree, `a`,
+ * materialised at the cast's type), N_ITERN a ternary of untyped integer
+ * trees (uf == 2; condition c, branches a and b), only at the top of an
+ * integer tree or as a branch of another N_ITERN. */
+typedef enum NK {
+    N_VAR, N_ACC, N_LIT, N_CHAR, N_ATLIT, N_MINMAX, N_CAST, N_UN, N_BIN, N_TERN, N_CALL, N_TEMP,
+    N_FVAR, N_FLIT, N_FILIT, N_FBIN, N_FNEG, N_FCAST, N_FCVT, N_FCALL, N_F2I, N_FCMP, N_FICAST, N_ITERN
+} NK;
 
 typedef enum Op {
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_SHL, OP_SHR,
@@ -391,6 +508,24 @@ typedef struct Node {
     int var;      /* N_VAR */
     bool neg;     /* N_LIT: value is -mag */
     uint64_t mag; /* N_LIT magnitude; N_CHAR / N_ATLIT value */
+    int fn;       /* N_CALL: index into Gen.fns */
+    bool panic;   /* the deliberate division by zero (copies keep it) */
+    int uf;       /* float nodes: 0 typed (ty is f32 or f64, untyped
+                     constants included once materialised), 1 untyped float
+                     constant, 2 untyped integer constant (the KIND rule:
+                     an operator over untyped integers only is integer
+                     arithmetic, one with an untyped float operand a float
+                     operation); an untyped tree is materialised at its
+                     target type (materialise()) */
+    bool itree;   /* an untyped INTEGER tree materialised at the float type
+                     ty: computed exactly as integers (its nodes keep uf ==
+                     2 and may use % << >> & | ^ ~), then converted to
+                     ty once */
+    bool big;     /* a node of an untyped integer tree bounded by 2^125
+                     instead of 2^40 (BIG_BITS) */
+    double fval;  /* N_FLIT value (strtod of ftext) */
+    double fval32; /* N_FLIT value at f32 (strtof of ftext: one rounding) */
+    const char *ftext; /* N_FLIT spelling (`_` separators allowed) */
     struct Node *a, *b, *c;
 } Node;
 
@@ -398,7 +533,7 @@ typedef struct Node {
 /* Statements                                                               */
 /* ------------------------------------------------------------------------ */
 
-typedef enum SK { S_PRINT, S_ASSIGN, S_COMPOUND, S_INC, S_DEC, S_CHAIN, S_IF, S_WHILE, S_COMMENT } SK;
+typedef enum SK { S_PRINT, S_ASSIGN, S_COMPOUND, S_INC, S_DEC, S_CHAIN, S_IF, S_WHILE, S_COMMENT, S_CALL, S_TRACE, S_FASSIGN } SK;
 
 typedef struct PArg {
     const char *label; /* string argument (NULL: expression) */
@@ -430,6 +565,8 @@ struct Stmt {
     Block body;     /* S_WHILE */
     Stmt *reset;    /* S_WHILE: counter reset before the loop */
     const char *text; /* S_COMMENT */
+    bool mars;      /* S_CALL: GET YOUR ASS TO MARS var (e is the call) */
+    bool atoms;     /* S_CALL: legacy atom-list form DO IT NOW f a b */
 };
 
 /* ------------------------------------------------------------------------ */
@@ -447,7 +584,38 @@ typedef struct Var {
     bool counter;      /* loop counter: never mutated by random statements */
     bool infer;        /* declared without `: T` (type inferred from init) */
     Node *init_e;      /* initialiser expression (typed) when infer */
+    bool global;       /* the global `gc` (M3 calls): a top-level variable that
+                          bump_T helpers write, so reading it is order-dependent */
 } Var;
+
+/* M3 helper functions (see the header comment). */
+typedef enum FK { F_ID, F_BUMP, F_PEEK, F_SUB, F_GCNOW, F_TICK } FK;
+
+typedef struct Fn {
+    char name[24];
+    FK k;
+    Ty ty;           /* return and parameter type (F_TICK: none) */
+    unsigned id;     /* trace id K */
+    int np;          /* number of parameters */
+    bool legacy_hdr; /* multi-line header with I NEED ... lines */
+    bool untyped_hdr;/* legacy header, i32: untyped params and a bare GIVE */
+    bool after_main; /* defined after YOU HAVE BEEN TERMINATED */
+    bool via_local;  /* returns through a local (HEY CHRISTMAS TREE r ...) */
+} Fn;
+
+#define MAX_FNS 64
+
+/* M3: a float variable of main (f64: f0, f1, ...; f32: h0, h1; fz and hz
+ * stay zero for inf / NaN). Values are doubles holding the exact value at
+ * the variable's type. */
+typedef struct FVar {
+    char name[8];
+    Ty ty;
+    double val, init;
+    const char *text; /* initialiser literal */
+} FVar;
+
+#define MAX_FV 10
 
 typedef struct Opts {
     uint64_t seed;
@@ -456,6 +624,8 @@ typedef struct Opts {
     bool stmts;
     bool ctrl;
     bool panics;
+    bool calls;
+    bool floats;
 } Opts;
 
 typedef struct Gen {
@@ -479,6 +649,26 @@ typedef struct Gen {
     const Node *panic_node; /* the one deliberate division by zero, or NULL */
     bool panicked;   /* the interpreter reached it: the program stops */
     unsigned panic_line, panic_col; /* its operator in the rendered ArnoldC */
+    /* M3 calls */
+    bool calls;      /* helpers exist (o->calls, after the declarations) */
+    Fn fns[MAX_FNS];
+    int nfns;
+    int gc;          /* index of the global gc in vars, -1 without calls */
+    int fn_tick, fn_gcnow;
+    uint64_t trace;  /* trace accumulator during execution */
+    uint64_t trace_decl, gc_decl; /* trace and gc after main's declarations */
+    int64_t gc_base, gc_mul; /* gc's constant initialiser GC_BASE * gc_mul */
+    unsigned spec;   /* >0: speculative evaluation, calls have no effect */
+    unsigned no_impure; /* >0: generate no order-dependent value (peek_T,
+                           gcnow, gc), because it is evaluated speculatively */
+    unsigned ntemp;  /* oracle temporaries */
+    /* M3 floats */
+    FVar fvars[MAX_FV];
+    int nfv;
+    int fz;          /* index of the zero f64 variable */
+    int hz;          /* index of the zero f32 variable */
+    bool floats;     /* f64 expressions are generated (o->floats, after the
+                        declarations) */
     /* node / statement arena */
     void **blocks;
     size_t nblocks;
@@ -588,9 +778,441 @@ static uint64_t eval_bin(Gen *g, const Node *n) {
     return 0;
 }
 
+/* A call: arguments left to right (converted to the parameter type), then
+ * the helper's effect on trace / gc (not while evaluating speculatively),
+ * then its value. */
+static uint64_t eval_call(Gen *g, const Node *n) {
+    const Fn *f = &g->fns[n->fn];
+    uint64_t x = 0, y = 0;
+    if (f->np > 0) x = eval_as(g, n->a, f->ty);
+    if (f->np > 1) y = eval_as(g, n->b, f->ty);
+    if (g->spec && (f->k == F_PEEK || f->k == F_GCNOW)) die("internal: order-dependent call evaluated speculatively");
+    if (!g->spec) {
+        g->trace = g->trace * 31u + f->id;
+        if (f->k == F_BUMP) g->vars[g->gc].val = norm(T_I64, g->vars[g->gc].val + f->id);
+    }
+    switch (f->k) {
+    case F_ID:
+    case F_BUMP: return x;
+    case F_PEEK: return norm(f->ty, x + norm(f->ty, g->vars[g->gc].val));
+    case F_SUB: return f->ty == T_BOOL ? (x ^ y) : norm(f->ty, x - y);
+    case F_GCNOW: return g->vars[g->gc].val;
+    case F_TICK: return 0;
+    }
+    return 0;
+}
+
+/* ---- M3 floats: the generator's own model --------------------------------- */
+
+/* Rounding a double to f32 (the generator's own model, with explicit bounds
+ * so it never relies on the conversion of an out-of-range double): FLT_MAX
+ * plus half an ulp (2^128 - 2^103) and beyond is infinite, values between
+ * FLT_MAX and that bound round down to FLT_MAX, every other value is in
+ * range for the C conversion (round to nearest even). */
+static double rnd_f32(double v) {
+    double bound = ldexp(1.0, 128) - ldexp(1.0, 103), fmax = ldexp(1.0, 128) - ldexp(1.0, 104);
+    if (v != v) return v;
+    if (v >= bound) return HUGE_VAL;
+    if (v <= -bound) return -HUGE_VAL;
+    if (v > fmax) return fmax;
+    if (v < -fmax) return -fmax;
+    return (double)(float)v;
+}
+
+/* A value computed in double, rounded to float type t (f64: unchanged; one
+ * IEEE operation on f32 operands computed in double and rounded once is
+ * exactly the f32 operation, for + - * /). */
+static double rnd_at(Ty t, double v) { return t == T_F32 ? rnd_f32(v) : v; }
+
+static double eval_fcall(Gen *g, const Node *n);
+
+/* Bounds on every value of an untyped integer tree in a float expression
+ * (generation keeps each node within them, so the generator's sign and
+ * magnitude, the oracle's int64_t or two's complement 128-bit arithmetic
+ * and the compiler's exact 128-bit folding all agree): |v| <= 2^40 in an
+ * ordinary tree (which may also be an operand of float constant
+ * arithmetic), |v| <= 2^125 in a BIG one (Node.big: a cast operand or a
+ * ternary branch, beyond 64 bits and f32's 2^24 / f64's 2^53). */
+#define ITREE_BITS 40
+#define BIG_BITS 125
+
+/* An exact integer: sign and 128-bit magnitude (zero is never negative). */
+typedef struct IV {
+    bool neg;
+    uint64_t hi, lo;
+} IV;
+
+static IV iv_make(bool neg, uint64_t hi, uint64_t lo) {
+    IV v;
+    v.neg = neg && (hi | lo) != 0;
+    v.hi = hi;
+    v.lo = lo;
+    return v;
+}
+static bool iv_zero(IV a) { return (a.hi | a.lo) == 0; }
+static int mag_cmp(IV a, IV b) { return a.hi != b.hi ? (a.hi < b.hi ? -1 : 1) : a.lo != b.lo ? (a.lo < b.lo ? -1 : 1) : 0; }
+/* bit length of the magnitude */
+static int mag_bits(IV a) {
+    int n = 0;
+    uint64_t w = a.hi ? a.hi : a.lo;
+    while (w) {
+        n++;
+        w >>= 1;
+    }
+    return a.hi ? 64 + n : n;
+}
+static bool mag_le_pow2(IV a, int bits) {
+    int n = mag_bits(a);
+    if (n <= bits) return true;
+    if (n > bits + 1) return false;
+    /* exactly 2^bits? */
+    return bits >= 64 ? a.lo == 0 && a.hi == (UINT64_C(1) << (bits - 64)) : a.hi == 0 && a.lo == (UINT64_C(1) << bits);
+}
+static IV mag_add(IV a, IV b, bool neg) {
+    uint64_t lo = a.lo + b.lo;
+    return iv_make(neg, a.hi + b.hi + (lo < a.lo), lo);
+}
+/* |a| - |b|, |a| >= |b| */
+static IV mag_sub(IV a, IV b, bool neg) { return iv_make(neg, a.hi - b.hi - (a.lo < b.lo), a.lo - b.lo); }
+static IV iv_add(IV a, IV b) {
+    if (a.neg == b.neg) return mag_add(a, b, a.neg);
+    return mag_cmp(a, b) >= 0 ? mag_sub(a, b, a.neg) : mag_sub(b, a, b.neg);
+}
+static IV iv_neg(IV a) { return iv_make(!a.neg, a.hi, a.lo); }
+static IV mag_shl1(IV a) { return iv_make(a.neg, (a.hi << 1) | (a.lo >> 63), a.lo << 1); }
+/* |a| * |b| by shift and add; false beyond 2^126 */
+static bool iv_mul(IV a, IV b, IV *out) {
+    IV r = iv_make(false, 0, 0), x = iv_make(false, a.hi, a.lo);
+    int i, nb = mag_bits(b);
+    if (mag_bits(a) + nb > 127) return false;
+    for (i = 0; i < nb; i++) {
+        if (i < 64 ? (b.lo >> i) & 1 : (b.hi >> (i - 64)) & 1) r = mag_add(r, x, false);
+        x = mag_shl1(x);
+    }
+    *out = iv_make(a.neg != b.neg, r.hi, r.lo);
+    return true;
+}
+/* truncating |a| / |b| and |a| % |b| (b != 0), long division */
+static void mag_divmod(IV a, IV b, IV *q, IV *r) {
+    IV qq = iv_make(false, 0, 0), rr = iv_make(false, 0, 0);
+    int i;
+    for (i = 127; i >= 0; i--) {
+        rr = mag_shl1(rr);
+        if (i >= 64 ? (a.hi >> (i - 64)) & 1 : (a.lo >> i) & 1) rr.lo |= 1;
+        if (mag_cmp(rr, b) >= 0) {
+            rr = mag_sub(rr, b, false);
+            if (i >= 64) qq.hi |= UINT64_C(1) << (i - 64);
+            else qq.lo |= UINT64_C(1) << i;
+        }
+    }
+    *q = qq;
+    *r = rr;
+}
+/* two's complement 128-bit pattern of a (|a| < 2^127) and back */
+static void iv_bits(IV a, uint64_t *hi, uint64_t *lo) {
+    *hi = a.hi;
+    *lo = a.lo;
+    if (a.neg) {
+        *lo = ~a.lo + 1;
+        *hi = ~a.hi + (*lo == 0);
+    }
+}
+static IV iv_of_bits(uint64_t hi, uint64_t lo) {
+    if (hi >> 63) {
+        uint64_t l = ~lo + 1;
+        return iv_make(true, ~hi + (l == 0), l);
+    }
+    return iv_make(false, hi, lo);
+}
+
+/* Exact value of an untyped integer tree (N_FILIT / N_FNEG (- or ~) /
+ * N_FBIN with uf == 2, or an itree root; N_ITERN chooses a branch by its
+ * condition's current value): / truncates toward zero, % takes the
+ * dividend's sign, << is multiplication by 2^n, >> is floor division by 2^n
+ * (arithmetic shift), & | ^ ~ act on the infinite two's complement. false:
+ * a zero divisor, a count outside [0, 126], or a value beyond the tree's
+ * bound (2^40, or 2^125 when n->big). */
+static bool evali(Gen *g, const Node *n, IV *v) {
+    IV x, y;
+    int lim = n->big ? BIG_BITS : ITREE_BITS;
+    switch (n->k) {
+    case N_FILIT:
+        *v = iv_make(n->neg, 0, n->mag);
+        break;
+    case N_ITERN:
+        if (!evali(g, eval(g, n->c) != 0 ? n->a : n->b, v)) return false;
+        break;
+    case N_FNEG:
+        if (!evali(g, n->a, &x)) return false;
+        *v = n->op == U_BITNOT ? iv_add(iv_neg(x), iv_make(true, 0, 1)) : iv_neg(x); /* ~x == -x - 1 */
+        break;
+    case N_FBIN:
+        if (!evali(g, n->a, &x) || !evali(g, n->b, &y)) return false;
+        switch (n->op) {
+        case OP_ADD: *v = iv_add(x, y); break;
+        case OP_SUB: *v = iv_add(x, iv_neg(y)); break;
+        case OP_MUL:
+            if (!iv_mul(x, y, v)) return false;
+            break;
+        case OP_DIV:
+        case OP_MOD: {
+            IV q, r;
+            if (iv_zero(y)) return false;
+            mag_divmod(x, y, &q, &r);
+            *v = n->op == OP_DIV ? iv_make(x.neg != y.neg, q.hi, q.lo) : iv_make(x.neg, r.hi, r.lo);
+            break;
+        }
+        case OP_SHL:
+        case OP_SHR: {
+            int c, i;
+            if (y.neg || y.hi || y.lo > 126) return false;
+            c = (int)y.lo;
+            if (n->op == OP_SHL) {
+                if (!iv_zero(x) && mag_bits(x) + c > 127) return false;
+                *v = x;
+                for (i = 0; i < c; i++) *v = mag_shl1(*v);
+            } else {
+                /* floor(x / 2^c): truncate the magnitude, and a negative x
+                 * with a nonzero remainder goes one further down */
+                IV p = iv_make(false, 0, 1), q, r;
+                for (i = 0; i < c; i++) p = mag_shl1(p);
+                mag_divmod(x, p, &q, &r);
+                *v = iv_make(x.neg, q.hi, q.lo);
+                if (x.neg && !iv_zero(r)) *v = iv_add(*v, iv_make(true, 0, 1));
+            }
+            break;
+        }
+        case OP_BAND:
+        case OP_BOR:
+        case OP_BXOR: {
+            uint64_t ah, al, bh, bl;
+            iv_bits(x, &ah, &al);
+            iv_bits(y, &bh, &bl);
+            *v = n->op == OP_BAND ? iv_of_bits(ah & bh, al & bl)
+                 : n->op == OP_BOR ? iv_of_bits(ah | bh, al | bl)
+                                   : iv_of_bits(ah ^ bh, al ^ bl);
+            break;
+        }
+        default: return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    return mag_le_pow2(*v, lim);
+}
+
+/* The finished integer v of an untyped integer tree at float type t: one
+ * rounding, from its decimal text with strtod / strtof (correctly rounded;
+ * an implementation independent of the compiler's and the oracle's). */
+static double i2f_at(Ty t, IV v) {
+    char d[48], *p = d + sizeof d - 1;
+    IV ten = iv_make(false, 0, 10), x = iv_make(false, v.hi, v.lo), q, r;
+    *p = '\0';
+    do {
+        mag_divmod(x, ten, &q, &r);
+        *--p = (char)('0' + r.lo);
+        x = q;
+    } while (!iv_zero(x));
+    if (v.neg) *--p = '-';
+    return t == T_F32 ? (double)strtof(p, NULL) : strtod(p, NULL);
+}
+
+/* Value of a float node. An untyped node (uf != 0) is evaluated as if it
+ * were materialised at `mt`: an untyped INTEGER tree (uf == 2, or an itree)
+ * is integer arithmetic, exact, converted to the float type once (`0 * -5`
+ * is +0.0 and `7 / 2` is 3.0); every operation of an untyped FLOAT tree is
+ * computed at the target type, its integer operands converted first (at
+ * f32 every leaf and intermediate result is rounded to f32); a typed node
+ * uses its own type (the generator calls it with mt for the guards on
+ * untyped trees, which may still be materialised at either float type). */
+static double evalf_at(Gen *g, const Node *n, Ty mt) {
+    Ty t = n->uf ? mt : n->ty;
+    double x, y;
+    if (n->itree || n->uf == 2) {
+        IV iv;
+        if (!evali(g, n, &iv)) die("internal: an untyped integer tree out of bounds");
+        return i2f_at(t, iv);
+    }
+    switch (n->k) {
+    case N_FVAR: return g->fvars[n->var].val;
+    case N_FLIT: return t == T_F32 ? n->fval32 : n->fval;
+    case N_FNEG: x = evalf_at(g, n->a, mt); return -x;
+    case N_FCAST: {
+        uint64_t v = eval(g, n->a);
+        bool sgn = n->a->ty != T_BOOL && TY[n->a->ty].sgn;
+        /* one rounding from the integer (C's int -> float conversion is
+         * correctly rounded); never through double for f32 */
+        if (t == T_F32) return sgn ? (double)(float)s64(v) : (double)(float)v;
+        return sgn ? (double)s64(v) : (double)v;
+    }
+    case N_FCVT: x = evalf_at(g, n->a, mt); return rnd_at(t, x);
+    case N_FICAST: return evalf_at(g, n->a, mt); /* the itree, at the cast's type */
+    case N_FCALL: return eval_fcall(g, n);
+    case N_FBIN:
+        x = evalf_at(g, n->a, mt);
+        y = evalf_at(g, n->b, mt);
+        switch (n->op) {
+        case OP_ADD: return rnd_at(t, x + y);
+        case OP_SUB: return rnd_at(t, x - y);
+        case OP_MUL: return rnd_at(t, x * y);
+        case OP_DIV: return rnd_at(t, x / y);
+        default: break;
+        }
+        break;
+    default: break;
+    }
+    die("internal: evalf of node kind %d", (int)n->k);
+    return 0;
+}
+
+static double evalf(Gen *g, const Node *n) {
+    if (n->uf) die("internal: an untyped float tree evaluated before materialisation");
+    return evalf_at(g, n, n->ty);
+}
+
+/* A float helper call: arguments left to right (each already at the
+ * parameter type, or an f32 value widening exactly to an f64 parameter),
+ * then the effect on trace / gc (not while evaluating speculatively), then
+ * the value at the helper's type. */
+static double eval_fcall(Gen *g, const Node *n) {
+    const Fn *f = &g->fns[n->fn];
+    double x = 0, y = 0;
+    if (f->np > 0) x = evalf(g, n->a);
+    if (f->np > 1) y = evalf(g, n->b);
+    if (!g->spec) {
+        g->trace = g->trace * 31u + f->id;
+        if (f->k == F_BUMP) g->vars[g->gc].val = norm(T_I64, g->vars[g->gc].val + f->id);
+    }
+    if (f->k == F_SUB) return rnd_at(f->ty, x - y);
+    return x;
+}
+
+/* Saturating f64 -> integer (§4.2): NaN 0, beyond the range the nearest
+ * extreme, otherwise truncation toward zero. Bounds are powers of two,
+ * built by repeated doubling (exact). */
+static uint64_t sat_f2i(double x, Ty t) {
+    double lim = 1.0;
+    unsigned i, bits = TY[t].bits;
+    if (t == T_BOOL) die("internal: f2i to bool");
+    if (x != x) return 0;
+    for (i = 0; i < (TY[t].sgn ? bits - 1 : bits); i++) lim *= 2.0;
+    if (TY[t].sgn) {
+        if (x >= lim) return ty_max(t);
+        if (x <= -lim) return ty_min(t);
+        return norm(t, (uint64_t)(int64_t)x);
+    }
+    if (x <= 0.0) return 0; /* (-1, 0] truncates to 0 too */
+    if (x >= lim) return ty_max(t);
+    return (uint64_t)x;
+}
+
+/* Does m x 10^sc read back as v (strtof for f32)? */
+static bool dec_back(uint64_t m, int sc, double v, bool f32) {
+    char t[48];
+    if (m == 0) return false;
+    snprintf(t, sizeof t, "%" PRIu64 "e%d", m, sc);
+    return f32 ? (double)strtof(t, NULL) == v : strtod(t, NULL) == v;
+}
+
+/* The shortest round-trip text of §4.11 (generator side): the fewest
+ * significant digits that read back (strtod for f64, strtof for f32), the
+ * closest such decimal to v. For n = 1, 2, ...: C's correctly rounded
+ * n-digit text r (the closest n-digit decimal), else its neighbours one
+ * unit in the last digit away; when r is 10^E with v below it, the
+ * neighbour below is 99..9 (n nines) x 10^(E-n), a tenth of a unit away. */
+static void fmt_float(Buf *b, double v, bool f32) {
+    char tmp[64], digits[32];
+    int n, e = 0, nd = 0, sc = 0;
+    uint64_t m = 0, p10 = 1;
+    const char *p;
+    if (v != v) {
+        bputs(b, "nan");
+        return;
+    }
+    if (v > 1.7976931348623157e308 || v < -1.7976931348623157e308) {
+        bputs(b, v > 0 ? "inf" : "-inf");
+        return;
+    }
+    if (signbit(v)) {
+        bputc(b, '-');
+        v = -v;
+    }
+    if (v == 0.0) {
+        bputc(b, '0');
+        return;
+    }
+    for (n = 1; n <= (f32 ? 9 : 17); n++, p10 *= 10) {
+        uint64_t r = 0;
+        snprintf(tmp, sizeof tmp, "%.*e", n - 1, v);
+        for (p = tmp; *p != 'e'; p++)
+            if (*p != '.') r = r * 10 + (uint64_t)(*p - '0');
+        sc = atoi(p + 1) - (n - 1);
+        if (dec_back(r, sc, v, f32)) m = r;
+        else if (r == p10 && dec_back(p10 * 10 - 1, sc - 1, v, f32)) m = p10 * 10 - 1, sc--;
+        else if (dec_back(r - 1, sc, v, f32)) m = r - 1;
+        else if (dec_back(r + 1, sc, v, f32)) m = r + 1;
+        if (m) break;
+    }
+    if (!m) die("internal: no round-trip text for %a", v);
+    while (m % 10 == 0) {
+        m /= 10;
+        sc++;
+    }
+    nd = snprintf(digits, sizeof digits, "%" PRIu64, m);
+    e = sc + nd - 1;
+    if (e >= -6 && e < 21) {
+        if (e >= nd - 1) {
+            bputs(b, digits);
+            for (n = 0; n < e - nd + 1; n++) bputc(b, '0');
+        } else if (e >= 0) {
+            bput(b, digits, (size_t)e + 1);
+            bputc(b, '.');
+            bputs(b, digits + e + 1);
+        } else {
+            bputs(b, "0.");
+            for (n = 0; n < -e - 1; n++) bputc(b, '0');
+            bputs(b, digits);
+        }
+    } else {
+        bputc(b, digits[0]);
+        if (nd > 1) {
+            bputc(b, '.');
+            bputs(b, digits + 1);
+        }
+        bprintf(b, "e%c%02d", e < 0 ? '-' : '+', e < 0 ? -e : e);
+    }
+}
+
 static uint64_t eval(Gen *g, const Node *n) {
     switch (n->k) {
-    case N_VAR: return g->vars[n->var].val;
+    case N_F2I: return sat_f2i(evalf(g, n->a), n->ty);
+    case N_FCMP: {
+        double x = evalf(g, n->a), y = evalf(g, n->b);
+        switch (n->op) {
+        case OP_LT: return x < y;
+        case OP_LE: return x <= y;
+        case OP_GT: return x > y;
+        case OP_GE: return x >= y;
+        case OP_EQ: return x == y;
+        default: return x != y;
+        }
+    }
+    case N_FVAR:
+    case N_FLIT:
+    case N_FILIT:
+    case N_FBIN:
+    case N_FNEG:
+    case N_FCAST:
+    case N_FCVT:
+    case N_FICAST:
+    case N_ITERN:
+    case N_FCALL: die("internal: eval of a float node"); return 0;
+    case N_VAR:
+        if (g->spec && g->vars[n->var].global) die("internal: gc read speculatively");
+        return g->vars[n->var].val;
+    case N_CALL: return eval_call(g, n);
+    case N_TEMP: die("internal: N_TEMP evaluated"); return 0;
     case N_ACC: return g->acc;
     case N_LIT: return lit_bits(n);
     case N_CHAR: return n->mag;
@@ -616,6 +1238,7 @@ static void exec(Gen *g, const Stmt *s) {
         Buf *o = s->stream == 2 ? &g->err : &g->out;
         for (i = 0; i < s->nargs; i++) {
             if (s->args[i].label) bputs(o, s->args[i].label);
+            else if (is_fty(s->args[i].e->ty)) fmt_float(o, evalf(g, s->args[i].e), s->args[i].e->ty == T_F32);
             else fmt_val(o, s->args[i].e->ty, eval(g, s->args[i].e));
         }
         if (s->stream != 1) bputc(o, '\n');
@@ -656,6 +1279,17 @@ static void exec(Gen *g, const Stmt *s) {
     }
     case S_COMMENT:
         break;
+    case S_CALL: {
+        uint64_t v = eval(g, s->e);
+        if (s->mars && !g->panicked) g->vars[s->var].val = conv(v, s->e->ty, g->vars[s->var].ty);
+        break;
+    }
+    case S_TRACE:
+        bprintf(&g->out, "trace %" PRIu64 " gc %" PRId64 "\n", g->trace, s64(g->vars[g->gc].val));
+        break;
+    case S_FASSIGN:
+        g->fvars[s->var].val = evalf(g, s->e);
+        break;
     }
 }
 
@@ -683,7 +1317,7 @@ static Ty rand_widening(Gen *g, Ty t) {
 static int rand_var_of(Gen *g, Ty t) {
     int cand[MAX_VARS], n = 0, i;
     for (i = 0; i < g->nvars; i++)
-        if (g->vars[i].ty == t) cand[n++] = i;
+        if (g->vars[i].ty == t && !(g->vars[i].global && g->no_impure)) cand[n++] = i;
     return n ? cand[below(&g->rng, (uint32_t)n)] : -1;
 }
 
@@ -779,9 +1413,354 @@ static Node *mk_cast(Gen *g, Ty t, Node *x) {
     return n;
 }
 
-static Node *gen_typed_leaf(Gen *g, Ty t) {
+/* ---- M3 floats: generation ------------------------------------------------ */
+
+static const char *const FLITS[] = {"0.1", "0.5", "2.5", "3.75", "1e3", "1e-3", "123.456", "0.0",
+                                    "1_000.5", "6.25e2", "7.0", "0.3", "1.5e-7", "4.35", "1e10"};
+
+static double flit_value(const char *text) {
+    char tmp[64];
+    size_t k = 0;
+    for (; *text && k + 1 < sizeof tmp; text++)
+        if (*text != '_') tmp[k++] = *text;
+    tmp[k] = '\0';
+    return strtod(tmp, NULL);
+}
+
+/* The literal's value at f32: one rounding from the decimal text. */
+static double flit_value32(const char *text) {
+    char tmp[64];
+    size_t k = 0;
+    for (; *text && k + 1 < sizeof tmp; text++)
+        if (*text != '_') tmp[k++] = *text;
+    tmp[k] = '\0';
+    return (double)strtof(tmp, NULL);
+}
+
+/* Give an untyped tree the float type T of its target: an untyped integer
+ * tree becomes an itree (integer arithmetic, converted to T once); every
+ * node of an untyped float tree is computed at T, its maximal integer
+ * subtrees materialised the same way. Typed subtrees are left alone. */
+static void materialise(Node *n, Ty T) {
+    if (!n || !n->uf) return;
+    if (n->uf == 2) {
+        n->uf = 0;
+        n->ty = T;
+        n->itree = true; /* its nodes keep uf == 2 */
+        return;
+    }
+    n->uf = 0;
+    n->ty = T;
+    materialise(n->a, T);
+    materialise(n->b, T);
+}
+
+/* A random float variable of type t (the zero variables included). */
+static Node *fvar_of(Gen *g, Ty t) {
+    int cand[MAX_FV], n = 0, i;
+    Node *v;
+    for (i = 0; i < g->nfv; i++)
+        if (g->fvars[i].ty == t) cand[n++] = i;
+    if (!n) die("internal: no float variable of type %s", ty_name(t));
+    v = nn(g, N_FVAR, t);
+    v->var = cand[below(&g->rng, (uint32_t)n)];
+    return v;
+}
+
+static Node *genf(Gen *g, Ty ft, int depth, int maxd);
+static Node *gen_fcall(Gen *g, Ty t, int depth, int maxd);
+static Node *gen_truthy(Gen *g, int depth, int maxd);
+
+/* An untyped integer literal for a float expression (negative 30%). */
+static Node *gen_filit(Gen *g, uint64_t maxmag) {
+    Node *n = nn(g, N_FILIT, T_F64);
+    n->uf = 2;
+    n->mag = below(&g->rng, (uint32_t)maxmag + 1);
+    n->neg = n->mag != 0 && pct(&g->rng, 30);
+    return n;
+}
+
+/* Make the untyped integer operation n (operands already generated and
+ * bounded) valid: a shift gets a small count; an operation whose divisor
+ * is zero or whose value leaves ITREE_LIMIT becomes `a % b` (|a % b| <=
+ * |a|) or, when b is 0, `a - b`. */
+static void fix_iop(Gen *g, Node *n) {
+    IV v, bv;
+    if (evali(g, n, &v)) return;
+    if (!evali(g, n->b, &bv)) die("internal: unbounded integer operand");
+    n->op = !iv_zero(bv) ? OP_MOD : OP_SUB;
+    if (!evali(g, n, &v)) die("internal: integer tree fix failed");
+}
+
+/* An untyped integer leaf of a BIG tree: up to 2^64 - 1. */
+static Node *gen_big_filit(Gen *g) {
+    Node *n = gen_filit(g, 1000);
+    if (pct(&g->rng, 50)) {
+        n->mag = rng_next(&g->rng) >> below(&g->rng, 64);
+        n->neg = n->mag != 0 && pct(&g->rng, 30);
+    }
+    n->big = true;
+    return n;
+}
+
+/* An untyped integer tree (the kind rule: integer arithmetic, exact, then
+ * converted where it meets a float) with every integer operator: / and %
+ * with non-exact quotients and negative operands, << and >>, & | ^, unary
+ * minus and ~. big: values up to 2^125 (literals up to 2^64 - 1, shift
+ * counts up to 100), else within 2^40. */
+static Node *gen_itree(Gen *g, int depth, bool big) {
+    static const int ops[] = {OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_SHL, OP_SHR, OP_DIV, OP_MOD,
+                              OP_BAND, OP_BOR, OP_BXOR};
+    Node *n;
+    if (depth >= (big ? 3 : 2) || pct(&g->rng, 30))
+        return big ? gen_big_filit(g) : gen_filit(g, pct(&g->rng, 20) ? 100000 : 1000);
+    if (pct(&g->rng, 12)) {
+        n = nn(g, N_FNEG, T_F64);
+        n->uf = 2;
+        n->big = big;
+        n->op = pct(&g->rng, 30) ? U_BITNOT : U_NEG;
+        n->a = gen_itree(g, depth + 1, big);
+        return n;
+    }
+    n = nn(g, N_FBIN, T_F64);
+    n->uf = 2;
+    n->big = big;
+    n->op = ops[below(&g->rng, (uint32_t)COUNT_OF(ops))];
+    n->a = gen_itree(g, depth + 1, big);
+    if (n->op == OP_SHL || n->op == OP_SHR) {
+        n->b = gen_filit(g, big ? 100 : 20);
+        n->b->neg = false;
+        n->b->big = big;
+    } else {
+        n->b = gen_itree(g, depth + 1, big);
+    }
+    fix_iop(g, n);
+    return n;
+}
+
+/* A ternary of untyped integer trees (N_ITERN) whose condition is usually
+ * known only at run time: each branch is exact and converted on its own.
+ * The condition calls no helper and reads no global (it is evaluated
+ * inline by the oracle). */
+static Node *gen_itern(Gen *g, int depth, bool big) {
+    Node *n = nn(g, N_ITERN, T_F64);
+    bool calls = g->calls;
+    n->uf = 2;
+    n->big = big;
+    g->calls = false;
+    g->no_impure++;
+    n->c = gen_truthy(g, 1, 2);
+    g->no_impure--;
+    g->calls = calls;
+    n->a = depth < 1 && pct(&g->rng, 20) ? gen_itern(g, depth + 1, big) : gen_itree(g, 0, big);
+    n->b = depth < 1 && pct(&g->rng, 20) ? gen_itern(g, depth + 1, big) : gen_itree(g, 0, big);
+    return n;
+}
+
+/* Does the untyped integer tree n contain an N_ITERN? (It may only be the
+ * top of a tree: under an integer operator a run-time ternary is computed
+ * at i64 at run time, and the generator could not choose valid divisors
+ * for both of its branches.) */
+static bool has_itern(const Node *n) {
+    if (!n || n->uf != 2) return false;
+    return n->k == N_ITERN || has_itern(n->a) || has_itern(n->b);
+}
+
+/* I'M A COP YOU IDIOT(f32 | f64, untyped integer tree or N_ITERN): the
+ * tree is materialised at the cast's type. */
+static Node *gen_ficast(Gen *g, Ty t, bool big) {
+    Node *n = nn(g, N_FICAST, t);
+    n->a = pct(&g->rng, 35) ? gen_itern(g, 0, big) : gen_itree(g, 0, big);
+    materialise(n->a, t);
+    return n;
+}
+
+/* A float operand for a context of float type ft (f64 contexts sometimes
+ * get a typed f32 operand, which widens). */
+static Ty rand_fty_in(Gen *g, Ty ft) { return ft == T_F64 && pct(&g->rng, 20) ? T_F32 : ft; }
+
+static Node *genf_leaf(Gen *g, Ty ft, int depth, int maxd) {
     unsigned r = below(&g->rng, 100);
+    Node *n;
+    if (r < 36) return fvar_of(g, rand_fty_in(g, ft));
+    if (r < 56) {
+        n = nn(g, N_FLIT, T_F64);
+        n->uf = 1;
+        n->ftext = FLITS[below(&g->rng, (uint32_t)COUNT_OF(FLITS))];
+        n->neg = pct(&g->rng, 30);
+        n->fval = n->neg ? -flit_value(n->ftext) : flit_value(n->ftext);
+        n->fval32 = n->neg ? -flit_value32(n->ftext) : flit_value32(n->ftext);
+        return n;
+    }
+    if (r < 72) {
+        if (pct(&g->rng, 8)) return gen_itern(g, 0, false);
+        return pct(&g->rng, 45) ? gen_itree(g, 0, false) : gen_filit(g, 1000);
+    }
+    if (r < 78 && g->calls && depth <= maxd) {
+        n = gen_fcall(g, rand_fty_in(g, ft), depth, maxd);
+        if (n) return n;
+    }
+    if (r < 86) {
+        /* a cast between the float types; its operand is typed (the other
+         * float type), a variable when the generated one is not */
+        Ty st = ft == T_F32 ? T_F64 : T_F32;
+        Node *x = genf(g, st, depth + 1, maxd);
+        if (x->uf || x->ty != st) x = fvar_of(g, st);
+        n = nn(g, N_FCVT, st == T_F64 ? T_F32 : T_F64);
+        n->a = x;
+        return n;
+    }
+    /* an untyped integer tree cast to a float type (the kind rule) */
+    if (pct(&g->rng, 30)) return gen_ficast(g, rand_fty_in(g, ft), false);
+    /* an integer expression cast to a float type (round to nearest) */
+    n = nn(g, N_FCAST, rand_fty_in(g, ft));
+    n->a = gen(g, rand_int_ty(g), depth + 1, maxd + 1, false);
+    return n;
+}
+
+/* Is the untyped tree n bounded (finite, |v| < 1e15) at both float types it
+ * may still be materialised at? Constant trees are folded by sema, and a
+ * constant operation on finite operands that overflows is E0310. */
+static bool untyped_bounded(Gen *g, const Node *n) {
+    double v32 = evalf_at(g, n, T_F32), v64 = evalf_at(g, n, T_F64);
+    return v32 > -1e15 && v32 < 1e15 && v64 > -1e15 && v64 < 1e15;
+}
+
+/* A float expression for a context of float type ft: either typed (n->ty is
+ * f32, or f64 only when ft is f64) or an untyped constant tree (n->uf != 0)
+ * that the caller materialises at its target type. */
+static Node *genf(Gen *g, Ty ft, int depth, int maxd) {
+    unsigned r = below(&g->rng, 100);
+    Node *n;
+    if (depth >= maxd || r < 30) return genf_leaf(g, ft, depth, maxd);
+    if (r < 85) {
+        static const int ops[] = {OP_ADD, OP_SUB, OP_MUL, OP_DIV};
+        n = nn(g, N_FBIN, ft);
+        n->op = ops[below(&g->rng, 4)];
+        n->a = genf(g, ft, depth + 1, maxd);
+        if (n->op == OP_DIV && pct(&g->rng, 12)) {
+            /* a zero variable: +-inf or NaN, never a panic */
+            n->b = nn(g, N_FVAR, rand_fty_in(g, ft));
+            n->b->var = n->b->ty == T_F32 ? g->hz : g->fz;
+        } else {
+            n->b = genf(g, ft, depth + 1, maxd);
+        }
+        /* the operator's type (§4.2): two typed operands -> the wider one;
+         * an untyped operand takes the typed one's type; two untyped
+         * operands stay an untyped constant */
+        if (!n->a->uf && !n->b->uf) {
+            n->ty = n->a->ty == T_F64 || n->b->ty == T_F64 ? T_F64 : T_F32;
+        } else if (!n->a->uf) {
+            materialise(n->b, n->a->ty);
+            n->ty = n->a->ty;
+        } else if (!n->b->uf) {
+            materialise(n->a, n->b->ty);
+            n->ty = n->b->ty;
+        } else if (n->a->uf == 2 && n->b->uf == 2) {
+            /* integer arithmetic (the kind rule), sometimes % << >> & | ^ */
+            n->uf = 2;
+            if (has_itern(n->a)) n->a = gen_itree(g, 1, false);
+            if (has_itern(n->b)) n->b = gen_itree(g, 1, false);
+            if (pct(&g->rng, 40)) {
+                static const int iops[] = {OP_MOD, OP_SHL, OP_SHR, OP_DIV, OP_BAND, OP_BOR, OP_BXOR};
+                n->op = iops[below(&g->rng, (uint32_t)COUNT_OF(iops))];
+                if (n->op == OP_SHL || n->op == OP_SHR) {
+                    n->b = gen_filit(g, 20);
+                    n->b->neg = false;
+                }
+            }
+            fix_iop(g, n);
+        } else {
+            n->uf = 1;
+            /* a float constant: keep it finite and bounded at both types,
+             * never a constant division by zero */
+            if (n->op == OP_DIV && (evalf_at(g, n->b, T_F32) == 0.0 || evalf_at(g, n->b, T_F64) == 0.0))
+                n->op = OP_SUB;
+            if (!untyped_bounded(g, n)) n->op = OP_ADD;
+        }
+        return n;
+    }
+    {
+        Node *x = genf(g, ft, depth + 1, maxd);
+        n = nn(g, N_FNEG, x->ty);
+        n->uf = x->uf;
+        n->a = x;
+        return n;
+    }
+}
+
+/* A float expression that is not an untyped INTEGER constant (which would
+ * print, cast and compare as an integer), for a context of type ft; an
+ * untyped float constant is returned unmaterialised. Order-dependent values
+ * (peek_T, gcnow, gc) are kept out (no_impure); calls are allowed. */
+static Node *gen_float_top(Gen *g, Ty ft) {
+    Node *n;
+    g->no_impure++;
+    do n = genf(g, ft, 0, 1 + (int)below(&g->rng, 3));
+    while (n->uf == 2);
+    g->no_impure--;
+    return n;
+}
+
+/* The same, materialised: an untyped constant gets mt (the target's type;
+ * f64 where no target exists: a print argument, the operand of a cast to
+ * an integer type). */
+static Node *gen_float_val(Gen *g, Ty ft, Ty mt) {
+    Node *n = gen_float_top(g, ft);
+    materialise(n, mt);
+    return n;
+}
+
+static Node *gen_f2i(Gen *g, Ty t) {
+    Node *n = nn(g, N_F2I, t);
+    n->a = gen_float_val(g, pct(&g->rng, 25) ? T_F32 : T_F64, T_F64);
+    return n;
+}
+
+/* M3: a call of a float helper returning t. Arguments: typed (t, or f32
+ * widening to an f64 parameter) or untyped constants materialised at the
+ * parameter type. */
+static Node *gen_fcall(Gen *g, Ty t, int depth, int maxd) {
+    int cand[MAX_FNS], n = 0, i, np;
+    Node *c;
+    const Fn *f;
+    for (i = 0; i < g->nfns; i++)
+        if (g->fns[i].ty == t) cand[n++] = i;
+    if (!n) return NULL;
+    i = cand[below(&g->rng, (uint32_t)n)];
+    f = &g->fns[i];
+    c = nn(g, N_FCALL, t);
+    c->fn = i;
+    for (np = 0; np < f->np; np++) {
+        Node *arg = pct(&g->rng, 5) ? gen_itern(g, 0, false) : genf(g, t, depth + 1, maxd);
+        materialise(arg, t);
+        if (np == 0) c->a = arg;
+        else c->b = arg;
+    }
+    return c;
+}
+
+static Node *gen_fcmp(Gen *g) {
+    Node *n = nn(g, N_FCMP, T_BOOL);
+    Ty ft = pct(&g->rng, 25) ? T_F32 : T_F64;
+    n->op = OP_LT + (int)below(&g->rng, 6);
+    n->a = gen_float_top(g, ft);
+    g->no_impure++;
+    n->b = genf(g, ft, 1, 2);
+    g->no_impure--;
+    /* operand types as for a binary operator; two constants compare at f64 */
+    if (!n->a->uf) materialise(n->b, n->a->ty);
+    else if (!n->b->uf) materialise(n->a, n->b->ty);
+    materialise(n->a, T_F64);
+    materialise(n->b, T_F64);
+    return n;
+}
+
+static Node *gen_typed_leaf(Gen *g, Ty t) {
+    unsigned r;
     int v;
+    if (g->floats && t != T_BOOL && pct(&g->rng, 3)) return gen_f2i(g, t);
+    r = below(&g->rng, 100);
     if (t == T_BOOL) {
         if (r < 55 && (v = rand_var_of(g, T_BOOL)) >= 0) return mk_var(g, v);
         if (r < 75) {
@@ -855,16 +1834,31 @@ static Node *gen_untyped(Gen *g, Ty t, int depth) {
     return n;
 }
 
+/* Is n an untyped BOOL constant (an @-literal, or & | ^ / a ternary over
+ * them: conv.h, two untyped bools stay an untyped bool)? */
+static bool is_ubool(const Node *n) {
+    if (!n->untyped) return false;
+    if (n->k == N_ATLIT) return true;
+    if (n->k == N_BIN) return op_is_bitwise(n->op) && is_ubool(n->a) && is_ubool(n->b);
+    if (n->k == N_TERN) return is_ubool(n->a) && is_ubool(n->b);
+    return false;
+}
+
 /* Two operands converted to the common type `ot` (at least one typed, so
  * the untyped one takes ot; mixed widths only when both are typed). A bool
  * operand next to an integer widens to it (§4.2, 'B'): next to a typed ot,
- * or, for ot int, next to an untyped constant (bool + untyped is int). */
+ * or, for ot int, next to an untyped INTEGER constant (bool + untyped is
+ * int). Never a bool next to an untyped bool constant: `b ^ @I LIED` is a
+ * bool (conv.h), not the int this operation needs. */
 static void gen_pair(Gen *g, Ty ot, int depth, int maxd, Node **pa, Node **pb) {
     unsigned m = below(&g->rng, 10);
     if (m < 5) {
         *pa = gen(g, ot, depth + 1, maxd, false);
         *pb = gen(g, ot, depth + 1, maxd, true);
-        if (ot == T_I32 && pct(&g->rng, 8)) *pa = gen(g, T_BOOL, depth + 1, maxd, false);
+        if (ot == T_I32 && pct(&g->rng, 8)) {
+            *pa = gen(g, T_BOOL, depth + 1, maxd, false);
+            if (is_ubool(*pb)) *pb = mk_lit(g, ot, false, below(&g->rng, 2));
+        }
     } else if (m < 7) {
         *pa = gen(g, ot, depth + 1, maxd, true);
         *pb = gen(g, ot, depth + 1, maxd, false);
@@ -933,9 +1927,15 @@ static Node *gen_divisor(Gen *g, Ty t, int depth, int maxd, bool need_typed) {
     int tries;
     Node *b = NULL;
     for (tries = 0; tries < 4; tries++) {
+        bool ok;
+        if (g->env_known) g->no_impure++;
         b = gen(g, t, depth + 1, maxd, !need_typed && pct(&g->rng, 40));
-        if (g->env_known && eval_as(g, b, t) != 0) return b;
         if (!g->env_known) break;
+        g->no_impure--;
+        g->spec++;
+        ok = eval_as(g, b, t) != 0;
+        g->spec--;
+        if (ok) return b;
     }
     if (!g->env_known && pct(&g->rng, 40)) {
         if (need_typed || pct(&g->rng, 40)) return mk_minmax(g, t, TY[t].sgn ? (int)below(&g->rng, 2) : 1);
@@ -974,13 +1974,22 @@ static Node *gen_truthy(Gen *g, int depth, int maxd) {
 static Node *gen_tern(Gen *g, Ty t, int depth, int maxd) {
     Node *n = nn(g, N_TERN, t);
     unsigned m = below(&g->rng, 10);
+    /* M3: the condition of a ternary whose untaken arm divides by zero is
+     * evaluated speculatively, so it must not depend on order; the decision
+     * is drawn first only when calls are on (M2 programs stay identical) */
+    bool zd_arm = g->calls && g->env_known && pct(&g->rng, 12);
+    if (zd_arm) g->no_impure++;
     n->c = gen_truthy(g, depth, maxd);
-    if (g->env_known && pct(&g->rng, 12)) {
+    if (zd_arm) g->no_impure--;
+    if (g->calls ? zd_arm : (g->env_known && pct(&g->rng, 12))) {
         /* the branch not taken divides by zero: it must not be evaluated */
         Ty it = is_int(t) ? t : rand_int_ty(g);
         Node *zd = gen_zero_division(g, it, depth, maxd);
         Node *arm = is_int(t) ? zd : mk_cast(g, T_BOOL, zd);
-        bool taken_then = eval(g, n->c) != 0;
+        bool taken_then;
+        g->spec++;
+        taken_then = eval(g, n->c) != 0;
+        g->spec--;
         n->a = taken_then ? gen(g, t, depth + 1, maxd, false) : arm;
         n->b = taken_then ? arm : gen(g, t, depth + 1, maxd, false);
         return n;
@@ -1062,8 +2071,10 @@ static Node *gen_int_op(Gen *g, Ty t, int depth, int maxd) {
 }
 
 static Node *gen_bool_op(Gen *g, int depth, int maxd) {
-    unsigned r = below(&g->rng, 100);
+    unsigned r;
     Node *a, *b;
+    if (g->floats && pct(&g->rng, 4)) return gen_fcmp(g);
+    r = below(&g->rng, 100);
     if (pct(&g->rng, 3)) {
         /* a comparison of two constants whose literals need i64 / u64: both
          * sides take the wide no-target default */
@@ -1092,8 +2103,19 @@ static Node *gen_bool_op(Gen *g, int depth, int maxd) {
     }
     if (r < 62) {
         int op = pct(&g->rng, 50) ? OP_LAND : OP_LOR;
+        bool sc = false;
+        /* M3: decide first (calls on), so the left operand the generator
+         * evaluates speculatively cannot depend on order */
+        bool want = g->calls && g->env_known && pct(&g->rng, 12);
+        if (want) g->no_impure++;
         a = gen_truthy(g, depth, maxd);
-        if (g->env_known && pct(&g->rng, 12) && (eval(g, a) != 0) == (op == OP_LOR)) {
+        if (want) g->no_impure--;
+        if (g->calls ? want : (g->env_known && pct(&g->rng, 12))) {
+            g->spec++;
+            sc = (eval(g, a) != 0) == (op == OP_LOR);
+            g->spec--;
+        }
+        if (sc) {
             /* short-circuited: the right operand divides by zero and must
              * not be evaluated */
             b = gen_zero_division(g, rand_int_ty(g), depth, maxd);
@@ -1125,7 +2147,40 @@ static Node *gen_bool_op(Gen *g, int depth, int maxd) {
 
 /* An expression of type t. ut: the context gives an untyped result type t
  * (the other operand is typed t, or the target is t). */
+/* M3: a call of a helper returning t (arguments: t, a type that widens to
+ * it, a bool next to an integer, or untyped constants). */
+static Node *gen_call(Gen *g, Ty t, int depth, int maxd) {
+    int cand[MAX_FNS], n = 0, i, np;
+    Node *c;
+    const Fn *f;
+    for (i = 0; i < g->nfns; i++) {
+        const Fn *h = &g->fns[i];
+        if (h->k == F_TICK || h->ty != t) continue;
+        if (g->no_impure && (h->k == F_PEEK || h->k == F_GCNOW)) continue;
+        cand[n++] = i;
+    }
+    if (!n) return NULL;
+    i = cand[below(&g->rng, (uint32_t)n)];
+    f = &g->fns[i];
+    c = nn(g, N_CALL, t);
+    c->fn = i;
+    for (np = 0; np < f->np; np++) {
+        unsigned r = below(&g->rng, 100);
+        Node *arg;
+        if (r < 15) arg = gen(g, t, depth + 1, maxd, true);
+        else if (r < 28 && is_int(t)) arg = gen(g, pct(&g->rng, 20) ? T_BOOL : rand_widening(g, t), depth + 1, maxd, false);
+        else arg = gen(g, t, depth + 1, maxd, false);
+        if (np == 0) c->a = arg;
+        else c->b = arg;
+    }
+    return c;
+}
+
 static Node *gen(Gen *g, Ty t, int depth, int maxd, bool ut) {
+    if (g->calls && depth < maxd + 1 && pct(&g->rng, depth == 0 ? 6 : 9)) {
+        Node *c = gen_call(g, t, depth, maxd);
+        if (c) return c;
+    }
     if (ut && pct(&g->rng, 22)) return gen_untyped(g, t, 0);
     if (depth >= maxd || pct(&g->rng, depth == 0 ? 5 : 20 + 12 * (unsigned)depth)) return gen_typed_leaf(g, t);
     return t == T_BOOL ? gen_bool_op(g, depth, maxd) : gen_int_op(g, t, depth, maxd);
@@ -1168,6 +2223,8 @@ static Stmt *gen_print(Gen *g) {
         /* a constant print argument whose literals need i64 / u64 prints at
          * that type (the wide no-target default) */
         if (pct(&g->rng, 2)) e = gen_wide_untyped(g, NULL);
+        else if (g->floats && pct(&g->rng, 10)) e = gen_float_val(g, pct(&g->rng, 25) ? T_F32 : T_F64, T_F64);
+        else if (g->floats && pct(&g->rng, 3)) e = gen_ficast(g, pct(&g->rng, 35) ? T_F32 : T_F64, true);
         s->args[s->nargs++].e = e ? e : gen_expr_top(g, t, t == T_I32);
         g->nexpr++;
     }
@@ -1371,6 +2428,50 @@ static Stmt *gen_while(Gen *g, unsigned budget) {
     return s;
 }
 
+/* M3: DO IT NOW f(args) (value discarded), GET YOUR ASS TO MARS x /
+ * DO IT NOW f(args), the legacy atom form DO IT NOW f a b (variable
+ * arguments only), DO IT NOW tick / tick(). */
+static Stmt *gen_call_stmt(Gen *g) {
+    Stmt *s = ns(g, S_CALL);
+    Node *c = NULL;
+    if (pct(&g->rng, 12)) {
+        c = nn(g, N_CALL, T_COUNT); /* void */
+        c->fn = g->fn_tick;
+        s->e = c;
+        s->atoms = pct(&g->rng, 40);
+        return s;
+    }
+    while (!c) c = gen_call(g, rand_any_ty(g), 0, 1 + (int)below(&g->rng, 3));
+    s->e = c;
+    if (pct(&g->rng, 55)) {
+        int cand[MAX_VARS], n = 0, i;
+        for (i = 0; i < g->nvars; i++) {
+            Ty vt = g->vars[i].ty;
+            if (g->vars[i].counter) continue;
+            if (vt == c->ty || widens(c->ty, vt) || (c->ty == T_BOOL && is_int(vt))) cand[n++] = i;
+        }
+        if (n) {
+            s->mars = true;
+            s->var = cand[below(&g->rng, (uint32_t)n)];
+        }
+    }
+    if (pct(&g->rng, 30)) {
+        /* the legacy atom-list form needs plain variable arguments */
+        const Fn *f = &g->fns[c->fn];
+        int i;
+        for (i = 0; i < f->np; i++) {
+            Ty pt = f->ty;
+            int v = rand_var_of(g, pct(&g->rng, 25) && is_int(pt) ? rand_widening(g, pt) : pt);
+            if (v < 0) v = rand_var_of(g, pt);
+            if (v < 0) break;
+            if (i == 0) c->a = mk_var(g, v);
+            else c->b = mk_var(g, v);
+        }
+        s->atoms = i == f->np;
+    }
+    return s;
+}
+
 static const char *const COMMENTS[] = {
     "I'll be back", "it's not a tumor", "get to the chopper", "consider that a divorce",
     "who is your daddy", "you're a funny guy, I'll kill you last", "don't do it",
@@ -1389,6 +2490,15 @@ static void gen_stmts(Gen *g, Block *b, unsigned budget) {
         else if (r < 30) {
             s = ns(g, S_COMMENT);
             s->text = COMMENTS[below(&g->rng, (uint32_t)COUNT_OF(COMMENTS))];
+        } else if (g->calls && r < 37) {
+            s = gen_call_stmt(g);
+        } else if (g->calls && r < 40) {
+            s = ns(g, S_TRACE);
+        } else if (g->floats && r < 43) {
+            s = ns(g, S_FASSIGN);
+            s->var = (int)below(&g->rng, (uint32_t)g->nfv);
+            if (s->var == g->fz || s->var == g->hz) s->var = 0;
+            s->e = gen_float_val(g, g->fvars[s->var].ty, g->fvars[s->var].ty);
         }
         if (!s) s = gen_print(g);
         if (nested) block_push(g, b, s);
@@ -1417,6 +2527,119 @@ static void name_var(Gen *g, int i) {
         }
     }
     snprintf(v->name, sizeof v->name, "v%d%s", i, TY[v->ty].name);
+}
+
+static Fn *add_fn(Gen *g, FK k, Ty t, const char *stem) {
+    Fn *f = &g->fns[g->nfns];
+    memset(f, 0, sizeof *f);
+    f->k = k;
+    f->ty = t;
+    f->id = (unsigned)g->nfns + 1;
+    f->np = k == F_SUB ? 2 : (k == F_GCNOW || k == F_TICK) ? 0 : 1;
+    if (k == F_GCNOW || k == F_TICK) snprintf(f->name, sizeof f->name, "%s", stem);
+    else snprintf(f->name, sizeof f->name, "%s_%s", stem, ty_name(t));
+    f->legacy_hdr = f->np > 0 && pct(&g->rng, 30);
+    f->untyped_hdr = f->legacy_hdr && t == T_I32 && pct(&g->rng, 50);
+    f->after_main = pct(&g->rng, 40);
+    f->via_local = f->np > 0 && pct(&g->rng, 20);
+    g->nfns++;
+    return f;
+}
+
+/* M3: the global gc, the helper functions and a few inferred declarations
+ * whose initialisers call them (executed in order, at top level). */
+static void gen_call_decls(Gen *g) {
+    int t, i;
+    Var *v;
+    g->nfns = 0;
+    for (t = 0; t < T_COUNT; t++) {
+        add_fn(g, F_ID, (Ty)t, "id");
+        add_fn(g, F_BUMP, (Ty)t, "bump");
+        if (t != T_BOOL) add_fn(g, F_PEEK, (Ty)t, "peek");
+        add_fn(g, F_SUB, (Ty)t, "sub");
+    }
+    if (g->o->floats) {
+        /* float helpers (no peek: the trace shows their order) */
+        for (t = 0; t < 2; t++) {
+            Ty ft = t ? T_F32 : T_F64;
+            add_fn(g, F_ID, ft, "id");
+            add_fn(g, F_BUMP, ft, "bump");
+            add_fn(g, F_SUB, ft, "sub");
+        }
+    }
+    g->fn_gcnow = g->nfns;
+    add_fn(g, F_GCNOW, T_I64, "gcnow");
+    g->fn_tick = g->nfns;
+    add_fn(g, F_TICK, T_COUNT, "tick");
+    /* gc = GC_BASE * gc_mul, both small (constant initialiser) */
+    g->gc_base = (int64_t)below(&g->rng, 2001) - 1000;
+    g->gc_mul = (int64_t)below(&g->rng, 7) - 3;
+    v = &g->vars[g->nvars];
+    memset(v, 0, sizeof *v);
+    v->ty = T_I64;
+    snprintf(v->name, sizeof v->name, "gc");
+    v->global = true;
+    v->has_init = true;
+    v->val = v->init = (uint64_t)(g->gc_base * g->gc_mul);
+    g->gc = g->nvars++;
+    g->trace = 0;
+    g->calls = true;
+    for (i = 0; i < 2 && g->nvars < MAX_VARS; i++) {
+        Ty ty = rand_any_ty(g);
+        Node *e = NULL;
+        while (!e) e = gen_call(g, ty, 0, 2);
+        v = &g->vars[g->nvars];
+        memset(v, 0, sizeof *v);
+        v->ty = ty;
+        snprintf(v->name, sizeof v->name, "inc%d", i);
+        v->infer = true;
+        v->has_init = true;
+        v->init_e = e;
+        v->val = v->init = eval_as(g, e, ty);
+        if (g->zero_div) die("internal: zero divisor in an initialiser");
+        g->nvars++;
+    }
+    g->trace_decl = g->trace;
+    g->gc_decl = g->vars[g->gc].val;
+}
+
+/* M3: float variables of main, initialised with literals: f0..f3 (f64),
+ * h0, h1 (f32), and the zero variables fz (f64) and hz (f32). */
+static void gen_float_decls(Gen *g) {
+    static const char *const inits[] = {"1e300", "-2.5", "0.1", "3.0", "1e-300", "123456.789", "-0.0", "7.25", "1e16"};
+    static const char *const inits32[] = {"1e30", "-2.5", "0.1", "3.0", "1e-30", "123456.789", "-0.0", "7.25",
+                                          "16777217", "3.4e38", "1e-45"};
+    int i;
+    g->nfv = 0;
+    for (i = 0; i < 7; i++) {
+        FVar *f = &g->fvars[g->nfv];
+        bool f32 = i >= 4;
+        f->ty = f32 ? T_F32 : T_F64;
+        if (i == 4 || i == 5) snprintf(f->name, sizeof f->name, "h%d", i - 4);
+        else if (i == 6) snprintf(f->name, sizeof f->name, "hz");
+        else snprintf(f->name, sizeof f->name, "f%d", i);
+        if (i == 6) {
+            f->text = NULL;
+            f->val = f->init = 0.0;
+            g->hz = g->nfv++;
+            continue;
+        }
+        if (f32) {
+            f->text = inits32[below(&g->rng, (uint32_t)COUNT_OF(inits32))];
+            f->val = f->init = f->text[0] == '-' ? -flit_value32(f->text + 1) : flit_value32(f->text);
+        } else {
+            f->text = inits[below(&g->rng, (uint32_t)COUNT_OF(inits))];
+            f->val = f->init = f->text[0] == '-' ? -flit_value(f->text + 1) : flit_value(f->text);
+        }
+        g->nfv++;
+    }
+    g->fz = g->nfv;
+    snprintf(g->fvars[g->fz].name, sizeof g->fvars[g->fz].name, "fz");
+    g->fvars[g->fz].ty = T_F64;
+    g->fvars[g->fz].text = NULL;
+    g->fvars[g->fz].val = g->fvars[g->fz].init = 0.0;
+    g->nfv++;
+    g->floats = true;
 }
 
 static void gen_decls(Gen *g) {
@@ -1472,6 +2695,8 @@ static void gen_decls(Gen *g) {
         if (g->zero_div) die("internal: zero divisor in an initialiser");
         g->nvars++;
     }
+    if (g->o->calls) gen_call_decls(g);
+    if (g->o->floats) gen_float_decls(g);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1492,7 +2717,9 @@ static const char *ty_spell(Gen *g, Ty t) {
         return r < 2 ? "YOU'RE ONE UGLY MOTHERFUCKER" : r < 5 ? "int" : "i32";
     }
     case T_I64: return pct(&g->rng, 30) ? "BIG MISTAKE" : "i64";
-    default: return TY[t].name;
+    default:
+        if (t == T_F64) return pct(&g->rng, 30) ? "THE ICE AGE" : "f64";
+        return ty_name(t);
     }
 }
 
@@ -1583,7 +2810,7 @@ static char *ra_operand(Gen *g, const Node *c, int parent_op, bool right) {
     char *s = ra_str(g, c), *res;
     bool need = false;
     Buf b = {0};
-    if (c->k == N_TERN) need = true; /* E0408 */
+    if (c->k == N_TERN || c->k == N_FCMP) need = true; /* E0408; a float comparison (E0402 / E0405) */
     else if (c->k == N_BIN) {
         int cp = OPS[c->op].prec, pp = OPS[parent_op].prec;
         if (cp < pp) need = true;
@@ -1640,7 +2867,7 @@ static void ra(Ren *r, const Node *n) {
     case N_UN: {
         char *x = ra_str(g, n->a);
         bool phrase = pct(&g->rng, 50);
-        bool need = n->a->k == N_BIN || n->a->k == N_TERN || pct(&g->rng, 4) ||
+        bool need = n->a->k == N_BIN || n->a->k == N_TERN || n->a->k == N_FCMP || pct(&g->rng, 4) ||
                     (n->op == U_NEG && !TY[n->ty].sgn && n->a->k == N_LIT); /* no fold into -5 (E0310) */
         if (phrase) {
             bputs(b, UNS[n->op].phrase);
@@ -1676,13 +2903,100 @@ static void ra(Ren *r, const Node *n) {
         free(c);
         break;
     }
-    case N_TERN: {
+    case N_CALL: {
+        const Fn *f = &g->fns[n->fn];
+        int i;
+        bputs(b, f->name);
+        if (pct(&g->rng, 8)) bputc(b, ' ');
+        bputc(b, '(');
+        for (i = 0; i < f->np; i++) {
+            const Node *x = i == 0 ? n->a : n->b;
+            char *t = ra_str(g, x);
+            if (i) bputs(b, pct(&g->rng, 10) ? ",\n        " : pct(&g->rng, 85) ? ", " : ",");
+            if (x->k == N_TERN && pct(&g->rng, 50)) wrap_parens(g, b, t);
+            else bputs(b, t);
+            free(t);
+        }
+        bputc(b, ')');
+        break;
+    }
+    case N_TEMP:
+        die("internal: N_TEMP rendered as ArnoldC");
+        break;
+    case N_FVAR:
+        bputs(b, g->fvars[n->var].name);
+        break;
+    case N_FLIT:
+        if (n->neg) bputs(b, pct(&g->rng, 75) ? "-" : "GET DOWN ");
+        bputs(b, n->ftext);
+        break;
+    case N_FILIT:
+        if (n->neg) bputs(b, pct(&g->rng, 75) ? "-" : "GET DOWN ");
+        bprintf(b, "%" PRIu64, n->mag);
+        break;
+    case N_FNEG: {
+        char *x = ra_str(g, n->a);
+        bool need = n->a->k == N_FBIN || n->a->k == N_FNEG || n->a->k == N_ITERN || pct(&g->rng, 10);
+        if (n->op == U_BITNOT) bputs(b, pct(&g->rng, 50) ? "TONIGHT HELL FREEZES OVER " : "~");
+        else bputs(b, pct(&g->rng, 50) ? "GET DOWN " : x[0] == '-' ? "- " : "-");
+        if (need) wrap_parens(g, b, x);
+        else bputs(b, x);
+        free(x);
+        break;
+    }
+    case N_FCAST:
+    case N_FCVT:
+    case N_FICAST:
+    case N_F2I: {
+        char *x = ra_str(g, n->a);
+        if (n->a->k == N_ITERN && pct(&g->rng, 50)) {
+            Buf w = {0};
+            wrap_parens(g, &w, x);
+            bput(&w, "", 0);
+            free(x);
+            x = w.d;
+        }
+        bprintf(b, "I'M A COP YOU IDIOT(%s, %s)", ty_spell(g, n->ty), x);
+        free(x);
+        break;
+    }
+    case N_FCALL: {
+        const Fn *f = &g->fns[n->fn];
+        int i;
+        bputs(b, f->name);
+        bputc(b, '(');
+        for (i = 0; i < f->np; i++) {
+            char *t = ra_str(g, i == 0 ? n->a : n->b);
+            if (i) bputs(b, pct(&g->rng, 85) ? ", " : ",");
+            bputs(b, t);
+            free(t);
+        }
+        bputc(b, ')');
+        break;
+    }
+    case N_FBIN:
+    case N_FCMP: {
+        char *x = ra_str(g, n->a), *y = ra_str(g, n->b);
+        int pp = OPS[n->op].prec;
+        bool pa = (n->a->k == N_FBIN && OPS[n->a->op].prec < pp) || n->a->k == N_ITERN;
+        bool pb = (n->b->k == N_FBIN && OPS[n->b->op].prec <= pp) || n->b->k == N_ITERN;
+        if (pa || pct(&g->rng, 4)) wrap_parens(g, b, x);
+        else bputs(b, x);
+        bprintf(b, " %s ", pct(&g->rng, 50) ? OPS[n->op].phrase : OPS[n->op].sym);
+        if (pb || pct(&g->rng, 4)) wrap_parens(g, b, y);
+        else bputs(b, y);
+        free(x);
+        free(y);
+        break;
+    }
+    case N_TERN:
+    case N_ITERN: {
         char *c = ra_str(g, n->c), *a = ra_str(g, n->a), *e = ra_str(g, n->b);
         bputs(b, "IF IT BLEEDS ");
         if (n->c->k == N_TERN && pct(&g->rng, 50)) wrap_parens(g, b, c);
         else bputs(b, c);
         bputs(b, " WE CAN KILL IT ");
-        if (n->a->k == N_TERN && pct(&g->rng, 50)) wrap_parens(g, b, a);
+        if ((n->a->k == N_TERN || n->a->k == N_ITERN) && pct(&g->rng, 50)) wrap_parens(g, b, a);
         else bputs(b, a);
         bputs(b, " BULLSHIT ");
         bputs(b, e);
@@ -1796,6 +3110,36 @@ static void ra_stmt(Gen *g, Buf *b, const Stmt *s, int depth) {
     case S_COMMENT:
         bprintf(b, "%s %s\n", pct(&g->rng, 50) ? "SHUT UP" : "//", s->text);
         break;
+    case S_CALL: {
+        const Fn *f = &g->fns[s->e->fn];
+        if (s->mars) {
+            bprintf(b, "GET YOUR ASS TO MARS %s\n", name);
+            indent(b, depth);
+        }
+        bputs(b, "DO IT NOW ");
+        if (s->atoms) {
+            /* no trailing comment: SHUT UP would be re-split into names in
+             * an atom list (§4.1) */
+            bputs(b, f->name);
+            if (f->np > 0) bprintf(b, " %s", g->vars[s->e->a->var].name);
+            if (f->np > 1) bprintf(b, " %s", g->vars[s->e->b->var].name);
+        } else {
+            char *t = ra_str(g, s->e); /* never parenthesised: a callee name must follow */
+            bputs(b, t);
+            free(t);
+            trailing_comment(g, b);
+        }
+        bputc(b, '\n');
+        break;
+    }
+    case S_TRACE:
+        bputs(b, "TALK TO THE HAND \"trace \", trace, \" gc \", gc\n");
+        break;
+    case S_FASSIGN:
+        bprintf(b, "GET TO THE CHOPPER %s HERE IS MY INVITATION ", g->fvars[s->var].name);
+        ra_top(g, b, s->e, false);
+        bputc(b, '\n');
+        break;
     }
 }
 
@@ -1804,12 +3148,79 @@ static void ra_block(Gen *g, Buf *b, const Block *blk, int depth) {
     for (i = 0; i < blk->n; i++) ra_stmt(g, b, blk->v[i], depth);
 }
 
+/* M3: one helper function definition. */
+static void ra_fn(Gen *g, Buf *b, const Fn *f) {
+    const char *tn = f->k == F_TICK ? "" : ty_spell(g, f->ty);
+    static const char *const pn[2] = {"v", "w"};
+    int i;
+    if (f->legacy_hdr) {
+        bprintf(b, "LISTEN TO ME VERY CAREFULLY %s\n", f->name);
+        for (i = 0; i < f->np; i++) {
+            bprintf(b, "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE %s", pn[i]);
+            if (!f->untyped_hdr) bprintf(b, ": %s", ty_spell(g, f->ty));
+            bputc(b, '\n');
+        }
+        if (f->untyped_hdr) bputs(b, "GIVE THESE PEOPLE AIR\n");
+        else bprintf(b, "GIVE THESE PEOPLE AIR %s\n", tn);
+    } else {
+        bprintf(b, "LISTEN TO ME VERY CAREFULLY %s(", f->name);
+        for (i = 0; i < f->np; i++) bprintf(b, "%s%s: %s", i ? ", " : "", pn[i], ty_spell(g, f->ty));
+        bputc(b, ')');
+        if (f->k != F_TICK) bprintf(b, " GIVE THESE PEOPLE AIR %s", tn);
+        else if (pct(&g->rng, 30)) bputs(b, " GIVE THESE PEOPLE AIR void");
+        bputc(b, '\n');
+    }
+    if (pct(&g->rng, 50)) {
+        bprintf(b, "    GET TO THE CHOPPER trace HERE IS MY INVITATION trace YOU'RE FIRED TRACE_MUL GET UP %u\n", f->id);
+    } else {
+        bputs(b, "    GET TO THE CHOPPER trace YOU'RE FIRED TRACE_MUL\n");
+        bprintf(b, "    GET TO THE CHOPPER trace %s %u\n", pct(&g->rng, 50) ? "GET UP" : "+", f->id);
+    }
+    if (f->k == F_BUMP) bprintf(b, "    GET TO THE CHOPPER gc GET UP %u\n", f->id);
+    if (f->k != F_TICK) {
+        Buf e = {0};
+        switch (f->k) {
+        case F_ID:
+        case F_BUMP: bputs(&e, "v"); break;
+        case F_PEEK: bprintf(&e, "v GET UP I'M A COP YOU IDIOT(%s, gc)", ty_spell(g, f->ty)); break;
+        case F_SUB: bputs(&e, f->ty == T_BOOL ? "v ONLY THEIR MOTHER CAN TELL THEM APART w" : "v GET DOWN w"); break;
+        case F_GCNOW: bputs(&e, "gc"); break;
+        case F_TICK: break;
+        }
+        if (f->via_local) {
+            bprintf(b, "    HEY CHRISTMAS TREE r: %s YOU SET US UP %s\n    I'LL BE BACK r\n", ty_spell(g, f->ty), e.d);
+        } else {
+            bprintf(b, "    I'LL BE BACK %s\n", e.d);
+        }
+        bfree(&e);
+    }
+    bputs(b, "HASTA LA VISTA, BABY\n");
+}
+
+/* M3: the globals, constants and helpers before (after = false) or after
+ * main; each item's side was drawn once (order independence, §4.3). */
+static void ra_top_level(Gen *g, Buf *b, bool after, const bool side[4]) {
+    int i;
+    if (side[0] == after) bputs(b, "ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31\n");
+    if (side[1] == after) bputs(b, "HEY CHRISTMAS TREE trace: u64\n");
+    if (side[2] == after) bprintf(b, "ICE TO SEE YOU GC_BASE YOU SET US UP %" PRId64 "\n", g->gc_base);
+    if (side[3] == after) bprintf(b, "HEY CHRISTMAS TREE gc: i64 YOU SET US UP GC_BASE YOU'RE FIRED %" PRId64 "\n", g->gc_mul);
+    for (i = 0; i < g->nfns; i++)
+        if (g->fns[i].after_main == after) ra_fn(g, b, &g->fns[i]);
+}
+
 static void ra_program(Gen *g, Buf *b, unsigned index) {
     int i;
+    bool side[4];
     bprintf(b, "// gen_expr seed %" PRIu64 " program %u (tests/gen/gen_expr.c)\n", g->o->seed, index);
+    if (g->calls) {
+        for (i = 0; i < 4; i++) side[i] = pct(&g->rng, 40);
+        ra_top_level(g, b, false, side);
+    }
     bputs(b, "IT'S SHOWTIME\n");
     for (i = 0; i < g->nvars; i++) {
         const Var *v = &g->vars[i];
+        if (v->global) continue;
         bprintf(b, "HEY CHRISTMAS TREE %s", v->name);
         if (v->infer) {
             bputs(b, " YOU SET US UP ");
@@ -1834,8 +3245,15 @@ static void ra_program(Gen *g, Buf *b, unsigned index) {
         }
         bputc(b, '\n');
     }
+    for (i = 0; i < (g->floats ? g->nfv : 0); i++) {
+        const FVar *f = &g->fvars[i];
+        bprintf(b, "HEY CHRISTMAS TREE %s: %s", f->name, ty_spell(g, f->ty));
+        if (f->text) bprintf(b, " YOU SET US UP %s", f->text);
+        bputc(b, '\n');
+    }
     ra_block(g, b, &g->top, 0);
     bputs(b, "YOU HAVE BEEN TERMINATED\n");
+    if (g->calls) ra_top_level(g, b, true, side);
     if (g->panic_node) {
         char *m = strstr(b->d, PANIC_MARK), *p;
         if (!m || strstr(m + 1, PANIC_MARK)) die("internal: panic marker missing or repeated");
@@ -1868,17 +3286,177 @@ static const char ORACLE_PRELUDE[] =
     " * a shift count masked with & (W-1), and a left shift done on the\n"
     " * unsigned type of the same width. Nothing here is shared with\n"
     " * runtime/arnold_rt_api.h or the generator's own interpreter. */\n"
-    "#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
+    "#include <math.h>\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
     "static int32_t div_i32(int32_t a, int32_t b) { return a == INT32_MIN && b == -1 ? a : a / b; }\n"
     "static int32_t mod_i32(int32_t a, int32_t b) { return a == INT32_MIN && b == -1 ? 0 : a % b; }\n"
     "static int64_t div_i64(int64_t a, int64_t b) { return a == INT64_MIN && b == -1 ? a : a / b; }\n"
     "static int64_t mod_i64(int64_t a, int64_t b) { return a == INT64_MIN && b == -1 ? 0 : a % b; }\n"
     "static void pr_s(FILE *f, int64_t v) { fprintf(f, \"%lld\", (long long)v); }\n"
     "static void pr_u(FILE *f, uint64_t v) { fprintf(f, \"%llu\", (unsigned long long)v); }\n"
-    "static void pr_b(FILE *f, bool v) { fputs(v ? \"1\" : \"0\", f); }\n";
+    "static void pr_b(FILE *f, bool v) { fputs(v ? \"1\" : \"0\", f); }\n"
+    ;
+
+/* The kind rule beyond 64 bits: two's complement 128-bit integers (a
+ * struct of two uint64_t: C11 has no 128-bit type), operations that wrap
+ * (the generator keeps values within 2^125) and correctly rounded
+ * conversions: the top 64 bits with every lower bit folded into bit 0 as a
+ * sticky bit round like the whole value (53 or 24 of the 64 bits are kept),
+ * then an exact scaling by 2^k. */
+static const char ORACLE_PRELUDE_W128[] =
+    "typedef struct w128 { uint64_t hi, lo; } w128;\n"
+    "static w128 w_mk(uint64_t hi, uint64_t lo) { w128 r; r.hi = hi; r.lo = lo; return r; }\n"
+    "static w128 w_add(w128 a, w128 b) { w128 r; r.lo = a.lo + b.lo; r.hi = a.hi + b.hi + (r.lo < a.lo); return r; }\n"
+    "static w128 w_not(w128 a) { return w_mk(~a.hi, ~a.lo); }\n"
+    "static w128 w_neg(w128 a) { return w_add(w_not(a), w_mk(0, 1)); }\n"
+    "static w128 w_sub(w128 a, w128 b) { return w_add(a, w_neg(b)); }\n"
+    "static w128 w_lit(int neg, uint64_t m) { return neg ? w_neg(w_mk(0, m)) : w_mk(0, m); }\n"
+    "static int w_isneg(w128 a) { return (int)(a.hi >> 63); }\n"
+    "static w128 w_and(w128 a, w128 b) { return w_mk(a.hi & b.hi, a.lo & b.lo); }\n"
+    "static w128 w_or(w128 a, w128 b) { return w_mk(a.hi | b.hi, a.lo | b.lo); }\n"
+    "static w128 w_xor(w128 a, w128 b) { return w_mk(a.hi ^ b.hi, a.lo ^ b.lo); }\n"
+    "static w128 w_mul(w128 a, w128 b) {\n"
+    "    uint64_t a0 = a.lo & 0xFFFFFFFFu, a1 = a.lo >> 32, b0 = b.lo & 0xFFFFFFFFu, b1 = b.lo >> 32;\n"
+    "    uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;\n"
+    "    uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);\n"
+    "    w128 r;\n"
+    "    r.lo = (mid << 32) | (p00 & 0xFFFFFFFFu);\n"
+    "    r.hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32) + a.lo * b.hi + a.hi * b.lo;\n"
+    "    return r;\n"
+    "}\n"
+    "static w128 w_shl(w128 a, w128 c) {\n"
+    "    unsigned n = (unsigned)c.lo;\n"
+    "    if (n == 0) return a;\n"
+    "    if (n >= 64) return w_mk(a.lo << (n - 64), 0);\n"
+    "    return w_mk((a.hi << n) | (a.lo >> (64 - n)), a.lo << n);\n"
+    "}\n"
+    "static w128 w_shru(w128 a, unsigned n) {\n"
+    "    if (n == 0) return a;\n"
+    "    if (n >= 64) return w_mk(0, a.hi >> (n - 64));\n"
+    "    return w_mk(a.hi >> n, (a.lo >> n) | (a.hi << (64 - n)));\n"
+    "}\n"
+    "static w128 w_sar(w128 a, w128 c) { return w_isneg(a) ? w_not(w_shru(w_not(a), (unsigned)c.lo)) : w_shru(a, (unsigned)c.lo); }\n"
+    "static int w_geu(w128 a, w128 b) { return a.hi != b.hi ? a.hi > b.hi : a.lo >= b.lo; }\n"
+    "static void w_udivmod(w128 n, w128 d, w128 *q, w128 *r) {\n"
+    "    w128 qq = w_mk(0, 0), rr = w_mk(0, 0);\n"
+    "    int i;\n"
+    "    for (i = 127; i >= 0; i--) {\n"
+    "        rr = w_mk((rr.hi << 1) | (rr.lo >> 63), (rr.lo << 1) | ((i >= 64 ? n.hi >> (i - 64) : n.lo >> i) & 1));\n"
+    "        if (w_geu(rr, d)) { rr = w_sub(rr, d); if (i >= 64) qq.hi |= (uint64_t)1 << (i - 64); else qq.lo |= (uint64_t)1 << i; }\n"
+    "    }\n"
+    "    *q = qq; *r = rr;\n"
+    "}\n"
+    "static w128 w_div(w128 a, w128 b) {\n"
+    "    w128 q, r; int na = w_isneg(a), nb = w_isneg(b);\n"
+    "    w_udivmod(na ? w_neg(a) : a, nb ? w_neg(b) : b, &q, &r);\n"
+    "    return na != nb ? w_neg(q) : q;\n"
+    "}\n"
+    "static w128 w_mod(w128 a, w128 b) {\n"
+    "    w128 q, r; int na = w_isneg(a), nb = w_isneg(b);\n"
+    "    w_udivmod(na ? w_neg(a) : a, nb ? w_neg(b) : b, &q, &r);\n"
+    "    return na ? w_neg(r) : r;\n"
+    "}\n"
+    "static uint64_t w_top(w128 u, int *k) {\n"
+    "    int n = 0; uint64_t h = u.hi;\n"
+    "    while (h) { n++; h >>= 1; }\n"
+    "    *k = n;\n"
+    "    if (n == 64) return u.hi | (u.lo != 0);\n"
+    "    return (u.hi << (64 - n)) | (u.lo >> n) | ((u.lo & ((((uint64_t)1) << n) - 1)) != 0);\n"
+    "}\n"
+    "static double w2d(w128 a) {\n"
+    "    int neg = w_isneg(a), k; w128 u = neg ? w_neg(a) : a; volatile double r;\n"
+    "    if (u.hi == 0) r = (double)u.lo; else { uint64_t m = w_top(u, &k); r = (double)m; r = ldexp(r, k); }\n"
+    "    return neg ? -r : r;\n"
+    "}\n"
+    "static float w2f(w128 a) {\n"
+    "    int neg = w_isneg(a), k; w128 u = neg ? w_neg(a) : a; volatile float r;\n"
+    "    if (u.hi == 0) r = (float)u.lo; else { uint64_t m = w_top(u, &k); r = (float)m; r = ldexpf(r, k); }\n"
+    "    return neg ? -r : r;\n"
+    "}\n";
+
+/* M3 floats: the oracle's own shortest round-trip printer (§4.11) and
+ * saturating conversions with explicit bounds (§4.2); a second string, as
+ * one literal would exceed C99's 4095-byte minimum. */
+static const char ORACLE_PRELUDE_FLOAT[] =
+    /* the exact decimal expansion of v (%.800e: every double has at most
+     * 767 significant digits) truncated to n digits is the floor of v on
+     * the n-digit grid of its decade, plus one unit its ceiling; the first n
+     * where one of them reads back wins, the closer one if both do (an
+     * exact tie: the even one) */
+    "static void pr_fx(FILE *f, double v, int f32) {\n"
+    "    char x[820], c[48], d[24]; int n, e, E, i, k = 0, ne = 0, ok0 = 0, ok1 = 0, ex = 1, cmp = 0;\n"
+    "    unsigned long long lo = 0, m;\n"
+    "    if (isnan(v)) { fputs(\"nan\", f); return; }\n"
+    "    if (isinf(v)) { fputs(v < 0 ? \"-inf\" : \"inf\", f); return; }\n"
+    "    if (signbit(v)) { fputc('-', f); v = fabs(v); }\n"
+    "    if (v == 0) { fputc('0', f); return; }\n"
+    "    sprintf(x, \"%.800e\", v);\n"
+    "    E = atoi(strchr(x, 'e') + 1);\n"
+    "    for (i = 0; x[i] != 'e'; i++) if (x[i] != '.') x[ne++] = x[i];\n"
+    "    for (n = 1; n <= (f32 ? 9 : 17); n++) {\n"
+    "        lo = 0; ex = 1;\n"
+    "        for (i = 0; i < n; i++) lo = lo * 10 + (unsigned long long)(x[i] - '0');\n"
+    "        for (i = n; i < ne; i++) if (x[i] != '0') ex = 0;\n"
+    "        sprintf(c, \"%llue%d\", lo, E - n + 1);\n"
+    "        ok0 = (f32 ? (double)strtof(c, 0) : strtod(c, 0)) == v;\n"
+    "        sprintf(c, \"%llue%d\", lo + 1, E - n + 1);\n"
+    "        ok1 = !ex && (f32 ? (double)strtof(c, 0) : strtod(c, 0)) == v;\n"
+    "        if (ok0 || ok1) break;\n"
+    "    }\n"
+    "    if (ok0 && ok1) {\n"
+    "        cmp = x[n] > '5' ? 1 : x[n] < '5' ? -1 : 0;\n"
+    "        for (i = n + 1; i < ne && cmp == 0; i++) if (x[i] != '0') cmp = 1;\n"
+    "        ok0 = cmp < 0 || (cmp == 0 && lo % 2 == 0);\n"
+    "    }\n"
+    "    m = ok0 ? lo : lo + 1; e = E - n + 1;\n"
+    "    while (m % 10 == 0) { m /= 10; e++; }\n"
+    "    k = sprintf(d, \"%llu\", m); e += k - 1;\n"
+    "    if (e < -6 || e >= 21) {\n"
+    "        fputc(d[0], f); if (k > 1) fprintf(f, \".%s\", d + 1);\n"
+    "        fprintf(f, \"e%c%02d\", e < 0 ? '-' : '+', e < 0 ? -e : e); return;\n"
+    "    }\n"
+    "    if (e < 0) { fputs(\"0.\", f); for (i = 1; i < -e; i++) fputc('0', f); fputs(d, f); return; }\n"
+    "    for (i = 0; i <= e || i < k; i++) { if (i == e + 1) fputc('.', f); fputc(i < k ? d[i] : '0', f); }\n"
+    "}\n"
+    "static void pr_f(FILE *f, double v) { pr_fx(f, v, 0); }\n"
+    "static void pr_f32(FILE *f, float v) { pr_fx(f, (double)v, 1); }\n"
+    /* f64 -> f32 with explicit bounds (never an out-of-range conversion):
+     * from FLT_MAX + half an ulp on +-inf, between FLT_MAX and that FLT_MAX */
+    "static float d2f(double x) {\n"
+    "    double big = ldexp(1.0, 128) - ldexp(1.0, 103), mx = ldexp(1.0, 128) - ldexp(1.0, 104);\n"
+    "    if (isnan(x)) return (float)x;\n"
+    "    if (x >= big) return INFINITY;\n"
+    "    if (x <= -big) return -INFINITY;\n"
+    "    if (x > mx) return (float)mx;\n"
+    "    if (x < -mx) return (float)-mx;\n"
+    "    return (float)x;\n"
+    "}\n"
+    /* integer -> double through a volatile, so no compiler folds the
+     * conversion into the arithmetic around it (gcc 14 turns
+     * `-(double)i - -0.0` into -0.0 for i == 0, where IEEE gives +0.0) */
+    "static double cvt_s(int64_t x) { volatile double r = (double)x; return r; }\n"
+    "static double cvt_u(uint64_t x) { volatile double r = (double)x; return r; }\n"
+    "static float cvt_s32(int64_t x) { volatile float r = (float)x; return r; }\n"
+    "static float cvt_u32(uint64_t x) { volatile float r = (float)x; return r; }\n"
+    /* floor(x / 2^n): a negative x through ~, so only non-negative values
+     * are shifted */
+    "static int64_t shr_floor(int64_t x, int64_t n) { return x >= 0 ? x >> n : ~(~x >> n); }\n"
+    "static int64_t f2s(double x, int bits) {\n"
+    "    double hi = ldexp(1.0, bits - 1);\n"
+    "    int64_t mx = (int64_t)((((uint64_t)1) << (bits - 1)) - 1);\n"
+    "    if (isnan(x)) return 0;\n"
+    "    if (x < -hi) return -mx - 1;\n"
+    "    if (x >= hi) return mx;\n"
+    "    return (int64_t)trunc(x);\n"
+    "}\n"
+    "static uint64_t f2u(double x, int bits) {\n"
+    "    if (isnan(x) || x < 1.0) return 0;\n"
+    "    if (x >= ldexp(1.0, bits)) return bits == 64 ? UINT64_MAX : ((((uint64_t)1) << bits) - 1);\n"
+    "    return (uint64_t)trunc(x);\n"
+    "}\n";
 
 static void rc(Gen *g, Buf *b, const Node *n);
 static void rc_as(Gen *g, Buf *b, const Node *n, Ty t);
+static void rc_f(Gen *g, Buf *b, const Node *n);
 
 /* The unsigned C type of t's width (left shifts are done there). */
 static const char *rc_utype(Ty t) {
@@ -1906,7 +3484,7 @@ static void rc_lit(Buf *b, Ty t, uint64_t v) {
 /* The divisor of a division: the deliberate division by zero goes through
  * pz() (which prints the expected panic and exits 1). */
 static void rc_divisor(Gen *g, Buf *b, const Node *n, const Node *div, Ty t) {
-    if (div != g->panic_node) {
+    if (!div->panic) {
         rc_as(g, b, n, t);
         return;
     }
@@ -2031,6 +3609,319 @@ static void rc(Gen *g, Buf *b, const Node *n) {
         rc_as(g, b, n->b, t);
         bputs(b, "))");
         break;
+    case N_CALL: {
+        /* only after anf(): every argument is call-free or a temporary, so
+         * C's unspecified argument order cannot matter */
+        const Fn *f = &g->fns[n->fn];
+        bprintf(b, "f_%s(", f->name);
+        if (f->np > 0) rc_as(g, b, n->a, f->ty);
+        if (f->np > 1) {
+            bputs(b, ", ");
+            rc_as(g, b, n->b, f->ty);
+        }
+        bputc(b, ')');
+        break;
+    }
+    case N_TEMP:
+        bprintf(b, "t%d", n->var);
+        break;
+    case N_F2I:
+        bprintf(b, "((%s)%s(", TY[t].ctype, TY[t].sgn ? "f2s" : "f2u");
+        rc_f(g, b, n->a);
+        bprintf(b, ", %u))", TY[t].bits);
+        break;
+    case N_FCMP: {
+        static const char *const cmp[] = {"<", "<=", ">", ">=", "==", "!="};
+        bputs(b, "((bool)(");
+        rc_f(g, b, n->a);
+        bprintf(b, " %s ", cmp[n->op - OP_LT]);
+        rc_f(g, b, n->b);
+        bputs(b, "))");
+        break;
+    }
+    case N_FVAR:
+    case N_FLIT:
+    case N_FILIT:
+    case N_FBIN:
+    case N_FNEG:
+    case N_FCAST:
+    case N_FCVT:
+    case N_FICAST:
+    case N_ITERN:
+    case N_FCALL:
+        rc_f(g, b, n);
+        break;
+    }
+}
+
+/* A float value of type t as a C constant: the exact value in hex. */
+static void rc_fconst(Buf *b, Ty t, double v) {
+    if (t == T_F32) bprintf(b, "((float)%a)", v);
+    else bprintf(b, "(%a)", v);
+}
+
+/* A float expression as C, one IEEE operation per C operator at the node's
+ * type (float or double: FLT_EVAL_METHOD is 0 on both targets; the oracle
+ * is compiled with -ffp-contract=off, so nothing is fused). Untyped
+ * constants were materialised: every leaf and operation has its type. */
+/* An untyped integer tree as a C int64_t expression with C's own operators
+ * (C99 / truncates and % takes the dividend's sign; << through uint64_t;
+ * >> as floor division written out, never C's implementation-defined
+ * shift of a negative value; & | ^ ~ on int64_t's two's complement; an
+ * N_ITERN as C's ?:). Values stay within 2^40 by construction. */
+static void rc_i(Gen *g, Buf *b, const Node *n) {
+    switch (n->k) {
+    case N_FILIT: bprintf(b, "((int64_t)%s%" PRIu64 ")", n->neg ? "-" : "", n->mag); break;
+    case N_ITERN:
+        bputs(b, "(");
+        rc_truth(g, b, n->c);
+        bputs(b, " ? ");
+        rc_i(g, b, n->a);
+        bputs(b, " : ");
+        rc_i(g, b, n->b);
+        bputs(b, ")");
+        break;
+    case N_FNEG:
+        bputs(b, n->op == U_BITNOT ? "(~" : "(-");
+        rc_i(g, b, n->a);
+        bputs(b, ")");
+        break;
+    case N_FBIN:
+        if (n->op == OP_SHL) {
+            bputs(b, "((int64_t)((uint64_t)");
+            rc_i(g, b, n->a);
+            bputs(b, " << ");
+            rc_i(g, b, n->b);
+            bputs(b, "))");
+        } else if (n->op == OP_SHR) {
+            bputs(b, "shr_floor(");
+            rc_i(g, b, n->a);
+            bputs(b, ", ");
+            rc_i(g, b, n->b);
+            bputs(b, ")");
+        } else {
+            static const char *const syms[OP_COUNT] = {"+", "-", "*", "/", "%", "<<", ">>", "<", "<=", ">", ">=",
+                                                       "==", "!=", "&", "^", "|", "&&", "||"};
+            if (n->op > OP_MOD && !op_is_bitwise(n->op)) die("internal: integer tree operator %d", n->op);
+            bputs(b, "(");
+            rc_i(g, b, n->a);
+            bprintf(b, " %s ", syms[n->op]);
+            rc_i(g, b, n->b);
+            bputs(b, ")");
+        }
+        break;
+    default: die("internal: rc_i of node kind %d", (int)n->k);
+    }
+}
+
+/* A BIG untyped integer tree as a w128 expression: two's complement 128-bit
+ * arithmetic written out in the oracle's prelude (wrapping operations, a
+ * long division, an arithmetic shift through ~), a third implementation
+ * beside the generator's sign and magnitude and the compiler's I128. The
+ * generator keeps every value within 2^125, so nothing wraps. */
+static void rc_w(Gen *g, Buf *b, const Node *n) {
+    switch (n->k) {
+    case N_FILIT: bprintf(b, "w_lit(%d, UINT64_C(%" PRIu64 "))", n->neg ? 1 : 0, n->mag); break;
+    case N_ITERN:
+        bputs(b, "(");
+        rc_truth(g, b, n->c);
+        bputs(b, " ? ");
+        rc_w(g, b, n->a);
+        bputs(b, " : ");
+        rc_w(g, b, n->b);
+        bputs(b, ")");
+        break;
+    case N_FNEG:
+        bputs(b, n->op == U_BITNOT ? "w_not(" : "w_neg(");
+        rc_w(g, b, n->a);
+        bputs(b, ")");
+        break;
+    case N_FBIN: {
+        static const char *const fn[OP_COUNT] = {"w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_shl", "w_sar",
+                                                 NULL, NULL, NULL, NULL, NULL, NULL, "w_and", "w_xor", "w_or"};
+        if (!fn[n->op]) die("internal: integer tree operator %d", n->op);
+        bprintf(b, "%s(", fn[n->op]);
+        rc_w(g, b, n->a);
+        bputs(b, ", ");
+        rc_w(g, b, n->b);
+        bputs(b, ")");
+        break;
+    }
+    default: die("internal: rc_w of node kind %d", (int)n->k);
+    }
+}
+
+static void rc_f(Gen *g, Buf *b, const Node *n) {
+    static const char *const ar[] = {"+", "-", "*", "/"};
+    const char *ct = ty_ctype(n->ty);
+    if (n->itree && n->big) {
+        /* exact 128-bit integer arithmetic, then one correctly rounded
+         * conversion */
+        bputs(b, n->ty == T_F32 ? "w2f(" : "w2d(");
+        rc_w(g, b, n);
+        bputs(b, ")");
+        return;
+    }
+    if (n->itree) {
+        /* integer arithmetic, then one C int64_t -> float conversion */
+        bputs(b, n->ty == T_F32 ? "cvt_s32(" : "cvt_s(");
+        rc_i(g, b, n);
+        bputs(b, ")");
+        return;
+    }
+    if (n->uf) die("internal: an untyped float tree reached the oracle");
+    switch (n->k) {
+    case N_TEMP: bprintf(b, "t%d", n->var); break;
+    case N_FVAR: bprintf(b, "fv_%s", g->fvars[n->var].name); break;
+    case N_FLIT: rc_fconst(b, n->ty, n->ty == T_F32 ? n->fval32 : n->fval); break;
+    case N_FNEG:
+        bprintf(b, "((%s)-", ct);
+        rc_f(g, b, n->a);
+        bputs(b, ")");
+        break;
+    case N_FCAST:
+        bprintf(b, "%s%s(", n->a->ty != T_BOOL && TY[n->a->ty].sgn ? "cvt_s" : "cvt_u", n->ty == T_F32 ? "32" : "");
+        rc(g, b, n->a);
+        bputs(b, ")");
+        break;
+    case N_FCVT:
+        bputs(b, n->ty == T_F32 ? "d2f(" : "((double)");
+        rc_f(g, b, n->a);
+        bputs(b, ")");
+        break;
+    case N_FICAST:
+        rc_f(g, b, n->a); /* the itree, materialised at the cast's type */
+        break;
+    case N_FCALL: {
+        /* only after anf(): the arguments are call-free or temporaries */
+        const Fn *f = &g->fns[n->fn];
+        bprintf(b, "f_%s(", f->name);
+        if (f->np > 0) rc_f(g, b, n->a);
+        if (f->np > 1) {
+            bputs(b, ", ");
+            rc_f(g, b, n->b);
+        }
+        bputc(b, ')');
+        break;
+    }
+    case N_FBIN:
+        bprintf(b, "((%s)(", ct);
+        rc_f(g, b, n->a);
+        bprintf(b, " %s ", ar[n->op]);
+        rc_f(g, b, n->b);
+        bputs(b, "))");
+        break;
+    default: die("internal: rc_f of node kind %d", (int)n->k);
+    }
+}
+
+/* ---- explicit sequencing (M3 calls) ---------------------------------------- */
+
+/* Does evaluating n call a helper or read the global gc (whose value a
+ * helper may change)? Such subtrees are sequenced by anf(); the rest reads
+ * only locals and constants, which no helper writes, so it may stay inline
+ * and be evaluated at any point of its statement. */
+static bool impure(const Gen *g, const Node *n) {
+    if (!n) return false;
+    switch (n->k) {
+    case N_CALL:
+    case N_FCALL: return true;
+    case N_VAR: return g->vars[n->var].global;
+    case N_TEMP: return false;
+    default: return impure(g, n->a) || impure(g, n->b) || impure(g, n->c);
+    }
+}
+
+static Node *temp_node(Gen *g, Ty t) {
+    Node *n = nn(g, N_TEMP, t);
+    n->var = (int)g->ntemp++;
+    return n;
+}
+
+static Node *copy_node(Gen *g, const Node *n) {
+    Node *c = galloc(g, sizeof *c);
+    *c = *n;
+    return c;
+}
+
+/* `T tN = <n>;` (n's children already sequenced); returns tN. */
+static Node *temp_of(Gen *g, Buf *b, const Node *n) {
+    Node *t = temp_node(g, n->ty);
+    bprintf(b, "%s t%d = ", ty_ctype(n->ty), t->var);
+    rc(g, b, n);
+    bputs(b, ";\n");
+    return t;
+}
+
+/* Emit into b the statements that evaluate n strictly left to right and
+ * return a call-free node with its value: n itself when it is pure, else a
+ * temporary. && / || / ternaries become if statements, so only the side
+ * that runs has its calls executed. */
+static Node *anf(Gen *g, Buf *b, const Node *n) {
+    Node *c, *t;
+    if (!impure(g, n)) return (Node *)n;
+    switch (n->k) {
+    case N_VAR:
+        return temp_of(g, b, n);
+    case N_CALL:
+        c = copy_node(g, n);
+        if (c->a) c->a = anf(g, b, n->a);
+        if (c->b) c->b = anf(g, b, n->b);
+        return temp_of(g, b, c);
+    case N_BIN:
+        if (n->op == OP_LAND || n->op == OP_LOR) {
+            Node *x = anf(g, b, n->a), *y;
+            t = temp_node(g, T_BOOL);
+            bprintf(b, "bool t%d = ", t->var);
+            rc_truth(g, b, x);
+            bprintf(b, ";\nif (%st%d) {\n", n->op == OP_LAND ? "" : "!", t->var);
+            y = anf(g, b, n->b);
+            bprintf(b, "t%d = ", t->var);
+            rc_truth(g, b, y);
+            bputs(b, ";\n}\n");
+            return t;
+        }
+        c = copy_node(g, n);
+        c->a = anf(g, b, n->a);
+        c->b = anf(g, b, n->b);
+        return temp_of(g, b, c);
+    case N_TERN: {
+        Node *x = anf(g, b, n->c), *y;
+        t = temp_node(g, n->ty);
+        bprintf(b, "%s t%d;\nif (", TY[n->ty].ctype, t->var);
+        rc_truth(g, b, x);
+        bputs(b, ") {\n");
+        y = anf(g, b, n->a);
+        bprintf(b, "t%d = ", t->var);
+        rc_as(g, b, y, n->ty);
+        bputs(b, ";\n} else {\n");
+        y = anf(g, b, n->b);
+        bprintf(b, "t%d = ", t->var);
+        rc_as(g, b, y, n->ty);
+        bputs(b, ";\n}\n");
+        return t;
+    }
+    case N_UN:
+    case N_CAST:
+        c = copy_node(g, n);
+        c->a = anf(g, b, n->a);
+        return temp_of(g, b, c);
+    case N_FCALL:
+    case N_FBIN:
+    case N_FNEG:
+    case N_FCAST:
+    case N_FCVT:
+    case N_FICAST:
+    case N_F2I:
+    case N_FCMP:
+        /* no short-circuit: operands (arguments) left to right */
+        c = copy_node(g, n);
+        if (n->a) c->a = anf(g, b, n->a);
+        if (n->b) c->b = anf(g, b, n->b);
+        return temp_of(g, b, c);
+    default:
+        die("internal: anf of node kind %d", (int)n->k);
+        return NULL;
     }
 }
 
@@ -2050,7 +3941,8 @@ static void rc_stmt(Gen *g, Buf *b, const Stmt *s, int depth) {
                 bprintf(b, "fputs(\"%s\", %s); ", s->args[i].label, f);
                 continue;
             }
-            bprintf(b, "%s(%s, ", e->ty == T_BOOL ? "pr_b" : TY[e->ty].sgn ? "pr_s" : "pr_u", f);
+            e = anf(g, b, e);
+            bprintf(b, "%s(%s, ", e->ty == T_F64 ? "pr_f" : e->ty == T_F32 ? "pr_f32" : e->ty == T_BOOL ? "pr_b" : TY[e->ty].sgn ? "pr_s" : "pr_u", f);
             rc(g, b, e);
             bputs(b, "); ");
         }
@@ -2062,55 +3954,101 @@ static void rc_stmt(Gen *g, Buf *b, const Stmt *s, int depth) {
     case S_COMPOUND:
     case S_INC:
     case S_DEC:
-        bprintf(b, "v_%s = ", v->name);
-        rc_as(g, b, s->e, v->ty);
-        bputs(b, ";\n");
+        /* a compound target that is the global gc is read (sequenced) before
+         * the right-hand side's calls: load, rhs, store (§4.2) */
+        bputs(b, "{ ");
+        {
+            const Node *e = anf(g, b, s->e);
+            bprintf(b, "v_%s = ", v->name);
+            rc_as(g, b, e, v->ty);
+        }
+        bputs(b, "; }\n");
         break;
-    case S_CHAIN:
-        bprintf(b, "{ %s acc = ", TY[v->ty].ctype);
-        rc_as(g, b, s->e, v->ty);
+    case S_CHAIN: {
+        const Node *e;
+        bprintf(b, "{ %s acc;\n", TY[v->ty].ctype);
+        e = anf(g, b, s->e);
+        bputs(b, "acc = ");
+        rc_as(g, b, e, v->ty);
         bputs(b, ";\n");
         for (i = 0; i < s->nsteps; i++) {
             indent(b, depth + 2);
+            e = anf(g, b, s->steps[i]);
             bputs(b, "acc = ");
-            rc_as(g, b, s->steps[i], v->ty);
+            rc_as(g, b, e, v->ty);
             bputs(b, ";\n");
         }
         indent(b, depth + 2);
         bprintf(b, "v_%s = acc; }\n", v->name);
         break;
+    }
     case S_IF:
+        /* else-if conditions are sequenced inside the else branch, so a
+         * condition's calls run only when it is reached */
+        bputs(b, "{\n");
         for (i = 0; i < s->narms; i++) {
-            bputs(b, i ? " else if (" : "if (");
-            rc_truth(g, b, s->conds[i]);
+            const Node *c = anf(g, b, s->conds[i]);
+            bputs(b, "if (");
+            rc_truth(g, b, c);
             bputs(b, ") {\n");
             rc_block(g, b, &s->bodies[i], depth + 1);
             indent(b, depth + 1);
-            bputc(b, '}');
+            bputs(b, "} else {\n");
         }
-        if (s->has_else) {
-            bputs(b, " else {\n");
-            rc_block(g, b, &s->els, depth + 1);
-            indent(b, depth + 1);
-            bputc(b, '}');
-        }
-        bputc(b, '\n');
+        if (s->has_else) rc_block(g, b, &s->els, depth + 1);
+        for (i = 0; i < s->narms; i++) bputc(b, '}');
+        bputs(b, "\n}\n");
         break;
-    case S_WHILE:
+    case S_WHILE: {
+        const Node *c;
         b->n -= (size_t)(depth + 1) * 4;
         b->d[b->n] = '\0';
         rc_stmt(g, b, s->reset, depth);
         indent(b, depth + 1);
-        bputs(b, "while (");
-        rc_truth(g, b, s->e);
-        bputs(b, ") {\n");
+        bputs(b, "for (;;) {\n");
+        c = anf(g, b, s->e);
+        bputs(b, "if (!");
+        rc_truth(g, b, c);
+        bputs(b, ") break;\n");
         rc_block(g, b, &s->body, depth + 1);
         indent(b, depth + 1);
         bputs(b, "}\n");
         break;
+    }
     case S_COMMENT:
         bprintf(b, "/* %s */\n", s->text);
         break;
+    case S_CALL:
+        bputs(b, "{\n");
+        if (s->e->ty == T_COUNT) {
+            bprintf(b, "f_%s();\n", g->fns[s->e->fn].name);
+        } else {
+            const Node *t = anf(g, b, s->e);
+            if (s->mars) {
+                bprintf(b, "v_%s = ", v->name);
+                rc_as(g, b, t, v->ty);
+                bputs(b, ";\n");
+            } else {
+                bputs(b, "(void)");
+                rc(g, b, t);
+                bputs(b, ";\n");
+            }
+        }
+        bputs(b, "}\n");
+        break;
+    case S_TRACE:
+        bputs(b, "{ fputs(\"trace \", stdout); pr_u(stdout, g_trace); fputs(\" gc \", stdout); "
+                 "pr_s(stdout, v_gc); fputc('\\n', stdout); }\n");
+        break;
+    case S_FASSIGN: {
+        const Node *e;
+        bputs(b, "{ ");
+        e = anf(g, b, s->e);
+        bprintf(b, "fv_%s = ", g->fvars[s->var].name);
+        rc_f(g, b, e);
+        bputs(b, "; }\n");
+        break;
+    }
     }
 }
 
@@ -2123,6 +4061,8 @@ static void rc_program(Gen *g, Buf *b, unsigned index) {
     int i;
     bprintf(b, "/* gen_expr seed %" PRIu64 " program %u */\n", g->o->seed, index);
     bputs(b, ORACLE_PRELUDE);
+    bputs(b, ORACLE_PRELUDE_FLOAT);
+    bputs(b, ORACLE_PRELUDE_W128);
     bputs(b, "static const char PANIC_MSG[] = \"");
     if (g->panic_node) {
         const char *q;
@@ -2137,20 +4077,58 @@ static void rc_program(Gen *g, Buf *b, unsigned index) {
     bputs(b, "static uint64_t pz(uint64_t x) {\n"
              "    if (x == 0) { fflush(stdout); fputs(PANIC_MSG, stderr); fflush(stderr); exit(1); }\n"
              "    return x;\n}\n");
+    if (g->calls) {
+        /* M3: the globals and the helpers, written independently of the
+         * ArnoldC text (trace = trace * 31 + K, wrapping in uint64_t) */
+        bputs(b, "static uint64_t g_trace;\n");
+        bprintf(b, "static int64_t v_gc = %" PRId64 "LL;\n", (int64_t)(g->gc_base * g->gc_mul));
+        for (i = 0; i < g->nfns; i++) {
+            const Fn *f = &g->fns[i];
+            const char *ct = f->k == F_TICK ? "void" : ty_ctype(f->ty);
+            bprintf(b, "static %s f_%s(", ct, f->name);
+            if (f->np == 0) bputs(b, "void");
+            if (f->np > 0) bprintf(b, "%s v", ct);
+            if (f->np > 1) bprintf(b, ", %s w", ct);
+            bprintf(b, ") {\n    g_trace = g_trace * 31u + %uu;\n", f->id);
+            if (f->k == F_BUMP) bprintf(b, "    v_gc = v_gc + %u;\n", f->id);
+            switch (f->k) {
+            case F_ID:
+            case F_BUMP: bputs(b, "    return v;\n"); break;
+            case F_PEEK: bprintf(b, "    return (%s)(v + (%s)v_gc);\n", ct, ct); break;
+            case F_SUB:
+                if (f->ty == T_BOOL) bputs(b, "    return (bool)(v ^ w);\n");
+                else bprintf(b, "    return (%s)(v - w);\n", ct);
+                break;
+            case F_GCNOW: bputs(b, "    return v_gc;\n"); break;
+            case F_TICK: break;
+            }
+            bputs(b, "}\n");
+        }
+    }
     bputs(b, "int main(void) {\n");
     for (i = 0; i < g->nvars; i++) {
         const Var *v = &g->vars[i];
-        bprintf(b, "    %s v_%s = ", TY[v->ty].ctype, v->name);
+        if (v->global) continue;
         if (v->infer) {
-            rc_as(g, b, v->init_e, v->ty);
-        } else if (v->ty == T_BOOL) {
+            const Node *e = anf(g, b, v->init_e);
+            bprintf(b, "    %s v_%s = ", TY[v->ty].ctype, v->name);
+            rc_as(g, b, e, v->ty);
+            bputs(b, ";\n");
+            continue;
+        }
+        bprintf(b, "    %s v_%s = ", TY[v->ty].ctype, v->name);
+        if (v->ty == T_BOOL) {
             bputs(b, v->init ? "true" : "false");
         } else {
             rc_lit(b, v->ty, v->init);
         }
         bputs(b, ";\n");
     }
-    for (i = 0; i < g->nvars; i++) bprintf(b, "    (void)v_%s;\n", g->vars[i].name);
+    for (i = 0; i < g->nvars; i++)
+        if (!g->vars[i].global) bprintf(b, "    (void)v_%s;\n", g->vars[i].name);
+    for (i = 0; i < (g->floats ? g->nfv : 0); i++)
+        bprintf(b, "    %s fv_%s = %a; (void)fv_%s;\n", ty_ctype(g->fvars[i].ty), g->fvars[i].name, g->fvars[i].init,
+                g->fvars[i].name);
     rc_block(g, b, &g->top, 0);
     bputs(b, "    return 0;\n}\n");
 }
@@ -2177,6 +4155,8 @@ static void add_panic(Gen *g) {
     s = ns(g, S_ASSIGN);
     s->var = v;
     s->e = div;
+    if (div->op == OP_ADD) div->b->panic = true;
+    else div->panic = true;
     g->panic_node = div->op == OP_ADD ? div->b : div;
     block_push(g, &g->top, s);
 }
@@ -2193,20 +4173,31 @@ static unsigned generate(const Opts *o, unsigned index, const char *path, Buf *a
     g.rng.s = o->seed * 0x9E3779B97F4A7C15ull + index * 0xD1B54A32D192ED03ull + 0x1234567u;
     (void)rng_next(&g.rng);
     g.env_known = true;
+    g.gc = -1;
     gen_decls(&g);
     while (g.nexpr < o->per_prog) gen_stmts(&g, &g.top, 1);
+    if (g.calls) block_push(&g, &g.top, ns(&g, S_TRACE)); /* exec'd by the re-run below */
     if (o->panics && pct(&g.rng, 25)) add_panic(&g);
     /* Re-run the whole program from the initial values: the immediate
      * execution above must agree with a clean run. */
     {
         Buf first_out = g.out, first_err = g.err;
+        uint64_t trace1 = g.trace, gc1 = g.calls ? g.vars[g.gc].val : 0;
         int i;
         memset(&g.out, 0, sizeof g.out);
         memset(&g.err, 0, sizeof g.err);
         for (i = 0; i < g.nvars; i++) g.vars[i].val = g.vars[i].init;
+        for (i = 0; i < g.nfv; i++) g.fvars[i].val = g.fvars[i].init;
+        if (g.calls) {
+            /* as after main's declarations (their initialisers call helpers) */
+            g.trace = g.trace_decl;
+            g.vars[g.gc].val = g.gc_decl;
+        }
         exec_block(&g, &g.top);
         if (g.panic_node && !g.panicked) die("internal: the deliberate division by zero did not divide by zero");
-        /* (the first run never executed the panic statement, which prints nothing) */
+        /* (the first run never executed the panic statement, which prints
+         * nothing, nor the final trace line, which is appended to it) */
+        if (g.calls) bprintf(&first_out, "trace %" PRIu64 " gc %" PRId64 "\n", trace1, s64(gc1));
         if (g.zero_div || first_out.n != g.out.n || first_err.n != g.err.n ||
             (first_out.n && memcmp(first_out.d, g.out.d, first_out.n) != 0) ||
             (first_err.n && memcmp(first_err.d, g.err.d, first_err.n) != 0))
@@ -2472,10 +4463,13 @@ static int run_one(Harness *h, unsigned index) {
     push_arg(&argv, &argc, "-std=c11");
     push_arg(&argv, &argc, "-O0");
     push_arg(&argv, &argc, "-fwrapv");
+    push_arg(&argv, &argc, "-ffp-contract=off");
+    push_arg(&argv, &argc, "-frounding-math"); /* gcc: no sign-dependent folds (src/driver/cc.c) */
     push_arg(&argv, &argc, "-w");
     push_arg(&argv, &argc, "-o");
     push_arg(&argv, &argc, f_or);
     push_arg(&argv, &argc, f_c);
+    push_arg(&argv, &argc, "-lm");
     push_arg(&argv, &argc, NULL);
     p = run_proc(argv, f_co, f_ce, h->timeout * 6);
     if (!p.ok || p.status != 0) {
@@ -2578,9 +4572,10 @@ done : {
     Buf r = {0};
     bprintf(&r, "%s %u\n", result == R_PASS ? "PASS" : result == R_GEN ? "GENERATOR" : "FAIL", nexpr);
     if (result != R_PASS) {
-        bprintf(&r, "program %u: %s (reproduce: gen_expr --seed %" PRIu64 " --start %u --count %u --per-prog %u%s%s)\n",
+        bprintf(&r, "program %u: %s (reproduce: gen_expr --seed %" PRIu64 " --start %u --count %u --per-prog %u%s%s%s%s%s%s)\n",
                 index, base, h->o.seed, index, h->o.per_prog, h->o.per_prog,
-                !h->o.untyped_sub ? " --no-untyped-sub" : "", !h->o.panics ? " --no-panics" : "");
+                !h->o.untyped_sub ? " --no-untyped-sub" : "", !h->o.panics ? " --no-panics" : "",
+                !h->o.stmts ? " --no-stmts" : "", !h->o.ctrl ? " --no-ctrl" : "", !h->o.calls ? " --no-calls" : "", !h->o.floats ? " --no-floats" : "");
         bput(&r, rep.d ? rep.d : "", rep.n);
     }
     write_file(f_res, &r);
@@ -2607,7 +4602,8 @@ done : {
 static void usage(FILE *f) {
     fputs("usage: gen_expr --seed S --count N --out DIR [--per-prog K] [--start I] [--arnoldc PATH]\n"
           "                [--cc CC] [--jobs J] [--strict-c] [--keep] [--max-show M] [--timeout SECS]\n"
-          "                [--no-untyped-sub] [--no-stmts] [--no-ctrl] [--no-panics] [--quiet]\n"
+          "                [--no-untyped-sub] [--no-stmts] [--no-ctrl] [--no-panics] [--no-calls]\n"
+          "                [--no-floats] [--quiet]\n"
           "N counts expressions; without --arnoldc only the generator and its C oracle are checked.\n",
           f);
 }
@@ -2649,6 +4645,8 @@ int main(int argc, char **argv) {
     h.o.stmts = true;
     h.o.ctrl = true;
     h.o.panics = true;
+    h.o.calls = true;
+    h.o.floats = true;
     h.jobs = (unsigned)default_jobs();
     h.max_show = 3;
     h.timeout = 20;
@@ -2677,6 +4675,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--no-stmts")) h.o.stmts = false;
         else if (!strcmp(a, "--no-ctrl")) h.o.ctrl = false;
         else if (!strcmp(a, "--no-panics")) h.o.panics = false;
+        else if (!strcmp(a, "--no-calls")) h.o.calls = false;
+        else if (!strcmp(a, "--no-floats")) h.o.floats = false;
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(stdout); return 0; }
         else { usage(stderr); die("unknown argument `%s`", a); }
 #undef NEEDV

@@ -1,0 +1,24 @@
+// The loop variable is a fresh variable of each loop, in the loop's own
+// scope: two loops may reuse a name, the name is not visible after the loop,
+// and a nested loop's variable is independent of the outer one's.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE total: i32
+TWO WEEKS i FROM 0 UNTIL 3
+    TWO WEEKS j FROM i UNTIL 3
+        GET TO THE CHOPPER total GET UP 1
+        WHISPER TO THE HAND i, j, " "
+    CHILL
+CHILL
+TALK TO THE HAND "| pairs=", total
+TWO WEEKS i: i64 FROM 10 UNTIL 12
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| second i"
+HEY CHRISTMAS TREE i: i32 YOU SET US UP 77
+TALK TO THE HAND "outer i=", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 00 01 02 11 12 22 | pairs=6
+// 10 11 | second i
+// outer i=77
+// EXPECT-STDOUT-END

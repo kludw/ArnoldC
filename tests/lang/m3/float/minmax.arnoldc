@@ -1,0 +1,17 @@
+// @min / @max of a float type give its finite extremes, -FLT_MAX / FLT_MAX
+// and -DBL_MAX / DBL_MAX (never infinity, never a denormal; M3 brief (b)),
+// as constants usable in constant contexts.
+ICE TO SEE YOU BIGGEST YOU SET US UP @max(f64)
+IT'S SHOWTIME
+TALK TO THE HAND @min(f32), " ", @max(f32)
+TALK TO THE HAND @min(f64), " ", @max(THE ICE AGE)
+TALK TO THE HAND BIGGEST == @max(f64), " ", BIGGEST HE HAD TO SPLIT 2.0 < @max(f64)
+HEY CHRISTMAS TREE x: f64 YOU SET US UP @max(f32)
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// -3.4028235e+38 3.4028235e+38
+// -1.7976931348623157e+308 1.7976931348623157e+308
+// 1 1
+// 3.4028234663852886e+38
+// EXPECT-STDOUT-END

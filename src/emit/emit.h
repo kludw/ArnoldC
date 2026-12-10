@@ -5,11 +5,15 @@
  *   2. the verbatim text of runtime/arnold_rt_api.h (from the embedded files,
  *      embedded_find("runtime/arnold_rt_api.h")) -- never a #include, and no
  *      libc headers;
- *   3. prototypes, then one `static` C function per LFunc (names from
- *      mangle.h; MANGLE_MAIN_FUNC for IT'S SHOWTIME), every statement
- *      preceded by `#line N "file"`;
- *   4. if the program has a main: `int main(int argc, char **argv)` calling
- *      ar_rt_init(argc, argv), the main function, then returning 0.
+ *   3. (M3) one `static` object per global variable with a constant
+ *      initialiser (mangle_global_var), then prototypes of every function
+ *      (so order and mutual recursion do not matter), then one `static` C
+ *      function per LFunc (names from mangle.h; MANGLE_MAIN_FUNC for IT'S
+ *      SHOWTIME), every statement preceded by `#line N "file"`;
+ *   4. `int main(int argc, char **argv)` calling ar_rt_init(argc, argv),
+ *      then the main function (or the legacy entry method) and returning 0
+ *      -- or, for an IT'S SHOWTIME that gives an i32 (M3), returning its
+ *      value as the exit status.
  * The result must compile with `cc -std=c11 -Wall -Wextra -Wpedantic -Werror`.
  */
 #ifndef ARNOLDC_EMIT_EMIT_H

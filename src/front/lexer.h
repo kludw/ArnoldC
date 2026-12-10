@@ -18,12 +18,48 @@
  *              no digits (`0x`), or a digit outside the base (`0b102`,
  *              `0xFG`) is E0008; a value over UINT64_MAX is E0008. Digits
  *              running into letters otherwise (`1VAR`) stay E0012. Float
- *              forms (1.5, 1e9) stay E0199 until M3. Leading zeros are
+ *              forms are TK_FLOAT from M3 (below). Leading zeros are
  *              decimal (`007` is 7, as in 1.x; there are no octal
  *              literals, `0o17` is E0012). A literal written with `_`
  *              carries TF_DIGIT_SEP (so --std=t1 can reject it, E0109,
  *              like radix != 10). Every malformed literal is one
  *              TK_ERROR token.
+ *   TK_FLOAT   M3 floating-point literal, never signed (v.f = value as a
+ *              double, Token.f32 = the same decimal text rounded directly to
+ *              float). Grammar (decimal only):
+ *                  digits '.' digits [exp]  |  digits exp
+ *                  exp    := ('e' | 'E') ['+' | '-'] digits
+ *                  digits := [0-9] ([0-9] | '_' [0-9])*     (`_` only between
+ *                                                          two digits, as in
+ *                                                          integers: TF_DIGIT_SEP)
+ *              so 1.5, 1e9, 2.5e-3, 1_000.5, 1E+3 and 007.5 are floats. The
+ *              value is computed by removing the `_` separators and calling
+ *              strtod (v.f) and strtof (Token.f32) on the text: both are
+ *              correctly rounded (round-to-nearest-even) on glibc and on
+ *              macOS, so a literal converted to f32 is rounded ONCE, from
+ *              the decimal text, never double-rounded through f64.
+ *              Errors (each one TK_ERROR covering the whole malformed run of
+ *              word characters, '.' and exponent sign, reported once):
+ *                E0014  `1.` (a '.' after digits that is not followed by a
+ *                       digit: write `1.0`), `.5` (a '.' immediately followed
+ *                       by a digit where no operand ends before it: the
+ *                       previous byte is not a word character, `)` or `]`;
+ *                       write `0.5`), `1e`, `1e+` (exponent without digits),
+ *                       a misplaced `_` (`1_.5`, `1._5`, `1.5_`), and a
+ *                       finite literal whose value overflows f64 (strtod
+ *                       returns +-HUGE_VAL: `1e400`); an underflow to a
+ *                       subnormal or to zero (`1e-400`) is accepted silently,
+ *                       as in C;
+ *                E0012  a float running into letters (`1.5x`, `1e5f`; there
+ *                       are no suffixes);
+ *                E0008  hexadecimal floats (`0x1p3`: `p` is not a hex
+ *                       digit), with a note that hex floats are not
+ *                       supported.
+ *              --std=t1 lexes floats too; the parser rejects them (E0109).
+ *              The `-` of `-1.5` is a separate TK_MINUS (folded by the
+ *              parser, see parse_expr.h). TF_DIGIT_AFTER is set on a TK_MINUS
+ *              immediately followed by a digit whether an int or a float
+ *              follows (the legacy atom-list rule only accepts TK_INT).
  *   TK_STRING  "..." with C escapes (\n \t \r \a \b \f \v \\ \" \' \?
  *              \ooo \xHH \uXXXX \UXXXXXXXX); a bad escape is E0010 and the
  *              token stays a TK_STRING. Raw newlines are allowed inside the
@@ -63,7 +99,8 @@
  *
  * Lexical errors/warnings are reported by the lexer itself into c->diag:
  * E0003 (non-ASCII outside literals/comments), E0006, E0007, E0008, E0009,
- * E0010, E0012 (digits running into letters: `1VAR`), W0002 (missing comma, token still produced with TF_MISSING_PUNCT),
+ * E0010, E0012 (digits running into letters: `1VAR`), E0014 (malformed float
+ * literal, M3), W0002 (missing comma, token still produced with TF_MISSING_PUNCT),
  * W0004 (invalid UTF-8 in a literal or comment), E0013 (char literal that is
  * not one byte). `//` comments are skipped.
  *
@@ -131,6 +168,7 @@ typedef enum TokenKind {
     TK_ERROR,
     TK_IDENT,
     TK_INT,
+    TK_FLOAT,     /* M3: 1.5, 1e9 (v.f, Token.f32) */
     TK_STRING,
     TK_CHAR,      /* 'A', '\n' (v.i = byte value) */
     TK_INTRINSIC, /* @min, @max (v.s = name without '@') */
@@ -188,7 +226,7 @@ enum {
     TF_DIGIT_AFTER   = 1u << 2, /* TK_MINUS immediately followed by a digit */
     TF_MISSING_PUNCT = 1u << 3, /* phrase accepted without its ',' / '!' (W0002 reported) */
     TF_RESPLIT       = 1u << 4, /* token produced by lex_resplit */
-    TF_DIGIT_SEP     = 1u << 5, /* TK_INT written with `_` separators (1_000) */
+    TF_DIGIT_SEP     = 1u << 5, /* TK_INT / TK_FLOAT written with `_` separators (1_000) */
     TF_NL_BEFORE     = 1u << 6  /* first token of a physical line whose NEWLINE
                                    was suppressed (inside an open bracket) */
 };
@@ -199,6 +237,10 @@ typedef struct Token {
     uint16_t nwords;     /* keyword tokens: number of trie edges matched
                             (words and in-phrase punctuation); 1 otherwise */
     uint8_t radix;       /* TK_INT: 10, 16 or 2 (0 in hand-made tokens means 10) */
+    float f32;           /* TK_FLOAT (M3): the literal's text rounded directly to
+                            float by strtof (+-inf when it overflows f32 although
+                            v.f is finite: sema reports E0310 if the constant is
+                            converted to f32). 0 for other tokens. */
     Span span;           /* whole token (for strings: including quotes) */
     const Span *word_spans; /* keyword tokens: nwords spans (arena); NULL otherwise.
                             For a missing-comma match there is no span for
@@ -206,7 +248,8 @@ typedef struct Token {
     union {
         uint64_t i;      /* TK_INT: value (TK_INT never includes a sign);
                             TK_CHAR: byte value 0..255 */
-        double f;        /* reserved for float literals (M3) */
+        double f;        /* TK_FLOAT (M3): value (strtod of the text without
+                            `_`; finite, >= 0) */
         StrId s;         /* TK_IDENT: name; TK_STRING: decoded bytes
                             (intern_len = length, may contain NUL);
                             TK_INTRINSIC: name without '@';
@@ -302,7 +345,9 @@ Token *lex_resplit(struct Compiler *c, const Token *tok, size_t *count);
  * where KIND is token_kind_name(), payload is: keyword phrase in quotes plus
  * " words=" and each word as line:col joined by ',' (plus " missing-punct"
  * when TF_MISSING_PUNCT); identifier name; integer value in decimal (plus
- * " hex" / " bin" for radix 16 / 2); CHAR: the byte value in decimal;
+ * " hex" / " bin" for radix 16 / 2); FLOAT (M3): the value printed with
+ * "%.17g" (deterministic on glibc and macOS) plus " f32=" and Token.f32
+ * printed with "%.9g"; CHAR: the byte value in decimal;
  * INTRINSIC: "@name"; SHUT_UP: the keyword payload plus " text=" and the
  * comment in quotes (ESC_SHOW); string
  * bytes in quotes escaped with ESC_SHOW; for MINUS the flags " space-before"

@@ -23,8 +23,18 @@
  *   ternary        branch c Lthen Lelse ; Lthen: set %t = a ; jump Lend ;
  *                  Lelse: set %t = b ; Lend:   (%t assigned once per arm)
  *   conversions    EXPR_CONV / EXPR_CAST -> (conv T a); identities dropped;
- *                  constant operands folded
+ *                  integer constant operands folded
  *   @min / @max    (T min) / (T max)
+ *   M3
+ *   floats         (f32 / f64 constants, + - * / % and comparisons as pure
+ *                  LE_BINARY: float / and % never panic, so they need no
+ *                  temp of their own; unary minus; conversions as LE_CONV,
+ *                  emit_c saturates float -> integer)
+ *   globals        @g (LE_GLOBAL); a constant's every use is folded (S17)
+ *   calls          f(args): arguments left to right (each saved into a temp
+ *                  when a later one needs statements), converted to the
+ *                  parameter types, then `call %t = f(...)`; the call's value
+ *                  is %t, so an operand lowered before it is saved first
  * ORDER (§4.2): operands are lowered left to right. Before lowering an
  * operand that needs statements, every operand already lowered that is not
  * a constant or a temp is saved into a temp (lower_spill), so the statements
@@ -61,12 +71,18 @@
  *                                         dialect: a full expression on the
  *                                         step line) is lowered with branches.
  */
+#include <float.h>
+#include <string.h>
+
 #include "lir/lower_internal.h"
 #include "sema/types.h"
 
 static Arena *arena(Lowerer *L) { return &L->c->arena; }
 
-static LExpr *zero(Lowerer *L, LType t) { return lir_int(arena(L), t == LT_VOID ? LT_I32 : t, 0); }
+static LExpr *zero(Lowerer *L, LType t) {
+    if (ltype_is_float(t)) return lir_float(arena(L), t, 0.0);
+    return lir_int(arena(L), t == LT_VOID ? LT_I32 : t, 0);
+}
 
 static bool is_comparison(BinOp op) {
     return op == BIN_EQ || op == BIN_NE || op == BIN_LT || op == BIN_LE || op == BIN_GT || op == BIN_GE;
@@ -101,18 +117,27 @@ LType lower_expr_ltype(const Expr *e) {
 /* Has sema folded e to a constant of a concrete type? */
 static bool folded(const Expr *e) { return e->cv.known && e->type && ltype_of(e->type) != LT_VOID; }
 
+LExpr *lower_const(Lowerer *L, const Expr *e, LType t) {
+    if (ltype_is_float(t)) return lir_float(arena(L), t, e->cv.f);
+    return lir_int(arena(L), t == LT_VOID ? LT_I32 : t, e->cv.bits);
+}
+
 bool lower_needs_stmts(const Expr *e) {
     if (!e || folded(e)) return false;
     switch (e->kind) {
     case EXPR_BINARY:
-        if (e->binary.op == BIN_DIV || e->binary.op == BIN_MOD) return true;
+        /* integer / and % may panic (own temp); float ones never do */
+        if ((e->binary.op == BIN_DIV || e->binary.op == BIN_MOD) && !ltype_is_float(lower_expr_ltype(e)))
+            return true;
         return lower_needs_stmts(e->binary.lhs) || lower_needs_stmts(e->binary.rhs);
     case EXPR_UNARY: return lower_needs_stmts(e->unary.operand);
     case EXPR_TERNARY: return true;
+    case EXPR_CALL: return true; /* M3: LS_CALL */
     case EXPR_CAST: return lower_needs_stmts(e->cast.operand);
     case EXPR_CONV: return lower_needs_stmts(e->conv.operand);
     case EXPR_ERROR: case EXPR_INT: case EXPR_BOOL: case EXPR_STRING: case EXPR_NAME:
-    case EXPR_CHAIN: case EXPR_CALL: case EXPR_READ_INT: case EXPR_INTRINSIC:
+    case EXPR_CHAIN: case EXPR_READ_INT: case EXPR_INTRINSIC:
+    case EXPR_FLOAT:
         break;
     }
     return false;
@@ -144,7 +169,7 @@ static void branch(Lowerer *L, LExpr *cond, LLabelId t, LLabelId f) {
 }
 
 LExpr *lower_spill(Lowerer *L, LExpr *e) {
-    if (!e || e->kind == LE_INT || e->kind == LE_TEMP) return e;
+    if (!e || e->kind == LE_INT || e->kind == LE_FLOAT || e->kind == LE_TEMP) return e;
     return set_temp(L, e);
 }
 
@@ -161,6 +186,8 @@ static LExpr *convert(Lowerer *L, LType to, LExpr *x) {
     if (x->type == to || to == LT_VOID) return x;
     if (x->kind == LE_INT && (ltype_is_int(x->type) || x->type == LT_BOOL) && (ltype_is_int(to) || to == LT_BOOL))
         return lir_int(arena(L), to, norm_bits(to, norm_bits(x->type, x->imm)));
+    /* f32 -> f64 is exact (other float conversions are emit_c's business) */
+    if (x->kind == LE_FLOAT && x->type == LT_F32 && to == LT_F64) return lir_float(arena(L), to, x->fimm);
     return lir_conv(arena(L), to, x);
 }
 
@@ -220,7 +247,8 @@ static LExpr *lower_binary(Lowerer *L, const Expr *e, LType t) {
     if (lower_needs_stmts(e->binary.rhs)) a = lower_spill(L, a);
     b = lower_expr(L, e->binary.rhs);
     if (is_comparison(op)) return lir_binary_at(arena(L), op, LT_BOOL, a, b, op_span);
-    if (op == BIN_DIV || op == BIN_MOD) return set_temp(L, lir_binary_at(arena(L), op, t, a, b, op_span));
+    if ((op == BIN_DIV || op == BIN_MOD) && !ltype_is_float(t))
+        return set_temp(L, lir_binary_at(arena(L), op, t, a, b, op_span));
     return narrow(L, lir_binary_at(arena(L), op, t, a, b, op_span));
 }
 
@@ -275,9 +303,15 @@ static LExpr *lower_ternary(Lowerer *L, const Expr *e, LType t) {
 
 static LExpr *lower_intrinsic(Lowerer *L, const Expr *e, LType t) {
     const struct Type *ty = e->intrinsic.type_arg ? e->intrinsic.type_arg->type : NULL;
-    if (!ty || !type_is_integer(ty) || (e->intrinsic.which != INTR_MIN && e->intrinsic.which != INTR_MAX)) {
+    if (!ty || !(type_is_integer(ty) || type_is_float(ty)) ||
+        (e->intrinsic.which != INTR_MIN && e->intrinsic.which != INTR_MAX)) {
         lower_ice(L, e->span, "unresolved intrinsic (sema guarantees S9, S11)");
         return zero(L, t);
+    }
+    if (type_is_float(ty)) {
+        /* the finite extremes (S25), never infinity */
+        double m = ltype_of(ty) == LT_F32 ? (double)FLT_MAX : DBL_MAX;
+        return lir_float(arena(L), ltype_of(ty), e->intrinsic.which == INTR_MIN ? -m : m);
     }
     return lir_int(arena(L), ltype_of(ty), e->intrinsic.which == INTR_MIN ? type_min_bits(ty) : type_max_bits(ty));
 }
@@ -293,9 +327,12 @@ static LExpr *lower_expr_node(Lowerer *L, const Expr *e) {
         return zero(L, LT_I32);
     }
     t = lower_expr_ltype(e);
-    if (folded(e)) return lir_int(arena(L), t, e->cv.bits);
+    if (folded(e)) return lower_const(L, e, t);
     switch (e->kind) {
     case EXPR_INT:
+        if (e->type && ltype_is_float(t)) /* untyped constant at a float type (S2') */
+            return lir_float(arena(L), t, e->int_lit.negative ? -(double)e->int_lit.magnitude
+                                                                : (double)e->int_lit.magnitude);
         if (!e->type) {
             /* hand-built legacy atom (G6: int_lit.value is the final i32
              * value; the parser guarantees the i32 range) */
@@ -311,7 +348,16 @@ static LExpr *lower_expr_node(Lowerer *L, const Expr *e) {
     case EXPR_BOOL:
         return lir_int(arena(L), t, e->bool_lit.value ? 1 : 0);
     case EXPR_NAME: {
-        LLocalId id = lower_name_local(L, e);
+        LLocalId id;
+        if (e->sym && e->sym->kind == SYM_GLOBAL) {
+            LTarget g = lower_target(L, e);
+            return lower_target_load(L, g);
+        }
+        if (e->sym && e->sym->kind == SYM_CONST) {
+            lower_ice(L, e->span, "reference to a constant that was not folded (sema guarantee S17)");
+            return zero(L, t);
+        }
+        id = lower_name_local(L, e);
         if (id == UINT32_MAX) return zero(L, t);
         return lir_local(arena(L), L->fn, id);
     }
@@ -332,14 +378,73 @@ static LExpr *lower_expr_node(Lowerer *L, const Expr *e) {
     case EXPR_ERROR:
         lower_ice(L, e->span, "error node reached lowering (sema guarantee G7)");
         return zero(L, t);
+    case EXPR_FLOAT:
+        /* folded by sema (S2'); a hand-built literal still lowers */
+        if (!ltype_is_float(t)) break;
+        return lir_float(arena(L), t, t == LT_F32 ? (double)e->float_lit.value_f32 : e->float_lit.value);
+    case EXPR_CALL: {
+        bool ok = true;
+        LExpr *v = lower_call(L, e, true, &ok);
+        if (v) return v;
+        if (ok) lower_ice(L, e->span, "a call without a value used as an operand (sema guarantee S13)");
+        return zero(L, t);
+    }
     case EXPR_STRING:
     case EXPR_CHAIN:
-    case EXPR_CALL:
     case EXPR_READ_INT:
         break;
     }
     lower_ice(L, e->span, "expected a value expression");
     return zero(L, t);
+}
+
+LExpr **lower_arg_list(Lowerer *L, Expr *const *args, size_t n) {
+    LExpr **vals = NULL;
+    size_t i, last_stmts = 0; /* 1 + index of the last argument needing statements */
+    for (i = 0; i < n; i++)
+        if (lower_needs_stmts(args[i])) last_stmts = i + 1;
+    for (i = 0; i < n; i++) {
+        LExpr *v = NULL;
+        if (args[i] && args[i]->kind != EXPR_STRING) {
+            v = lower_expr(L, args[i]);
+            if (i + 1 < last_stmts) v = lower_spill(L, v);
+        }
+        vec_push(arena(L), vals, v);
+    }
+    return vals;
+}
+
+LExpr *lower_call(Lowerer *L, const Expr *call, bool keep, bool *ok) {
+    Arena *a = arena(L);
+    const Symbol *fs = call && call->kind == EXPR_CALL && call->call.callee ? call->call.callee->sym : NULL;
+    const LFunc *callee;
+    LExpr **args;
+    LTempId dst = 0;
+    LStmt *ls;
+    size_t i, n;
+    if (!fs || fs->kind != SYM_FUNC || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] ||
+        L->by_decl[fs->index]->is_main) {
+        lower_ice(L, call ? call->span : span_none(), "call to an unresolved method (sema guarantee G3)");
+        if (ok) *ok = false;
+        return NULL;
+    }
+    callee = L->by_decl[fs->index];
+    n = vec_len(call->call.args);
+    if (n != callee->nparams) {
+        lower_ice(L, call->span, "call does not match the method's signature (sema guarantee G4 / S13)");
+        if (ok) *ok = false;
+        return NULL;
+    }
+    /* arguments strictly left to right (§4.2); each converted to its
+     * parameter's type (sema already made conversions explicit, S13) */
+    args = lower_arg_list(L, call->call.args, n);
+    for (i = 0; i < n; i++) args[i] = lower_coerce(L, callee->locals[i].type, args[i]);
+    if (keep && callee->ret != LT_VOID) dst = lir_new_temp(a, L->fn, callee->ret);
+    ls = lir_stmt(a, L->fn, LS_CALL, L->stmt_span);
+    ls->call.dst = dst;
+    ls->call.callee = callee;
+    ls->call.args = args;
+    return dst ? lir_temp(a, L->fn, dst) : NULL;
 }
 
 /* Every pure tree handed out is at most LIR_MAX_EXPR_DEPTH tall: a taller

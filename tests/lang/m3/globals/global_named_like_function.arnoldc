@@ -1,0 +1,19 @@
+// A global with the same name as a function is allowed with warning W0205
+// (§4.4): legacy call forms look in the function namespace first, a
+// parenthesised call uses the function too (the global is not callable),
+// and the name as an operand is the global.
+HEY CHRISTMAS TREE square: i32 YOU SET US UP 7
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r: i32
+GET YOUR ASS TO MARS r
+DO IT NOW square 5
+TALK TO THE HAND "legacy call ", r, " global ", square
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY square
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x
+GIVE THESE PEOPLE AIR
+    I'LL BE BACK x YOU'RE FIRED x
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0205 @5
+// EXPECT-STDOUT: legacy call 25 global 7

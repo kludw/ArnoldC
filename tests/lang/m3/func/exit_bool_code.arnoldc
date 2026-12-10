@@ -1,0 +1,6 @@
+// The code of I WON'T BE BACK may be a bool (1 / 0) or any integer type.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE failed: bool YOU SET US UP 3 > 2
+I WON'T BE BACK failed
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1

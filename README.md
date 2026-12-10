@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`. The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -131,3 +131,17 @@ Increment `IT'S TURBO TIME x`, Decrement `HE'LL LIVE x`, compound assignment `GE
 PrintWithoutNewline `WHISPER TO THE HAND`, PrintToStderr `DILLON! YOU SON OF A BITCH`, Comment `SHUT UP` (or `//`)
 
 Types `MILK IS FOR BABIES` (`i8`), `YOU'RE ONE UGLY MOTHERFUCKER` (`i32`), `BIG MISTAKE` (`i64`), `TRUE LIES` (`bool`): `HEY CHRISTMAS TREE kills: BIG MISTAKE YOU SET US UP 0`
+
+Functions get typed: `LISTEN TO ME VERY CAREFULLY gcd(a: i64, b: i64) GIVE THESE PEOPLE AIR i64`, called like `gcd(a, b)` anywhere an expression goes
+
+ForLoop `TWO WEEKS i FROM 0 UNTIL 10 BY 2` ... `CHILL` (it will be back in two weeks, and never one iteration later)
+
+WhileStep `STICK AROUND i < n ONE MORE REP IT'S TURBO TIME i`, DoWhile `COME ON DO IT` ... `DO IT AGAIN cond`
+
+Break `GET OUT`, Continue `DON'T DISTURB MY FRIEND HE'S DEAD TIRED`, LoopLabel `LET'S PARTY outer`
+
+Switch `WHO IS YOUR DADDY AND WHAT DOES HE DO x`, Case `MY DADDY IS 1, 2`, Default `YOU LACK DISCIPLINE`, EndSwitch `STOP WHINING` (no fallthrough, no crying)
+
+Constant `ICE TO SEE YOU MAX: i32 YOU SET US UP 100`, Exit `I WON'T BE BACK 3`
+
+Floats `f32`, `f64` alias `THE ICE AGE`: `HEY CHRISTMAS TREE temperature: THE ICE AGE YOU SET US UP -273.15`

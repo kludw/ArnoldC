@@ -838,7 +838,7 @@ static void test_guidance(TestState *ts) {
     parse_t2(&fx, "IT'S SHOWTIME\n"
                   "TALK TO THE HAND a GET UP\n"         /* 2: E0112 after GET UP */
                   "TALK TO THE HAND a GET UP TRUE LIES\n" /* 3: E0112, a type */
-                  "TALK TO THE HAND f(1)\n"             /* 4: E0199 call */
+                  "TALK TO THE HAND (f)(1)\n"           /* 4: E0199 call of a non-name (M5) */
                   "TALK TO THE HAND a[1]\n"             /* 5: E0199 index */
                   "TALK TO THE HAND s.f\n"              /* 6: E0199 member */
                   "TALK TO THE HAND *p\n"               /* 7: E0199 deref */
@@ -846,7 +846,7 @@ static void test_guidance(TestState *ts) {
                   "TALK TO THE HAND ()\n"               /* 9: E0112 */
                   "TALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
     {
-        static const WantDiag want[] = {{DIAG_E0112, 2, 26}, {DIAG_E0112, 3, 27}, {DIAG_E0199, 4, 19},
+        static const WantDiag want[] = {{DIAG_E0112, 2, 26}, {DIAG_E0112, 3, 27}, {DIAG_E0199, 4, 21},
                                         {DIAG_E0199, 5, 19}, {DIAG_E0199, 6, 19}, {DIAG_E0199, 7, 18},
                                         {DIAG_E0199, 8, 18}, {DIAG_E0112, 9, 19}};
         expect_diags(ts, &fx, want, 8, "E0112 / E0199");
@@ -1153,15 +1153,18 @@ static void test_later_syntax(TestState *ts) {
         const char *src;
         unsigned line, col;
     } cases[] = {
-        {"LISTEN TO ME VERY CAREFULLY f(a: i64)\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 1, 30},
-        {"LISTEN TO ME VERY CAREFULLY f\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a: i32\n"
-         "TALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
-         2, 53},
-        {"LISTEN TO ME VERY CAREFULLY f\nGIVE THESE PEOPLE AIR i64\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 2,
-         23},
-        {"IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
+        /* M3 forms (typed headers, main's exit status, calls in
+         * expressions) are tested in test_parse_m3.c; these stay later */
+        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK THERE IS NO BATHROOM\nTALK TO THE HAND \"a\"\n"
+         "HASTA LA VISTA, BABY\n",
+         1, 55},
+        {"IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\nTALK TO THE HAND \"a\"\n"
+         "YOU HAVE BEEN TERMINATED\n",
+         2, 1},
+        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 13},
+        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
         {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
-        {"IT'S SHOWTIME\nTALK TO THE HAND f(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 19},
+        {"IT'S SHOWTIME\nTALK TO THE HAND (f)(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 21},
         {"IT'S SHOWTIME\nHEY CHRISTMAS TREE p: *i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 23},
         {"IT'S SHOWTIME\nIT'S TURBO TIME a[0]\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18},
     };
@@ -1386,6 +1389,9 @@ static bool legacy_block_ok(const Block *b) {
             if (!legacy_expr_ok(s->ret.value)) return false;
             break;
         case STMT_ERROR: return false;
+        case STMT_FOR: case STMT_DO_WHILE: case STMT_BREAK: case STMT_CONTINUE: case STMT_SWITCH:
+        case STMT_EXIT:
+            return false; /* M3 forms are never legacy */
         }
     }
     return true;

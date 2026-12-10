@@ -1,0 +1,9 @@
+// `TWO WEEKS i: FROM ...` (the type after `:` is missing) is E0114 at the
+// header word, not "expected `FROM`" further on; the rest of the header
+// still parses.
+IT'S SHOWTIME
+TWO WEEKS i: FROM 0 UNTIL 3
+TALK TO THE HAND i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0114 @5:14 "expected a type after `:`, found the header word `FROM`"

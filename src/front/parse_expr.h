@@ -127,6 +127,211 @@
  * NEWLINES are suppressed by the lexer inside ( [ {, so a parenthesised
  * expression or a cast may span lines.
  * ======================================================================
+ *
+ * M3 GRAMMAR ("TWO WEEKS"; P1). Extends the M2 grammar above. Under
+ * --std=t1 every M3-only form is E0109 "not part of ArnoldC 1.x" (once per
+ * construct, Dialect.new_syntax false), exactly like M2 forms; what 1.x
+ * itself accepted (legacy methods, DO IT NOW, GET YOUR ASS TO MARS,
+ * I'LL BE BACK in methods, ...) keeps its M1 behaviour. Forms of later
+ * milestones stay E0199 (main's `args: []str` M4, for-in `TWO WEEKS x IN
+ * xs` (M7 in §8), goto `SEE YOU AT THE PARTY` M7, function values M5, ...).
+ *
+ * TOP LEVEL
+ *   program  := (main | method | global | const)* EOF
+ *   global   := HEY CHRISTMAS TREE name [':' type]
+ *                 ( YOU SET US UP expr EOL | EOL [YOU SET US UP expr EOL] )
+ *                                                   -> DECL_VAR in m->globals
+ *   const    := ICE TO SEE YOU name [':' type]
+ *                 ( YOU SET US UP expr EOL | EOL YOU SET US UP expr EOL )
+ *               (no initialiser: E0119)             -> DECL_VAR, is_const
+ *   main     := IT'S SHOWTIME EOL
+ *               [GIVE THESE PEOPLE AIR [type] EOL]  (any type parses; sema:
+ *                                                    i32 only, E0309; bare =
+ *                                                    int)
+ *               stmt* YOU HAVE BEEN TERMINATED EOL
+ *               (I NEED YOUR CLOTHES ... in main: E0199, M4)
+ *   method   := LISTEN TO ME VERY CAREFULLY name
+ *                 ( '(' [param (',' param)*] ')'    FUNC_HEADER_COMPACT
+ *                   [GIVE THESE PEOPLE AIR [type]] EOL
+ *                 | EOL                             FUNC_HEADER_LEGACY
+ *                   (I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE
+ *                      name [':' type] EOL)*
+ *                   [GIVE THESE PEOPLE AIR [type] EOL]
+ *                 )
+ *               stmt* HASTA LA VISTA, BABY EOL
+ *               param := name [':' type]            (untyped: int)
+ *               The compact header is one logical line (NEWLINE is
+ *               suppressed inside its parentheses); I NEED YOUR CLOTHES
+ *               lines after a compact header are E0101. `GIVE THESE PEOPLE
+ *               AIR` with no type is int (returns_value, ret_type NULL);
+ *               with `void` the function returns nothing.
+ *   The top level is order-independent (sema), so globals, constants and
+ *   functions may appear in any order.
+ *
+ * STATEMENTS (start-of-line dispatch: every statement starts with its own
+ * phrase token, so one token decides, as in M1/M2; soft BULLSHIT / CHILL as
+ * before)
+ *   decl     := as M2 (HEY CHRISTMAS TREE ...)
+ *   const    := ICE TO SEE YOU name [':' type] YOU SET US UP expr EOL
+ *               (two-line form allowed as for decl; none: E0119)
+ *                                                   -> STMT_DECL, is_const
+ *   while    := [label] STICK AROUND expr [ONE MORE REP step] EOL
+ *               stmt* CHILL EOL
+ *               step := lvalue HERE IS MY INVITATION expr     ASSIGN_ONE_LINE
+ *                     | lvalue cop expr                       ASSIGN_COMPOUND
+ *                                                   (E0115 for a comparison or
+ *                                                    logical operator, W0411
+ *                                                    as for statements)
+ *                     | (IT'S TURBO TIME | HE'LL LIVE) lvalue  ASSIGN_INC/DEC
+ *               (the chain form cannot be a step: the line must not end
+ *               after the lvalue, E0101). The condition expression stops at
+ *               ONE MORE REP because it is not an operator.
+ *   for      := [label] TWO WEEKS name [':' type] FROM hexpr UNTIL hexpr
+ *               [BY hexpr] EOL stmt* CHILL EOL
+ *   do       := [label] COME ON DO IT EOL stmt* DO IT AGAIN expr EOL
+ *               (DO IT AGAIN is the block's closer, KC_CLOSE: a missing one
+ *               is E0103 "COME ON DO IT opened at L:C was never closed")
+ *   label    := LET'S PARTY name EOL                (only blank and comment
+ *               lines may follow before the loop it names; a LET'S PARTY
+ *               that is not followed by STICK AROUND / TWO WEEKS / COME ON
+ *               DO IT is E0199 "labels as `SEE YOU AT THE PARTY` targets
+ *               are not supported yet (M7)": in M3 a label only names a
+ *               loop)
+ *   break    := GET OUT [name] EOL                  STMT_BREAK
+ *   continue := DON'T DISTURB MY FRIEND HE'S DEAD TIRED [name] EOL
+ *                                                   STMT_CONTINUE
+ *               (name: a single-name slot, p_parse_name; legality and
+ *               targets are sema's: E0508, E0212)
+ *   switch   := WHO IS YOUR DADDY AND WHAT DOES HE DO expr EOL
+ *               arm* STOP WHINING EOL
+ *               arm := MY DADDY IS expr (',' expr)* EOL stmt*
+ *                    | YOU LACK DISCIPLINE EOL stmt*
+ *               An arm's statements run up to the next MY DADDY IS / YOU
+ *               LACK DISCIPLINE / STOP WHINING (KC_MID / KC_CLOSE of the
+ *               switch's BlockFrame: mid = TK_MY_DADDY_IS). A statement
+ *               before the first arm is E0118; a second YOU LACK DISCIPLINE
+ *               is E0416 (label at the second, note at the first; it is
+ *               still parsed into cases). A switch with no arm is valid
+ *               (the value is evaluated, nothing else happens).
+ *   exit     := I WON'T BE BACK [expr] EOL           STMT_EXIT
+ *   return   := I'LL BE BACK [expr] EOL              (M2 already allows an
+ *               expression; unchanged)
+ *   call     := as M2 ([GET YOUR ASS TO MARS name EOL] DO IT NOW ...),
+ *               CALL_PAREN arguments are full expressions
+ *
+ * TWO WEEKS HEADER AND THE CONTEXTUAL WORDS (§4.1). FROM, UNTIL, BY and IN
+ * are TK_IDENT everywhere (keywords.def); only this header looks at their
+ * spelling (exact, case-sensitive). After TWO WEEKS:
+ *   1. name        the loop variable: ANY single-name slot word, the four
+ *                  header words included (`TWO WEEKS UNTIL FROM 0 UNTIL n`
+ *                  declares a variable UNTIL: the slot right after TWO
+ *                  WEEKS is always the name).
+ *   2. [':' type]  then the next token must be the IDENT `FROM` (`IN` or
+ *                  `,`: E0199 for-in loops, later milestone; anything else
+ *                  E0101 "expected `FROM`").
+ *   3. hexpr after FROM, UNTIL and BY: parse_expr with the header flag set.
+ *      The Pratt loop already stops in front of an IDENT (an identifier is
+ *      never an infix operator), so `FROM a UNTIL b BY s` splits without
+ *      any lookahead. A header word AFTER a complete operand therefore
+ *      always separates. A header word in OPERAND position (directly after
+ *      FROM/UNTIL/BY, after a prefix operator, or after an infix operator)
+ *      cannot be a separator, so it is a NAME whenever what follows it can
+ *      follow an operand: the end of the line, an infix operator, `(` (a
+ *      call: `UNTIL BY(3)`), `)` / `,`, WE CAN KILL IT / BULLSHIT, or the
+ *      next header word. When it is followed by something that starts an
+ *      operand instead (`FROM UNTIL 3`, `UNTIL BY 2`) no reading parses -
+ *      the value in front of the header word is missing - and that is
+ *      E0117 "expected an expression after `FROM`, found the header word
+ *      `UNTIL`" (header_word_error; no fix-it). Inside parentheses and
+ *      argument lists the words are plain identifiers, and `(UNTIL)` is
+ *      always the variable. The flag is cleared at the end of the header
+ *      (the body's expressions are unaffected), so a variable named UNTIL,
+ *      BY or IN works everywhere else without parentheses.
+ *   4. after `UNTIL hexpr`: EOL, or the IDENT `BY` then hexpr then EOL;
+ *      anything else is E0102.
+ *   Examples (variables FROM, UNTIL, BY, IN in scope): valid are
+ *   `TWO WEEKS i FROM UNTIL UNTIL BY` (from the variable UNTIL until the
+ *   variable BY), `TWO WEEKS i FROM FROM UNTIL 3`, `FROM 0 UNTIL IN`,
+ *   `FROM 0 UNTIL 3 BY BY`, `FROM 0 UNTIL FROM GET UP 2`, `UNTIL 1 GET UP
+ *   UNTIL`, `UNTIL BY(3)` (a call of the function BY) and `FROM 0 UNTIL
+ *   (BY) BY 2`; E0117 are `TWO WEEKS i FROM UNTIL 3` and `FROM 0 UNTIL BY
+ *   2` (the value before the header word is missing; parsing resumes at
+ *   the next line).
+ *
+ * LET'S PARTY attaches to the loop parsed next: the parser keeps the
+ * pending label (Ident + span) and stores it in the loop's LoopInfo; the
+ * label line itself produces no statement.
+ *
+ * EXPRESSIONS (M3 additions)
+ *   primary  += FLOAT                                EXPR_FLOAT
+ *             | name '(' [expr (',' expr)*] ')'     EXPR_CALL CALL_PAREN, binds
+ *                                                   at PREC_POSTFIX (tighter
+ *                                                   than every prefix
+ *                                                   operator: `-f(x)` is
+ *                                                   -(f(x))); whitespace
+ *                                                   before `(` is allowed;
+ *                                                   NEWLINE is suppressed
+ *                                                   inside the arguments
+ *             | INTRINSIC '(' type ')'              @min / @max now also of
+ *                                                   f32 / f64
+ *             (a call of anything but a plain name, `(f)(x)` / `f(x)(y)`:
+ *             E0199, function values are M5; indexing / members unchanged)
+ *   A prefix '-' / GET DOWN directly before an unparenthesised FLOAT folds
+ *   into the literal like an INT (float_lit.negative, value negated, so
+ *   `-0.0` is negative zero).
+ *   type     += f32 | f64 | void | THE ICE AGE (KC_TYPE "f64"); `void` is
+ *               parsed anywhere a type is, sema rejects it outside return
+ *               types (E0307). THERE IS NO BATHROOM stays E0199 (M4, with
+ *               `*void`).
+ *   The `1.` / `.5` forms never reach the parser (lexer E0014).
+ *
+ * M3 PARSER DECISIONS (P1; tests/unit/test_parse_m3.c)
+ *   - Calls: E0113 for a missing `,` / `)` in the argument list (fix-it
+ *     `)`), E0112 for an empty argument (`f(1,)`); `(f)(x)`, `f(x)(y)` and
+ *     `5(x)` are E0199 "calls of anything but a function name" (M5). A
+ *     float literal (and `-1.5`) is also a legacy atom in the default
+ *     dialect (`DO IT NOW f 1.5 -2.5`), like a char literal; E0109 under t1.
+ *   - Headers: a `GIVE THESE PEOPLE AIR` line after a compact header is
+ *     E0101 too ("goes on the header line"); E0107 for a parameter that is
+ *     not a name, E0113 for a missing `,` / `)` in the parameter list; a
+ *     second GIVE line (legacy header or main) is E0101 and skipped.
+ *   - While step: a `GET TO THE CHOPPER` written after ONE MORE REP is
+ *     E0101 with a fix-it deleting it, and the rest of the step is parsed
+ *     as if it were absent; ONE MORE REP at the start of a statement is
+ *     E0101. A broken step skips only its own line (the body follows).
+ *   - DO IT AGAIN's condition is a full expression (parse_expr), not a 1.x
+ *     slot. A do-while closed by another closer (E0104) or never closed
+ *     (E0103) gets an EXPR_ERROR condition.
+ *   - TWO WEEKS: a missing FROM or UNTIL is E0101 "expected `FROM`/`UNTIL`
+ *     after ..."; a broken header skips the rest of its line but the body
+ *     is still parsed, so CHILL closes the loop (from / until become
+ *     EXPR_ERROR placeholders). Phrase-typo recovery is off inside a header
+ *     expression outside brackets, because the header words are ALL-CAPS
+ *     identifiers. `TWO WEEKS i: FROM ...` reads FROM as the type.
+ *   - Switch: the statements before the first arm are parsed (so their
+ *     blocks nest correctly), reported once (E0118 at the first) and
+ *     dropped. Case bodies end at the next arm, at STOP WHINING, or (E0103,
+ *     unwinding) at an enclosing block's closer; an arm phrase inside a
+ *     nested if / loop of a case ends that block with E0103 and starts the
+ *     next arm; an arm phrase with no switch open is E0101.
+ *   - LET'S PARTY: under t1 it is E0109 and the loop that follows is parsed
+ *     unlabelled; two labels in a row: the first is E0199 (not followed by
+ *     a loop), the second names the loop. The loop opener after a label
+ *     may be a phrase typo (recovered with E0110).
+ *   - Top level under t1: HEY CHRISTMAS TREE / ICE TO SEE YOU are E0109
+ *     ("a global variable" / "a constant"), not the M2 E0105; the
+ *     initialiser line is skipped with them. A top-level statement of any
+ *     other kind stays E0105, and the lines of its lost body (a declaration
+ *     among them) are skipped as before.
+ *   - A global's or constant's two-line initialiser is never a 1.x slot
+ *     (no int_lit.legacy, so no W0005 / E0008: the M2 untyped-constant
+ *     rules apply); the Decl.span of a DECL_VAR, like a STMT_DECL's span,
+ *     runs from the keyword to the name or type (the initialiser is
+ *     var.init).
+ *   - E0111 (MAX_BLOCK_DEPTH 1000 in parse.c) counts every nested if, loop
+ *     and switch block; the skipped block's openers and closers (CHILL, DO
+ *     IT AGAIN, STOP WHINING) are matched, so parsing resumes after it.
+ * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H
 #define ARNOLDC_FRONT_PARSE_EXPR_H

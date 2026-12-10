@@ -1,0 +1,21 @@
+// I WON'T BE BACK without a code exits 0, even from a main declared to give
+// an i32 and from inside loops and switches.
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+TWO WEEKS i FROM 0 UNTIL 10
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 3
+        TALK TO THE HAND "bye at ", i
+        I WON'T BE BACK
+    STOP WHINING
+    TALK TO THE HAND i
+CHILL
+I'LL BE BACK 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0
+// 1
+// 2
+// bye at 3
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 0

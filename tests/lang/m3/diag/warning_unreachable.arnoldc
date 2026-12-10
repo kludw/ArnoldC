@@ -1,0 +1,41 @@
+// W0507: the first statement after I'LL BE BACK, I WON'T BE BACK, GET OUT or
+// DON'T DISTURB MY FRIEND HE'S DEAD TIRED in the same block is unreachable;
+// reported once per block (not for the second dead statement), in every
+// block that has one. The program still compiles and runs.
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL 3
+    BECAUSE I'M GOING TO SAY PLEASE i == 0
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        TALK TO THE HAND "dead 1"
+        TALK TO THE HAND "dead 2"
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE i == 2
+        GET OUT
+        TALK TO THE HAND "dead 3"
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND i
+CHILL
+TALK TO THE HAND typed(5)
+DO IT NOW leave()
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY typed(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x
+    TALK TO THE HAND "dead 4"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY leave()
+    I WON'T BE BACK 3
+    TALK TO THE HAND "dead 5"
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0507 @10
+// EXPECT-WARNING W0507 @15
+// EXPECT-WARNING W0507 @26
+// EXPECT-WARNING W0507 @31
+// EXPECT-STDOUT-BEGIN
+// 1
+// 5
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 3

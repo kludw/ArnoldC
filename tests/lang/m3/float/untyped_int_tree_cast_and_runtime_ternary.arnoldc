@@ -1,0 +1,45 @@
+// The kind rule (untyped_int_tree_in_float_context.arnoldc) also holds for
+// a cast to a float type - the most explicit float target: the untyped
+// integer operand is folded exactly and converted once, never computed at
+// i64 first (Go: float64(1<<70) == 2^70), in const initialisers too. A cast
+// to an INTEGER type still takes the constant as i64 and converts it like
+// any value (`I'M A COP YOU IDIOT(u8, 300)` is 44).
+// A ternary of untyped integer trees whose condition is known only at run
+// time converts each branch on its own, exactly, so it gives the same values
+// as with a constant condition, whatever the kind of the other branch. Any
+// other non-constant untyped integer tree (`1 << k`, a run-time ternary under
+// an operator) is computed at run time in i64 and converted afterwards.
+// The 128-bit range of constant arithmetic includes -2^127 = (-1) << 127.
+// FLAGS: --error-limit=0
+// EXPECT-NO-OTHER-WARNINGS
+LISTEN TO ME VERY CAREFULLY same(v: f64) GIVE THESE PEOPLE AIR f64
+I'LL BE BACK v
+HASTA LA VISTA, BABY
+ICE TO SEE YOU K: f64 YOU SET US UP I'M A COP YOU IDIOT(f64, 1 << 70)
+ICE TO SEE YOU K32: f32 YOU SET US UP I'M A COP YOU IDIOT(f32, (1 << 62) * 4)
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: f64 YOU SET US UP 2.0
+HEY CHRISTMAS TREE t: bool YOU SET US UP @NO PROBLEMO
+HEY CHRISTMAS TREE f: bool YOU SET US UP @I LIED
+HEY CHRISTMAS TREE k: i32 YOU SET US UP 3
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, 1 << 70), " ", K, " ", K32
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, (1 << 62) * 4), " ", I'M A COP YOU IDIOT(f32, (1 << 62) * 4)
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, 9223372036854775807 + 1), " ", I'M A COP YOU IDIOT(f64, 18446744073709551615 + 1)
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, 7 / 2) / 2, " ", I'M A COP YOU IDIOT(f32, 16777217 * 1), " ", I'M A COP YOU IDIOT(u8, 300)
+TALK TO THE HAND x * (IF IT BLEEDS t WE CAN KILL IT (1 << 62) * 4 BULLSHIT 1), " ", x * (IF IT BLEEDS t WE CAN KILL IT (1 << 62) * 4 BULLSHIT 0.5)
+TALK TO THE HAND same(IF IT BLEEDS t WE CAN KILL IT 18446744073709551615 BULLSHIT -1), " ", same(IF IT BLEEDS f WE CAN KILL IT 18446744073709551615 BULLSHIT -1)
+TALK TO THE HAND x * (IF IT BLEEDS f WE CAN KILL IT 7 BULLSHIT 7 / 2), " ", x * (IF IT BLEEDS t WE CAN KILL IT (IF IT BLEEDS f WE CAN KILL IT 1 BULLSHIT 1 << 70) BULLSHIT 1 << k)
+TALK TO THE HAND x * (1 << k), " ", x * ((IF IT BLEEDS t WE CAN KILL IT 7 BULLSHIT 9) / 2), " ", I'M A COP YOU IDIOT(f64, IF IT BLEEDS f WE CAN KILL IT 1 BULLSHIT 7 / 2)
+TALK TO THE HAND I'M A COP YOU IDIOT(f64, (-1) << 127), " ", I'M A COP YOU IDIOT(f32, -(1 << 126) * 2)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 1.1805916207174113e+21 1.1805916207174113e+21 18446744000000000000
+// 18446744073709552000 18446744000000000000
+// 9223372036854776000 18446744073709552000
+// 1.5 16777216 44
+// 36893488147419103000 36893488147419103000
+// 18446744073709552000 -1
+// 6 2.3611832414348226e+21
+// 16 6 3
+// -1.7014118346046923e+38 -1.7014118e+38
+// EXPECT-STDOUT-END

@@ -1,0 +1,9 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): GET OUT.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+STICK AROUND @NO PROBLEMO
+GET OUT
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @6

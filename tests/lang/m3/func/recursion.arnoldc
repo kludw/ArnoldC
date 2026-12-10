@@ -1,0 +1,63 @@
+// Recursion and mutual recursion (§4.6): Fibonacci, factorial over u64, a
+// small Ackermann, is_even / is_odd defined in either order, all declared
+// after main (declaration order does not matter).
+IT'S SHOWTIME
+TWO WEEKS n FROM 0 UNTIL 11
+    WHISPER TO THE HAND fib(n), " "
+CHILL
+TALK TO THE HAND "| fib"
+TALK TO THE HAND "20! = ", fact(20)
+TALK TO THE HAND "21! wraps = ", fact(21)
+TALK TO THE HAND "ack(2, 3) = ", ack(2, 3), " ack(3, 3) = ", ack(3, 3)
+TWO WEEKS n: u32 FROM 0 UNTIL 6
+    WHISPER TO THE HAND n, ":", is_even(n), " "
+CHILL
+TALK TO THE HAND "| parity"
+TALK TO THE HAND "is_odd(1001) = ", is_odd(1001)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY is_odd(n: u32) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK is_even(n - 1)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fib(n: i32) GIVE THESE PEOPLE AIR i64
+    BECAUSE I'M GOING TO SAY PLEASE n < 2
+        I'LL BE BACK n
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK fib(n - 1) + fib(n - 2)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fact(n: u64) GIVE THESE PEOPLE AIR u64
+    BECAUSE I'M GOING TO SAY PLEASE n <= 1
+        I'LL BE BACK 1
+    BULLSHIT
+        I'LL BE BACK n YOU'RE FIRED fact(n GET DOWN 1)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY ack(m: i32, n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE m == 0
+        I'LL BE BACK n + 1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n == 0
+        I'LL BE BACK ack(m - 1, 1)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK ack(m - 1, ack(m, n - 1))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY is_even(n: u32) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK is_odd(n - 1)
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 0 1 1 2 3 5 8 13 21 34 55 | fib
+// 20! = 2432902008176640000
+// 21! wraps = 14197454024290336768
+// ack(2, 3) = 9 ack(3, 3) = 61
+// 0:1 1:0 2:1 3:0 4:1 5:0 | parity
+// is_odd(1001) = 1
+// EXPECT-STDOUT-END

@@ -32,6 +32,13 @@
 void mangle_segment(StrBuf *sb, const char *s, size_t len);
 /* Full global name; module_path may be NULL or "" for the main file. */
 const char *mangle_global(Arena *a, const char *module_path, const char *name);
+/* M3: the C name of a global VARIABLE: "a_g" + the same <seg(module
+ * component)>* "__" <seg(name)> (module "" name "g" -> a_g__1g). A function
+ * and a global may share a source name (W0205 only), so their C names
+ * differ; after "a_" a function name has a digit or "__" and the generated
+ * temps / labels / renamed locals have "t<digit>", "L<digit>", "l<digit>",
+ * so "a_g" + digit-or-"__" collides with nothing. */
+const char *mangle_global_var(Arena *a, const char *module_path, const char *name);
 /* "v_<name>", "f_<name>", "t_<name>" (name must be a valid identifier). */
 const char *mangle_local(Arena *a, const char *name);
 const char *mangle_field(Arena *a, const char *name);

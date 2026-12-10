@@ -8,6 +8,9 @@
  *                 | callee '(' args ')'       parenthesised (default dialect)
  *                 | / I WANT TO ASK YOU ... IMMEDIATELY )   read-int
  *
+ * M3 (default dialect): a float literal (and `-1.5`) is an atom too, like a
+ * character literal (E0109 under --std=t1).
+ *
  * M2 (default dialect): the chain's operands are legacy slots
  * (parse_legacy_slot: a full expression, a lone literal keeping the 1.x
  * literal rules), a step operator may be any infix operator phrase or symbol
@@ -121,6 +124,7 @@ static const char *t2_operand_form(Parser *p, const Token *t) {
     switch (t->kind) {
     case TK_INT: return int_is_t2_form(p, t) ? "this integer literal form (hexadecimal, binary or `_`)" : NULL;
     case TK_CHAR: return "a character literal";
+    case TK_FLOAT: return "a floating-point literal";
     case TK_INTRINSIC: return "an intrinsic";
     case TK_LPAREN: return "a parenthesised expression";
     case TK_MINUS: return "an expression (`-` that is not part of a negative number)";
@@ -139,7 +143,8 @@ Expr *parse_atom(Parser *p, const char *context, Span ctx_span) {
     if (!p->dialect.new_syntax) {
         const Token *lit = t;
         const char *form;
-        if (t->kind == TK_MINUS && (t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_INT)
+        if (t->kind == TK_MINUS && (t->flags & TF_DIGIT_AFTER) &&
+            (p_peek_at(p, 1)->kind == TK_INT || p_peek_at(p, 1)->kind == TK_FLOAT))
             lit = p_peek_at(p, 1); /* a negative literal: only its spelling can be ArnoldC 2 */
         form = t2_operand_form(p, lit);
         if (form) {
@@ -156,7 +161,15 @@ Expr *parse_atom(Parser *p, const char *context, Span ctx_span) {
             Token minus = p_advance(p);
             return parse_int_literal(p, true, minus.span);
         }
+        if ((t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_FLOAT) { /* M3, default dialect */
+            Token minus = p_advance(p), ft = p_advance(p);
+            return p_float_expr(p, &ft, true, minus.span);
+        }
         break;
+    case TK_FLOAT: { /* M3: an ArnoldC 2 literal (default dialect; E0109 above under t1) */
+        Token ft = p_advance(p);
+        return p_float_expr(p, &ft, false, span_none());
+    }
     case TK_IDENT:
     case TK_BULLSHIT:
     case TK_CHILL: {
@@ -427,7 +440,21 @@ bool parse_atom_list(Parser *p, Expr ***args, Span **resplit_spans) {
             a = parse_atom(p, "in the argument list", t->span);
             if (!a) return false;
             break;
+        case TK_FLOAT: /* M3: an ArnoldC 2 literal, like a char literal */
+            if (!p->dialect.new_syntax) {
+                p_t1_reject(p, t->span, "a floating-point literal");
+                return false;
+            }
+            a = parse_atom(p, "in the argument list", t->span);
+            if (!a) return false;
+            break;
         case TK_MINUS:
+            if ((t->flags & TF_SPACE_BEFORE) && (t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_FLOAT &&
+                p->dialect.new_syntax) {
+                a = parse_atom(p, "in the argument list", t->span); /* `-1.5` */
+                if (!a) return false;
+                break;
+            }
             if ((t->flags & TF_SPACE_BEFORE) && (t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_INT) {
                 Token minus = p_advance(p);
                 if (!p->dialect.new_syntax && int_is_t2_form(p, p_peek(p))) {

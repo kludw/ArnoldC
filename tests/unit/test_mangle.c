@@ -236,6 +236,20 @@ static void test_prefixes(TestState *ts, Arena *a) {
     CHECK_STR(ts, mangle_global(a, "", "main"), "a___4main");
     CHECK_STR(ts, mangle_global(a, "", "printf"), "a___6printf");
     CHECK_STR(ts, mangle_global(a, "", "exit"), "a___4exit");
+    /* M3: global variables have their own C names, distinct from a function
+     * of the same source name (W0205 allows both) and from every function,
+     * temp (a_t<N>), label (a_L<N>) and renamed local (a_l<N>_...) */
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        const char *gv = mangle_global_var(a, "", names[i]);
+        const char *pm, *pn;
+        CHECK(ts, is_c_identifier(gv) && strncmp(gv, "a_g", 3) == 0);
+        CHECK(ts, strcmp(gv, mangle_global(a, "", names[i])) != 0);
+        CHECK(ts, !mangle_parse_global(a, gv, &pm, &pn)); /* not a function name */
+        CHECK(ts, gv[3] == '_' || (gv[3] >= '0' && gv[3] <= '9'));
+    }
+    CHECK_STR(ts, mangle_global_var(a, "", "g"), "a_g__1g");
+    CHECK_STR(ts, mangle_global_var(a, NULL, "counter"), "a_g__7counter");
+    CHECK_STR(ts, mangle_global_var(a, "net/proto-v2", "send_all"), "a_g3net11proto_x2dv2__9send__all");
     /* defensive encoding of non-identifiers stays a C identifier and cannot
      * collide with any v_<identifier> or global */
     {

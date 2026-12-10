@@ -1,0 +1,10 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a while step (ONE MORE REP).
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i
+YOU SET US UP 0
+STICK AROUND i ONE MORE REP IT'S TURBO TIME i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @7

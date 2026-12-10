@@ -1,0 +1,9 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): ICE TO SEE YOU, in a body and at top level.
+// FLAGS: --std=t1 --error-limit=0
+ICE TO SEE YOU K YOU SET US UP 1
+IT'S SHOWTIME
+ICE TO SEE YOU L YOU SET US UP 2
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @4
+// EXPECT-ERROR E0109 @6

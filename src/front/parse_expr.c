@@ -13,7 +13,13 @@
  * ternary IF IT BLEEDS ... WE CAN KILL IT ... BULLSHIT ... (its else branch
  * at the lowest binding power, so it extends to the end of the enclosing
  * expression), the delimited cast I'M A COP YOU IDIOT(T, e) and the
- * intrinsics @min(T) / @max(T).
+ * intrinsics @min(T) / @max(T). M3: float literals (a unary minus folds
+ * into them as into integers), calls `f(a, b)` at postfix precedence
+ * (postfix / call_expr), and the TWO WEEKS header words: while
+ * Parser.for_header is set an IDENT FROM / UNTIL / BY / IN in operand
+ * position outside every bracket opened in the header is a name when what
+ * follows it can follow an operand, else E0117 (header_word_is_name,
+ * header_word_error), and phrase-typo recovery is off there.
  *
  * Operator guidance is reported here as soon as a node is built, and only
  * for UNparenthesised operands (Expr.parens == 0): E0402 chained
@@ -33,7 +39,7 @@
 
 /* The milestone this parser implements; operator rows above it are E0199
  * (operators.def: prefix `&` and `*` are M4). */
-#define PARSER_MILESTONE 2
+#define PARSER_MILESTONE 3
 
 /* ---- small helpers ----------------------------------------------------------------- */
 
@@ -86,6 +92,7 @@ const char *p_span_str_short(Parser *p, Span s) {
 bool p_can_start_expr(TokenKind k) {
     switch (k) {
     case TK_INT:
+    case TK_FLOAT:
     case TK_CHAR:
     case TK_STRING:
     case TK_IDENT:
@@ -188,6 +195,26 @@ static Expr *int_expr(Parser *p, const Token *it, bool negative, Span minus_span
     return e;
 }
 
+Expr *p_float_expr(Parser *p, const Token *ft, bool negative, Span minus_span) {
+    Span span = negative ? span_join(minus_span, ft->span) : ft->span;
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_FLOAT, span);
+    e->float_lit.value = negative ? -ft->v.f : ft->v.f;
+    e->float_lit.value_f32 = negative ? -ft->f32 : ft->f32;
+    e->float_lit.negative = negative;
+    return e;
+}
+
+bool p_ident_is(const Token *t, const char *word) {
+    return t->kind == TK_IDENT && t->v.s && strcmp(t->v.s, word) == 0;
+}
+
+bool p_is_header_word(const Token *t) {
+    return p_ident_is(t, "FROM") || p_ident_is(t, "UNTIL") || p_ident_is(t, "BY") || p_ident_is(t, "IN");
+}
+
+/* In a TWO WEEKS header, outside every bracket opened inside it? */
+static bool at_header_level(const Parser *p) { return p->for_header && p->hdr_brackets == 0; }
+
 static Expr *char_expr(Parser *p, const Token *ct) {
     Expr *e = ast_new_expr(&p->c->arena, EXPR_INT, ct->span);
     e->int_lit.magnitude = ct->v.i;
@@ -227,8 +254,8 @@ static Expr *string_expr(Parser *p) {
  * line cannot overflow the stack. Real expressions stay far below. */
 #define MAX_EXPR_DEPTH 1000
 
-/* `depth` receives the height of the returned tree (a leaf is 1). */
-static Expr *pratt(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth);
+/* `depth` receives the height of the returned tree (a leaf is 1): pratt is
+ * declared with postfix / call_expr below. */
 
 static unsigned max2(unsigned a, unsigned b) { return a > b ? a : b; }
 
@@ -392,26 +419,135 @@ static Expr *binary_expr(Parser *p, const OpInfo *op, Span op_span, Expr *lhs, E
     return e;
 }
 
-/* E0199 for postfix syntax after an operand (calls M3, index M4, member M5). */
-static Expr *postfix(Parser *p, Expr *e) {
-    const Token *t = p_peek(p);
-    switch (t->kind) {
+static Expr *pratt(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok, unsigned *depth);
+
+/* M3: may the header word in operand position (the current token) be a
+ * name? It is one wherever what follows it can follow a complete operand
+ * (parse_expr.h "TWO WEEKS HEADER"): the end of the line, an infix
+ * operator, `(` (a call), a closing bracket or `,`, the ternary's WE CAN
+ * KILL IT / BULLSHIT, or the next header word. Followed by anything that
+ * starts an operand instead (`FROM UNTIL 3`), neither reading parses: the
+ * value before the header word is missing (E0117). */
+static bool header_word_is_name(Parser *p) {
+    const Token *nx = p_peek_at(p, 1);
+    if (p_kind_at_eol(nx->kind) || op_infix(nx->kind) || p_is_header_word(nx)) return true;
+    switch (nx->kind) {
     case TK_LPAREN:
-        return later(p, t->span, "calls inside expressions (`f(a, b)`)", "M3");
-    case TK_LBRACKET:
-        return later(p, t->span, "indexing and slicing (`a[i]`)", "M4");
-    case TK_DOT:
-        return later(p, t->span, "member access (`s.f`)", "M5");
+    case TK_RPAREN:
+    case TK_COMMA:
+    case TK_WE_CAN_KILL_IT:
+    case TK_BULLSHIT:
+    case TK_SHUT_UP:
+        return true;
     default:
-        return e;
+        return !p_can_start_expr(nx->kind);
+    }
+}
+
+/* E0117 (M3): a TWO WEEKS header word in operand position that cannot be a
+ * name (header_word_is_name): the value in front of it is missing. The word
+ * is not consumed (the statement parser skips the line). */
+static Expr *header_word_error(Parser *p, const char *ctx, TokenKind ctx_tok) {
+    const Token *t = p_peek(p);
+    DiagEngine *de = &p->c->diag;
+    const char *w = t->v.s;
+    Diagnostic *d = diag_report(de, DIAG_E0117, t->span, "expected an expression %s, found the header word `%s`",
+                                ctx_text(p, ctx, ctx_tok), w);
+    diag_primary_label(de, d, "`%s` starts the next part of the header here", w);
+    diag_help(de, d, "write the missing value before `%s`: `TWO WEEKS i FROM a UNTIL b BY s`", w);
+    diag_note(de, d, span_none(),
+              "in a `TWO WEEKS` header FROM, UNTIL, BY and IN separate the parts of the loop; where only a value "
+              "can follow (`FROM UNTIL UNTIL 10`, `UNTIL BY`, `UNTIL BY(3)`) they are ordinary names, and "
+              "`(%s)` is always the variable named %s",
+              w, w);
+    return error_expr(p, t->span);
+}
+
+/* name '(' [expr (',' expr)*] ')' (M3): EXPR_CALL CALL_PAREN. The cursor is
+ * at '('; NEWLINE is suppressed inside the arguments by the lexer. */
+static Expr *call_expr(Parser *p, Expr *callee, unsigned *depth) {
+    Token lp = p_advance(p), rp;
+    DiagEngine *de = &p->c->diag;
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_CALL, callee->span);
+    unsigned dmax = 0;
+    e->call.form = CALL_PAREN;
+    e->call.callee = callee;
+    p->hdr_brackets++;
+    if (p_kind(p) != TK_RPAREN) {
+        for (;;) {
+            unsigned da = 0;
+            const Token *t;
+            Expr *a = pratt(p, OP_LOWEST_BP, "in the argument list", TK_NONE, &da);
+            if (a->kind == EXPR_ERROR) {
+                p->hdr_brackets--;
+                return a;
+            }
+            vec_push(&p->c->arena, e->call.args, a);
+            dmax = max2(dmax, da);
+            t = p_peek(p);
+            if (t->kind == TK_COMMA) {
+                p_advance(p);
+                continue;
+            }
+            if (t->kind == TK_RPAREN) break;
+            t = p_peek_bracket_recover(p);
+            if (!already_reported_tok(t)) {
+                LineCol lc = p_line_col(p, lp.span);
+                Diagnostic *d = diag_report(de, DIAG_E0113, at_or_after(p, t),
+                                            "expected `,` or `)` in the argument list of `%s` (opened at %u:%u), "
+                                            "found %s",
+                                            callee->name.name, (unsigned)lc.line, (unsigned)lc.col, p_describe(p, t));
+                diag_primary_label(de, d, "expected `,` or `)`");
+                diag_label(de, d, lp.span, "`(` opened here");
+                diag_fixit(de, d, p_after(p_outer_span(a)), ")");
+            }
+            p->hdr_brackets--;
+            return error_expr(p, lp.span);
+        }
+    }
+    rp = p_advance(p);
+    p->hdr_brackets--;
+    e->call.args_span = span_join(lp.span, rp.span);
+    e->span = span_join(callee->span, rp.span);
+    *depth = 1 + dmax;
+    return e;
+}
+
+/* Postfix syntax after an operand: M3 calls of a plain (unparenthesised)
+ * function name, at the tightest precedence (`-f(x)` is -(f(x))); E0199 for
+ * calling anything else (function values, M5), indexing (M4) and members
+ * (M5). */
+static Expr *postfix(Parser *p, Expr *e, unsigned *depth) {
+    for (;;) {
+        const Token *t = p_peek(p);
+        switch (t->kind) {
+        case TK_LPAREN:
+            if (e->kind == EXPR_NAME && e->parens == 0) {
+                e = call_expr(p, e, depth);
+                if (e->kind == EXPR_ERROR) return e;
+                if (*depth > MAX_EXPR_DEPTH) return too_deep(p, e->span);
+                continue;
+            }
+            return later(p, t->span, "calls of anything but a function name (function values, `(f)(x)`, `f(x)(y)`)",
+                         "M5");
+        case TK_LBRACKET:
+            return later(p, t->span, "indexing and slicing (`a[i]`)", "M4");
+        case TK_DOT:
+            return later(p, t->span, "member access (`s.f`)", "M5");
+        default:
+            return e;
+        }
     }
 }
 
 static Expr *paren_expr(Parser *p, unsigned *depth) {
     Token lp = p_advance(p);
     DiagEngine *de = &p->c->diag;
-    Expr *e = pratt(p, OP_LOWEST_BP, "inside `(`", TK_NONE, depth);
+    Expr *e;
     const Token *t;
+    p->hdr_brackets++;
+    e = pratt(p, OP_LOWEST_BP, "inside `(`", TK_NONE, depth);
+    p->hdr_brackets--;
     if (e->kind == EXPR_ERROR) return e;
     t = p_peek(p);
     if (t->kind != TK_RPAREN) {
@@ -537,7 +673,9 @@ static Expr *cast_expr(Parser *p, unsigned *depth) {
         return error_expr(p, kw.span);
     }
     p_advance(p);
+    p->hdr_brackets++;
     operand = pratt(p, OP_LOWEST_BP, "in the cast", TK_NONE, depth);
+    p->hdr_brackets--;
     if (operand->kind == EXPR_ERROR) return operand;
     (*depth)++;
     t = p_peek(p);
@@ -603,7 +741,7 @@ static Expr *intrinsic_expr(Parser *p) {
             d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `@%s`, found %s", name,
                             p_describe(p, t));
             diag_primary_label(de, d, "expected `(`");
-            diag_help(de, d, "write `@%s(T)` with an integer type T", name);
+            diag_help(de, d, "write `@%s(T)` with an integer or floating-point type T", name);
         }
         return error_expr(p, it.span);
     }
@@ -647,7 +785,12 @@ static Expr *prefix_expr(Parser *p, const OpInfo *op, unsigned *depth) {
      * `-5` is a literal, not a symbol operator, so no W0413 */
     if (op->un == UN_NEG && p_kind(p) == TK_INT) {
         Token it = p_advance(p);
-        return postfix(p, int_expr(p, &it, true, ot.span));
+        return postfix(p, int_expr(p, &it, true, ot.span), depth);
+    }
+    /* M3: the same for a float literal (`-0.0` stays negative zero) */
+    if (op->un == UN_NEG && p_kind(p) == TK_FLOAT) {
+        Token ft = p_advance(p);
+        return postfix(p, p_float_expr(p, &ft, true, ot.span), depth);
     }
     p_symbol_warning(p, &ot, unop_phrase(op->un));
     operand = pratt(p, OP_PREFIX_BP, NULL, ot.kind, depth);
@@ -677,45 +820,52 @@ static Expr *nud(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok,
     DiagEngine *de = &p->c->diag;
     const OpInfo *op;
     *depth = 1;
-    if (word_token(t) && word_token(p_peek_at(p, 1))) {
+    /* M3: a header word in operand position (before the typo check: the
+     * header words are ALL-CAPS identifiers) */
+    if (at_header_level(p) && p_is_header_word(t) && !header_word_is_name(p)) return header_word_error(p, ctx, ctx_tok);
+    if (!at_header_level(p) && word_token(t) && word_token(p_peek_at(p, 1))) {
         p_phrase_typo_if(p, accept_operand_start);
         t = p_peek(p); /* the token buffer was rebuilt either way */
     }
     switch (t->kind) {
     case TK_INT: {
         Token it = p_advance(p);
-        return postfix(p, int_expr(p, &it, false, span_none()));
+        return postfix(p, int_expr(p, &it, false, span_none()), depth);
+    }
+    case TK_FLOAT: {
+        Token ft = p_advance(p);
+        return postfix(p, p_float_expr(p, &ft, false, span_none()), depth);
     }
     case TK_CHAR: {
         Token ct = p_advance(p);
-        return postfix(p, char_expr(p, &ct));
+        return postfix(p, char_expr(p, &ct), depth);
     }
     case TK_STRING:
-        return postfix(p, string_expr(p));
+        return postfix(p, string_expr(p), depth);
     case TK_IDENT:
     case TK_BULLSHIT: /* soft keywords are names in operand position (§4.1) */
     case TK_CHILL: {
         Token nt = p_advance(p);
-        return postfix(p, p_name_expr(p, &nt));
+        return postfix(p, p_name_expr(p, &nt), depth);
     }
     case TK_AT_NO_PROBLEMO:
     case TK_AT_I_LIED: {
         Token bt = p_advance(p);
-        return postfix(p, p_bool_expr(p, &bt));
+        return postfix(p, p_bool_expr(p, &bt), depth);
     }
     case TK_LPAREN: {
         Expr *e = paren_expr(p, depth);
-        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
     }
     case TK_IF_IT_BLEEDS:
         return ternary_expr(p, min_bp, depth);
     case TK_IM_A_COP_YOU_IDIOT: {
         Expr *e = cast_expr(p, depth);
-        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
     }
     case TK_INTRINSIC: {
         Expr *e = intrinsic_expr(p);
-        return e->kind == EXPR_ERROR ? e : postfix(p, e);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
     }
     default:
         break;
@@ -762,7 +912,7 @@ static Expr *pratt_loop(Parser *p, unsigned min_bp, const char *ctx, TokenKind c
         Token ot;
         Expr *rhs;
         unsigned dr = 0;
-        if (!op && word_token(t)) {
+        if (!op && word_token(t) && !at_header_level(p)) {
             p_phrase_typo_if(p, accept_infix);
             t = p_peek(p); /* the token buffer was rebuilt either way */
             op = op_infix(t->kind);

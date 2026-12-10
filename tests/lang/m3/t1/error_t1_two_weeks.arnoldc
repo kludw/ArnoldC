@@ -1,0 +1,8 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a counting loop.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL 3
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @5

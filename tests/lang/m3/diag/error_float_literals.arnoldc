@@ -1,0 +1,23 @@
+// Malformed float literals (M3 brief (b)): `1.` and `.5` (write 1.0 / 0.5),
+// an exponent without digits, a misplaced `_` and a literal beyond f64 are
+// E0014; a float running into letters is E0012; hex floats are not
+// supported (E0008).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND 1.
+TALK TO THE HAND .5
+TALK TO THE HAND 1e
+TALK TO THE HAND 2.5e+
+TALK TO THE HAND 1_.5
+TALK TO THE HAND 1e400
+TALK TO THE HAND 1.5x
+TALK TO THE HAND 0x1.8p3
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0014 @7
+// EXPECT-ERROR E0014 @8
+// EXPECT-ERROR E0014 @9
+// EXPECT-ERROR E0014 @10
+// EXPECT-ERROR E0014 @11
+// EXPECT-ERROR E0014 @12
+// EXPECT-ERROR E0012 @13
+// EXPECT-ERROR E0008 @14

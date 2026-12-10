@@ -14,7 +14,9 @@
  *   - '@' starts an @-literal (@NO PROBLEMO, @I LIED) or, followed by a
  *     lowercase letter or '_', an intrinsic (@min, @max);
  *   - digits start an integer literal: decimal, 0x hex or 0b binary, with
- *     `_` separators between digits (lex_number);
+ *     `_` separators between digits (lex_number), or (M3) a decimal
+ *     floating-point literal `1.5` / `1e9` / `2.5e-3` (lex_float); `1.` and
+ *     `.5` are E0014 (write `1.0` / `0.5`), hexadecimal floats E0008;
  *   - '"' starts a string literal with C escapes. Raw newlines are allowed
  *     inside a literal because 1.x accepted them;
  *   - '\'' starts a char literal when a closing '\'' follows on the line;
@@ -29,6 +31,8 @@
  */
 #include "front/lexer.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "compiler.h"
@@ -103,7 +107,22 @@ enum {
     KW_NWORDS_MILK_IS_FOR_BABIES = 4,
     KW_NWORDS_YOURE_ONE_UGLY_MOTHERFUCKER = 4,
     KW_NWORDS_BIG_MISTAKE = 2,
-    KW_NWORDS_TRUE_LIES = 2
+    KW_NWORDS_TRUE_LIES = 2,
+    /* M3 */
+    KW_NWORDS_TWO_WEEKS = 2,
+    KW_NWORDS_ONE_MORE_REP = 3,
+    KW_NWORDS_COME_ON_DO_IT = 4,
+    KW_NWORDS_DO_IT_AGAIN = 3,
+    KW_NWORDS_GET_OUT = 2,
+    KW_NWORDS_DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED = 7,
+    KW_NWORDS_LETS_PARTY = 2,
+    KW_NWORDS_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO = 9,
+    KW_NWORDS_MY_DADDY_IS = 3,
+    KW_NWORDS_YOU_LACK_DISCIPLINE = 3,
+    KW_NWORDS_STOP_WHINING = 2,
+    KW_NWORDS_I_WONT_BE_BACK = 4,
+    KW_NWORDS_ICE_TO_SEE_YOU = 4,
+    KW_NWORDS_THE_ICE_AGE = 3
 };
 
 static const KeywordInfo keyword_table[] = {
@@ -139,6 +158,7 @@ const char *token_kind_name(TokenKind k) {
     case TK_ERROR: return "ERROR";
     case TK_IDENT: return "IDENT";
     case TK_INT: return "INT";
+    case TK_FLOAT: return "FLOAT";
     case TK_STRING: return "STRING";
     case TK_CHAR: return "CHAR";
     case TK_INTRINSIC: return "INTRINSIC";
@@ -189,6 +209,7 @@ const char *token_kind_describe(TokenKind k) {
     case TK_ERROR: return "invalid token";
     case TK_IDENT: return "identifier";
     case TK_INT: return "integer literal";
+    case TK_FLOAT: return "floating-point literal";
     case TK_STRING: return "string literal";
     case TK_CHAR: return "character literal";
     case TK_INTRINSIC: return "intrinsic";
@@ -592,7 +613,8 @@ static Token lex_word(Lexer *lx) {
  * (0x_FF), at the end (1_) or doubled (1__0) is E0008. A prefix without
  * digits (0x, 0b_), a digit outside the base (0b102, 0xFG, 0b1V) and a
  * value over UINT64_MAX are E0008 too. A decimal literal running into
- * letters (1VAR, 0o17) is E0012 as in M1; float forms are E0199 until M3.
+ * letters (1VAR, 0o17) is E0012 as in M1; float forms are TK_FLOAT (M3,
+ * lex_float above), hexadecimal floats E0008.
  * Every malformed literal becomes one TK_ERROR token covering the whole
  * run of word characters, so the parser does not report it again. */
 static bool digit_in_base(int ch, unsigned radix) {
@@ -603,6 +625,191 @@ static bool digit_in_base(int ch, unsigned radix) {
 
 static const char *radix_name(unsigned radix) {
     return radix == 16 ? "hexadecimal" : radix == 2 ? "binary" : "decimal";
+}
+
+/* Floating-point literals (M3, lexer.h TK_FLOAT):
+ *   digits '.' digits [exp]  |  digits exp      exp := [eE] [+-] digits
+ * with `_` only between two digits of a digit run. Called by lex_number
+ * when a decimal digit run is followed by '.' or by an exponent marker that
+ * begins an exponent (a digit or `_`, possibly after a sign); `1.` with no
+ * fraction digit, `1e` / `1e+` with no exponent digit are E0014 too (see
+ * float_exp_missing). The whole malformed run (word characters, '.', the
+ * exponent sign) becomes one TK_ERROR token. The value is strtod / strtof of
+ * the text without `_`: both round correctly (to nearest, ties to even) on
+ * glibc and macOS, so an f32 literal is rounded once from its decimal text.
+ * The compiler never calls setlocale, so the decimal point is '.'. */
+static bool float_digit_or_sep(int ch) { return is_digit(ch) || ch == '_'; }
+
+/* At `e` (just after the mantissa) an exponent marker begins an exponent. */
+static bool float_exp_starts(const Lexer *lx, uint32_t e) {
+    int c0 = at(lx, e), c1 = at(lx, e + 1), c2 = at(lx, e + 2);
+    if (c0 != 'e' && c0 != 'E') return false;
+    if (float_digit_or_sep(c1)) return true;
+    return (c1 == '+' || c1 == '-') && float_digit_or_sep(c2);
+}
+
+/* `1e`, `1e+`, `1E-` followed by something that is not part of a word: an
+ * exponent with no digits (E0014). `1Ex` stays E0012 (a malformed name). */
+static bool float_exp_missing(const Lexer *lx, uint32_t e) {
+    int c0 = at(lx, e), c1 = at(lx, e + 1);
+    if (c0 != 'e' && c0 != 'E') return false;
+    if (c1 == '+' || c1 == '-') return true;
+    return c1 < 0 || !is_ident_char(c1);
+}
+
+static Token float_error(Lexer *lx, uint32_t start, uint32_t end, Span at_span, const char *msg, const char *label,
+                         const char *help, Span fix_at, const char *fix) {
+    Compiler *c = lx->c;
+    Token tok = make_tok(TK_ERROR, sp(lx, start, end));
+    Diagnostic *d = diag_report(&c->diag, DIAG_E0014, at_span, msg, (int)(end - start), lx->src->text + start);
+    lx->pos = end;
+    if (label) diag_primary_label(&c->diag, d, "%s", label);
+    if (span_is_none(at_span) || at_span.lo != tok.span.lo || at_span.hi != tok.span.hi)
+        diag_label(&c->diag, d, tok.span, "in this literal");
+    if (help) diag_help(&c->diag, d, "%s", help);
+    if (fix) diag_fixit(&c->diag, d, fix_at, fix);
+    return tok;
+}
+
+static Token lex_float(Lexer *lx, uint32_t start) {
+    Compiler *c = lx->c;
+    uint32_t q = start, end, i, mant_end, exp_digits = 0;
+    bool has_frac = false, has_exp = false, sep = false;
+    Token tok;
+    while (float_digit_or_sep(at(lx, q))) q++;
+    mant_end = q;
+    if (at(lx, q) == '.') {
+        if (!float_digit_or_sep(at(lx, q + 1))) {
+            /* `1.`: the whole run, through any word characters after the dot */
+            end = q + 1;
+            while (end < lx->src->len && is_ident_char(at(lx, end))) end++;
+            return float_error(lx, start, end, sp(lx, q, q + 1), "malformed floating-point literal `%.*s`",
+                               "a `.` must be followed by digits", "write the fraction explicitly, e.g. `1.0`",
+                               sp(lx, q + 1, q + 1), "0");
+        }
+        has_frac = true;
+        q++;
+        while (float_digit_or_sep(at(lx, q))) q++;
+    }
+    if (float_exp_starts(lx, q)) {
+        has_exp = true;
+        q++;
+        if (at(lx, q) == '+' || at(lx, q) == '-') q++;
+        exp_digits = q;
+        while (float_digit_or_sep(at(lx, q))) q++;
+    } else if (float_exp_missing(lx, q)) {
+        uint32_t m = q + 1;
+        if (at(lx, m) == '+' || at(lx, m) == '-') m++;
+        end = m;
+        return float_error(lx, start, end, sp(lx, q, m), "malformed floating-point literal `%.*s`",
+                           "the exponent has no digits", "write the exponent's digits, e.g. `1e9` or `2.5e-3`",
+                           span_none(), NULL);
+    }
+    (void)has_exp;
+    /* a float running into letters (`1.5x`, `1e5f`): there are no suffixes */
+    end = q;
+    while (end < lx->src->len && is_ident_char(at(lx, end))) end++;
+    if (end > q) {
+        Diagnostic *d;
+        lx->pos = end;
+        tok = make_tok(TK_ERROR, sp(lx, start, end));
+        d = diag_report(&c->diag, DIAG_E0012, tok.span, "malformed number `%.*s`", (int)(end - start),
+                        lx->src->text + start);
+        diag_primary_label(&c->diag, d, "a number cannot run into letters");
+        diag_help(&c->diag, d, "floating-point literals have no suffixes (`1.5`, `2e9`); names must start with a letter "
+                               "or `_`");
+        return tok;
+    }
+    /* `_` only between two digits */
+    for (i = start; i < q; i++) {
+        if (at(lx, i) != '_') continue;
+        sep = true;
+        if (i == start || !is_digit(at(lx, i - 1)) || !is_digit(at(lx, i + 1)))
+            return float_error(lx, start, q, sp(lx, i, i + 1), "misplaced `_` in floating-point literal `%.*s`",
+                               "`_` must stand between two digits",
+                               "use single `_` separators between digits, e.g. `1_000.5`", span_none(), NULL);
+    }
+    (void)mant_end;
+    (void)exp_digits;
+    (void)has_frac;
+    {
+        ArenaMark mark = arena_mark(&c->scratch);
+        char *buf = ARENA_NEW_ARRAY(&c->scratch, char, (size_t)(q - start) + 1);
+        size_t n = 0;
+        double v;
+        for (i = start; i < q; i++)
+            if (at(lx, i) != '_') buf[n++] = (char)at(lx, i);
+        buf[n] = '\0';
+        v = strtod(buf, NULL);
+        if (isinf(v)) {
+            arena_reset_to(&c->scratch, mark);
+            tok = float_error(lx, start, q, sp(lx, start, q), "floating-point literal `%.*s` is out of range",
+                              "too large for f64",
+                              "the largest finite f64 is about 1.7976931348623157e308; `@max(f64)` names it",
+                              span_none(), NULL);
+            return tok;
+        }
+        tok = make_tok(TK_FLOAT, sp(lx, start, q));
+        tok.v.f = v;
+        tok.f32 = strtof(buf, NULL); /* +-inf when it overflows f32: sema's E0310 */
+        arena_reset_to(&c->scratch, mark);
+    }
+    if (sep) tok.flags |= TF_DIGIT_SEP;
+    lx->pos = q;
+    return tok;
+}
+
+/* `.5`: a '.' immediately followed by a digit where no operand ends right
+ * before it (lexer.h): E0014 over the whole would-be number. */
+static bool dot_starts_number(const Lexer *lx, uint32_t s) {
+    int prev = s > 0 ? at(lx, s - 1) : -1;
+    if (!is_digit(at(lx, s + 1))) return false;
+    return !(prev >= 0 && (is_ident_char(prev) || prev == ')' || prev == ']'));
+}
+
+static Token lex_dot_number(Lexer *lx) {
+    uint32_t s = lx->pos, q = s + 1;
+    while (float_digit_or_sep(at(lx, q))) q++;
+    if (float_exp_starts(lx, q)) {
+        q++;
+        if (at(lx, q) == '+' || at(lx, q) == '-') q++;
+    }
+    while (q < lx->src->len && is_ident_char(at(lx, q))) q++;
+    return float_error(lx, s, q, sp(lx, s, q), "malformed floating-point literal `%.*s`",
+                       "a number cannot start with `.`", "write the leading zero, e.g. `0.5`", sp(lx, s, s), "0");
+}
+
+/* Hexadecimal floats (`0x1p3`, `0x1.8p3`) are not supported: E0008 with a
+ * note. `end` is the end of the hex run of word characters; the run is
+ * extended over a `.` fraction and an exponent sign. Returns false (nothing
+ * reported) when the literal does not look like a hex float. */
+static bool hex_float_error(Lexer *lx, uint32_t start, uint32_t body, uint32_t *end, Token *tok) {
+    uint32_t e = *end, i;
+    bool hexf = false;
+    if (at(lx, e) == '.' && is_hex(at(lx, e + 1))) {
+        hexf = true;
+        e++;
+        while (e < lx->src->len && is_ident_char(at(lx, e))) e++;
+    }
+    for (i = body; i < e; i++)
+        if (at(lx, i) == 'p' || at(lx, i) == 'P') hexf = true;
+    if (!hexf) return false;
+    if ((at(lx, e - 1) == 'p' || at(lx, e - 1) == 'P') && (at(lx, e) == '+' || at(lx, e) == '-')) {
+        e++;
+        while (e < lx->src->len && is_ident_char(at(lx, e))) e++;
+    }
+    {
+        Diagnostic *d;
+        lx->pos = e;
+        *end = e;
+        *tok = make_tok(TK_ERROR, sp(lx, start, e));
+        d = diag_report(&lx->c->diag, DIAG_E0008, tok->span, "hexadecimal floating-point literal `%.*s` is not supported",
+                        (int)(e - start), lx->src->text + start);
+        diag_primary_label(&lx->c->diag, d, "not a valid literal");
+        diag_note(&lx->c->diag, d, span_none(),
+                  "hexadecimal floats are not supported; write the value in decimal (`1.5`, `2e9`)");
+    }
+    return true;
 }
 
 static Token lex_number(Lexer *lx) {
@@ -619,26 +826,10 @@ static Token lex_number(Lexer *lx) {
         body = start + 2;
     }
     if (radix == 10) {
-        /* float-looking: 1.5, 1e9, 1.5e-3 (also with separators: 1_000.5) */
+        /* float forms: 1.5, 1e9, 1.5e-3, 1_000.5 (and the malformed `1.`, `1e`) */
         uint32_t e = start;
-        while (is_digit(at(lx, e)) || at(lx, e) == '_') e++;
-        if ((at(lx, e) == '.' && is_digit(at(lx, e + 1))) ||
-            ((at(lx, e) == 'e' || at(lx, e) == 'E') &&
-             (is_digit(at(lx, e + 1)) || ((at(lx, e + 1) == '+' || at(lx, e + 1) == '-') && is_digit(at(lx, e + 2)))))) {
-            if (at(lx, e) == '.') {
-                e++;
-                while (is_digit(at(lx, e))) e++;
-            }
-            if (at(lx, e) == 'e' || at(lx, e) == 'E') {
-                e++;
-                if (at(lx, e) == '+' || at(lx, e) == '-') e++;
-            }
-            while (is_ident_char(at(lx, e))) e++;
-            lx->pos = e;
-            tok = make_tok(TK_ERROR, sp(lx, start, e));
-            diag_report(&c->diag, DIAG_E0199, tok.span, "floating-point literals are not supported yet in this milestone");
-            return tok;
-        }
+        while (float_digit_or_sep(at(lx, e))) e++;
+        if (at(lx, e) == '.' || float_exp_starts(lx, e) || float_exp_missing(lx, e)) return lex_float(lx, start);
     }
     end = body;
     while (is_ident_char(at(lx, end))) end++;
@@ -660,6 +851,7 @@ static Token lex_number(Lexer *lx) {
             }
         }
     }
+    if (radix == 16 && hex_float_error(lx, start, body, &end, &tok)) return tok;
     /* digits outside the base */
     for (i = body; i < end; i++) {
         int ch = at(lx, i);
@@ -1077,6 +1269,7 @@ static Token lex_symbol(Lexer *lx) {
     case ',': k = TK_COMMA; break;
     case ':': k = TK_COLON; break;
     case '.':
+        if (dot_starts_number(lx, s)) return lex_dot_number(lx); /* `.5`: E0014 */
         if (n1 == '.' && at(lx, s + 2) == '.') k = TK_ELLIPSIS, len = 3;
         else k = TK_DOT;
         break;
@@ -1413,6 +1606,8 @@ void lex_dump_tokens(struct Compiler *c, const SourceFile *src, StrBuf *out) {
             strbuf_printf(out, " %llu", (unsigned long long)t.v.i);
             if (t.radix == 16) strbuf_puts(out, " hex");
             else if (t.radix == 2) strbuf_puts(out, " bin");
+        } else if (t.kind == TK_FLOAT) {
+            strbuf_printf(out, " %.17g f32=%.9g", t.v.f, (double)t.f32);
         } else if (t.kind == TK_CHAR) {
             strbuf_printf(out, " %llu", (unsigned long long)t.v.i);
         } else if (t.kind == TK_INTRINSIC) {

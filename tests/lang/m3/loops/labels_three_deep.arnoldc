@@ -1,0 +1,35 @@
+// Labels on every loop kind, three levels deep: from the innermost loop,
+// GET OUT middle leaves the middle loop (the outer one goes on), DON'T
+// DISTURB ... outer continues the outer do-while (its condition is tested),
+// and an unlabelled GET OUT only leaves the innermost.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: i32
+LET'S PARTY outer
+COME ON DO IT
+    IT'S TURBO TIME a
+    LET'S PARTY middle
+    TWO WEEKS b FROM 0 UNTIL 3
+        HEY CHRISTMAS TREE c: i32
+        LET'S PARTY inner
+        STICK AROUND @NO PROBLEMO ONE MORE REP IT'S TURBO TIME c
+            BECAUSE I'M GOING TO SAY PLEASE c == 2
+                GET OUT
+            YOU HAVE NO RESPECT FOR LOGIC
+            BECAUSE I'M GOING TO SAY PLEASE a == 2 KNOCK KNOCK b == 1
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+            YOU HAVE NO RESPECT FOR LOGIC
+            BECAUSE I'M GOING TO SAY PLEASE b == 2
+                GET OUT middle
+            YOU HAVE NO RESPECT FOR LOGIC
+            WHISPER TO THE HAND a, b, c, " "
+        CHILL
+    CHILL
+    TALK TO THE HAND "| end of a=", a
+DO IT AGAIN a < 3
+TALK TO THE HAND "a=", a
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 100 101 110 111 | end of a=1
+// 200 201 300 301 310 311 | end of a=3
+// a=3
+// EXPECT-STDOUT-END

@@ -1,0 +1,18 @@
+// W0005 (a 1.x literal beyond 16 bits) applies only to statement forms 1.x
+// accepted: not to the condition of a while-step loop (STICK AROUND ... ONE
+// MORE REP) nor to I'LL BE BACK in main with an exit status - both are
+// ArnoldC 2 forms that --std=t1 rejects (E0109). Plain STICK AROUND keeps it
+// (tests/lang/m2: the legacy slot rules).
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+HEY CHRISTMAS TREE x
+YOU SET US UP 0
+STICK AROUND 40000 ONE MORE REP x GET UP 1
+GET OUT
+CHILL
+TALK TO THE HAND x
+I'LL BE BACK 100000 GET DOWN 99997
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 0
+// EXPECT-EXIT 3

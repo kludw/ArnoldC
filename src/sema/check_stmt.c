@@ -28,10 +28,28 @@
  *   STMT_PRINT   each argument: a string literal, bool or an integer
  *                (untyped: int / i64 / u64).
  *   STMT_IF / STMT_WHILE   conditions -> bool (truthiness; E0306).
- *   STMT_RETURN  value -> `int` (legacy methods).
+ *   STMT_RETURN  value -> the function's return type (M3: FuncSig.ret).
  *   --std=t1     the parser rejects every M2-only form (E0109); when it
  *                reported nothing, sema re-checks the statement shapes
  *                (defensive, Sema.t1_guard).
+ *
+ * M3 (sema.h "M3 TYPING RULES"):
+ *   ICE TO SEE YOU   a local SYM_CONST (block scope, not in locals) whose
+ *                    initialiser is a constant expression (sema_const_expr)
+ *   TWO WEEKS        bounds and step in the enclosing scope, then a loop
+ *                    scope holding the fresh loop variable, then the body's
+ *                    block scope; E0414 / E0410 / step_sign
+ *   ONE MORE REP     the step assignment, in the enclosing scope
+ *   COME ON DO IT    body block scope; DO IT AGAIN's condition afterwards,
+ *                    in the enclosing scope
+ *   loops / jumps    Sema.loops (enclosing loops), LoopInfo.loop_id per
+ *                    function in opener order, labels unique per function
+ *                    (E0211), GET OUT / DON'T DISTURB ... resolve to an
+ *                    enclosing loop (E0212 / E0508), never to a switch
+ *   switch           value bool / integer (E0417), case values constant
+ *                    (E0316), converted (E0310 / E0302), distinct (E0415),
+ *                    each case body its own scope
+ *   I WON'T BE BACK  code: integer or bool, converted to i32
  */
 #include <string.h>
 
@@ -47,26 +65,14 @@ bool sema_block_is_open(const Sema *s, uint32_t block_id) {
     return false;
 }
 
-static void warn_shadows_func(Sema *s, const Ident *name, bool param) {
-    Symbol *fn = sema_lookup_func(s, name->name);
-    Diagnostic *dg;
-    if (!fn) return;
-    dg = diag_report(&s->c->diag, DIAG_W0205, name->span, "`%s` has the same name as a method", name->name);
-    diag_primary_label(&s->c->diag, dg, param ? "parameter declared here" : "variable declared here");
-    diag_note(&s->c->diag, dg, fn->decl_span, "method `%s` declared here", name->name);
-    diag_help(&s->c->diag, dg,
-              "methods and variables live in separate namespaces, so `DO IT NOW %s` still calls the method; "
-              "rename one of them to avoid confusion",
-              name->name);
-}
-
-/* Declare a VAR or PARAM of type `type` in the current scope. Returns NULL
- * after E0201. */
+/* Declare a VAR, PARAM or (M3) local CONST of type `type` in the current
+ * scope. Returns NULL after E0201. A CONST is not appended to locals. */
 static Symbol *declare_value(Sema *s, SymbolKind kind, const Ident *name, const Stmt *decl_stmt, const Type *type) {
     Symbol *prev, *sym;
     FuncDecl *f = &s->fn->func;
     if (!name->name) return NULL; /* only after a parse error */
     prev = scope_lookup_value(s->scope, name->name);
+    if (prev && prev->scope_id == 0) prev = NULL; /* M3: a local shadows a global silently */
     if (prev && prev->scope_id == s->scope->id) {
         Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0201, name->span, "DUPLICATE VARIABLE: %s", name->name);
         diag_note(&s->c->diag, dg, prev->decl_span,
@@ -96,25 +102,32 @@ static Symbol *declare_value(Sema *s, SymbolKind kind, const Ident *name, const 
     sym->kind = kind;
     sym->name = name->name;
     sym->decl_span = name->span;
-    sym->index = (uint32_t)vec_len(f->locals);
+    sym->index = kind == SYM_CONST ? UINT32_MAX : (uint32_t)vec_len(f->locals);
     sym->scope_id = s->scope->id;
     sym->owner = s->fn;
     sym->decl_stmt = decl_stmt;
     sym->type = type;
     sym->block_id = vec_len(s->blocks) ? vec_last(s->blocks) : 0;
+    if (decl_stmt && decl_stmt->kind == STMT_DECL) sym->var = &decl_stmt->decl;
     scope_insert(s->scope, sym);
-    vec_push(&s->c->arena, f->locals, sym);
-    warn_shadows_func(s, name, kind == SYM_PARAM);
+    if (kind != SYM_CONST) vec_push(&s->c->arena, f->locals, sym);
+    sema_warn_shadows_func(s, name, kind == SYM_PARAM ? "parameter declared here"
+                                    : kind == SYM_CONST ? "constant declared here"
+                                                        : "variable declared here");
     return sym;
 }
 
 static void check_stmt(Sema *s, Stmt *st);
 
+static void open_scope(Sema *s) {
+    if (s->d.block_scopes) s->scope = scope_new(&s->c->arena, SCOPE_BLOCK, s->scope, s->next_scope_id++);
+}
+
 /* A nested block: a fresh scope by default, the current one under t1. */
 static void check_block(Sema *s, Block *b, bool new_scope) {
     Scope *saved = s->scope;
     size_t i;
-    if (new_scope && s->d.block_scopes) s->scope = scope_new(&s->c->arena, SCOPE_BLOCK, saved, s->next_scope_id++);
+    if (new_scope) open_scope(s);
     b->scope_id = s->scope->id;
     vec_push(&s->c->arena, s->blocks, s->next_block_id++);
     for (i = 0; i < vec_len(b->stmts) && !sema_stop(s); i++) check_stmt(s, b->stmts[i]);
@@ -194,6 +207,14 @@ static bool t1_check(Sema *s, const Stmt *st) {
         break;
     case STMT_ERROR:
         break;
+    case STMT_FOR:
+    case STMT_DO_WHILE:
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+    case STMT_SWITCH:
+    case STMT_EXIT:
+        what = "this statement"; /* M3 forms: the parser reports E0109 first */
+        break;
     }
     if (!what) return true;
     t1_reject(s, at, what);
@@ -203,49 +224,57 @@ static bool t1_check(Sema *s, const Stmt *st) {
 /* ---- statements ------------------------------------------------------------------------- */
 
 static void check_decl(Sema *s, Stmt *st) {
+    VarDecl *v = &st->decl;
     const Type *T = NULL;
     bool bad_type = false;
-    if (st->decl.type) {
-        T = sema_type_expr(s, st->decl.type);
-        bad_type = T == NULL;
-        if (T && !(type_is_bool(T) || type_is_integer(T))) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, st->decl.type->span,
-                                         "variables of type `%s` are not supported yet", type_name(T));
-            diag_primary_label(&s->c->diag, dg, "not a value type in this milestone");
-            T = NULL;
-            bad_type = true;
-        }
+    if (v->type) {
+        T = sema_value_type(s, v->type, v->is_const ? "a constant" : "a variable");
+        bad_type = type_is_poison(T);
+        if (bad_type) T = NULL;
+    }
+    if (v->is_const) {
+        /* M3: a local ICE TO SEE YOU (the parser requires an initialiser) */
+        Target t;
+        memset(&t, 0, sizeof t);
+        t.kind = TGT_INIT;
+        t.type = T;
+        t.span = v->type ? v->type->span : v->name.span;
+        if (v->init && !bad_type) T = sema_const_expr(s, &v->init, T ? &t : NULL);
+        if (!T || bad_type) T = s->t_poison;
+        v->sym = declare_value(s, SYM_CONST, &v->name, st, T);
+        return;
     }
     /* The initialiser cannot see the name being declared. */
-    if (st->decl.init) {
-        sema_expr(s, st->decl.init);
+    if (v->init) {
+        sema_expr(s, v->init);
         if (T) {
             Target t;
             memset(&t, 0, sizeof t);
             t.kind = TGT_INIT;
             t.type = T;
-            t.span = st->decl.type ? st->decl.type->span : st->decl.name.span;
-            sema_coerce(s, &st->decl.init, &t);
+            t.span = v->type ? v->type->span : v->name.span;
+            sema_coerce(s, &v->init, &t);
         } else if (!bad_type) {
-            const Type *it = st->decl.init->type;
+            const Type *it = v->init->type;
             if (it && it->kind == TY_UNTYPED_STR) {
-                Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0302, st->decl.init->span,
+                Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0302, v->init->span,
                                              "mismatched types: a variable cannot hold a string literal");
                 diag_primary_label(&s->c->diag, dg, "this is a string literal");
                 diag_help(&s->c->diag, dg, "string literals can only be printed until `str` arrives (M4)");
                 T = s->t_poison;
             } else {
-                /* inference: untyped constants and @-literals infer `int` */
-                sema_default(s, &st->decl.init, false);
-                T = st->decl.init->type ? st->decl.init->type : s->t_poison;
+                /* inference: untyped constants and @-literals infer `int`
+                 * (M3: untyped floats `f64`) */
+                sema_default(s, &v->init, false);
+                T = v->init->type ? v->init->type : s->t_poison;
             }
         }
-        sema_fold(s, st->decl.init);
+        sema_fold(s, v->init);
     } else if (!T && !bad_type) {
         T = s->t_int; /* legacy: `int`, zero-initialised */
     }
     if (!T) T = s->t_poison;
-    st->decl.sym = declare_value(s, SYM_VAR, &st->decl.name, st, T);
+    v->sym = declare_value(s, SYM_VAR, &v->name, st, T);
 }
 
 /* The 1.x class name: the file name minus its extension (ArnoldC.scala). */
@@ -262,7 +291,9 @@ static const char *legacy_class_name(Sema *s) {
 
 static void check_return(Sema *s, Stmt *st) {
     const FuncDecl *f = &s->fn->func;
-    bool returns_value = s->fn->kind == DECL_FUNC && f->returns_value;
+    const FuncSig *sig = f->sig;
+    const Type *rt = sig ? sig->ret : s->t_void;
+    bool returns_value = !type_is_void(rt);
     Diagnostic *dg;
     if (st->ret.value) {
         sema_expr(s, st->ret.value);
@@ -270,8 +301,8 @@ static void check_return(Sema *s, Stmt *st) {
             Target t;
             memset(&t, 0, sizeof t);
             t.kind = TGT_RETURN;
-            t.type = s->t_int; /* legacy methods return `int` */
-            t.span = f->returns_span;
+            t.type = rt;
+            t.span = f->ret_type ? f->ret_type->span : f->returns_span;
             t.fname = sema_func_name(s->fn);
             sema_coerce(s, &st->ret.value, &t);
         } else {
@@ -297,16 +328,59 @@ static void check_return(Sema *s, Stmt *st) {
         if (s->fn->kind == DECL_FUNC) {
             diag_help(&s->c->diag, dg, "add `GIVE THESE PEOPLE AIR` to the header of `%s`, or drop the value",
                       sema_func_name(s->fn));
-        } else {
+        } else if (s->d.t1) {
+            /* --std=t1 has no exit status line (E0109) */
             diag_help(&s->c->diag, dg, "`IT'S SHOWTIME` returns nothing; use a bare `I'LL BE BACK`");
+        } else {
+            diag_help(&s->c->diag, dg,
+                      "`IT'S SHOWTIME` returns nothing; use a bare `I'LL BE BACK`, or add `GIVE THESE PEOPLE AIR "
+                      "i32` after `IT'S SHOWTIME` to return an exit status");
         }
     } else if (!st->ret.value && returns_value) {
         dg = diag_report(&s->c->diag, DIAG_E0503, st->span, "NON VOID METHOD: %s MUST RETURN AN ARGUMENT",
                          sema_func_name(s->fn));
-        diag_note(&s->c->diag, dg, f->returns_span, "`%s` returns a value (`GIVE THESE PEOPLE AIR`)",
-                  sema_func_name(s->fn));
+        diag_note(&s->c->diag, dg, f->returns_span, "`%s` returns `%s` (`GIVE THESE PEOPLE AIR`)",
+                  sema_func_name(s->fn), type_name(rt));
         diag_help(&s->c->diag, dg, "write `I'LL BE BACK <value>`");
     }
+}
+
+/* I WON'T BE BACK [code]: any integer or bool code, converted to i32 (C
+ * conversion; an untyped constant must fit, E0310). */
+static void check_exit(Sema *s, Stmt *st) {
+    Expr **pc = &st->exit_.code;
+    const Type *t;
+    if (!*pc) return;
+    t = sema_expr(s, *pc);
+    if (type_is_poison(t)) return;
+    if (sema_pending_t(t) && t->kind != TY_UNTYPED_FLOAT) {
+        Target tg;
+        memset(&tg, 0, sizeof tg);
+        tg.kind = TGT_INIT;
+        tg.type = s->t_int;
+        tg.span = span_none();
+        sema_coerce(s, pc, &tg);
+    } else if (type_is_integer(t) || type_is_bool(t)) {
+        if (t != s->t_int) {
+            Expr *c = ast_new_expr(&s->c->arena, EXPR_CONV, (*pc)->span);
+            c->type = s->t_int;
+            c->conv.operand = *pc;
+            *pc = c;
+        }
+    } else {
+        Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0302, (*pc)->span,
+                                     "mismatched types: the exit status of `I WON'T BE BACK` must be an integer, not %s",
+                                     t->kind == TY_UNTYPED_STR ? "a string literal"
+                                     : t->kind == TY_UNTYPED_FLOAT ? "an untyped floating-point constant"
+                                                                   : arena_printf(&s->c->arena, "`%s`", type_name(t)));
+        diag_primary_label(&s->c->diag, dg, "this is not an integer");
+        if (type_is_float(t) || t->kind == TY_UNTYPED_FLOAT)
+            diag_help(&s->c->diag, dg, "convert it: `I'M A COP YOU IDIOT(i32, %s)`",
+                      sema_span_text(s, (*pc)->span));
+        (*pc)->type = s->t_poison;
+        return;
+    }
+    sema_fold(s, *pc);
 }
 
 static const char *assign_op_text(Sema *s, const Stmt *st) {
@@ -331,6 +405,20 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
     if (!conv_binary(s->tt, op, T, vt, &ty, &err, &bad_rhs)) {
         Expr *bad = bad_rhs ? st->assign.value : target;
         const Type *bt = bad_rhs ? vt : T;
+        if (err == DIAG_E0312) {
+            dg = diag_report(&s->c->diag, DIAG_E0312, st->assign.op_span,
+                             "cannot mix floating-point and integer operands in `%s`: `%s` and %s",
+                             assign_op_text(s, st), type_name(T),
+                             vt->kind == TY_UNTYPED_FLOAT ? "an untyped floating-point constant"
+                                                          : arena_printf(&s->c->arena, "`%s`", type_name(vt)));
+            diag_label(&s->c->diag, dg, target->span, "this is `%s`", type_name(T));
+            diag_label(&s->c->diag, dg, st->assign.value->span, "this is %s",
+                       vt->kind == TY_UNTYPED_FLOAT ? "an untyped floating-point constant"
+                                                    : arena_printf(&s->c->arena, "`%s`", type_name(vt)));
+            diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+                      sema_span_text(s, st->assign.value->span));
+            return;
+        }
         if (err == DIAG_E0303) {
             dg = diag_report(&s->c->diag, DIAG_E0303, bad->span, "`%s` is not defined for %s", assign_op_text(s, st),
                              bt->kind == TY_UNTYPED_STR ? "a string literal"
@@ -349,7 +437,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
         return;
     }
     if (k == OPC_SHIFT) {
-        sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, ty.rhs, span_none(), NULL, NULL});
+        sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, ty.rhs, span_none(), NULL, NULL, NULL});
         return;
     }
     if (ty.lhs != T) {
@@ -382,6 +470,10 @@ static void check_assign(Sema *s, Stmt *st) {
             t.type = target->type;
             t.span = target->span;
             t.sym = sym;
+            if (sema_reject_const_target(s, target, sym)) {
+                t.type = s->t_poison; /* E0210: the value is still checked */
+                sym = NULL;
+            }
         } else {
             sema_expr(s, target); /* lvalues beyond names arrive in M4 (parser) */
         }
@@ -402,8 +494,8 @@ static void check_assign(Sema *s, Stmt *st) {
         break;
     case ASSIGN_INC:
     case ASSIGN_DEC:
-        if (sym && !type_is_poison(t.type) && !type_is_integer(t.type)) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0303, target->span, "`%s` needs an integer variable; `%s` is `%s`",
+        if (sym && !type_is_poison(t.type) && !type_is_integer(t.type) && !type_is_float(t.type)) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0303, target->span, "`%s` needs a numeric variable; `%s` is `%s`",
                                          sema_span_text(s, st->assign.op_span), sym->name, type_name(t.type));
             diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(t.type));
             diag_note(&s->c->diag, dg, sym->decl_span, "`%s` declared here", sym->name);
@@ -473,6 +565,297 @@ static void check_if_chain(Sema *s, Stmt *st) {
     }
 }
 
+/* ---- M3: loops, labels, jumps, switch ----------------------------------------------------- */
+
+static LoopInfo *loop_info(Stmt *st) {
+    switch (st->kind) {
+    case STMT_WHILE: return &st->while_.loop;
+    case STMT_FOR: return &st->for_.loop;
+    case STMT_DO_WHILE: return &st->do_.loop;
+    default: return NULL;
+    }
+}
+
+/* Number the loop, register its LET'S PARTY label (E0211) and make it the
+ * innermost enclosing loop. */
+static void enter_loop(Sema *s, Stmt *st) {
+    LoopInfo *li = loop_info(st);
+    li->loop_id = ++s->next_loop_id;
+    if (li->label.name) {
+        Stmt *prev = (Stmt *)map_get(&s->labels, li->label.name);
+        if (prev) {
+            LoopInfo *pi = loop_info(prev);
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0211, li->label.span, "duplicate loop label `%s`",
+                                         li->label.name);
+            diag_primary_label(&s->c->diag, dg, "second loop named `%s`", li->label.name);
+            diag_note(&s->c->diag, dg, span_is_none(pi->label_span) ? pi->label.span : pi->label_span,
+                      "first `LET'S PARTY %s` here", li->label.name);
+            diag_help(&s->c->diag, dg, "labels name one loop each within a function; rename one of them");
+        } else {
+            map_put(&s->labels, li->label.name, st);
+        }
+    }
+    vec_push(&s->c->arena, s->loops, st);
+}
+
+static void leave_loop(Sema *s) { (void)vec_pop(s->loops); }
+
+static const char *jump_phrase(const Stmt *st) {
+    return st->kind == STMT_BREAK ? "GET OUT" : "DON'T DISTURB MY FRIEND HE'S DEAD TIRED";
+}
+
+/* GET OUT / DON'T DISTURB ... [label]: the innermost enclosing loop, or the
+ * enclosing loop with that label (never a switch, §4.5). */
+static void check_jump(Sema *s, Stmt *st) {
+    size_t i, n = vec_len(s->loops);
+    Diagnostic *dg;
+    st->jump.target = NULL;
+    if (!st->jump.label.name) {
+        if (n) {
+            st->jump.target = s->loops[n - 1];
+            return;
+        }
+        dg = diag_report(&s->c->diag, DIAG_E0508, st->span, "`%s` outside a loop", jump_phrase(st));
+        diag_primary_label(&s->c->diag, dg, "no enclosing `STICK AROUND`, `TWO WEEKS` or `COME ON DO IT`");
+        if (s->switch_depth)
+            diag_help(&s->c->diag, dg,
+                      "a switch has no fallthrough, so nothing needs leaving: its arm ends at the next `MY DADDY IS`");
+        else if (st->kind == STMT_BREAK)
+            diag_help(&s->c->diag, dg, "to leave the function write `I'LL BE BACK`; to end the program `I WON'T BE BACK`");
+        return;
+    }
+    for (i = n; i-- > 0;) {
+        const LoopInfo *li = loop_info(s->loops[i]);
+        if (li->label.name == st->jump.label.name) {
+            st->jump.target = s->loops[i];
+            return;
+        }
+    }
+    dg = diag_report(&s->c->diag, DIAG_E0212, st->jump.label.span, "no enclosing loop is labelled `%s`",
+                     st->jump.label.name);
+    diag_primary_label(&s->c->diag, dg, "`%s %s` must name a loop around it", jump_phrase(st), st->jump.label.name);
+    {
+        Stmt *other = (Stmt *)map_get(&s->labels, st->jump.label.name);
+        if (other) {
+            const LoopInfo *li = loop_info(other);
+            diag_note(&s->c->diag, dg, span_is_none(li->label_span) ? li->label.span : li->label_span,
+                      "`%s` labels this loop, which does not enclose the statement", st->jump.label.name);
+        }
+    }
+    if (n == 0) diag_help(&s->c->diag, dg, "`%s` is only allowed inside a loop", jump_phrase(st));
+}
+
+static void check_while(Sema *s, Stmt *st) {
+    if (st->while_.cond) sema_condition(s, &st->while_.cond, "`STICK AROUND`");
+    /* ONE MORE REP: an assignment in the enclosing scope (it cannot see the
+     * body's locals) */
+    if (st->while_.step) {
+        if (st->while_.step->kind == STMT_ASSIGN) check_assign(s, st->while_.step);
+        else check_stmt(s, st->while_.step); /* the parser only builds assignments */
+    }
+    enter_loop(s, st);
+    check_block(s, &st->while_.body, true);
+    leave_loop(s);
+}
+
+static void check_do_while(Sema *s, Stmt *st) {
+    enter_loop(s, st);
+    check_block(s, &st->do_.body, true);
+    leave_loop(s);
+    /* evaluated after each pass, in the enclosing scope */
+    if (st->do_.cond) sema_condition(s, &st->do_.cond, "`DO IT AGAIN`");
+}
+
+static void report_e0414(Sema *s, Span at, const char *what, const Type *t) {
+    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0414, at, "a counting loop needs an integer %s, not %s", what,
+                                 t->kind == TY_UNTYPED_FLOAT ? "a floating-point constant"
+                                 : t->kind == TY_UNTYPED_BOOL ? "a boolean constant"
+                                 : t->kind == TY_UNTYPED_STR  ? "a string literal"
+                                                              : arena_printf(&s->c->arena, "`%s`", type_name(t)));
+    diag_primary_label(&s->c->diag, dg, "this is not an integer");
+    if (type_is_float(t) || t->kind == TY_UNTYPED_FLOAT)
+        diag_help(&s->c->diag, dg, "count with an integer and compute the float in the body, or use `STICK AROUND ... "
+                                   "ONE MORE REP`");
+}
+
+/* TWO WEEKS i[: T] FROM a UNTIL b [BY s] (§4.5, sema.h S20). */
+static void check_for(Sema *s, Stmt *st) {
+    Scope *saved = s->scope;
+    const Type *T = NULL, *ft, *ut;
+    bool bad = false;
+    Target tg;
+    if (st->for_.type) {
+        T = sema_value_type(s, st->for_.type, "a loop variable");
+        if (!type_is_poison(T) && !type_is_integer(T)) {
+            report_e0414(s, st->for_.type->span, "variable type", T);
+            T = s->t_poison;
+        }
+        bad = type_is_poison(T);
+    }
+    /* a, b and s are evaluated in the enclosing scope, before i exists */
+    ft = st->for_.from ? sema_expr(s, st->for_.from) : s->t_poison;
+    ut = st->for_.until ? sema_expr(s, st->for_.until) : s->t_poison;
+    if (!T && !type_is_poison(ft) && !type_is_poison(ut)) {
+        DiagCode err = DIAG_E0313;
+        const Type *c = conv_common(s->tt, ft, ut, &err);
+        if (!c) {
+            Diagnostic *dg = diag_report(&s->c->diag, err, st->for_.until_span,
+                                         "the bounds of a counting loop have no common type: %s and %s",
+                                         arena_printf(&s->c->arena, "`%s`", type_name(ft)),
+                                         arena_printf(&s->c->arena, "`%s`", type_name(ut)));
+            diag_label(&s->c->diag, dg, st->for_.from->span, "this is `%s`", type_name(ft));
+            diag_label(&s->c->diag, dg, st->for_.until->span, "this is `%s`", type_name(ut));
+            diag_help(&s->c->diag, dg, "write the loop variable's type: `TWO WEEKS %s: T FROM ...`",
+                      st->for_.var.name ? st->for_.var.name : "i");
+            bad = true;
+        } else if (c->kind == TY_UNTYPED_INT || c->kind == TY_UNTYPED_BOOL) {
+            T = s->t_int; /* both untyped: int */
+        } else if (!type_is_integer(c)) {
+            report_e0414(s, (!type_is_integer(ft) ? st->for_.from : st->for_.until)->span, "bound",
+                         !type_is_integer(ft) ? ft : ut);
+            bad = true;
+        } else {
+            T = c;
+        }
+    }
+    if (!T || bad) T = s->t_poison;
+    memset(&tg, 0, sizeof tg);
+    tg.kind = TGT_BOUND;
+    tg.type = T;
+    tg.span = st->for_.type ? st->for_.type->span : span_none();
+    if (!type_is_poison(T)) {
+        if (st->for_.from) sema_coerce(s, &st->for_.from, &tg);
+        if (st->for_.until) sema_coerce(s, &st->for_.until, &tg);
+    }
+    if (st->for_.from) sema_fold(s, st->for_.from);
+    if (st->for_.until) sema_fold(s, st->for_.until);
+    /* the step keeps its own integer type */
+    st->for_.step_sign = 1;
+    if (st->for_.by) {
+        const Type *bt = sema_expr(s, st->for_.by);
+        if (bt && (bt->kind == TY_UNTYPED_INT)) {
+            /* untyped: i64, or u64 when it needs it */
+            const Type *i64 = type_scalar(s->tt, TY_I64), *u64 = type_scalar(s->tt, TY_U64);
+            Target bt64;
+            memset(&bt64, 0, sizeof bt64);
+            bt64.kind = TGT_INIT;
+            bt64.span = span_none();
+            bt64.type = i64;
+            if (st->for_.by->kind == EXPR_INT && !st->for_.by->int_lit.negative &&
+                !intconst_fits(intconst_make(st->for_.by->int_lit.magnitude, false), i64))
+                bt64.type = u64;
+            sema_coerce(s, &st->for_.by, &bt64);
+            bt = st->for_.by->type;
+        } else if (bt && !type_is_poison(bt) && !type_is_integer(bt)) {
+            report_e0414(s, st->for_.by->span, "step", bt);
+            bt = s->t_poison;
+            st->for_.by->type = bt;
+        }
+        sema_fold(s, st->for_.by);
+        if (!type_is_poison(bt)) {
+            const Expr *b = st->for_.by;
+            if (b->cv.known && b->cv.bits == 0) {
+                Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0410, b->span,
+                                             "the step of a counting loop is the constant zero");
+                diag_primary_label(&s->c->diag, dg, "`BY 0` would never reach the bound");
+                diag_help(&s->c->diag, dg, "use `STICK AROUND` for a loop that does not count");
+            } else if (type_is_unsigned(bt)) {
+                st->for_.step_sign = 1;
+            } else if (b->cv.known) {
+                st->for_.step_sign = (b->cv.bits >> 63) ? -1 : 1;
+            } else {
+                st->for_.step_sign = 0; /* tested at run time (a zero step panics) */
+            }
+        }
+    }
+    /* the loop's own scope holds the fresh loop variable; the body is a
+     * block scope inside it */
+    open_scope(s);
+    vec_push(&s->c->arena, s->blocks, s->next_block_id++);
+    st->for_.sym = declare_value(s, SYM_VAR, &st->for_.var, st, T);
+    enter_loop(s, st);
+    check_block(s, &st->for_.body, true);
+    leave_loop(s);
+    (void)vec_pop(s->blocks);
+    s->scope = saved;
+}
+
+typedef struct CaseVal {
+    uint64_t bits;
+    const Expr *e;
+} CaseVal;
+
+static void check_switch(Sema *s, Stmt *st) {
+    const Type *T = s->t_poison;
+    size_t i, j;
+    Map seen;
+    if (st->switch_.value) {
+        const Type *vt = sema_expr(s, st->switch_.value);
+        if (vt && (vt->kind == TY_UNTYPED_INT || vt->kind == TY_UNTYPED_BOOL)) {
+            sema_default(s, &st->switch_.value, false);
+            vt = st->switch_.value->type;
+        }
+        if (vt && !type_is_poison(vt) && !type_is_integer(vt) && !type_is_bool(vt)) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0417, st->switch_.value->span,
+                                         "a switch value must be an integer or a bool, not %s",
+                                         vt->kind == TY_UNTYPED_STR     ? "a string literal"
+                                         : vt->kind == TY_UNTYPED_FLOAT ? "a floating-point constant"
+                                                                        : arena_printf(&s->c->arena, "`%s`", type_name(vt)));
+            diag_primary_label(&s->c->diag, dg, "cannot switch on this");
+            if (type_is_float(vt) || vt->kind == TY_UNTYPED_FLOAT)
+                diag_help(&s->c->diag, dg, "floats cannot be matched exactly; use `BECAUSE I'M GOING TO SAY PLEASE` "
+                                           "with comparisons");
+            vt = s->t_poison;
+        }
+        sema_fold(s, st->switch_.value);
+        T = vt ? vt : s->t_poison;
+    }
+    map_init(&seen, &s->c->arena);
+    for (i = 0; i < vec_len(st->switch_.cases); i++) {
+        SwitchCase *c = &st->switch_.cases[i];
+        for (j = 0; j < vec_len(c->values); j++) {
+            Target tg;
+            const Type *ct;
+            memset(&tg, 0, sizeof tg);
+            tg.kind = TGT_CASE;
+            tg.type = T;
+            tg.span = st->switch_.value ? st->switch_.value->span : span_none();
+            if (!c->values[j]) continue;
+            if (type_is_poison(T)) {
+                /* still check the expression for its own errors */
+                bool saved = s->const_ctx;
+                s->const_ctx = true;
+                sema_expr(s, c->values[j]);
+                s->const_ctx = saved;
+                continue;
+            }
+            ct = sema_const_expr(s, &c->values[j], &tg);
+            if (type_is_poison(ct) || !c->values[j]->cv.known) continue;
+            {
+                const Expr *first = (const Expr *)NULL;
+                void *got = NULL;
+                if (map_get_u64(&seen, c->values[j]->cv.bits, &got)) first = (const Expr *)got;
+                if (first) {
+                    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0415, c->values[j]->span,
+                                                 "duplicate case value %s in this switch",
+                                                 type_is_bool(T) ? (c->values[j]->cv.bits ? "@NO PROBLEMO" : "@I LIED")
+                                                                 : bits_str(&s->c->arena, T, c->values[j]->cv.bits));
+                    diag_primary_label(&s->c->diag, dg, "this value is already matched");
+                    diag_note(&s->c->diag, dg, first->span, "first matched here");
+                    diag_help(&s->c->diag, dg, "remove one of them; a value can select only one arm");
+                } else {
+                    map_put_u64(&seen, c->values[j]->cv.bits, (void *)c->values[j]);
+                }
+            }
+        }
+    }
+    /* each arm's body is its own scope; break / continue inside it target
+     * the enclosing loop */
+    s->switch_depth++;
+    for (i = 0; i < vec_len(st->switch_.cases) && !sema_stop(s); i++) check_block(s, &st->switch_.cases[i].body, true);
+    s->switch_depth--;
+}
+
 static void check_stmt(Sema *s, Stmt *st) {
     if (!st) return;
     if (s->d.t1 && !t1_check(s, st)) return;
@@ -492,14 +875,29 @@ static void check_stmt(Sema *s, Stmt *st) {
         check_if_chain(s, st);
         break;
     case STMT_WHILE:
-        if (st->while_.cond) sema_condition(s, &st->while_.cond, "`STICK AROUND`");
-        check_block(s, &st->while_.body, true);
+        check_while(s, st);
         break;
     case STMT_CALL:
         sema_check_call_stmt(s, st);
         break;
     case STMT_RETURN:
         check_return(s, st);
+        break;
+    case STMT_FOR:
+        check_for(s, st);
+        break;
+    case STMT_DO_WHILE:
+        check_do_while(s, st);
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        check_jump(s, st);
+        break;
+    case STMT_SWITCH:
+        check_switch(s, st);
+        break;
+    case STMT_EXIT:
+        check_exit(s, st);
         break;
     }
 }
@@ -512,21 +910,17 @@ void sema_check_func(Sema *s, Decl *d) {
     s->fn_scope = scope_new(&s->c->arena, SCOPE_FUNC, s->module_scope, s->next_scope_id++);
     s->scope = s->fn_scope;
     vec_clear(s->blocks);
-    if (f->ret_type) {
-        Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, f->ret_type->span,
-                                     "typed method results are not supported yet (M3)");
-        diag_help(&s->c->diag, dg, "legacy methods with `GIVE THESE PEOPLE AIR` return `int`");
-    }
-    /* Parameters live in the function scope, in the body's lexical block. */
+    vec_clear(s->loops);
+    s->switch_depth = 0;
+    s->next_loop_id = 0;
+    map_init(&s->labels, &s->c->arena);
+    /* Parameters live in the function scope, in the body's lexical block;
+     * their types come from the signature (resolve.c). */
     vec_push(&s->c->arena, s->blocks, s->next_block_id);
     for (i = 0; i < vec_len(f->params); i++) {
         Param *p = &f->params[i];
-        if (p->type) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, p->type->span,
-                                         "typed parameters are not supported yet (M3)");
-            diag_help(&s->c->diag, dg, "legacy parameters are `int`");
-        }
-        p->sym = declare_value(s, SYM_PARAM, &p->name, NULL, s->t_int);
+        const Type *pt = f->sig && i < f->sig->nparams ? f->sig->params[i] : s->t_int;
+        p->sym = declare_value(s, SYM_PARAM, &p->name, NULL, pt);
     }
     vec_clear(s->blocks);
     /* The body shares the function scope (its declarations sit next to the

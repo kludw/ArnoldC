@@ -1,0 +1,24 @@
+// Break and continue inside a switch inside a COME ON DO IT loop: the
+// continue jumps to the DO IT AGAIN condition, the break leaves the loop.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+COME ON DO IT
+    IT'S TURBO TIME i
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 2
+        WHISPER TO THE HAND "c "
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 5
+        WHISPER TO THE HAND "b "
+        GET OUT
+    STOP WHINING
+    WHISPER TO THE HAND i, " "
+DO IT AGAIN count_cond(i)
+TALK TO THE HAND "| i=", i
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY count_cond(i: i32) GIVE THESE PEOPLE AIR bool
+    WHISPER TO THE HAND "? "
+    I'LL BE BACK i < 100
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: 1 ? c ? 3 ? 4 ? b | i=5

@@ -28,6 +28,31 @@
  * Printing: stdout uses the ar_print_* shorthands (TALK TO THE HAND, WHISPER
  * TO THE HAND), stderr ar_write_*(AR_STREAM_STDERR, ...) (DILLON! YOU SON OF
  * A BITCH); bools print 1 / 0 through the i64 printer.
+ *
+ * M3:
+ *   floats     + - * / of f32 / f64 are plain C operators whose result is
+ *              cast back to the operation's type (`((float)(a * b))`), so
+ *              an f32 operation stays f32 whatever FLT_EVAL_METHOD is;
+ *              clang's FP contraction (fusing a * b + c into an fma) is
+ *              switched off with `#pragma STDC FP_CONTRACT OFF` (gcc does
+ *              not contract under -std=c11, and the driver also passes
+ *              -ffp-contract=off). % is ar_fmod_f32 / ar_fmod_f64,
+ *              comparisons ar_eq_f .. ar_ge_f (IEEE: NaN is unordered),
+ *              float -> integer ar_f2i_<int>_<f32|f64> (saturating, NaN ->
+ *              0; never a bare C cast, which is undefined out of range),
+ *              f64 -> f32 ar_f64_to_f32, integer -> float and f32 -> f64
+ *              plain casts. Finite constants are exact hexadecimal float
+ *              literals (`0x1.999999999999ap-4`, `0x1.99999ap-4f`); NaN and
+ *              +-inf are ar_f64_from_bits / ar_f32_from_bits calls, or in a
+ *              global's (constant) initialiser `(1.0 / 0.0)`-style constant
+ *              expressions.
+ *   globals    `static AR_UNUSED T a_g<seg(module)>*__<seg(name)> = init;`
+ *              (mangle_global_var: never the C name of a function with the
+ *              same source name, W0205); constants are not emitted (every
+ *              use is folded).
+ *   control    LS_SWITCH is a C switch whose every arm is a goto (no break
+ *              or continue is ever written); LS_EXIT is ar_exit(code).
+ *   main       a main that gives an i32 is returned by the C main.
  */
 #include "emit/emit.h"
 
@@ -111,6 +136,11 @@ static const char *func_c_name(Emitter *E, const LFunc *f) {
     return mangle_global(&E->c->arena, E->p->module_path, f->name ? f->name : "");
 }
 
+static const char *global_c_name(Emitter *E, LGlobalId g) {
+    const char *name = g < vec_len(E->p->globals) && E->p->globals[g].name ? E->p->globals[g].name : "";
+    return mangle_global_var(&E->c->arena, E->p->module_path, name);
+}
+
 /* v_<name> for the first local of a name; a_l<id>_<name> for later
  * same-named locals (sibling block scopes, LVar.dup > 0) and a_l<id> for
  * unnamed ones. After "a_l" + digits nothing else generated can follow. */
@@ -145,6 +175,64 @@ static void emit_imm(Emitter *E, LType t, uint64_t bits) {
         ice(E, span_none(), "unsupported constant type");
         strbuf_puts(E->out, "0");
     }
+}
+
+/* An exact hexadecimal literal of a finite double (C99 6.4.4.2), written
+ * from its bits so the text is the same on every host: 0x1.<hex>p<exp> for
+ * normal numbers, 0x0.<hex>p-1022 for subnormals, 0x0p+0 for zero; negative
+ * values get a leading '-' (the caller parenthesises). */
+static void emit_hexfloat(StrBuf *out, double v) {
+    uint64_t b, m;
+    int ex;
+    char hex[14];
+    int n;
+    memcpy(&b, &v, sizeof b);
+    m = b & ((UINT64_C(1) << 52) - 1);
+    ex = (int)((b >> 52) & 0x7ff);
+    if (b >> 63) strbuf_push(out, '-');
+    if (ex == 0 && m == 0) {
+        strbuf_puts(out, "0x0p+0");
+        return;
+    }
+    for (n = 0; n < 13; n++) hex[n] = "0123456789abcdef"[(m >> (48 - 4 * n)) & 15];
+    while (n > 0 && hex[n - 1] == '0') n--;
+    strbuf_puts(out, ex == 0 ? "0x0" : "0x1");
+    if (n > 0) {
+        strbuf_push(out, '.');
+        strbuf_append(out, hex, (size_t)n);
+    }
+    strbuf_printf(out, "p%+d", ex == 0 ? -1022 : ex - 1023);
+}
+
+/* A float constant of type t (LT_F32: v is exactly a float value). In a
+ * function body NaN and +-inf go through ar_f*_from_bits; in a constant
+ * initialiser (const_ctx) they are constant expressions instead: (1.0 /
+ * 0.0) is +inf and (0.0 / 0.0) a NaN under IEEE (Annex F), and gcc and
+ * clang fold them without a diagnostic. */
+static void emit_fimm(Emitter *E, LType t, double v, bool const_ctx) {
+    bool f32 = t == LT_F32;
+    uint64_t b;
+    memcpy(&b, &v, sizeof b);
+    if (v != v || v > 1.7976931348623157e308 || v < -1.7976931348623157e308) {
+        bool neg = (b >> 63) != 0;
+        if (const_ctx) {
+            if (v != v) strbuf_puts(E->out, f32 ? "(0.0f / 0.0f)" : "(0.0 / 0.0)");
+            else strbuf_printf(E->out, f32 ? "(%s1.0f / 0.0f)" : "(%s1.0 / 0.0)", neg ? "-" : "");
+        } else if (f32) {
+            uint32_t fb = v != v ? 0x7fc00000u : 0x7f800000u;
+            if (neg) fb |= 0x80000000u;
+            strbuf_printf(E->out, "ar_f32_from_bits((uint32_t)0x%08" PRIx32 "UL)", fb);
+        } else {
+            uint64_t db = v != v ? UINT64_C(0x7ff8000000000000) : UINT64_C(0x7ff0000000000000);
+            if (neg) db |= UINT64_C(1) << 63;
+            strbuf_printf(E->out, "ar_f64_from_bits((uint64_t)0x%016" PRIx64 "ULL)", db);
+        }
+        return;
+    }
+    strbuf_push(E->out, '(');
+    emit_hexfloat(E->out, v);
+    if (f32) strbuf_push(E->out, 'f');
+    strbuf_push(E->out, ')');
 }
 
 static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e);
@@ -192,6 +280,15 @@ static bool emit_compare(Emitter *E, const LFunc *f, const LExpr *e) {
     case BIN_GE: name = names[5]; break;
     default: return false;
     }
+    if (ltype_is_float(ot)) {
+        /* IEEE comparison on doubles (an f32 widens exactly) */
+        strbuf_printf(E->out, "ar_%s_f((double)", name);
+        emit_expr(E, f, e->bin.a);
+        strbuf_puts(E->out, ", (double)");
+        emit_expr(E, f, e->bin.b);
+        strbuf_push(E->out, ')');
+        return true;
+    }
     if (!ltype_is_int(ot) && ot != LT_BOOL) return false;
     sgn = ltype_is_signed(ot);
     strbuf_printf(E->out, "ar_%s_%c((%s)", name, sgn ? 's' : 'u', sgn ? "int64_t" : "uint64_t");
@@ -220,6 +317,7 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
             strbuf_puts(E->out, "))");
             return;
         }
+        if (ltype_is_float(t)) goto float_op;
         break;
     case BIN_DIV: case BIN_MOD:
         if (ltype_is_int(t)) {
@@ -232,10 +330,17 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
             strbuf_push(E->out, ')');
             return;
         }
-        if (e->bin.op == BIN_MOD) {
-            ice(E, span_none(), "float `%` is not supported yet");
+        if (ltype_is_float(t) && e->bin.op == BIN_MOD) {
+            /* fmod: the dividend's sign, x % 0.0 is NaN (§4.2) */
+            strbuf_printf(E->out, "ar_fmod_%s(", ltype_name(t));
+            emit_expr(E, f, e->bin.a);
+            strbuf_puts(E->out, ", ");
+            emit_expr(E, f, e->bin.b);
+            strbuf_push(E->out, ')');
             return;
         }
+        /* IEEE division: never panics (x / 0.0 is +-inf or NaN) */
+        if (ltype_is_float(t)) goto float_op;
         break;
     case BIN_SHL: case BIN_SHR:
         if (!ltype_is_int(t)) {
@@ -274,12 +379,21 @@ static void emit_binary(Emitter *E, const LFunc *f, const LExpr *e) {
         ice(E, span_none(), "invalid binary operator");
         return;
     }
-    /* plain C operator (floats, comparisons, logical) */
+    /* plain C operator (comparisons, logical) */
     strbuf_push(E->out, '(');
     emit_expr(E, f, e->bin.a);
     strbuf_printf(E->out, " %s ", sym);
     emit_expr(E, f, e->bin.b);
     strbuf_push(E->out, ')');
+    return;
+float_op:
+    /* f32 / f64 + - * /: the cast keeps the result at the operation's type
+     * (no excess precision, whatever FLT_EVAL_METHOD) */
+    strbuf_printf(E->out, "((%s)(", ltype_c_name(t));
+    emit_expr(E, f, e->bin.a);
+    strbuf_printf(E->out, " %s ", sym);
+    emit_expr(E, f, e->bin.b);
+    strbuf_puts(E->out, "))");
 }
 
 static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
@@ -298,6 +412,17 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
     case LE_LOCAL:
         strbuf_puts(E->out, local_c_name(E, f, e->local));
         return;
+    case LE_FLOAT:
+        if (!ltype_is_float(e->type)) {
+            ice(E, span_none(), "float constant of a non-float type");
+            strbuf_puts(E->out, "0");
+            return;
+        }
+        emit_fimm(E, e->type, e->fimm, false);
+        return;
+    case LE_GLOBAL:
+        strbuf_puts(E->out, global_c_name(E, e->global));
+        return;
     case LE_UNARY:
         switch (e->un.op) {
         case UN_NEG:
@@ -306,9 +431,9 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
                 emit_expr(E, f, e->un.a);
                 strbuf_puts(E->out, "))");
             } else {
-                strbuf_puts(E->out, "(-");
+                strbuf_printf(E->out, "((%s)(-", ltype_c_name(e->type));
                 emit_expr(E, f, e->un.a);
-                strbuf_push(E->out, ')');
+                strbuf_puts(E->out, "))");
             }
             return;
         case UN_NOT:
@@ -343,6 +468,20 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             strbuf_puts(E->out, "((");
             emit_expr(E, f, e->conv.a);
             strbuf_puts(E->out, ") != 0)");
+        } else if (e->conv.a && ltype_is_float(e->conv.a->type) && ltype_is_int(e->type)) {
+            /* saturating, NaN -> 0 (§4.2): never a bare C cast */
+            strbuf_printf(E->out, "ar_f2i_%s_%s(", ltype_name(e->type), ltype_name(e->conv.a->type));
+            emit_expr(E, f, e->conv.a);
+            strbuf_push(E->out, ')');
+        } else if (e->conv.a && e->conv.a->type == LT_F64 && e->type == LT_F32) {
+            /* round to nearest, explicit overflow to +-inf */
+            strbuf_puts(E->out, "ar_f64_to_f32(");
+            emit_expr(E, f, e->conv.a);
+            strbuf_push(E->out, ')');
+        } else if (e->conv.a && (e->conv.a->type == LT_BOOL) != (e->type == LT_BOOL) &&
+                   (ltype_is_float(e->conv.a->type) || ltype_is_float(e->type))) {
+            ice(E, span_none(), "conversion between bool and a float type");
+            strbuf_puts(E->out, "0");
         } else if (e->conv.a && e->conv.a->type == LT_BOOL && ltype_is_int(e->type)) {
             /* bool -> integer through ar_b2u: gcc's -Wbool-operation looks
              * through a plain cast and rejects `~(int32_t)(a < b)` */
@@ -494,6 +633,57 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         }
         strbuf_puts(E->out, ");\n");
         return;
+    case LS_PRINT_FLOAT: {
+        LType t = s->print_float.value ? s->print_float.value->type : LT_VOID;
+        if (!ltype_is_float(t)) {
+            ice(E, s->span, "print_float of a non-float type");
+            return;
+        }
+        /* shortest round-trip (§4.11) */
+        print_call(E, s->print_float.stream, ltype_name(t));
+        emit_expr(E, f, s->print_float.value);
+        strbuf_puts(E->out, ");\n");
+        return;
+    }
+    case LS_SET_GLOBAL:
+        if (s->set_global.value && s->set_global.value->kind == LE_GLOBAL &&
+            s->set_global.value->global == s->set_global.dst) {
+            /* `g = g`: -Wself-assign */
+            strbuf_printf(E->out, "    (void)%s;\n", global_c_name(E, s->set_global.dst));
+            return;
+        }
+        strbuf_printf(E->out, "    %s = ", global_c_name(E, s->set_global.dst));
+        emit_expr(E, f, s->set_global.value);
+        strbuf_puts(E->out, ";\n");
+        return;
+    case LS_SWITCH: {
+        LType t = s->sw.value ? s->sw.value->type : LT_VOID;
+        LType ct;
+        if (t == LT_BOOL) ct = LT_I32; /* gcc -Wswitch-bool */
+        else if (ltype_is_signed(t)) ct = LT_I64;
+        else if (ltype_is_unsigned(t)) ct = LT_U64;
+        else {
+            ice(E, s->span, "switch on a non-integer value");
+            return;
+        }
+        /* every arm is a goto: a `break` here would only leave the C switch */
+        strbuf_printf(E->out, "    switch ((%s)", ltype_c_name(ct));
+        emit_expr(E, f, s->sw.value);
+        strbuf_puts(E->out, ") {\n");
+        for (i = 0; i < vec_len(s->sw.cases); i++) {
+            strbuf_puts(E->out, "    case ");
+            emit_imm(E, ct, s->sw.cases[i].value);
+            strbuf_printf(E->out, ": goto a_L%u;\n", (unsigned)s->sw.cases[i].target);
+        }
+        strbuf_printf(E->out, "    default: goto a_L%u;\n    }\n", (unsigned)s->sw.default_label);
+        return;
+    }
+    case LS_EXIT:
+        /* I WON'T BE BACK: flushes stdout and exits; nothing after it runs */
+        strbuf_puts(E->out, "    ar_exit(");
+        emit_expr(E, f, s->exit_.code);
+        strbuf_puts(E->out, ");\n");
+        return;
     }
 }
 
@@ -509,6 +699,27 @@ static void emit_signature(Emitter *E, const LFunc *f) {
         }
     }
     strbuf_push(E->out, ')');
+}
+
+/* M3: one C object per global (constants are folded at every use and never
+ * referenced, so they are not emitted). The initialiser is a constant. */
+static void emit_globals(Emitter *E) {
+    size_t i;
+    for (i = 0; i < vec_len(E->p->globals); i++) {
+        const LGlobal *g = &E->p->globals[i];
+        if (g->is_const) continue;
+        line_directive(E, g->span);
+        strbuf_printf(E->out, "static AR_UNUSED %s %s = ", ltype_c_name(g->type), global_c_name(E, (LGlobalId)i));
+        if (!g->init) strbuf_puts(E->out, "0");
+        else if (g->init->kind == LE_FLOAT && ltype_is_float(g->type)) emit_fimm(E, g->type, g->init->fimm, true);
+        else if (g->init->kind == LE_INT && !ltype_is_float(g->type)) emit_imm(E, g->type, g->init->imm);
+        else {
+            ice(E, g->span, "global initialiser is not a constant of the global's type");
+            strbuf_puts(E->out, "0");
+        }
+        strbuf_puts(E->out, ";\n");
+    }
+    if (vec_len(E->p->globals)) strbuf_push(E->out, '\n');
 }
 
 static void emit_func(Emitter *E, const LFunc *f) {
@@ -567,7 +778,11 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
      * (`u8 x LET OFF SOME STEAM BENNET 255`, `x YOU HIT LIKE A VEGETARIAN 0`
      * on an unsigned x) is valid ArnoldC, so -Wtype-limits (gcc -Wextra) and
      * clang's tautological-compare family must not reject it either. */
+    /* M3: no FP contraction (a * b + c must round twice, as written; clang
+     * contracts within an expression by default, gcc does not under
+     * -std=c11 and rejects the pragma with -Wunknown-pragmas). */
     strbuf_puts(out, "#if defined(__clang__)\n"
+                     "#pragma STDC FP_CONTRACT OFF\n"
                      "#pragma clang diagnostic ignored \"-Winfinite-recursion\"\n"
                      "#pragma clang diagnostic ignored \"-Wtautological-compare\"\n"
                      "#elif defined(__GNUC__)\n"
@@ -577,6 +792,7 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
                      "#endif\n"
                      "#endif\n\n");
 
+    emit_globals(&E);
     for (i = 0; i < vec_len(p->funcs); i++) {
         emit_signature(&E, p->funcs[i]);
         strbuf_puts(out, ";\n");
@@ -595,6 +811,10 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
                       (unsigned)span_pos(&E, p->load_failure_span).col);
         strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_C);
         strbuf_puts(out, "\");\n");
+    } else if (p->main && p->main->ret == LT_I32) {
+        /* IT'S SHOWTIME / GIVE THESE PEOPLE AIR i32: the exit status */
+        strbuf_printf(out, "    return %s();\n}\n", MANGLE_MAIN_FUNC);
+        return E.ok;
     } else if (p->main) {
         strbuf_printf(out, "    %s();\n", MANGLE_MAIN_FUNC);
     } else if (p->legacy_entry) {

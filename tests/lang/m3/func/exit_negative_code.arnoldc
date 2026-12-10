@@ -1,0 +1,7 @@
+// The exit code is an i32; the OS keeps its low 8 bits, so -1 exits 255 on
+// every platform.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE code: i8 YOU SET US UP -1
+I WON'T BE BACK code
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 255

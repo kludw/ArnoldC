@@ -1,0 +1,23 @@
+// Every arm is its own block scope: arms may declare the same name, and a
+// local of one arm is fresh (zero) whenever the arm runs.
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL 3
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 0
+        HEY CHRISTMAS TREE x: i32 YOU SET US UP 10
+        TALK TO THE HAND "arm 0 x=", x
+    MY DADDY IS 1
+        HEY CHRISTMAS TREE x: u8 YOU SET US UP 250
+        GET TO THE CHOPPER x GET UP 10
+        TALK TO THE HAND "arm 1 x=", x
+    YOU LACK DISCIPLINE
+        HEY CHRISTMAS TREE x: i64
+        TALK TO THE HAND "default x=", x
+    STOP WHINING
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// arm 0 x=10
+// arm 1 x=4
+// default x=0
+// EXPECT-STDOUT-END

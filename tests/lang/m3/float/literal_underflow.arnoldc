@@ -1,0 +1,12 @@
+// Float literals that underflow to zero or to a subnormal are accepted
+// silently (only overflow is an error).
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+TALK TO THE HAND 1e-400, " ", 4e-324, " ", 2e-324
+HEY CHRISTMAS TREE x: f32 YOU SET US UP 1e-50
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 5e-324 0
+// 0
+// EXPECT-STDOUT-END

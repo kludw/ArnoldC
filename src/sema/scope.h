@@ -6,18 +6,32 @@
  *                       LISTEN TO ME VERY CAREFULLY method, collected before
  *                       any body is checked, so order does not matter.
  *                       IT'S SHOWTIME is not in it (it has no name).
- *   VALUE namespace     a chain of Scopes: module scope (empty in M1; globals
- *                       arrive in M3) -> function scope (params, and in the
+ *   VALUE namespace     a chain of Scopes: module scope (empty in M1/M2; M3:
+ *                       every top-level HEY CHRISTMAS TREE (SYM_GLOBAL) and
+ *                       ICE TO SEE YOU (SYM_CONST), entered by the collection
+ *                       pass BEFORE any body or initialiser is checked, so
+ *                       top-level names are order-independent) -> function
+ *                       scope (params, and in the
  *                       default dialect the body's own declarations) ->
  *                       one block scope per then/else/while body (default
  *                       dialect; under --std=t1 every block of a function
- *                       uses the function scope).
+ *                       uses the function scope). M3 adds block scopes for
+ *                       counting-loop bodies (inside a loop scope holding
+ *                       the loop variable), do-while bodies and case bodies;
+ *                       a local ICE TO SEE YOU is a SYM_CONST in its block.
  *
  * Lookup rules (M1):
  *   operand / assignment target / MARS target    value namespace, innermost
- *                                                scope outwards, stopping at
- *                                                the function scope (methods
- *                                                never see main's locals, §1.1)
+ *                                                scope outwards through the
+ *                                                function scope, then (M3)
+ *                                                the MODULE scope (globals and
+ *                                                constants); never another
+ *                                                function's locals (methods
+ *                                                never see main's locals, §1.1).
+ *                                                A local may shadow a global
+ *                                                or constant silently (C rule;
+ *                                                W0209 is only for blocks of
+ *                                                the same function)
  *   DO IT NOW f a b  (CALL_LEGACY callee)         FUNCTION namespace first;
  *                                                if absent: E0206 (with a note
  *                                                when a value named f exists)
@@ -25,8 +39,10 @@
  *                                                (lexical: a local shadows a
  *                                                method) -> E0208 if a value is
  *                                                found (values are not callable
- *                                                until M3); else FUNCTION
- *                                                namespace; else E0206
+ *                                                until function values, M5);
+ *                                                else FUNCTION namespace; else
+ *                                                E0206. M3: the same lookup for
+ *                                                f(a, b) inside expressions.
  *
  * Symbols are arena-allocated and never freed; Scope maps are keyed by the
  * interned StrId (pointer identity).
@@ -45,9 +61,14 @@
 #include "util/vec.h"
 
 typedef enum SymbolKind {
-    SYM_VAR,    /* HEY CHRISTMAS TREE x */
+    SYM_VAR,    /* HEY CHRISTMAS TREE x (local; M3: also a TWO WEEKS loop variable) */
     SYM_PARAM,  /* I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x */
-    SYM_FUNC    /* LISTEN TO ME VERY CAREFULLY f */
+    SYM_FUNC,   /* LISTEN TO ME VERY CAREFULLY f */
+    /* M3 */
+    SYM_GLOBAL, /* top-level HEY CHRISTMAS TREE g (module scope) */
+    SYM_CONST   /* ICE TO SEE YOU K, top level (module scope) or local (block
+                   scope). Never assignable (E0210), never in FuncDecl.locals,
+                   never stored at run time: every use is folded (S17) */
 } SymbolKind;
 
 typedef struct Symbol {
@@ -58,20 +79,36 @@ typedef struct Symbol {
     uint32_t index;      /* VAR/PARAM: position in the owning FuncDecl.locals
                             (params 0..nparams-1, then VARs in source order)
                             == LIR LLocalId. FUNC: position of its Decl in
-                            AstModule.decls. */
-    uint32_t scope_id;   /* VAR/PARAM: Scope.id it was declared in; FUNC: 0 */
-    Decl *owner;         /* VAR/PARAM: the enclosing function's Decl
-                            (DECL_MAIN or DECL_FUNC). FUNC: its own DECL_FUNC. */
-    const Stmt *decl_stmt; /* VAR: its STMT_DECL; NULL otherwise */
+                            AstModule.decls. M3: GLOBAL and top-level CONST:
+                            position of its DECL_VAR in AstModule.globals
+                            (== LGlobalId); local CONST: UINT32_MAX. */
+    uint32_t scope_id;   /* VAR/PARAM/local CONST: Scope.id it was declared in;
+                            FUNC, GLOBAL, top-level CONST: 0 (module) */
+    Decl *owner;         /* VAR/PARAM/local CONST: the enclosing function's Decl
+                            (DECL_MAIN or DECL_FUNC). FUNC: its own DECL_FUNC.
+                            GLOBAL / top-level CONST: its own DECL_VAR. */
+    const Stmt *decl_stmt; /* VAR and local CONST: its STMT_DECL (M3: for a
+                            TWO WEEKS loop variable, the STMT_FOR); NULL
+                            otherwise */
     const struct Type *type; /* [sema] VAR/PARAM: declared or inferred type (M2;
-                            legacy declarations and parameters: int = i32);
-                            FUNC: NULL until typed functions (M3) */
+                            legacy declarations and parameters: int = i32).
+                            M3: GLOBAL/CONST: declared or inferred type (never
+                            untyped, never void); FUNC: NULL (use sig) */
     bool used;           /* read at least once (unused warnings, M2+) */
     /* Added by sema (M1, additive): */
     uint32_t block_id;   /* VAR/PARAM: the lexical block (function body,
                             then, else or while body) of its declaration,
                             numbered per program from 1 whatever the dialect
                             (Block.scope_id is the dialect-dependent one). */
+    /* Added by sema (M3, additive): */
+    const struct FuncSig *sig; /* FUNC: the resolved signature (sema/types.h),
+                            set by the collection pass before any body is
+                            checked; NULL for other kinds */
+    const VarDecl *var;  /* VAR (a HEY CHRISTMAS TREE local), GLOBAL, CONST: the
+                            declaration (for a CONST, var->init is the folded
+                            initialiser: var->init->cv.known and
+                            var->init->type == type); NULL for PARAM, FUNC and
+                            a loop variable */
     bool read_outside_block; /* VAR: read somewhere outside the lexical block
                             that declares it, so some path may read it before
                             any assignment (possible only under --std=t1's
@@ -81,7 +118,9 @@ typedef struct Symbol {
                             goldens say otherwise (§1.1 scoping row). */
 } Symbol;
 
-/* Convenience for SYM_FUNC. */
+/* Convenience for SYM_FUNC. symbol_returns_value is the M1/M2 notion (a
+ * GIVE THESE PEOPLE AIR line); from M3 prefer sig->ret (`... AIR void` has
+ * the line but returns nothing). */
 static inline uint32_t symbol_arity(const Symbol *s) { return (uint32_t)vec_len(s->owner->func.params); }
 static inline bool symbol_returns_value(const Symbol *s) { return s->owner->func.returns_value; }
 
@@ -104,7 +143,9 @@ Scope *scope_new(Arena *a, ScopeKind kind, Scope *parent, uint32_t id);
 /* Look up in this scope only. */
 Symbol *scope_lookup_local(const Scope *s, StrId name);
 /* Innermost-first lookup up to and including the nearest SCOPE_FUNC (never
- * the module scope's values in M1, never another function's locals). */
+ * another function's locals). M1/M2: never the module scope's values (there
+ * were none). M3 (P2): continues into the SCOPE_MODULE (globals, constants)
+ * after the function scope; scope.c implements it. */
 Symbol *scope_lookup_value(const Scope *s, StrId name);
 /* Insert; returns the previous symbol with that name in this scope (the
  * caller reports E0201) or NULL. */

@@ -1,0 +1,21 @@
+// A continue inside a STICK AROUND ... ONE MORE REP loop runs the step before
+// the condition is tested again (§4.5), so skipping the rest of the body can
+// never make the loop spin forever.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+HEY CHRISTMAS TREE steps: i32
+STICK AROUND i < 6 ONE MORE REP i GET UP 1
+    IT'S TURBO TIME steps
+    BECAUSE I'M GOING TO SAY PLEASE i % 2 == 0
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "odd ", i
+CHILL
+TALK TO THE HAND "i=", i, " body runs=", steps
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// odd 1
+// odd 3
+// odd 5
+// i=6 body runs=6
+// EXPECT-STDOUT-END

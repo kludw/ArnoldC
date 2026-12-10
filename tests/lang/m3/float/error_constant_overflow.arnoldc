@@ -1,0 +1,32 @@
+// E0310 for a constant float expression whose finite operands overflow the
+// target type, at f32 and f64 alike and however large the overflow (1e300 *
+// 1e300 is as much an error as 1e30 * 1e30), in const and global
+// initialisers, locals, call arguments and typed constant operands. An
+// infinity written on purpose (a division by zero, an infinite operand) is
+// IEEE and never an error; a typed non-constant overflow is IEEE at run time.
+// FLAGS: --error-limit=0
+ICE TO SEE YOU K1: f32 YOU SET US UP 1e30 YOU'RE FIRED 1e30
+ICE TO SEE YOU K2: f64 YOU SET US UP 1e300 YOU'RE FIRED 1e300
+ICE TO SEE YOU K3: f64 YOU SET US UP 1e308 YOU'RE FIRED 10.0
+HEY CHRISTMAS TREE G1: f64 YOU SET US UP 1e300 YOU'RE FIRED 1e300
+ICE TO SEE YOU A: f32 YOU SET US UP 3e38
+ICE TO SEE YOU K4: f32 YOU SET US UP A YOU'RE FIRED 2.0
+ICE TO SEE YOU INF: f64 YOU SET US UP 1.0 HE HAD TO SPLIT 0.0
+ICE TO SEE YOU INF2: f64 YOU SET US UP INF YOU'RE FIRED 1e300
+ICE TO SEE YOU K5: f64 YOU SET US UP 1e300 HE HAD TO SPLIT 1e-300
+IT'S SHOWTIME
+HEY CHRISTMAS TREE l: f64 YOU SET US UP 1e200 YOU'RE FIRED 1e200 YOU'RE FIRED 1e200
+DO IT NOW pf(1e20 YOU'RE FIRED 1e20)
+HEY CHRISTMAS TREE ok: f64 YOU SET US UP INF2 GET DOWN INF
+YOU HAVE BEEN TERMINATED
+LISTEN TO ME VERY CAREFULLY pf(v: f32)
+TALK TO THE HAND v
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0310 @8
+// EXPECT-ERROR E0310 @9
+// EXPECT-ERROR E0310 @10
+// EXPECT-ERROR E0310 @11
+// EXPECT-ERROR E0310 @13
+// EXPECT-ERROR E0310 @16
+// EXPECT-ERROR E0310 @18
+// EXPECT-ERROR E0310 @19

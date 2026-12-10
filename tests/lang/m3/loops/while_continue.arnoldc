@@ -1,0 +1,20 @@
+// DON'T DISTURB MY FRIEND HE'S DEAD TIRED in a plain STICK AROUND loop jumps
+// straight back to the condition (the increment comes first here, so the
+// loop still ends).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+STICK AROUND i < 10
+    IT'S TURBO TIME i
+    BECAUSE I'M GOING TO SAY PLEASE i % 3 != 0
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "multiple of 3: ", i
+CHILL
+TALK TO THE HAND "after: ", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// multiple of 3: 3
+// multiple of 3: 6
+// multiple of 3: 9
+// after: 10
+// EXPECT-STDOUT-END

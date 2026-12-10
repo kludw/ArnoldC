@@ -1,0 +1,21 @@
+// GET OUT leaves the innermost enclosing loop at once; the rest of the body
+// does not run and the condition is not tested again.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+STICK AROUND @NO PROBLEMO
+    BECAUSE I'M GOING TO SAY PLEASE i == 3
+        TALK TO THE HAND "leaving at ", i
+        GET OUT
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "i=", i
+    IT'S TURBO TIME i
+CHILL
+TALK TO THE HAND "after: ", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// i=0
+// i=1
+// i=2
+// leaving at 3
+// after: 3
+// EXPECT-STDOUT-END

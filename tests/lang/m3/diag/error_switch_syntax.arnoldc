@@ -1,0 +1,21 @@
+// Switch syntax errors: a statement before the first arm (E0118) and a
+// second YOU LACK DISCIPLINE (E0416, reported at the second one).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32
+WHO IS YOUR DADDY AND WHAT DOES HE DO x
+TALK TO THE HAND "before any arm"
+MY DADDY IS 1
+    TALK TO THE HAND "one"
+STOP WHINING
+WHO IS YOUR DADDY AND WHAT DOES HE DO x
+YOU LACK DISCIPLINE
+    TALK TO THE HAND "first default"
+MY DADDY IS 2
+    TALK TO THE HAND "two"
+YOU LACK DISCIPLINE
+    TALK TO THE HAND "second default"
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0118 @7
+// EXPECT-ERROR E0416 @16

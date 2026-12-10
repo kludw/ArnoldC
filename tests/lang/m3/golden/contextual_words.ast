@@ -1,0 +1,22 @@
+(module "contextual_words.arnoldc"
+  (main @8:1
+    (decl @9:1 FROM (type i32) (int 1))
+    (decl @10:1 UNTIL (type i32) (int 4))
+    (decl @11:1 BY (type i32) (int 2))
+    (decl @12:1 IN (type i32) (binary add (name FROM) (binary mul (name UNTIL) (name BY))))
+    (print @13:1 (string "IN=") (name IN))
+    (for @14:1 i (from (paren (name FROM))) (until (paren (name UNTIL))) (by (paren (name BY)))
+      (print @15:5 no-newline (name i) (string " ")))
+    (print @17:1 (string "| parenthesised"))
+    (for @18:1 UNTIL (from (int 0)) (until (int 3))
+      (print @19:5 no-newline (name UNTIL) (string " ")))
+    (print @21:1 (string "| loop variable named UNTIL"))
+    (for @22:1 IN (from (paren (name IN))) (until (binary add (paren (name IN)) (call paren (name twice) (name BY)))) (by (call paren (name step) (name IN)))
+      (print @23:5 no-newline (name IN) (string " ")))
+    (print @25:1 (string "| IN from IN"))
+    (assign @26:1 one-line (name BY) (binary add (name BY) (name UNTIL)))
+    (print @27:1 (string "BY=") (name BY) (string " step(UNTIL)=") (call paren (name step) (name UNTIL))))
+  (func @30:1 twice (params (BY (type i32))) (returns (type i32)) compact
+    (return @31:5 (binary mul (name BY) (int 2))))
+  (func @34:1 step (params (FROM (type i32))) (returns (type i32)) compact
+    (return @35:5 (binary add (binary mod (name FROM) (int 3)) (int 1)))))

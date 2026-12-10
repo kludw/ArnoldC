@@ -1,0 +1,8 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a top-level HEY CHRISTMAS TREE (global).
+// FLAGS: --std=t1 --error-limit=0
+HEY CHRISTMAS TREE g
+YOU SET US UP 1
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @4

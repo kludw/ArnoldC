@@ -16,8 +16,17 @@
  *   5. through parse + sema: for every cell a declaration-initialiser
  *      program (implicit: passes or E0302) and a cast program (passes or
  *      E0304), so every cell has a passing and a failing program
+ *   6. M3 floats: the 13x13 matrix re-derived (rows and columns f32 / f64:
+ *      'I' 'S' 'W' 'R', bool <-> float '-'), untyped int / float rows,
+ *      float operator typing (E0312 E0313 E0303), saturating fold_f2i at
+ *      every boundary, fold_i2f, fold_fmod against exact integer arithmetic,
+ *      f32 rounding of constants, untyped constants to f32 / f64 (E0310),
+ *      every float cell through the front end, and the exact 128-bit
+ *      constant arithmetic (I128)
  */
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,9 +96,11 @@ static void test_types(TestState *ts) {
     CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "i32")) == type_scalar(tt, TY_I32));
     CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "bool")) == type_scalar(tt, TY_BOOL));
     CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "usize")) == type_scalar(tt, TY_USIZE));
-    CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "void")) == NULL);
+    /* M3 contract: f32, f64 and void are universe names (types.h) */
+    CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "void")) == type_scalar(tt, TY_VOID));
     CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "i128")) == NULL);
-    CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "f64")) == NULL);
+    CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "f64")) == type_scalar(tt, TY_F64));
+    CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "f32")) == type_scalar(tt, TY_F32));
     for (i = 0; i < NCONCRETE; i++) {
         const Type *t = type_scalar(tt, CONCRETE[i]);
         CHECK(ts, t && t->kind == CONCRETE[i]);
@@ -606,6 +617,446 @@ static void test_cells_programs(TestState *ts) {
     compiler_free(&c);
 }
 
+/* ---- 6. M3 floats ------------------------------------------------------------------ */
+
+static const TypeKind ALL13[] = {TY_BOOL, TY_I8,  TY_I16, TY_I32,   TY_I64, TY_ISIZE, TY_U8,
+                                 TY_U16,  TY_U32, TY_U64, TY_USIZE, TY_F32, TY_F64};
+#define NALL13 (sizeof ALL13 / sizeof ALL13[0])
+
+static bool is_float_kind(TypeKind k) { return k == TY_F32 || k == TY_F64; }
+
+/* §4.2 with floats: int -> float 'I', float -> int 'S' (saturating),
+ * f32 -> f64 'W', f64 -> f32 'R', bool <-> float '-'. */
+static char rule_cell13(TypeKind from, TypeKind to) {
+    if (from == to) return '=';
+    if (is_float_kind(from) || is_float_kind(to)) {
+        if (from == TY_BOOL || to == TY_BOOL) return '-';
+        if (!is_float_kind(from)) return 'I';
+        if (!is_float_kind(to)) return 'S';
+        return from == TY_F32 ? 'W' : 'R';
+    }
+    return rule_cell(from, to);
+}
+
+static void test_float_matrix(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i, j;
+    unsigned counts[256];
+    const Type *ui, *ub, *uf, *us, *f32, *f64, *bo;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    memset(counts, 0, sizeof counts);
+    for (i = 0; i < NALL13; i++) {
+        for (j = 0; j < NALL13; j++) {
+            const Type *a = type_scalar(tt, ALL13[i]), *b = type_scalar(tt, ALL13[j]);
+            char want = rule_cell13(ALL13[i], ALL13[j]);
+            ConvCell got = conv_cell(a, b);
+            bool impl = want == '=' || want == 'W' || want == 'B';
+            CHECKF(ts, (char)got == want, "cell %s -> %s: got '%c', want '%c'", type_name(a), type_name(b), (char)got,
+                   want);
+            CHECKF(ts, conv_implicit(a, b) == impl, "implicit %s -> %s", type_name(a), type_name(b));
+            CHECKF(ts, conv_cast_ok(a, b) == (want != '-'), "cast %s -> %s", type_name(a), type_name(b));
+            counts[(unsigned char)got]++;
+        }
+    }
+    CHECK(ts, counts['='] == 13 && counts['I'] == 20 && counts['S'] == 20 && counts['W'] >= 1 && counts['R'] == 1);
+    CHECK(ts, counts['-'] == 4);
+    ui = type_scalar(tt, TY_UNTYPED_INT);
+    ub = type_scalar(tt, TY_UNTYPED_BOOL);
+    uf = type_scalar(tt, TY_UNTYPED_FLOAT);
+    us = type_scalar(tt, TY_UNTYPED_STR);
+    f32 = type_scalar(tt, TY_F32);
+    f64 = type_scalar(tt, TY_F64);
+    bo = type_scalar(tt, TY_BOOL);
+    /* untyped rows */
+    CHECK(ts, conv_implicit(ui, f32) && conv_implicit(ui, f64) && conv_cast_ok(ui, f32) && conv_cast_ok(ui, f64));
+    CHECK(ts, conv_implicit(uf, f32) && conv_implicit(uf, f64) && conv_cast_ok(uf, f32) && conv_cast_ok(uf, f64));
+    CHECK(ts, !conv_implicit(uf, bo) && !conv_cast_ok(uf, bo));
+    CHECK(ts, !conv_implicit(ub, f32) && !conv_cast_ok(ub, f64));
+    CHECK(ts, !conv_implicit(us, f64) && !conv_cast_ok(us, f64));
+    for (i = 0; i < NINTS; i++) {
+        const Type *t = type_scalar(tt, INTS[i]);
+        CHECK(ts, !conv_implicit(uf, t) && conv_cast_ok(uf, t));
+    }
+    CHECK(ts, !conv_truth_ok(f32) && !conv_truth_ok(f64) && !conv_truth_ok(uf));
+    CHECK(ts, conv_default(tt, uf) == f64 && conv_default(tt, f32) == f32);
+    CHECK(ts, type_float_bits(f32) == 32 && type_float_bits(f64) == 64 && type_float_bits(bo) == 0);
+    CHECK(ts, type_bits(f64) == 0 && f32->size == 4 && f64->size == 8);
+    CHECK(ts, type_float_max(f32) == (double)FLT_MAX && type_float_max(f64) == DBL_MAX);
+    compiler_free(&c);
+}
+
+static void test_float_operators(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    const Type *f32, *f64, *i32, *u8, *bo, *ui, *ub, *uf;
+    OpTyping ty;
+    DiagCode err;
+    bool bad_rhs;
+    BinOp op;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    f32 = type_scalar(tt, TY_F32);
+    f64 = type_scalar(tt, TY_F64);
+    i32 = type_scalar(tt, TY_I32);
+    u8 = type_scalar(tt, TY_U8);
+    bo = type_scalar(tt, TY_BOOL);
+    ui = type_scalar(tt, TY_UNTYPED_INT);
+    ub = type_scalar(tt, TY_UNTYPED_BOOL);
+    uf = type_scalar(tt, TY_UNTYPED_FLOAT);
+    /* common types */
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, f32, f64, &err) == f64 && conv_common(tt, f64, f32, &err) == f64);
+    CHECK(ts, conv_common(tt, f32, ui, &err) == f32 && conv_common(tt, uf, f32, &err) == f32);
+    CHECK(ts, conv_common(tt, uf, ui, &err) == uf && conv_common(tt, uf, uf, &err) == uf);
+    CHECK(ts, conv_common(tt, f64, i32, &err) == NULL && err == DIAG_E0312);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, uf, u8, &err) == NULL && err == DIAG_E0312);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, f64, bo, &err) == NULL && err == DIAG_E0313);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, ub, f32, &err) == NULL && err == DIAG_E0313);
+    for (op = BIN_ADD; op < BIN_COUNT_; op = (BinOp)(op + 1)) {
+        OpClass k = binop_class(op);
+        bool ok;
+        err = DIAG_E0199;
+        ok = conv_binary(tt, op, f32, f64, &ty, &err, &bad_rhs);
+        if (k == OPC_ARITH || k == OPC_REL || k == OPC_EQ) {
+            CHECKF(ts, ok && ty.lhs == f64 && ty.rhs == f64 && ty.result == (k == OPC_ARITH ? f64 : bo), "op %d", op);
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, f64, i32, &ty, &err, &bad_rhs) && err == DIAG_E0312, "op %d mix", op);
+            err = DIAG_E0199;
+            CHECKF(ts, conv_binary(tt, op, f64, ui, &ty, &err, &bad_rhs) && ty.rhs == f64, "op %d untyped", op);
+            err = DIAG_E0199;
+            CHECKF(ts, conv_binary(tt, op, uf, uf, &ty, &err, &bad_rhs) && ty.lhs == uf, "op %d pending", op);
+        } else {
+            CHECKF(ts, !ok && err == DIAG_E0303, "op %d on floats", op);
+        }
+    }
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, f64, bo, &ty, &err, &bad_rhs) && err == DIAG_E0303 && bad_rhs);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_EQ, f64, bo, &ty, &err, &bad_rhs) && err == DIAG_E0313);
+    CHECK(ts, conv_unary(tt, UN_NEG, f32, &ty, &err) && ty.result == f32);
+    CHECK(ts, conv_unary(tt, UN_NEG, uf, &ty, &err) && ty.result == uf);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_BITNOT, f64, &ty, &err) && err == DIAG_E0303);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_NOT, f64, &ty, &err) && err == DIAG_E0303);
+    compiler_free(&c);
+}
+
+static uint64_t ref_sat(double v, const Type *t) {
+    /* reference: compare with the exact integer limits in long double-free
+     * form (the limits of every integer type are exact in a double only up
+     * to 2^53, so compare as described: bounds are powers of two) */
+    (void)v;
+    (void)t;
+    return 0;
+}
+
+static void test_float_fold(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    (void)ref_sat;
+    for (i = 0; i < NINTS; i++) {
+        const Type *t = type_scalar(tt, INTS[i]);
+        unsigned w = type_bits(t);
+        uint64_t mn = type_min_bits(t), mx = type_max_bits(t);
+        double p = (double)(UINT64_C(1) << (type_is_signed(t) ? w - 1 : (w >= 64 ? 63 : w)));
+        if (type_is_unsigned(t) && w >= 64) p *= 2.0; /* 2^64 */
+        CHECKF(ts, fold_f2i(NAN, t) == 0, "NaN -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(INFINITY, t) == mx && fold_f2i(-INFINITY, t) == mn, "inf -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(DBL_MAX, t) == mx && fold_f2i(-DBL_MAX, t) == mn, "DBL_MAX -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(p, t) == mx, "2^w -> %s", type_name(t));           /* just above the maximum */
+        CHECKF(ts, fold_f2i(0.0, t) == 0 && fold_f2i(-0.0, t) == 0, "0 -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(0.75, t) == 0 && fold_f2i(-0.75, t) == 0, "trunc toward 0 -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(1.9, t) == 1, "1.9 -> %s", type_name(t));
+        CHECKF(ts, fold_f2i(4.0e-320, t) == 0, "subnormal -> %s", type_name(t));
+        if (type_is_signed(t)) {
+            CHECKF(ts, fold_f2i(-p, t) == mn, "-2^(w-1) -> %s", type_name(t));
+            CHECKF(ts, fold_f2i(-1.9, t) == type_wrap_bits(t, (uint64_t)-1), "-1.9 -> %s", type_name(t));
+            if (w < 64) {
+                CHECKF(ts, fold_f2i(p - 1.0, t) == mx && fold_f2i(p - 0.5, t) == mx, "max -> %s", type_name(t));
+                CHECKF(ts, fold_f2i(-p - 1.0, t) == mn && fold_f2i(-p - 0.5, t) == mn, "below min -> %s", type_name(t));
+                CHECKF(ts, fold_f2i(p - 1.5, t) == mx - 1, "max - 1.5 -> %s", type_name(t));
+            } else {
+                /* the largest double below 2^63 */
+                CHECK(ts, fold_f2i(9223372036854774784.0, t) == UINT64_C(9223372036854774784));
+                CHECK(ts, fold_f2i(-9223372036854774784.0, t) == (uint64_t)0 - UINT64_C(9223372036854774784));
+            }
+        } else {
+            CHECKF(ts, fold_f2i(-1.0, t) == 0 && fold_f2i(-1e300, t) == 0, "negative -> %s", type_name(t));
+            if (w < 64) {
+                CHECKF(ts, fold_f2i(p - 1.0, t) == mx && fold_f2i(p - 0.25, t) == mx, "max -> %s", type_name(t));
+            } else {
+                CHECK(ts, fold_f2i(18446744073709549568.0, t) == UINT64_C(18446744073709549568));
+            }
+        }
+    }
+    /* integer -> float, rounded once */
+    {
+        const Type *f32 = type_scalar(tt, TY_F32), *f64 = type_scalar(tt, TY_F64);
+        const Type *i64 = type_scalar(tt, TY_I64), *u64 = type_scalar(tt, TY_U64), *bo = type_scalar(tt, TY_BOOL);
+        CHECK(ts, fold_i2f(i64, (uint64_t)-5, f64) == -5.0 && fold_i2f(u64, UINT64_MAX, f64) == 18446744073709551616.0);
+        CHECK(ts, fold_i2f(i64, 16777217, f32) == 16777216.0 && fold_i2f(i64, 16777217, f64) == 16777217.0);
+        CHECK(ts, fold_i2f(i64, UINT64_C(9007199254740993), f64) == 9007199254740992.0);
+        CHECK(ts, fold_i2f(bo, 1, f64) == 1.0);
+        CHECK(ts, type_float_round(f32, 0.1) == (double)0.1f && type_float_round(f64, 0.1) == 0.1);
+        CHECK(ts, type_float_round(f32, 1e39) > DBL_MAX && type_float_round(f32, -1e39) < -DBL_MAX);
+        CHECK(ts, type_float_round(f32, 3.4028235e38) == (double)FLT_MAX); /* rounds down to FLT_MAX */
+        CHECK(ts, !floatconst_fits(1e39, f32) && floatconst_fits(1e39, f64) && floatconst_fits(INFINITY, f32));
+        CHECK(ts, floatconst_fits(NAN, f32) && floatconst_fits(1e-50, f32) && floatconst_fits(-3.4e38, f32));
+    }
+    /* fmod: special values, then against exact integer arithmetic on values
+     * a * 2^e (exact in both a double and a uint64_t) */
+    {
+        uint64_t seed = 12345;
+        double r;
+        r = fold_fmod(-0.0, 1.0);
+        CHECK(ts, r == 0.0 && 1.0 / r < 0);
+        r = fold_fmod(5.5, 0.0);
+        CHECK(ts, r != r);
+        r = fold_fmod(INFINITY, 2.0);
+        CHECK(ts, r != r);
+        r = fold_fmod(NAN, 2.0);
+        CHECK(ts, r != r);
+        CHECK(ts, fold_fmod(5.5, INFINITY) == 5.5 && fold_fmod(-5.5, 2.0) == -1.5 && fold_fmod(5.5, -2.0) == 1.5);
+        CHECK(ts, fold_fmod(1e308, 3.0) >= 0.0 && fold_fmod(1e308, 3.0) < 3.0);
+        CHECK(ts, fold_fmod(DBL_MAX, 4.9e-324) == 0.0);
+        for (i = 0; i < 20000; i++) {
+            uint64_t a, b, x, y;
+            int ea, eb, em;
+            double dx, dy, got, want;
+            seed = seed * 6364136223846793005u + 1442695040888963407u;
+            a = (seed >> 33) & 0xFFFFFFu;
+            b = ((seed >> 9) & 0xFFFFFu) + 1;
+            ea = (int)((seed >> 3) % 20);
+            eb = (int)((seed >> 50) % 20);
+            em = ea < eb ? ea : eb;
+            x = a << (ea - em);
+            y = b << (eb - em);
+            dx = ldexp((double)a, ea - 30);
+            dy = ldexp((double)b, eb - 30);
+            want = ldexp((double)(x % y), em - 30);
+            if (seed & 1) {
+                dx = -dx;
+                want = -want;
+            }
+            got = fold_fmod(dx, dy);
+            CHECKF(ts, got == want && (got != 0.0 || (1.0 / got < 0) == (dx < 0 || (dx == 0 && 1.0 / dx < 0))),
+                   "fmod(%a, %a) = %a, want %a", dx, dy, got, want);
+        }
+    }
+    /* one float operation at its type */
+    {
+        const Type *f32 = type_scalar(tt, TY_F32), *f64 = type_scalar(tt, TY_F64);
+        double v = 0;
+        CHECK(ts, fold_float_binary(BIN_ADD, f32, (double)0.1f, (double)0.2f, &v) && v == (double)(0.1f + 0.2f));
+        CHECK(ts, fold_float_binary(BIN_DIV, f64, 1.0, 0.0, &v) && v > DBL_MAX);
+        CHECK(ts, fold_float_binary(BIN_DIV, f64, 0.0, 0.0, &v) && v != v);
+        CHECK(ts, fold_float_binary(BIN_EQ, f64, NAN, NAN, &v) && v == 0.0);
+        CHECK(ts, fold_float_binary(BIN_NE, f64, NAN, NAN, &v) && v == 1.0);
+        CHECK(ts, fold_float_binary(BIN_LT, f64, NAN, 1.0, &v) && v == 0.0);
+        CHECK(ts, fold_float_binary(BIN_MUL, f32, 3.0e38, 10.0, &v) && v > DBL_MAX); /* f32 overflow: inf */
+        CHECK(ts, !fold_float_binary(BIN_SHL, f64, 1.0, 1.0, &v) && !fold_float_binary(BIN_BITAND, f64, 1, 1, &v));
+    }
+    compiler_free(&c);
+}
+
+/* A declaration's initialiser value through the front end: "" on success
+ * with *out set, else the codes. */
+static const char *float_init(const char *decl, double *out) {
+    static char codes_buf[256];
+    Run r;
+    char buf[256];
+    snprintf(buf, sizeof buf, "IT'S SHOWTIME\nHEY CHRISTMAS TREE v%s\nYOU HAVE BEEN TERMINATED\n", decl);
+    {
+        AstModule *m;
+        StrBuf sb;
+        size_t i;
+        const SourceFile *src;
+        init_compiler(&r.c, STD_T2);
+        src = source_add(&r.c.sources, "conv.arnoldc", buf, strlen(buf));
+        m = parse_module(&r.c, src);
+        r.ok = !diag_has_errors(&r.c.diag) && sema_check(&r.c, m);
+        strbuf_init(&sb, &r.c.arena);
+        for (i = 0; i < vec_len(r.c.diag.diags); i++)
+            strbuf_printf(&sb, "%s%s", i ? " " : "", diag_info(r.c.diag.diags[i]->code)->id);
+        snprintf(codes_buf, sizeof codes_buf, "%s", strbuf_cstr(&sb));
+        if (r.ok && vec_len(m->decls) == 1 && vec_len(m->decls[0]->func.body.stmts) == 1) {
+            const Expr *e = m->decls[0]->func.body.stmts[0]->decl.init;
+            *out = e && e->cv.known ? e->cv.f : -12345.0;
+        }
+    }
+    compiler_free(&r.c);
+    return codes_buf;
+}
+
+static void test_float_constants(TestState *ts) {
+    double v = 0;
+#define FI(decl, want_codes, cond)                                                     \
+    do {                                                                              \
+        const char *got_ = float_init(decl, &v);                                       \
+        CHECKF(ts, strcmp(got_, want_codes) == 0, "%s: codes [%s]", decl, got_);       \
+        if (!*want_codes) CHECKF(ts, cond, "%s: value %.17g", decl, v);                \
+    } while (0)
+    FI(": f32 YOU SET US UP 0.1", "", v == (double)0.1f);
+    FI(": f64 YOU SET US UP 0.1", "", v == 0.1);
+    FI(" YOU SET US UP 0.1", "", v == 0.1);
+    FI(": f32 YOU SET US UP 3.4028235e38", "", v == (double)FLT_MAX);
+    FI(": f32 YOU SET US UP 3.5e38", "E0310", 1);
+    FI(": f32 YOU SET US UP -3.5e38", "E0310", 1);
+    FI(": f32 YOU SET US UP 1e-50", "", v == 0.0);
+    FI(": f64 YOU SET US UP 1e308", "", v == 1e308);
+    FI(": f32 YOU SET US UP 16777217", "", v == 16777216.0);
+    FI(": f64 YOU SET US UP 18446744073709551615", "", v == 18446744073709551616.0);
+    FI(": f32 YOU SET US UP 18446744073709551615", "", v == 18446744073709551616.0);
+    FI(": f64 YOU SET US UP -9007199254740993", "", v == -9007199254740992.0);
+    /* pending trees: folded at the target type operation by operation
+     * (§4.2 rule 3; at f32 every leaf and intermediate result is rounded) */
+    FI(": f32 YOU SET US UP 0.1 GET UP 0.2", "", v == (double)(float)((double)0.1f + (double)0.2f));
+    FI(": f32 YOU SET US UP 1e8 GET UP 1.0 GET DOWN 1e8", "", v == 0.0);
+    FI(": f64 YOU SET US UP 1e8 GET UP 1.0 GET DOWN 1e8", "", v == 1.0);
+    FI(": f32 YOU SET US UP 1e30 YOU'RE FIRED 1e10 HE HAD TO SPLIT 1e10", "E0310", 1); /* 1e40 overflows f32 */
+    FI(": f64 YOU SET US UP 1e30 YOU'RE FIRED 1e10 HE HAD TO SPLIT 1e10", "", v == 1e30);
+    /* M3 decision (1), the kind rule: an all-integer subtree is integer
+     * arithmetic folded exactly, then converted once (directly from the
+     * exact value, never through double for f32) */
+    FI(": f64 YOU SET US UP 7 HE HAD TO SPLIT 2", "", v == 3.0);
+    FI(": f64 YOU SET US UP -7 HE HAD TO SPLIT 2", "", v == -3.0);
+    FI(": f64 YOU SET US UP 7 I LET HIM GO -2", "", v == 1.0);
+    FI(": f64 YOU SET US UP -7 I LET HIM GO 2", "", v == -1.0);
+    FI(": f64 YOU SET US UP 0 YOU'RE FIRED -5", "", v == 0.0 && 1.0 / v > 0);
+    FI(": f64 YOU SET US UP (7 HE HAD TO SPLIT 2) GET UP 0.5", "", v == 3.5);
+    FI(": f64 YOU SET US UP 7 HE HAD TO SPLIT 2.0", "", v == 3.5);
+    FI(": f64 YOU SET US UP 1 << 70", "", v == 1180591620717411303424.0);
+    FI(": f64 YOU SET US UP (1 << 70) >> 68", "", v == 4.0);
+    FI(": f64 YOU SET US UP 6 & 3 | 8", "", v == 10.0);
+    FI(": f64 YOU SET US UP ~5", "", v == -6.0);
+    FI(": f32 YOU SET US UP 16777217 GET DOWN 16777216", "", v == 1.0);
+    FI(": f32 YOU SET US UP 16777216 GET UP 1", "", v == 16777216.0);
+    FI(": f32 YOU SET US UP 9007199254740992 GET UP 536870913", "", v == 9007200328482816.0); /* one rounding */
+    FI(": f64 YOU SET US UP 9007199254740992 GET UP 1", "", v == 9007199254740992.0);
+    FI(": f64 YOU SET US UP 18446744073709551615 YOU'RE FIRED 4", "", v == 73786976294838206464.0);
+    FI(": f64 YOU SET US UP 7 I LET HIM GO 2.5", "", v == 2.0);
+    FI(": f64 YOU SET US UP 1 HE HAD TO SPLIT 0", "E0316", 1);
+    FI(": f64 YOU SET US UP 1 I LET HIM GO 0", "E0316", 1);
+    FI(": f64 YOU SET US UP 1 HE HAD TO SPLIT 0.0", "", v > DBL_MAX);
+    FI(": f64 YOU SET US UP 1 << 200", "E0310", 1);
+    FI(": f32 YOU SET US UP 18446744073709551615 YOU'RE FIRED 18446744073709551615", "E0310", 1);
+    FI(": f64 YOU SET US UP -(0.0)", "", v == 0.0 && 1.0 / v < 0);
+    FI(": f32 YOU SET US UP 1e39 HE HAD TO SPLIT 1e10", "E0310", 1); /* 1e39 is infinite at f32 */
+    FI(": f32 YOU SET US UP 1e30 YOU'RE FIRED 1e30", "E0310", 1);
+    FI(": f64 YOU SET US UP 1e300 YOU'RE FIRED 1e300", "E0310", 1);
+    FI(": f32 YOU SET US UP 1e300 YOU'RE FIRED 1e300", "E0310", 1);
+    FI(": f64 YOU SET US UP 1e308 YOU'RE FIRED 10.0", "E0310", 1);
+    FI(": f64 YOU SET US UP 1.0 HE HAD TO SPLIT 0.0 YOU'RE FIRED 1e300", "", v > DBL_MAX); /* infinite operand */
+    FI(": f64 YOU SET US UP @max(f64) YOU'RE FIRED 2", "", v > DBL_MAX); /* typed: IEEE overflow, no error */
+    FI(": f64 YOU SET US UP I'M A COP YOU IDIOT(f64, I'M A COP YOU IDIOT(f32, 0.1))", "", v == (double)0.1f);
+    FI(": f32 YOU SET US UP I'M A COP YOU IDIOT(f32, 1e300)", "E0310", 1);
+    FI(": i8 YOU SET US UP I'M A COP YOU IDIOT(i8, -1000.0)", "", 1);
+    FI(": f64 YOU SET US UP 1.5 << 1", "E0303", 1);
+    FI(": f64 YOU SET US UP (1 << 3) GET UP 0.5", "", v == 8.5); /* the shift is an integer subtree */
+    FI(": i32 YOU SET US UP 1.5", "E0302", 1);
+    FI(": bool YOU SET US UP 0.0", "E0302", 1);
+#undef FI
+}
+
+/* Every float cell through the front end (initialiser + assignment, cast). */
+static void test_float_cells_programs(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i, j;
+    char buf[512];
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    for (i = 0; i < NALL13; i++) {
+        for (j = 0; j < NALL13; j++) {
+            const Type *a = type_scalar(tt, ALL13[i]), *b = type_scalar(tt, ALL13[j]);
+            char cell = rule_cell13(a->kind, b->kind);
+            bool impl = cell == '=' || cell == 'W' || cell == 'B';
+            if (!is_float_kind(a->kind) && !is_float_kind(b->kind)) continue; /* section 5 */
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\nHEY CHRISTMAS TREE a: %s\nHEY CHRISTMAS TREE b: %s YOU SET US UP a\n"
+                     "GET TO THE CHOPPER b HERE IS MY INVITATION a\nTALK TO THE HAND b\nYOU HAVE BEEN TERMINATED\n",
+                     type_name(a), type_name(b));
+            expect_prog(ts, buf, impl ? "" : "E0302 E0302");
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\nHEY CHRISTMAS TREE a: %s\n"
+                     "HEY CHRISTMAS TREE b: %s YOU SET US UP I'M A COP YOU IDIOT(%s, a)\n"
+                     "TALK TO THE HAND b\nYOU HAVE BEEN TERMINATED\n",
+                     type_name(a), type_name(b), type_name(b));
+            expect_prog(ts, buf, cell == '-' ? "E0304" : "");
+        }
+    }
+    compiler_free(&c);
+}
+
+/* Exact 128-bit constant arithmetic (const contexts). */
+static void test_i128(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    I128 a, b, r;
+    const Type *i64, *u64, *i8;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    i64 = type_scalar(tt, TY_I64);
+    u64 = type_scalar(tt, TY_U64);
+    i8 = type_scalar(tt, TY_I8);
+    a = i128_of_const(intconst_make(UINT64_MAX, false));
+    b = i128_of_const(intconst_make(UINT64_MAX, true));
+    CHECK(ts, i128_binary(BIN_ADD, a, a, &r) && strcmp(i128_str(&c.arena, r), "36893488147419103230") == 0);
+    CHECK(ts, !i128_binary(BIN_MUL, a, a, &r)); /* (2^64 - 1)^2 is beyond 2^127 */
+    CHECK(ts, i128_binary(BIN_MUL, a, i128_of_const(intconst_make(UINT64_C(1) << 62, true)), &r) &&
+                  strcmp(i128_str(&c.arena, r), "-85070591730234615861231965839514664960") == 0 && !i128_fits(r, i64));
+    CHECK(ts, !i128_binary(BIN_MUL, r, i128_of_const(intconst_make(4, false)), &r)); /* beyond 128 bits */
+    CHECK(ts, i128_binary(BIN_SUB, b, a, &r) && strcmp(i128_str(&c.arena, r), "-36893488147419103230") == 0);
+    CHECK(ts, i128_fits(a, u64) && !i128_fits(a, i64) && !i128_fits(b, i64));
+    CHECK(ts, i128_binary(BIN_DIV, i128_of_const(intconst_make(7, true)), i128_of_const(intconst_make(2, false)), &r) &&
+                  strcmp(i128_str(&c.arena, r), "-3") == 0);
+    CHECK(ts, i128_binary(BIN_MOD, i128_of_const(intconst_make(7, true)), i128_of_const(intconst_make(2, false)), &r) &&
+                  strcmp(i128_str(&c.arena, r), "-1") == 0);
+    CHECK(ts, i128_binary(BIN_MOD, i128_of_const(intconst_make(7, false)), i128_of_const(intconst_make(2, true)), &r) &&
+                  strcmp(i128_str(&c.arena, r), "1") == 0);
+    CHECK(ts, !i128_binary(BIN_DIV, a, i128_of_const(intconst_make(0, false)), &r));
+    CHECK(ts, i128_shift(BIN_SHL, i128_of_const(intconst_make(1, false)), 126, false, &r) &&
+                  strcmp(i128_str(&c.arena, r), "85070591730234615865843651857942052864") == 0);
+    CHECK(ts, !i128_shift(BIN_SHL, i128_of_const(intconst_make(1, false)), 127, false, &r));
+    CHECK(ts, i128_shift(BIN_SHL, i128_of_const(intconst_make(1, true)), 127 - 1, false, &r));
+    /* -1 << 127 is -2^127, in range; -2 << 127, -1 << 128 and 1 << 127 are not */
+    CHECK(ts, i128_shift(BIN_SHL, i128_of_const(intconst_make(1, true)), 127, false, &r) &&
+                  strcmp(i128_str(&c.arena, r), "-170141183460469231731687303715884105728") == 0);
+    CHECK(ts, i128_shift(BIN_SHL, i128_of_const(intconst_make(2, true)), 126, false, &r) &&
+                  strcmp(i128_str(&c.arena, r), "-170141183460469231731687303715884105728") == 0);
+    CHECK(ts, !i128_shift(BIN_SHL, i128_of_const(intconst_make(2, true)), 127, false, &r));
+    CHECK(ts, !i128_shift(BIN_SHL, i128_of_const(intconst_make(1, true)), 128, false, &r));
+    CHECK(ts, i128_shift(BIN_SHR, i128_of_const(intconst_make(5, true)), 1, false, &r) &&
+                  strcmp(i128_str(&c.arena, r), "-3") == 0);
+    CHECK(ts, i128_shift(BIN_SHR, i128_of_const(intconst_make(5, true)), 200, false, &r) &&
+                  strcmp(i128_str(&c.arena, r), "-1") == 0);
+    CHECK(ts, i128_shift(BIN_SHR, a, 64, false, &r) && strcmp(i128_str(&c.arena, r), "0") == 0);
+    CHECK(ts, !i128_shift(BIN_SHL, a, 1, true, &r));
+    CHECK(ts, strcmp(i128_str(&c.arena, i128_not(i128_of_const(intconst_make(0, false)))), "-1") == 0);
+    CHECK(ts, i128_binary(BIN_BITAND, i128_of_const(intconst_make(1, true)), a, &r) && i128_fits(r, u64) && !i128_fits(r, i64));
+    CHECK(ts, i128_fits(i128_of_const(intconst_make(128, true)), i8) && !i128_fits(i128_of_const(intconst_make(129, true)), i8));
+    CHECK(ts, i128_bits(i128_of_const(intconst_make(1, true)), u64) == UINT64_MAX);
+    CHECK(ts, i128_bits(i128_of_bits(i8, type_wrap_bits(i8, 0x80)), i8) == type_wrap_bits(i8, 0x80));
+    {
+        I128 mn;
+        CHECK(ts, i128_shift(BIN_SHL, i128_of_const(intconst_make(1, true)), 127 - 1, false, &mn) &&
+                      i128_binary(BIN_ADD, mn, mn, &mn)); /* -2^127 */
+        CHECK(ts, !i128_neg(mn, &r) && !i128_binary(BIN_SUB, mn, i128_of_const(intconst_make(1, false)), &r));
+        CHECK(ts, !i128_binary(BIN_DIV, mn, i128_of_const(intconst_make(1, true)), &r));
+        CHECK(ts, strcmp(i128_str(&c.arena, mn), "-170141183460469231731687303715884105728") == 0);
+    }
+    compiler_free(&c);
+}
+
 int main(void) {
     TestState ts = {0, 0};
     test_types(&ts);
@@ -614,6 +1065,12 @@ int main(void) {
     test_operators(&ts);
     test_fold(&ts);
     test_cells_programs(&ts);
+    test_float_matrix(&ts);
+    test_float_operators(&ts);
+    test_float_fold(&ts);
+    test_float_constants(&ts);
+    test_float_cells_programs(&ts);
+    test_i128(&ts);
     printf("test_conv: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;
 }

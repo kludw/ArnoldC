@@ -20,7 +20,8 @@
  *              Calls may target later functions: create every LFunc (name,
  *              ret, params) before lowering any body. ret = LT_I32 if
  *              returns_value else LT_VOID (main: LT_VOID; emit_c's C main
- *              returns 0).
+ *              returns 0). (M3: from FuncDecl.sig, see below; this rule
+ *              remains for hand-built ASTs without a signature.)
  *   locals     for i in FuncDecl.locals: lir_add_local(..., locals[i]->name,
  *              LT_I32, decl_span, kind == SYM_PARAM) in order, so
  *              LLocalId == Symbol.index; nparams = vec_len(params). C locals
@@ -136,6 +137,139 @@
  *     (a taller one is evaluated into a temp at its own position), so deeply
  *     nested source expressions stay within the C compiler's limits.
  */
+/*
+ * M3 LOWERING CONTRACT (input: sema.h S1'-S25 in addition to the above;
+ * lower.c - loops, switch and jumps included, per the §3.2 layout -
+ * lower_expr.c, lir_dump.c and emit_c.c). The ONLY control-flow primitives are
+ * still LS_LABEL / LS_JUMP / LS_BRANCH, plus LS_SWITCH (a jump table whose
+ * every target is a label), LS_RETURN and LS_EXIT. Every loop exit and
+ * every continue is an LS_JUMP to an explicit label, so emit_c never writes
+ * `break` or `continue` (and in particular never inside a C `switch`).
+ *   functions  every LFunc is created before any body (as in M1), now with
+ *              ret = ltype_of(FuncDecl.sig->ret) (LT_VOID for void) and
+ *              params / locals typed by their Symbol.type (floats
+ *              included). main: ret LT_I32 when sig->ret is i32 (emit_c's C
+ *              main returns its value), else LT_VOID (C main returns 0).
+ *              The fall-off return at the end of a body is: `return 1` for
+ *              a value-returning sig->legacy function (implicit_return
+ *              quirk), `return 0` for main returning i32, a bare return for
+ *              void functions; for any other value-returning function the
+ *              end is unreachable (sema E0501), but C still needs a return:
+ *              emit `return <zero of ret>` there (dead code).
+ *   calls      EXPR_CALL anywhere: arguments are lowered left to right into
+ *              pure LExprs, each one followed by an argument that needs
+ *              statements being spilled first (lower_spill: every non-
+ *              constant, LE_GLOBAL included, because a later call may
+ *              write a global); then LS_CALL dst := callee(args) with dst a
+ *              fresh temp of the callee's ret type (0 when ret is void or
+ *              the value is discarded); the call's value is that temp.
+ *              lower_needs_stmts(EXPR_CALL) is true. MARS targets (always a
+ *              name in M3) are resolved before the arguments (§4.2 order;
+ *              trivial for names) and stored after the call with lir_conv.
+ *              An operand lowered BEFORE a call in the same expression is
+ *              saved into a temp first (the M2 order rule, now observable:
+ *              `g GET UP f()` where f writes the global g reads g first).
+ *   floats     LT_F32 / LT_F64 values: LE_FLOAT constants (cv.f; NaN, +-inf
+ *              and -0.0 exact), LE_BINARY + - * / % (BIN_DIV / BIN_MOD on
+ *              floats never panic: no own temp needed, no span needed; %
+ *              is fmod), comparisons (operands of one float type, result
+ *              LT_BOOL, IEEE: NaN compares unequal), LE_UNARY UN_NEG.
+ *              LE_CONV covers every float conversion (S19): f32 -> f64,
+ *              f64 -> f32 (round to nearest), integer -> float (round to
+ *              nearest), float -> integer (SATURATING: emit_c calls
+ *              ar_f2i_<int>_<f32|f64>; never a bare C cast, which is
+ *              undefined out of range). bool <-> float never occurs.
+ *   globals    LProgram.globals[i] is AstModule.globals[i] (LGlobalId ==
+ *              Symbol.index), constants included (is_const; never read:
+ *              every use is folded, S17 - emit_c may skip them). init is
+ *              NULL (zero) or an LE_INT / LE_FLOAT constant of the
+ *              global's type. Reads are LE_GLOBAL, writes LS_SET_GLOBAL.
+ *              A STMT_DECL with decl.is_const (local constant) lowers to
+ *              nothing.
+ *   while      without step: as M1. With ONE MORE REP:
+ *                Lhead: branch cond Lbody Lend ; Lbody: body ;
+ *                Lstep: <step assignment> ; jump Lhead ; Lend:
+ *              continue -> Lstep, break -> Lend.
+ *   do-while   Lbody: body ; Lcond: branch cond Lbody Lend ; Lend:
+ *              continue -> Lcond, break -> Lend.
+ *   counting   TWO WEEKS i: T FROM a UNTIL b BY s (§4.5; T integer, s of
+ *   loop       its own integer type S, s = 1 of type T without BY):
+ *                %a := a (T) ; %b := b (T) ; %s := s (S)     left to right,
+ *                                         each into its own temp (a constant
+ *                                         may stay an LE_INT)
+ *                [step not constant (by && !by->cv.known), whatever its
+ *                 sign:] branch (%s == 0) Lz Lok ;
+ *                  Lz: panic AR_PANIC_ZERO_STEP (span = by's span: the
+ *                      column of the step expression) ; Lok:
+ *                [step_sign == 0 (signed, not constant):]
+ *                  branch (%s < 0) Ldown Lup  (both paths below, joined)
+ *                [step_sign +1 / -1: only the up / down path]
+ *                up   (s > 0): branch (%b <= %a) Lend Lcu ;
+ *                  Lcu: %n := (u64)((u64)%b - (u64)%a - 1) / (u64)%s + 1
+ *                down (s < 0): branch (%a <= %b) Lend Lcd ;
+ *                  Lcd: %n := (u64)((u64)%a - (u64)%b - 1) / (0 - (u64)%s) + 1
+ *                %k := (u64 0)
+ *                Lhead: branch (%k == %n) Lend Lbody
+ *                Lbody: i := (T)((u64)%a + %k * (u64)%s) ; body ;
+ *                Lcont: %k := %k + 1 ; jump Lhead
+ *                Lend:
+ *              All of `(u64)x` are LE_CONV to LT_U64 (sign-extending a
+ *              signed value, so `(u64)%b - (u64)%a` is the exact
+ *              difference modulo 2^64, and the true difference of two
+ *              values of one type fits in u64); the u64 division is by a
+ *              nonzero value (an LE_BINARY BIN_DIV of LT_U64 in its own
+ *              LS_SET_TEMP as usual). The trip count never overflows and
+ *              the loop never runs forever near a type's maximum (`i: u8
+ *              FROM 250 UNTIL 255 BY 10` runs once with i = 250). Assigning
+ *              to i in the body does not change the trip count. continue
+ *              -> Lcont, break -> Lend. %n and %k are temps assigned more
+ *              than once (allowed for loop control, see LS_SET_TEMP).
+ *   switch     the value is lowered once into a temp (or constant), then
+ *              LS_SWITCH value {case bits -> Lcase_i ...} default -> Ldef
+ *              (or Lend without YOU LACK DISCIPLINE); each arm: Lcase_i:
+ *              body ; jump Lend. A case with several values (MY DADDY IS
+ *              1, 2) has one label and several LCase entries. Break /
+ *              continue inside an arm are jumps to the enclosing LOOP's
+ *              labels (S15), never to Lend.
+ *   jumps      STMT_BREAK / STMT_CONTINUE -> LS_JUMP to the labels lowering
+ *              created for jump.target (keyed by the target Stmt* or by
+ *              loop.loop_id).
+ *   return     LS_RETURN with the value (already of the function's type,
+ *              S14) or NULL.
+ *   exit       I WON'T BE BACK code -> LS_EXIT (code: an i32 LExpr, (i32 0)
+ *              when absent): emit_c calls ar_exit(code), which flushes
+ *              stdout and exits; nothing after it runs.
+ *   print      a float argument -> LS_PRINT_FLOAT (ar_print_f32 / _f64 or
+ *              ar_write_f32 / _f64 on the stream): shortest round-trip.
+ *   labels     unchanged rule: create ONLY labels that some LS_JUMP,
+ *              LS_BRANCH or LS_SWITCH targets (an unused C label breaks
+ *              -Wall -Werror), e.g. no Lcont when nothing continues the
+ *              loop and the increment can follow the body directly.
+ * AS IMPLEMENTED (lower.c, lower_expr.c; dumps and runs in
+ * test_lower.c sections 11-13 and M3_RUNS):
+ *   - continue labels (Lstep, Lcond, Lcont) are created by the first
+ *     continue that targets the loop (Lowerer.loops stack, matched by the
+ *     jump.target Stmt*); a plain while continues at Lhead;
+ *   - counting loop: %a / %b / %s are saved into temps unless constant; the
+ *     zero check exists iff BY is present and not cv.known; an unsigned
+ *     step type counts as step_sign +1; each direction's u64 division goes
+ *     into its own temp (%q), then %n := %q + 1; the header's statements
+ *     carry the TWO WEEKS line's span, the LS_PANIC the BY expression's,
+ *     the increment and the back jump the CHILL line's;
+ *   - the switch value is saved into a temp unless it is a constant (also
+ *     when it is a local); case bits are normalised at the value's LType;
+ *   - a while step is lowered by lower_stmt (its own span: the tail after
+ *     ONE MORE REP); a do-while condition carries the DO IT AGAIN span;
+ *   - MARS targets and assignment targets may be globals (LTarget); a
+ *     compound / ++ / -- on a global loads it into a temp first;
+ *   - float / and % are pure LE_BINARYs (no temp); ++ / -- of a float adds
+ *     (T 1.0); a float local without initialiser is set to (T 0);
+ *   - the only LS_PANIC kind lowering creates is LIR_PANIC_ZERO_STEP.
+ * DUMP (lir_dump.c): globals first ("global|const <type> @name [= <const>]"
+ * and a blank line), @name for LE_GLOBAL, (f64 0.1) for LE_FLOAT (shortest
+ * %g that reads back; nan inf -inf -0), print_float [stderr] e, set @g = e,
+ * switch e [k -> Ln, ...] default Lm, exit e.
+ */
 #ifndef ARNOLDC_LIR_LIR_H
 #define ARNOLDC_LIR_LIR_H
 
@@ -169,6 +303,7 @@ typedef enum LType {
 static inline bool ltype_is_signed(LType t) { return t >= LT_I8 && t <= LT_ISIZE; }
 static inline bool ltype_is_unsigned(LType t) { return t >= LT_U8 && t <= LT_USIZE; }
 static inline bool ltype_is_int(LType t) { return t >= LT_I8 && t <= LT_USIZE; }
+static inline bool ltype_is_float(LType t) { return t == LT_F32 || t == LT_F64; }
 /* Width in bits (bool 8; isize/usize 64 on every supported target). */
 static inline unsigned ltype_bits(LType t) {
     switch (t) {
@@ -184,14 +319,16 @@ static inline unsigned ltype_bits(LType t) {
 const char *ltype_c_name(LType t);  /* emit_c.c */
 const char *ltype_name(LType t);    /* "i32", "isize", ... (lir_dump.c; also the
                                        ar_div_<name> helper suffix) */
-/* The LType of a sema type (types.h): bool and every integer type; LT_VOID
- * for void; anything else (pseudo types: a sema guarantee was broken) is
- * LT_VOID too. lower.c. */
+/* The LType of a sema type (types.h): bool, every integer type and (M3)
+ * f32 / f64; LT_VOID for void; anything else (pseudo types: a sema
+ * guarantee was broken) is LT_VOID too. lower.c. */
 LType ltype_of(const struct Type *t);
 
 typedef uint32_t LTempId;   /* 1-based within a function; 0 = none */
 typedef uint32_t LLocalId;  /* index into LFunc.locals */
 typedef uint32_t LLabelId;  /* 1-based within a function */
+typedef uint32_t LGlobalId; /* M3: index into LProgram.globals (== the
+                               Symbol.index of its SYM_GLOBAL / SYM_CONST) */
 
 typedef struct LExpr LExpr;
 
@@ -206,9 +343,16 @@ typedef enum LExprKind {
                    both operands have that type too. Operands of comparisons
                    and logical operators share one integer type (LAND/LOR:
                    any integer or bool; nonzero = true). */
-    LE_CONV     /* conv: value conversion of conv.a to `type` (integer/bool
+    LE_CONV,    /* conv: value conversion of conv.a to `type` (integer/bool
                    to integer: C modulo conversion; to bool: != 0). M1 uses
-                   it for bool -> i32 (comparison and logical results). */
+                   it for bool -> i32 (comparison and logical results).
+                   M3: float -> integer SATURATES (ar_f2i_*, NaN -> 0);
+                   integer -> float and f64 -> f32 round to nearest; f32 ->
+                   f64 is exact; never bool <-> float. */
+    /* M3 */
+    LE_FLOAT,   /* fimm: float constant of type LT_F32 / LT_F64 (an f32
+                   value is exactly representable as float) */
+    LE_GLOBAL   /* global: reads a global variable (LProgram.globals) */
 } LExprKind;
 
 struct LExpr {
@@ -221,6 +365,8 @@ struct LExpr {
                         C compilers accept (clang: 256 brackets). */
     union {
         uint64_t imm;
+        double fimm;     /* M3: LE_FLOAT */
+        LGlobalId global;/* M3: LE_GLOBAL */
         LTempId temp;
         LLocalId local;
         struct { UnaryOp op; LExpr *a; } un;
@@ -257,7 +403,10 @@ typedef enum LStmtKind {
     LS_SET_TEMP,      /* set_temp: temp := value. Each temp is assigned once,
                          except the result temp of a short-circuit && / ||
                          or a ternary (M2), assigned once on each path to
-                         its join label */
+                         its join label, and (M3) the loop-control temps of
+                         a counting loop (trip count, counter), assigned on
+                         every iteration. Temps are function-wide,
+                         zero-initialised C locals, so this is safe. */
     LS_SET_LOCAL,     /* set_local: local := value */
     LS_CALL,          /* call: [dst :=] callee(args...); dst 0 = no result kept.
                          args are pure LExprs, evaluated left to right; arg
@@ -268,8 +417,35 @@ typedef enum LStmtKind {
     LS_JUMP,          /* label: goto */
     LS_BRANCH,        /* branch: if (cond) goto if_true; else goto if_false;
                          cond: any integer or bool LExpr, nonzero = true */
-    LS_PANIC          /* panic: ar_panic(kind, file, line, col, msg) */
+    LS_PANIC,         /* panic: ar_panic(kind, file, line, col, msg); M3: the
+                         runtime zero step of a counting loop
+                         (AR_PANIC_ZERO_STEP, msg NULL, span = the BY
+                         expression) */
+    /* M3 */
+    LS_PRINT_FLOAT,   /* print_float: ar_print_f32 / ar_print_f64 or
+                         ar_write_f32 / ar_write_f64(stream, ...) by
+                         value->type (shortest round-trip, §4.11) */
+    LS_SET_GLOBAL,    /* set_global: global := value (value of the global's type) */
+    LS_SWITCH,        /* sw: jump to the label of the LCase whose value equals
+                         `value` (an integer or bool LExpr), else to
+                         default_label (always set: the end label when the
+                         switch has no default). Case values are distinct.
+                         emit_c: `switch ((<int type>)v) { case K: goto L; ...
+                         default: goto Ld; }` - every arm is a goto; a bool
+                         value is cast to int (gcc -Wswitch-bool) */
+    LS_EXIT           /* exit_: ar_exit(code); code is an LT_I32 LExpr */
 } LStmtKind;
+
+/* LS_PANIC kinds lowering creates: the AR_PANIC_* values of
+ * runtime/arnold_rt_api.h (the compiler does not include that header). */
+#define LIR_PANIC_ZERO_STEP 7 /* AR_PANIC_ZERO_STEP */
+
+/* M3: one entry of an LS_SWITCH jump table. */
+typedef struct LCase {
+    uint64_t value;   /* the case constant in ExprConst.bits form at the
+                         switch value's LType */
+    LLabelId target;
+} LCase;
 
 typedef struct LFunc LFunc;
 
@@ -288,8 +464,24 @@ typedef struct LStmt {
         LLabelId label;
         struct { LExpr *cond; LLabelId if_true; LLabelId if_false; } branch;
         struct { int kind; /* AR_PANIC_* */ StrId msg; } panic;
+        /* M3 */
+        struct { LExpr *value; LPrintStream stream; } print_float;
+        struct { LGlobalId dst; LExpr *value; } set_global;
+        struct { LExpr *value; LCase *cases; /* vec */ LLabelId default_label; } sw;
+        struct { LExpr *code; } exit_;
     };
 } LStmt;
+
+/* M3: a global variable or constant (see "globals" in the M3 contract). */
+typedef struct LGlobal {
+    StrId name;       /* source name (mangled by emit_c like a module-level
+                         name, so it can never clash with a function, a
+                         local or a runtime symbol) */
+    LType type;
+    LExpr *init;      /* NULL: zero; else an LE_INT / LE_FLOAT of `type` */
+    Span span;        /* the declaration */
+    bool is_const;    /* ICE TO SEE YOU: never referenced by LIR (folded) */
+} LGlobal;
 
 typedef struct LVar {
     StrId name;       /* source name */
@@ -329,6 +521,7 @@ typedef struct LProgram {
                                 panics with it (AR_PANIC_LEGACY_LOAD) before
                                 calling anything; NULL otherwise */
     Span load_failure_span;
+    LGlobal *globals;        /* M3: vec, AstModule.globals order (LGlobalId) */
 } LProgram;
 
 /* ---- construction helpers (inline so every phase can build LIR) ---------- */
@@ -339,6 +532,24 @@ static inline LExpr *lir_int(Arena *a, LType t, uint64_t bits) {
     e->type = t;
     e->depth = 1;
     e->imm = bits;
+    return e;
+}
+/* M3: a float constant of type t (LT_F32 / LT_F64). */
+static inline LExpr *lir_float(Arena *a, LType t, double v) {
+    LExpr *e = ARENA_NEW(a, LExpr);
+    e->kind = LE_FLOAT;
+    e->type = t;
+    e->depth = 1;
+    e->fimm = v;
+    return e;
+}
+/* M3: a read of global g (type taken from the program's table). */
+static inline LExpr *lir_global(Arena *a, const LProgram *p, LGlobalId g) {
+    LExpr *e = ARENA_NEW(a, LExpr);
+    e->kind = LE_GLOBAL;
+    e->type = p->globals[g].type;
+    e->depth = 1;
+    e->global = g;
     return e;
 }
 static inline LStmt *lir_stmt(Arena *a, LFunc *f, LStmtKind kind, Span span) {

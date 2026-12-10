@@ -1,0 +1,11 @@
+(module "functions_header.arnoldc"
+  (global @4:1 g (type u16) (int 7))
+  (const @5:1 K (binary add (name g2) (int 1)))
+  (const @6:1 g2 (int 41))
+  (main @7:1 (returns (type i32))
+    (print @9:1 (call paren (name legacy) (int 2) (int 0)))
+    (return @10:1 (cast (type i32) (binary add (unary neg (call paren (name f) (name g) (name K))) (int 100)))))
+  (func @13:1 f (params (a (type u16)) b) (returns (type i64)) compact
+    (return @14:5 (binary add (name a) (name b))))
+  (func @17:1 legacy (params (x (type i64)) y) (returns (type f64 THE_ICE_AGE)) legacy
+    (return @21:5 (binary div (cast (type f64) (binary add (name x) (name y))) (float 4)))))

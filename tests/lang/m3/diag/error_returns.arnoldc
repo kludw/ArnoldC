@@ -1,0 +1,34 @@
+// Return errors: I'LL BE BACK without a value in a value-returning function
+// or with a value in a void one (E0503), a value that does not convert to the
+// result type (E0319), an untyped constant out of its range (E0310), and a
+// main whose GIVE THESE PEOPLE AIR names anything but i32 (E0309).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR u8
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY needs_value() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY no_value()
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY wrong_type(x: i64) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY float_to_int(x: f64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY too_big() GIVE THESE PEOPLE AIR u8
+    I'LL BE BACK 256
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0309 @7
+// EXPECT-ERROR E0503 @11
+// EXPECT-ERROR E0503 @15
+// EXPECT-ERROR E0319 @19
+// EXPECT-ERROR E0319 @23
+// EXPECT-ERROR E0310 @27

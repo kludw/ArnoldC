@@ -1,0 +1,19 @@
+// The DO IT AGAIN condition is checked in the scope that encloses the loop
+// (sema.h): it reads the outer n even though the body declares its own n
+// (which shadows the outer one for the rest of the body, W0209).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+COME ON DO IT
+    HE'LL LIVE n
+    HEY CHRISTMAS TREE n: i32 YOU SET US UP 100
+    TALK TO THE HAND "inner n=", n
+DO IT AGAIN n > 0
+TALK TO THE HAND "outer n=", n
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0209 @8
+// EXPECT-STDOUT-BEGIN
+// inner n=100
+// inner n=100
+// inner n=100
+// outer n=0
+// EXPECT-STDOUT-END

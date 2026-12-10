@@ -1,0 +1,39 @@
+// Calls inside expressions bind tighter than every prefix operator (`-f(x)`
+// is -(f(x))), may have whitespace before `(`, nest, appear in conditions,
+// ternaries, casts, chain steps, initialisers and as print arguments.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP twice (21)
+TALK TO THE HAND -twice(x), " ", GET DOWN twice(1) GET UP 10, " ", NOT TO BE odd(x)
+TALK TO THE HAND twice(twice(twice(1))), " ", twice(x) / twice(3) % 5
+BECAUSE I'M GOING TO SAY PLEASE odd(x GET UP 1) KNOCK KNOCK twice(x) > 80
+    TALK TO THE HAND "condition"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND IF IT BLEEDS odd(3) WE CAN KILL IT twice(5) BULLSHIT twice(6)
+TALK TO THE HAND I'M A COP YOU IDIOT(u8, twice(200)), " ", TONIGHT HELL FREEZES OVER twice(0)
+GET TO THE CHOPPER x
+HERE IS MY INVITATION twice(1)
+GET UP twice(2)
+YOU'RE FIRED twice(3)
+ENOUGH TALK
+TALK TO THE HAND "chain ", x
+TALK TO THE HAND "args ", twice(
+    1 GET UP
+    2)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY twice(v: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK v YOU'RE FIRED 2
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY odd(v: i32) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK v % 2 != 0
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// -84 8 1
+// 8 4
+// condition
+// 10
+// 144 -1
+// chain 36
+// args 6
+// EXPECT-STDOUT-END

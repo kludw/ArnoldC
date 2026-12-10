@@ -1,0 +1,29 @@
+// GET OUT and DON'T DISTURB ... inside every arm of an else-if chain, and in
+// a loop inside a function (the jump never leaves the function).
+IT'S SHOWTIME
+TALK TO THE HAND classify(30)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY classify(limit: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE i: i32
+    HEY CHRISTMAS TREE fizz: i32
+    STICK AROUND @NO PROBLEMO
+        IT'S TURBO TIME i
+        BECAUSE I'M GOING TO SAY PLEASE i > limit
+            GET OUT
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i % 15 == 0
+            WHISPER TO THE HAND "FizzBuzz "
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE i % 3 == 0
+            IT'S TURBO TIME fizz
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        BULLSHIT
+            BECAUSE I'M GOING TO SAY PLEASE i % 5 == 0
+                WHISPER TO THE HAND "Buzz "
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    WHISPER TO THE HAND "fizz count "
+    I'LL BE BACK fizz
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: Buzz Buzz FizzBuzz Buzz Buzz FizzBuzz fizz count 8

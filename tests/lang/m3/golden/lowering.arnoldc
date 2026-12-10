@@ -1,0 +1,46 @@
+// LIR golden (§9 item 4): a switch inside a counting loop whose arms continue
+// and break the LOOP (explicit jumps, never a C break inside a switch), the
+// trip-count shape of a counting loop with a constant step and with a
+// run-time step (zero check, sign test), a continue in a while-step loop
+// (to the step), and call arguments spilled left to right.
+HEY CHRISTMAS TREE g: i32
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: i8 YOU SET US UP -2
+TWO WEEKS i: u8 FROM 250 UNTIL 255 BY 2
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 252
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 254
+        GET OUT
+    STOP WHINING
+    TALK TO THE HAND i
+CHILL
+TWO WEEKS j FROM 4 UNTIL 0 BY s
+    TALK TO THE HAND j
+CHILL
+HEY CHRISTMAS TREE k: i32
+STICK AROUND k < 3 ONE MORE REP IT'S TURBO TIME k
+    BECAUSE I'M GOING TO SAY PLEASE k == 1
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND k
+CHILL
+TALK TO THE HAND g GET UP two(bump(), g)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY bump() GIVE THESE PEOPLE AIR i32
+    IT'S TURBO TIME g
+    I'LL BE BACK g
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY two(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a YOU'RE FIRED 10 GET UP b
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 250
+// 4
+// 2
+// 0
+// 2
+// 11
+// EXPECT-STDOUT-END

@@ -14,11 +14,18 @@ Symbol *scope_lookup_local(const Scope *s, StrId name) {
     return (Symbol *)map_get(&s->names, name);
 }
 
+/* Innermost scope outwards up to the function scope, then the module scope
+ * (M3: globals and constants). Never another function's locals: a function
+ * scope's parent is the module scope. */
 Symbol *scope_lookup_value(const Scope *s, StrId name) {
-    for (; s && s->kind != SCOPE_MODULE; s = s->parent) {
+    for (; s; s = s->parent) {
         Symbol *sym = scope_lookup_local(s, name);
         if (sym) return sym;
-        if (s->kind == SCOPE_FUNC) break;
+        if (s->kind == SCOPE_FUNC) {
+            const Scope *m = s->parent;
+            while (m && m->kind != SCOPE_MODULE) m = m->parent;
+            return m ? scope_lookup_local(m, name) : NULL;
+        }
     }
     return NULL;
 }

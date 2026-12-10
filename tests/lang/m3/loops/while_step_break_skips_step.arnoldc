@@ -1,0 +1,20 @@
+// GET OUT leaves a STICK AROUND ... ONE MORE REP loop WITHOUT running the
+// step; the condition and the step see the enclosing scope, and a local
+// declared in the body is fresh (zero-initialised) on every iteration.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32 YOU SET US UP 10
+STICK AROUND i < 20 ONE MORE REP i GET UP 5
+    HEY CHRISTMAS TREE fresh: i32
+    TALK TO THE HAND "i=", i, " fresh=", fresh
+    GET TO THE CHOPPER fresh HERE IS MY INVITATION i
+    BECAUSE I'M GOING TO SAY PLEASE i >= 15
+        GET OUT
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND "after: ", i
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// i=10 fresh=0
+// i=15 fresh=0
+// after: 15
+// EXPECT-STDOUT-END

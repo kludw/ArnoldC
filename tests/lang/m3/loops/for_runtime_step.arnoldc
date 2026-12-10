@@ -1,0 +1,35 @@
+// A step that is not a constant: its sign is tested at run time to pick the
+// direction (the same loop counts up or down), and an unsigned step always
+// counts up.
+IT'S SHOWTIME
+DO IT NOW walk(0, 10, 3)
+DO IT NOW walk(10, 0, -3)
+DO IT NOW walk(0, 10, -3)
+DO IT NOW walk(10, 0, 3)
+DO IT NOW walk(-5, 5, 5)
+DO IT NOW walk(@min(i32), @max(i32), 2147483647)
+DO IT NOW walk(@max(i32), @min(i32), @min(i32))
+HEY CHRISTMAS TREE s: u8 YOU SET US UP 200
+TWO WEEKS i: i32 FROM -300 UNTIL 300 BY s
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| u8 step"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY walk(from: i32, until: i32, by: i32)
+    WHISPER TO THE HAND from, "..", until, " by ", by, ":"
+    TWO WEEKS i FROM from UNTIL until BY by
+        WHISPER TO THE HAND " ", i
+    CHILL
+    TALK TO THE HAND ""
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 0..10 by 3: 0 3 6 9
+// 10..0 by -3: 10 7 4 1
+// 0..10 by -3:
+// 10..0 by 3:
+// -5..5 by 5: -5 0
+// -2147483648..2147483647 by 2147483647: -2147483648 -1 2147483646
+// 2147483647..-2147483648 by -2147483648: 2147483647 -1
+// -300 -100 100 | u8 step
+// EXPECT-STDOUT-END

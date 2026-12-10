@@ -1,0 +1,42 @@
+// Counting loops near the ends of i32 (§8 M3 exit): no intermediate value
+// overflows, a step larger than the remaining distance ends the loop, and
+// the extreme steps work in both directions.
+IT'S SHOWTIME
+TWO WEEKS i: i32 FROM 2147483640 UNTIL 2147483647 BY 3
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| max-7..max by 3"
+TWO WEEKS i: i32 FROM 2147483646 UNTIL 2147483647
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| max-1..max"
+TWO WEEKS i: i32 FROM 0 UNTIL 2147483647 BY 1000000000
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| 0..max by 1e9"
+TWO WEEKS i: i32 FROM -2147483641 UNTIL -2147483648 BY -3
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| min+7..min by -3"
+TWO WEEKS i: i32 FROM 2147483647 UNTIL -2147483648 BY -2147483648
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| max..min by min"
+TWO WEEKS i: i32 FROM -2147483648 UNTIL 2147483647 BY 2147483647
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| min..max by max"
+TWO WEEKS i FROM @max(i32) GET DOWN 2 UNTIL @max(i32)
+    WHISPER TO THE HAND i, " "
+CHILL
+TALK TO THE HAND "| inferred i32"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 2147483640 2147483643 2147483646 | max-7..max by 3
+// 2147483646 | max-1..max
+// 0 1000000000 2000000000 | 0..max by 1e9
+// -2147483641 -2147483644 -2147483647 | min+7..min by -3
+// 2147483647 -1 | max..min by min
+// -2147483648 -1 2147483646 | min..max by max
+// 2147483645 2147483646 | inferred i32
+// EXPECT-STDOUT-END

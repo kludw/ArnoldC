@@ -1,0 +1,11 @@
+// Without a GIVE THESE PEOPLE AIR line main returns nothing: a bare I'LL BE
+// BACK ends the program with status 0 (as in 1.x), and code after it in the
+// same block is not reported as unreachable (1.x programs do that).
+// EXPECT-NO-OTHER-WARNINGS
+IT'S SHOWTIME
+TALK TO THE HAND "before"
+I'LL BE BACK
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 0

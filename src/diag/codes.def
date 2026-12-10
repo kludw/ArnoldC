@@ -30,6 +30,7 @@ X(E0010, ERROR,   1, "",                   "invalid escape sequence in string li
 X(E0011, ERROR,   1, "",                   "phrase cannot be used as an identifier")
 X(E0012, ERROR,   1, "",                   "malformed identifier: names must start with a letter or `_` (e.g. `1VAR`)")
 X(E0013, ERROR,   1, "",                   "character literal is not a single byte")
+X(E0014, ERROR,   1, "",                   "malformed floating-point literal (`1.` / `.5`: write `1.0` / `0.5`; or out of range)")
 
 /* ---- 01xx syntax and blocks ---------------------------------------------- */
 X(E0101, ERROR,   1, "",                   "syntax error: unexpected token")
@@ -48,6 +49,10 @@ X(E0113, ERROR,   1, "",                   "unbalanced parentheses: expected `)`
 X(E0114, ERROR,   1, "",                   "expected a type")
 X(E0115, ERROR,   1, "",                   "compound assignment exists only for arithmetic, bitwise and shift operators")
 X(E0116, ERROR,   1, "",                   "incomplete ternary: expected `WE CAN KILL IT` and `BULLSHIT`")
+/* M3 */
+X(E0117, ERROR,   1, "",                   "a `TWO WEEKS` header word (FROM, UNTIL, BY, IN) where a value is missing in front of it")
+X(E0118, ERROR,   1, "",                   "statement before the first `MY DADDY IS` / `YOU LACK DISCIPLINE` of a switch")
+X(E0119, ERROR,   1, "",                   "`ICE TO SEE YOU` needs an initialiser (`YOU SET US UP`)")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -60,6 +65,11 @@ X(E0206, ERROR,   1, "",                   "METHOD NOT DECLARED")
 X(E0207, ERROR,   1, "",                   "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD")
 X(E0208, ERROR,   1, "",                   "a parenthesised call names a variable, not a method")
 X(W0209, WARNING, 1, "shadow",             "a declaration shadows a variable or parameter of an enclosing block")
+/* M3 */
+X(E0210, ERROR,   1, "",                   "cannot assign to a constant (`ICE TO SEE YOU`)")
+X(E0211, ERROR,   1, "",                   "duplicate loop label in one function")
+X(E0212, ERROR,   1, "",                   "the label does not name an enclosing loop")
+X(E0213, ERROR,   1, "",                   "constant defined in terms of itself (cycle between constants)")
 
 /* ---- 03xx types ---------------------------------------------------------- */
 X(E0301, ERROR,   1, "",                   "CANNOT ASSIGN VALUE TO VARIABLE: the method IS A TYPE OF VOID")
@@ -68,14 +78,25 @@ X(E0303, ERROR,   1, "",                   "operator not defined for this operan
 X(E0304, ERROR,   1, "",                   "invalid cast")
 X(E0305, ERROR,   1, "",                   "unknown type name")
 X(E0306, ERROR,   1, "",                   "condition must be a bool or an integer")
+/* M3 */
+X(E0307, ERROR,   1, "",                   "`void` is not a value type (only a function's return type)")
+X(E0308, ERROR,   1, "",                   "the call returns no value (void function) but is used as one")
+X(E0309, ERROR,   1, "",                   "`IT'S SHOWTIME` can only `GIVE THESE PEOPLE AIR i32` (the exit status)")
 X(E0310, ERROR,   1, "",                   "constant out of range for its type")
 X(W0311, WARNING, 1, "constant-wrap",      "constant expression wraps around at run time")
+X(E0312, ERROR,   1, "",                   "floating-point and integer operands mixed (cast one of them)")
 /* E0313: no M2 operand pair reaches it (integers of one signedness widen,
  * mixed signedness is E0315, bool widens next to an integer, strings are
  * E0303); conv_common reports it for any other pair, so it goes live with
  * floats (M3) and pointers (M4). Its unit test is in test_conv.c. */
 X(E0313, ERROR,   1, "",                   "mismatched operand types")
 X(E0315, ERROR,   1, "",                   "signed and unsigned operands mixed (cast one of them)")
+/* M3 */
+/* E0316 also: an untyped integer subtree that meets a float type divides by
+ * zero (the kind rule folds it exactly, so it must have a value). */
+X(E0316, ERROR,   1, "",                   "not a compile-time constant (constant and global initialisers, case labels; an untyped integer division by zero)")
+X(E0318, ERROR,   1, "",                   "argument type does not convert implicitly to the parameter type")
+X(E0319, ERROR,   1, "",                   "returned value does not convert implicitly to the function's return type")
 
 /* ---- 04xx operators and expressions -------------------------------------- */
 X(E0402, ERROR,   1, "",                   "comparisons cannot be chained (`a < b < c`)")
@@ -84,8 +105,14 @@ X(E0405, ERROR,   1, "",                   "bitwise operator mixed with a compar
 X(W0406, WARNING, 1, "logical-mix",        "`KNOCK KNOCK` and `CONSIDER THAT A DIVORCE` mixed without parentheses")
 X(W0407, WARNING, 1, "chain-step-mix",     "legacy chain step mixes operators: the step applies to the whole operand")
 X(E0408, ERROR,   1, "",                   "a ternary used as an operand must be parenthesised")
+X(E0410, ERROR,   1, "",                   "`TWO WEEKS ... BY 0`: the step of a counting loop is the constant zero")
 X(W0411, WARNING, 1, "compound-precedence","compound assignment right-hand side contains a lower-precedence operator")
 X(W0413, WARNING, 0, "symbols",            "C symbol operator used instead of its Arnold phrase (`arnoldc fmt --arnold`)")
+/* M3 */
+X(E0414, ERROR,   1, "",                   "a counting loop (`TWO WEEKS`) needs an integer type")
+X(E0415, ERROR,   1, "",                   "duplicate case value in a switch")
+X(E0416, ERROR,   1, "",                   "more than one `YOU LACK DISCIPLINE` in a switch")
+X(E0417, ERROR,   1, "",                   "a switch value must be an integer or a bool")
 
 /* ---- 05xx flow ----------------------------------------------------------- */
 X(E0501, ERROR,   1, "",                   "typed function can fall off the end without returning a value")
@@ -94,6 +121,9 @@ X(E0503, ERROR,   1, "",                   "return value misuse (value in a void
 X(W0504, WARNING, 1, "missing-main",       "program has no IT'S SHOWTIME: the executable does nothing")
 X(W0505, WARNING, 1, "legacy-main-method", "program has no IT'S SHOWTIME: method `main` is the entry point, as in 1.x")
 X(W0506, WARNING, 1, "legacy-load-failure","--std=t1: the 1.x JVM could not run this program, so the executable exits 1 before running")
+/* M3 */
+X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break or continue")
+X(E0508, ERROR,   1, "",                   "`GET OUT` / `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` outside a loop")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
 X(E0630, ERROR,   1, "",                   "cannot read input file")

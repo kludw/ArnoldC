@@ -22,6 +22,16 @@
  * print statements and else-if chains (one YOU HAVE NO RESPECT FOR LOGIC at
  * the end of the chain) by their phrases.
  *
+ * M3: a float literal as written by its value ("%.17g", minus sign folded),
+ * a call in an expression like a statement call (DO IT NOW name, then its
+ * arguments), globals and constants before the functions (HEY CHRISTMAS TREE
+ * / ICE TO SEE YOU, in source order), typed parameters and return types
+ * after their names, and the new statements by their phrases: TWO WEEKS with
+ * FROM / UNTIL / BY spoken as words, STICK AROUND ... ONE MORE REP, COME ON
+ * DO IT ... DO IT AGAIN, LET'S PARTY before a labelled loop, GET OUT,
+ * DON'T DISTURB MY FRIEND HE'S DEAD TIRED, the switch phrases, I WON'T BE
+ * BACK.
+ *
  * The text is then spoken into a file next to the input, with the first tool
  * that works: `say -o <stem>.aiff -f text` (macOS), `espeak-ng -w <stem>.wav
  * -f text` (Linux; also plain `espeak`), else the text itself is written to
@@ -162,6 +172,9 @@ static void say_expr(StrBuf *out, const Expr *e) {
     case EXPR_CONV:
         say_expr(out, e->conv.operand);
         break;
+    case EXPR_FLOAT:
+        strbuf_printf(out, "%.17g!\n", e->float_lit.value);
+        break;
     case EXPR_ERROR:
         break;
     }
@@ -169,9 +182,26 @@ static void say_expr(StrBuf *out, const Expr *e) {
 
 static void say_block(StrBuf *out, const Block *b);
 
+static void say_var(StrBuf *out, const VarDecl *v) {
+    say2(out, phrase(v->is_const ? TK_ICE_TO_SEE_YOU : TK_HEY_CHRISTMAS_TREE), v->name.name ? v->name.name : "");
+    say_type(out, v->type);
+    if (v->init) {
+        say(out, phrase(TK_YOU_SET_US_UP));
+        say_expr(out, v->init);
+    }
+}
+
+static void say_label(StrBuf *out, const LoopInfo *loop) {
+    if (loop->label.name) say2(out, phrase(TK_LETS_PARTY), loop->label.name);
+}
+
 static void say_stmt(StrBuf *out, const Stmt *s) {
     switch (s->kind) {
     case STMT_DECL:
+        if (s->decl.is_const) {
+            say_var(out, &s->decl);
+            break;
+        }
         say2(out, phrase(TK_HEY_CHRISTMAS_TREE), s->decl.name.name);
         say_type(out, s->decl.type);
         if (s->decl.init) {
@@ -240,10 +270,65 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
         break;
     }
     case STMT_WHILE:
+        say_label(out, &s->while_.loop);
         say(out, phrase(TK_STICK_AROUND));
         say_expr(out, s->while_.cond);
+        if (s->while_.step) {
+            say(out, phrase(TK_ONE_MORE_REP));
+            say_stmt(out, s->while_.step);
+        }
         say_block(out, &s->while_.body);
         say(out, phrase(TK_CHILL));
+        break;
+    case STMT_FOR:
+        say_label(out, &s->for_.loop);
+        say2(out, phrase(TK_TWO_WEEKS), s->for_.var.name ? s->for_.var.name : "");
+        say_type(out, s->for_.type);
+        say(out, "FROM");
+        say_expr(out, s->for_.from);
+        say(out, "UNTIL");
+        say_expr(out, s->for_.until);
+        if (s->for_.by) {
+            say(out, "BY");
+            say_expr(out, s->for_.by);
+        }
+        say_block(out, &s->for_.body);
+        say(out, phrase(TK_CHILL));
+        break;
+    case STMT_DO_WHILE:
+        say_label(out, &s->do_.loop);
+        say(out, phrase(TK_COME_ON_DO_IT));
+        say_block(out, &s->do_.body);
+        say(out, phrase(TK_DO_IT_AGAIN));
+        say_expr(out, s->do_.cond);
+        break;
+    case STMT_BREAK:
+    case STMT_CONTINUE: {
+        const char *ph = phrase(s->kind == STMT_BREAK ? TK_GET_OUT : TK_DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED);
+        if (s->jump.label.name) say2(out, ph, s->jump.label.name);
+        else say(out, ph);
+        break;
+    }
+    case STMT_SWITCH: {
+        size_t i, k;
+        say(out, phrase(TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO));
+        say_expr(out, s->switch_.value);
+        for (i = 0; i < vec_len(s->switch_.cases); i++) {
+            const SwitchCase *sc = &s->switch_.cases[i];
+            if (sc->is_default) {
+                say(out, phrase(TK_YOU_LACK_DISCIPLINE));
+            } else {
+                say(out, phrase(TK_MY_DADDY_IS));
+                for (k = 0; k < vec_len(sc->values); k++) say_expr(out, sc->values[k]);
+            }
+            say_block(out, &sc->body);
+        }
+        say(out, phrase(TK_STOP_WHINING));
+        break;
+    }
+    case STMT_EXIT:
+        say(out, phrase(TK_I_WONT_BE_BACK));
+        if (s->exit_.code) say_expr(out, s->exit_.code);
         break;
     case STMT_CALL:
         if (s->call.target) say2(out, phrase(TK_GET_YOUR_ASS_TO_MARS), s->call.target->name.name);
@@ -265,19 +350,30 @@ static void say_block(StrBuf *out, const Block *b) {
 void declaim_text(Compiler *c, const AstModule *m, StrBuf *out) {
     size_t i, k;
     (void)c;
+    for (i = 0; i < vec_len(m->globals); i++)
+        if (m->globals[i]->kind == DECL_VAR) say_var(out, &m->globals[i]->var);
     for (i = 0; i < vec_len(m->decls); i++) {
         const Decl *d = m->decls[i];
         const FuncDecl *f = &d->func;
         if (d->kind == DECL_MAIN) {
             say(out, phrase(TK_ITS_SHOWTIME));
+            if (f->returns_value) {
+                say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
+                say_type(out, f->ret_type);
+            }
             say_block(out, &f->body);
             say(out, phrase(TK_YOU_HAVE_BEEN_TERMINATED));
             continue;
         }
         say2(out, phrase(TK_LISTEN_TO_ME_VERY_CAREFULLY), f->name.name ? f->name.name : "");
-        for (k = 0; k < vec_len(f->params); k++)
+        for (k = 0; k < vec_len(f->params); k++) {
             say2(out, phrase(TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE), f->params[k].name.name);
-        if (f->returns_value) say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
+            say_type(out, f->params[k].type);
+        }
+        if (f->returns_value) {
+            say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
+            say_type(out, f->ret_type);
+        }
         say_block(out, &f->body);
         say(out, phrase(TK_HASTA_LA_VISTA_BABY));
     }

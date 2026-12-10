@@ -1,0 +1,26 @@
+// An unlabelled GET OUT / DON'T DISTURB ... always targets the INNERMOST
+// loop: the outer loop keeps going.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32
+HEY CHRISTMAS TREE j: i32
+STICK AROUND i < 3
+    GET TO THE CHOPPER j HERE IS MY INVITATION 0
+    STICK AROUND @NO PROBLEMO
+        IT'S TURBO TIME j
+        BECAUSE I'M GOING TO SAY PLEASE j == 2
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE j > i + 2
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        WHISPER TO THE HAND i, ":", j, " "
+    CHILL
+    TALK TO THE HAND "| i=", i, " j=", j
+    IT'S TURBO TIME i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0:1 | i=0 j=3
+// 1:1 1:3 | i=1 j=4
+// 2:1 2:3 2:4 | i=2 j=5
+// EXPECT-STDOUT-END

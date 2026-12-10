@@ -1,0 +1,20 @@
+// IEEE signed zeros survive every operation (§4.2): -(0.0) is -0, -0 - -0 is
+// +0, -0 + -0 is -0, x * 0 has the sign of x, and an integer zero converted
+// to f64 is +0 before it is negated. Regression: gcc folds
+// `-(double)i - -0.0` into -0.0 unless the generated C is compiled with
+// -frounding-math (or keeps the conversion apart), so this must print the
+// same on clang and gcc.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE zero: u16
+HEY CHRISTMAS TREE izero: i32
+HEY CHRISTMAS TREE nz: f64 YOU SET US UP -0.0
+HEY CHRISTMAS TREE pz: f64
+TALK TO THE HAND GET DOWN I'M A COP YOU IDIOT(f64, zero) - -0.0, " ", -I'M A COP YOU IDIOT(f64, izero) - -0.0, " ", -I'M A COP YOU IDIOT(f64, izero)
+TALK TO THE HAND nz - nz, " ", nz + nz, " ", nz - pz, " ", pz - nz, " ", nz * 5.0, " ", -2.0 * pz, " ", nz / -3.0
+TALK TO THE HAND I'M A COP YOU IDIOT(f32, nz), " ", -I'M A COP YOU IDIOT(f32, zero) + 0.0, " ", nz == pz
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 0 -0
+// 0 -0 -0 0 -0 -0 0
+// -0 0 1
+// EXPECT-STDOUT-END

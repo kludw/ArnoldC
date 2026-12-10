@@ -1,0 +1,36 @@
+// Empty ranges never run the body (FROM = UNTIL, FROM past UNTIL in the step's
+// direction); a range shorter than one step runs exactly once.
+IT'S SHOWTIME
+TWO WEEKS i FROM 5 UNTIL 5
+    TALK TO THE HAND "never 1"
+CHILL
+TWO WEEKS i FROM 5 UNTIL 2
+    TALK TO THE HAND "never 2"
+CHILL
+TWO WEEKS i FROM 2 UNTIL 5 BY -1
+    TALK TO THE HAND "never 3"
+CHILL
+TWO WEEKS i FROM 5 UNTIL 5 BY -1
+    TALK TO THE HAND "never 4"
+CHILL
+TWO WEEKS i FROM 7 UNTIL 8
+    TALK TO THE HAND "once a: ", i
+CHILL
+TWO WEEKS i FROM 0 UNTIL 10 BY 100
+    TALK TO THE HAND "once b: ", i
+CHILL
+TWO WEEKS i FROM 10 UNTIL 0 BY -100
+    TALK TO THE HAND "once c: ", i
+CHILL
+TWO WEEKS i FROM 3 UNTIL 2 BY -1
+    TALK TO THE HAND "once d: ", i
+CHILL
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// once a: 7
+// once b: 0
+// once c: 10
+// once d: 3
+// done
+// EXPECT-STDOUT-END

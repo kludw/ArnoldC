@@ -1,0 +1,12 @@
+// --std=t1 rejects every M3-only construct with E0109 ("not part of ArnoldC
+// 1.x", M3 brief (a)): a call inside an expression (the atom slot of 1.x).
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND f(1)
+YOU HAVE BEEN TERMINATED
+LISTEN TO ME VERY CAREFULLY f
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
+GIVE THESE PEOPLE AIR
+I'LL BE BACK a
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0109 @5
