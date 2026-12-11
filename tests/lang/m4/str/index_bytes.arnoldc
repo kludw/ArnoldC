@@ -1,0 +1,30 @@
+// Indexing a str yields its u8 bytes (M4 decision (d)); .ptr is *const u8
+// and &s[i] is *const u8 too (str bytes are read-only, brief note 9); a
+// string literal can be indexed directly.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "Skynet"
+TALK TO THE HAND s[0], " ", s[s.len - 1]
+HEY CHRISTMAS TREE sum: u32
+TWO WEEKS i FROM 0 UNTIL s.len
+    GET TO THE CHOPPER sum GET UP s[i]
+CHILL
+TALK TO THE HAND "sum ", sum
+HEY CHRISTMAS TREE caps: i32
+TWO WEEKS i FROM 0 UNTIL s.len
+    BECAUSE I'M GOING TO SAY PLEASE s[i] >= 'A' KNOCK KNOCK s[i] <= 'Z'
+        IT'S TURBO TIME caps
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND "caps ", caps
+HEY CHRISTMAS TREE p: *const u8 YOU SET US UP s.ptr
+TALK TO THE HAND "p[1] = ", p[1], ", &s[2] == p + 2 ", &s[2] == p + 2
+TALK TO THE HAND "literal index ", "abc"[1]
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 83 116
+// sum 638
+// caps 1
+// p[1] = 107, &s[2] == p + 2 1
+// literal index 98
+// EXPECT-STDOUT-END

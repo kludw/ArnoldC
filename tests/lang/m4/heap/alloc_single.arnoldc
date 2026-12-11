@@ -1,0 +1,38 @@
+// REMEMBER IT FOR YOU WHOLESALE(T) gives a zeroed *T (M4 decision (i));
+// YOU'VE JUST BEEN ERASED frees it and sets the pointer to null; freeing a
+// null pointer is a no-op; a heap array through *[N]T; a heap pointer
+// through a **T place.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *i64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i64)
+TALK TO THE HAND "fresh ", *p, ", null? ", p == @PLAIN ZERO
+GET TO THE CHOPPER *p HERE IS MY INVITATION 1984
+TALK TO THE HAND "*p = ", *p
+YOU'VE JUST BEEN ERASED p
+TALK TO THE HAND "after free ", p
+YOU'VE JUST BEEN ERASED p
+TALK TO THE HAND "freed twice is fine: ", p == @PLAIN ZERO
+HEY CHRISTMAS TREE arr: *[4]u16 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE([4]u16)
+GET TO THE CHOPPER (*arr)[3] HERE IS MY INVITATION 7
+TALK TO THE HAND "arr ", (*arr)[0], (*arr)[1], (*arr)[2], (*arr)[3], " len ", arr.len
+HEY CHRISTMAS TREE boxes: [2]*i32
+GET TO THE CHOPPER boxes[1] HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(i32)
+GET TO THE CHOPPER *boxes[1] HERE IS MY INVITATION 5
+TALK TO THE HAND "*boxes[1] = ", *boxes[1], ", boxes[0] ", boxes[0]
+YOU'VE JUST BEEN ERASED boxes[1]
+YOU'VE JUST BEEN ERASED arr
+TALK TO THE HAND "boxes[1] ", boxes[1], ", arr ", arr
+HEY CHRISTMAS TREE v: *void YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(f64)
+YOU'VE JUST BEEN ERASED v
+TALK TO THE HAND "v ", v
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// fresh 0, null? 0
+// *p = 1984
+// after free 0x0
+// freed twice is fine: 1
+// arr 0007 len 4
+// *boxes[1] = 5, boxes[0] 0x0
+// boxes[1] 0x0, arr 0x0
+// v 0x0
+// EXPECT-STDOUT-END

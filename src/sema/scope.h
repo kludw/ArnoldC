@@ -93,7 +93,10 @@ typedef struct Symbol {
     const struct Type *type; /* [sema] VAR/PARAM: declared or inferred type (M2;
                             legacy declarations and parameters: int = i32).
                             M3: GLOBAL/CONST: declared or inferred type (never
-                            untyped, never void); FUNC: NULL (use sig) */
+                            untyped, never void); FUNC: NULL (use sig).
+                            M4: a VAR / PARAM / GLOBAL type may be qualified at
+                            the top level (`const T`, `volatile T`: sema.h
+                            S26); a CONST type never is */
     bool used;           /* read at least once (unused warnings, M2+) */
     /* Added by sema (M1, additive): */
     uint32_t block_id;   /* VAR/PARAM: the lexical block (function body,

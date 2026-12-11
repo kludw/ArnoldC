@@ -1,0 +1,14 @@
+// The two main header lines may come in either order (M4 decision (l)):
+// here GIVE THESE PEOPLE AIR i32 first, then the arguments under another
+// name; the exit status is the number of arguments.
+// ARGS: a b c
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE argv: []str
+HEY CHRISTMAS TREE n: usize YOU SET US UP argv.len - 1
+TALK TO THE HAND "last ", argv[argv.len - 1]
+I'LL BE BACK I'M A COP YOU IDIOT(i32, n)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: last c
+// EXPECT-EXIT 3

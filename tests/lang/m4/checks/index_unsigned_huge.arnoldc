@@ -1,0 +1,9 @@
+// An unsigned index prints as unsigned in the panic (M4 decision (d)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [4]u8
+HEY CHRISTMAS TREE u: u64 YOU SET US UP @max(u64)
+TALK TO THE HAND a[u]
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 18446744073709551615, length 4 (
+// EXPECT-STDERR-CONTAINS: index_unsigned_huge.arnoldc:5:19)

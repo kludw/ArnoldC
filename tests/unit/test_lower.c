@@ -3439,6 +3439,897 @@ static void test_m3_pipeline(TestState *ts, Env *env) {
     }
 }
 
+/* ==== M4: pointers, arrays, slices, strings, heap ==================================
+ * Through the real front end (lir.h "M4 LOWERING CONTRACT"):
+ *   - LIR goldens: the evaluation order of assignments, compound assignments
+ *     and MARS targets whose indexes, dereferences and right-hand sides call
+ *     a function that logs (address and checks BEFORE the right-hand side),
+ *     under --checked and --unchecked; the forms of slices, members, string
+ *     literals, heap, free, pointer printing and constant global trees;
+ *   - every M4 program below is lowered in BOTH check modes when it runs in
+ *     both, and its --checked LIR minus the `check` lines must equal its
+ *     --unchecked LIR exactly (lowering's shape does not depend on the mode;
+ *     only lower_checks.c does);
+ *   - runs (strict -Wall -Wextra -Wpedantic -Werror -O2 C, UBSan when
+ *     available): in-place quicksort over a slice, pointer swap, string
+ *     reversal into a buffer, Game of Life on a heap grid, a sieve on a
+ *     global array, globals with constant trees (addresses of globals,
+ *     string literals, nested brace literals), array values copied and
+ *     returned, volatile / const objects, pointer arithmetic, comparisons
+ *     and casts, str with embedded NULs, short-circuit guards in front of
+ *     checks, main's args, and the §7 panics (index, slice, null, out of
+ *     memory) with their file:line:col - a check on an assignment target
+ *     panics before the right-hand side runs;
+ *   - C spellings of types (emit_c_type) and the typedef section, deep
+ *     nesting (pointer chains cut by t_P typedefs, arrays nested 400 deep
+ *     copied and zeroed byte-wise, flat designated global initialisers),
+ *     long literals (a_s<k> byte arrays) and long brace literals. */
+
+#define M4_CHECKED 1u
+#define M4_UNCHECKED 2u
+#define M4_BOTH (M4_CHECKED | M4_UNCHECKED)
+
+typedef struct M4Run {
+    const char *name;
+    const char *text;
+    const char *args;      /* shell words for the command line, or NULL */
+    const char *want_out;  /* compared over want_len bytes (NULs allowed) */
+    size_t want_len;
+    int want_status;
+    const char *want_err;  /* NULL: empty */
+    unsigned modes;
+} M4Run;
+
+static const M4Run M4_RUNS[] = {
+    {"qsort_swap_reverse",
+     "LISTEN TO ME VERY CAREFULLY swap(a: *i32, b: *i32)\n"
+     "HEY CHRISTMAS TREE t YOU SET US UP *a\n"
+     "GET TO THE CHOPPER *a HERE IS MY INVITATION *b\n"
+     "GET TO THE CHOPPER *b HERE IS MY INVITATION t\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY qsort(s: []i32)\n"
+     "BECAUSE I'M GOING TO SAY PLEASE s.len < 2\n"
+     "I'LL BE BACK\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "HEY CHRISTMAS TREE pivot YOU SET US UP s[s.len - 1]\n"
+     "HEY CHRISTMAS TREE i: usize YOU SET US UP 0\n"
+     "TWO WEEKS j: usize FROM 0 UNTIL s.len - 1\n"
+     "BECAUSE I'M GOING TO SAY PLEASE s[j] < pivot\n"
+     "DO IT NOW swap(&s[i], &s[j])\n"
+     "IT'S TURBO TIME i\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "CHILL\n"
+     "DO IT NOW swap(&s[i], &s[s.len - 1])\n"
+     "DO IT NOW qsort(s[:i])\n"
+     "DO IT NOW qsort(s[i + 1:])\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE a: [8]i32 YOU SET US UP {5, 3, 9, 1, 7, 2, 8, 6}\n"
+     "DO IT NOW qsort(a)\n"
+     "TWO WEEKS k: usize FROM 0 UNTIL a.len\n"
+     "WHISPER TO THE HAND a[k], \" \"\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"\"\n"
+     "HEY CHRISTMAS TREE x: i32 YOU SET US UP 1\n"
+     "HEY CHRISTMAS TREE y: i32 YOU SET US UP 2\n"
+     "DO IT NOW swap(&x, &y)\n"
+     "TALK TO THE HAND x, y\n"
+     "HEY CHRISTMAS TREE s: str YOU SET US UP \"hello\"\n"
+     "HEY CHRISTMAS TREE buf: [5]u8\n"
+     "TWO WEEKS k: usize FROM 0 UNTIL s.len\n"
+     "GET TO THE CHOPPER buf[s.len - 1 - k] HERE IS MY INVITATION s[k]\n"
+     "CHILL\n"
+     "TALK TO THE HAND I'M A COP YOU IDIOT(str, buf[:])\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "1 2 3 5 6 7 8 9 \n"
+     "21\n"
+     "olleh\n",
+     26, 0, NULL, M4_BOTH},
+    {"life",
+     "LISTEN TO ME VERY CAREFULLY alive(g: []u8, w: isize, h: isize, x: isize, y: isize) GIVE THESE PEOPLE AIR i32\n"
+     "BECAUSE I'M GOING TO SAY PLEASE x < 0 || y < 0 || x >= w || y >= h\n"
+     "I'LL BE BACK 0\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "I'LL BE BACK I'M A COP YOU IDIOT(i32, g[y * w + x])\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY step(g: []u8, next: []u8, w: isize, h: isize)\n"
+     "TWO WEEKS y: isize FROM 0 UNTIL h\n"
+     "TWO WEEKS x: isize FROM 0 UNTIL w\n"
+     "HEY CHRISTMAS TREE n: i32 YOU SET US UP 0\n"
+     "TWO WEEKS dy: isize FROM -1 UNTIL 2\n"
+     "TWO WEEKS dx: isize FROM -1 UNTIL 2\n"
+     "BECAUSE I'M GOING TO SAY PLEASE dx != 0 || dy != 0\n"
+     "GET TO THE CHOPPER n GET UP alive(g, w, h, x + dx, y + dy)\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "CHILL\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE me: i32 YOU SET US UP alive(g, w, h, x, y)\n"
+     "GET TO THE CHOPPER next[y * w + x] HERE IS MY INVITATION IF IT BLEEDS n == 3 || (me == 1 && n == 2) WE CAN KILL IT 1 BULLSHIT 0\n"
+     "CHILL\n"
+     "CHILL\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE w: isize YOU SET US UP 5\n"
+     "HEY CHRISTMAS TREE h: isize YOU SET US UP 5\n"
+     "HEY CHRISTMAS TREE g: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, w * h)\n"
+     "HEY CHRISTMAS TREE next: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, w * h)\n"
+     "GET TO THE CHOPPER g[1 * 5 + 2] HERE IS MY INVITATION 1\n"
+     "GET TO THE CHOPPER g[2 * 5 + 2] HERE IS MY INVITATION 1\n"
+     "GET TO THE CHOPPER g[3 * 5 + 2] HERE IS MY INVITATION 1\n"
+     "TWO WEEKS gen: i32 FROM 0 UNTIL 3\n"
+     "TWO WEEKS y: isize FROM 0 UNTIL h\n"
+     "TWO WEEKS x: isize FROM 0 UNTIL w\n"
+     "WHISPER TO THE HAND IF IT BLEEDS g[y * w + x] == 1 WE CAN KILL IT \"#\" BULLSHIT \".\"\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"\"\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"--\"\n"
+     "DO IT NOW step(g, next, w, h)\n"
+     "HEY CHRISTMAS TREE t: []u8 YOU SET US UP g\n"
+     "GET TO THE CHOPPER g HERE IS MY INVITATION next\n"
+     "GET TO THE CHOPPER next HERE IS MY INVITATION t\n"
+     "CHILL\n"
+     "YOU'VE JUST BEEN ERASED g\n"
+     "YOU'VE JUST BEEN ERASED next\n"
+     "TALK TO THE HAND g.len + next.len\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     ".....\n"
+     "..#..\n"
+     "..#..\n"
+     "..#..\n"
+     ".....\n"
+     "--\n"
+     ".....\n"
+     ".....\n"
+     ".###.\n"
+     ".....\n"
+     ".....\n"
+     "--\n"
+     ".....\n"
+     "..#..\n"
+     "..#..\n"
+     "..#..\n"
+     ".....\n"
+     "--\n"
+     "0\n",
+     101, 0, NULL, M4_BOTH},
+    {"sieve_globals_heap",
+     "HEY CHRISTMAS TREE sieve: [100]bool\n"
+     "HEY CHRISTMAS TREE grid: [3][4]i32 YOU SET US UP {{1, 2}, {3}, @PLAIN ZERO}\n"
+     "HEY CHRISTMAS TREE gp: *i32 YOU SET US UP &grid[1][0]\n"
+     "HEY CHRISTMAS TREE gs: []i32 YOU SET US UP grid[2]\n"
+     "HEY CHRISTMAS TREE name: str YOU SET US UP \"global\"\n"
+     "HEY CHRISTMAS TREE cname: *const u8 YOU SET US UP \"cstr\"\n"
+     "HEY CHRISTMAS TREE bytes: [8]u8 YOU SET US UP \"abc\"\n"
+     "LISTEN TO ME VERY CAREFULLY mk(n: i32) GIVE THESE PEOPLE AIR [4]i32\n"
+     "I'LL BE BACK {n, n + 1, n + 2, n + 3}\n"
+     "HASTA LA VISTA, BABY\n"
+     "HEY CHRISTMAS TREE calls: i32\n"
+     "LISTEN TO ME VERY CAREFULLY tick(v: i32) GIVE THESE PEOPLE AIR i32\n"
+     "IT'S TURBO TIME calls\n"
+     "TALK TO THE HAND \"tick \", v\n"
+     "I'LL BE BACK v\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "TWO WEEKS i: usize FROM 2 UNTIL 100\n"
+     "BECAUSE I'M GOING TO SAY PLEASE sieve[i] == @I LIED\n"
+     "HEY CHRISTMAS TREE j: usize YOU SET US UP i * i\n"
+     "STICK AROUND j < 100\n"
+     "GET TO THE CHOPPER sieve[j] HERE IS MY INVITATION @NO PROBLEMO\n"
+     "GET TO THE CHOPPER j GET UP i\n"
+     "CHILL\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE count: i32\n"
+     "TWO WEEKS i: usize FROM 2 UNTIL 100\n"
+     "BECAUSE I'M GOING TO SAY PLEASE NOT TO BE sieve[i]\n"
+     "IT'S TURBO TIME count\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "CHILL\n"
+     "TALK TO THE HAND \"primes \", count\n"
+     "TALK TO THE HAND grid[0][1], grid[1][0], *gp, gs.len, \" \", name, \" \", bytes[2]\n"
+     "TALK TO THE HAND mk(10)[2], \" \", PUMPING IRON([3][4]i32), \" \", PUMPING IRON(str)\n"
+     "HEY CHRISTMAS TREE h: []i64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i64, 5)\n"
+     "GET TO THE CHOPPER h[tick(1)] HERE IS MY INVITATION tick(2)\n"
+     "TALK TO THE HAND h[1], h.len\n"
+     "YOU'VE JUST BEEN ERASED h\n"
+     "TALK TO THE HAND h.len\n"
+     "HEY CHRISTMAS TREE q: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)\n"
+     "GET TO THE CHOPPER *q HERE IS MY INVITATION 7\n"
+     "TALK TO THE HAND *q\n"
+     "YOU'VE JUST BEEN ERASED q\n"
+     "TALK TO THE HAND q == @PLAIN ZERO, \" \", q\n"
+     "HEY CHRISTMAS TREE arr: [5]i32 YOU SET US UP {10, 20, 30, 40, 50}\n"
+     "HEY CHRISTMAS TREE pa: *i32 YOU SET US UP &arr[0]\n"
+     "HEY CHRISTMAS TREE pb: *i32 YOU SET US UP pa + 3\n"
+     "TALK TO THE HAND pb - pa, \" \", *pb, \" \", pa < pb, \" \", pb[-1]\n"
+     "HEY CHRISTMAS TREE ps: []i32 YOU SET US UP pa[1:3]\n"
+     "TALK TO THE HAND ps[0] + ps[1], \" \", ps.len\n"
+     "GET TO THE CHOPPER pa GET UP 2\n"
+     "IT'S TURBO TIME pa\n"
+     "TALK TO THE HAND *pa\n"
+     "HEY CHRISTMAS TREE e: []i32\n"
+     "TALK TO THE HAND e[0:0].len, \" \", e.len\n"
+     "HEY CHRISTMAS TREE z: [2]i32 YOU SET US UP arr2()\n"
+     "TALK TO THE HAND z[1]\n"
+     "YOU HAVE BEEN TERMINATED\n"
+     "LISTEN TO ME VERY CAREFULLY arr2() GIVE THESE PEOPLE AIR [2]i32\n"
+     "HEY CHRISTMAS TREE r: [2]i32 YOU SET US UP {7, 8}\n"
+     "HEY CHRISTMAS TREE w: [2]i32\n"
+     "GET TO THE CHOPPER w HERE IS MY INVITATION r\n"
+     "I'LL BE BACK w\n"
+     "HASTA LA VISTA, BABY\n",
+     NULL,
+     "primes 25\n"
+     "2334 global 99\n"
+     "12 48 16\n"
+     "tick 1\n"
+     "tick 2\n"
+     "25\n"
+     "0\n"
+     "7\n"
+     "1 0x0\n"
+     "3 40 1 30\n"
+     "50 2\n"
+     "40\n"
+     "0 0\n"
+     "8\n",
+     85, 0, NULL, M4_BOTH},
+    {"order",
+     "HEY CHRISTMAS TREE log: i32\n"
+     "LISTEN TO ME VERY CAREFULLY f(v: i32) GIVE THESE PEOPLE AIR i32\n"
+     "GET TO THE CHOPPER log HERE IS MY INVITATION log YOU'RE FIRED 10 GET UP v\n"
+     "I'LL BE BACK v\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE a: [4]i32\n"
+     "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"
+     "GET TO THE CHOPPER a[f(1)] HERE IS MY INVITATION f(2)\n"
+     "GET TO THE CHOPPER a[f(3)] GET UP f(1)\n"
+     "GET YOUR ASS TO MARS p[f(2)]\n"
+     "DO IT NOW f(3)\n"
+     "GET TO THE CHOPPER *(p + f(1)) HERE IS MY INVITATION a[f(2)] + f(3)\n"
+     "TALK TO THE HAND log, \" \", a[0], a[1], a[2], a[3]\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "123123123 0631\n",
+     15, 0, NULL, M4_BOTH},
+    {"values",
+     "HEY CHRISTMAS TREE vg: volatile i32 YOU SET US UP 3\n"
+     "HEY CHRISTMAS TREE fwd: *[2]i32 YOU SET US UP &later\n"
+     "HEY CHRISTMAS TREE later: [2]i32 YOU SET US UP {5, 6}\n"
+     "HEY CHRISTMAS TREE strs: [2]str YOU SET US UP {\"ab\", \"cde\"}\n"
+     "HEY CHRISTMAS TREE ss: []str YOU SET US UP strs\n"
+     "LISTEN TO ME VERY CAREFULLY bump(a: [3]i32) GIVE THESE PEOPLE AIR [3]i32\n"
+     "GET TO THE CHOPPER a[0] GET UP 100\n"
+     "I'LL BE BACK a\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY lenof(p: *[]i32) GIVE THESE PEOPLE AIR usize\n"
+     "I'LL BE BACK p.len\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE c: const i32 YOU SET US UP 9\n"
+     "HEY CHRISTMAS TREE v: volatile i32 YOU SET US UP c\n"
+     "IT'S TURBO TIME v\n"
+     "GET TO THE CHOPPER vg GET UP v\n"
+     "TALK TO THE HAND v, \" \", vg, \" \", (*fwd)[1], fwd.len, \" \", ss[1], ss.len\n"
+     "HEY CHRISTMAS TREE x: i32 YOU SET US UP 1\n"
+     "HEY CHRISTMAS TREE px: *i32 YOU SET US UP &x\n"
+     "HEY CHRISTMAS TREE ppx: **i32 YOU SET US UP &px\n"
+     "GET TO THE CHOPPER **ppx HERE IS MY INVITATION 77\n"
+     "TALK TO THE HAND x, \" \", ***(&ppx) == 77\n"
+     "HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}\n"
+     "HEY CHRISTMAS TREE b: [3]i32 YOU SET US UP bump(a)\n"
+     "TALK TO THE HAND a[0], \" \", b[0]\n"
+     "GET TO THE CHOPPER b HERE IS MY INVITATION a\n"
+     "TALK TO THE HAND b[0], b[1], b[2]\n"
+     "HEY CHRISTMAS TREE m: [2][3]i32 YOU SET US UP {{1, 2, 3}, {4, 5, 6}}\n"
+     "GET TO THE CHOPPER m[1] HERE IS MY INVITATION m[0]\n"
+     "TALK TO THE HAND m[1][2], \" \", m.len, m[0].len\n"
+     "HEY CHRISTMAS TREE sl: []i32 YOU SET US UP a\n"
+     "HEY CHRISTMAS TREE ps: *[]i32 YOU SET US UP &sl\n"
+     "TALK TO THE HAND lenof(ps), \" \", ps.len, \" \", sl[1:][1:][0]\n"
+     "HEY CHRISTMAS TREE s: str YOU SET US UP \"a\\0b\\tc\"\n"
+     "TALK TO THE HAND s, \"|\", s.len\n"
+     "HEY CHRISTMAS TREE u: usize YOU SET US UP I'M A COP YOU IDIOT(usize, px)\n"
+     "HEY CHRISTMAS TREE px2: *i32 YOU SET US UP I'M A COP YOU IDIOT(*i32, u)\n"
+     "TALK TO THE HAND px2 == px, \" \", I'M A COP YOU IDIOT(*i32, 0), \" \", I'M A COP YOU IDIOT(*u8, 4096)\n"
+     "HEY CHRISTMAS TREE cond: bool YOU SET US UP @NO PROBLEMO\n"
+     "HEY CHRISTMAS TREE pick: *i32 YOU SET US UP IF IT BLEEDS cond WE CAN KILL IT px BULLSHIT @PLAIN ZERO\n"
+     "TALK TO THE HAND *pick\n"
+     "HEY CHRISTMAS TREE arr2: [3]i32 YOU SET US UP IF IT BLEEDS cond WE CAN KILL IT a BULLSHIT b\n"
+     "TALK TO THE HAND arr2[2]\n"
+     "GET TO THE CHOPPER a[1]\n"
+     "HERE IS MY INVITATION 5\n"
+     "GET UP 3\n"
+     "ENOUGH TALK\n"
+     "TALK TO THE HAND a[1]\n"
+     "BECAUSE I'M GOING TO SAY PLEASE px\n"
+     "TALK TO THE HAND \"px truthy\"\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "HEY CHRISTMAS TREE bytes: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, 3)\n"
+     "GET TO THE CHOPPER bytes[0] HERE IS MY INVITATION 72\n"
+     "GET TO THE CHOPPER bytes[1] HERE IS MY INVITATION 105\n"
+     "GET TO THE CHOPPER bytes[2] HERE IS MY INVITATION 33\n"
+     "TALK TO THE HAND I'M A COP YOU IDIOT(str, bytes), \" \", s.ptr == s.ptr\n"
+     "YOU'VE JUST BEEN ERASED bytes\n"
+     "TALK TO THE HAND bytes.len, \" \", \"lit\"[1], \" \", \"hey\".len\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "10 13 62 cde2\n"
+     "77 1\n"
+     "1 101\n"
+     "123\n"
+     "3 23\n"
+     "3 3 3\n"
+     "a\0""b\tc|5\n"
+     "1 0x0 0x1000\n"
+     "77\n"
+     "3\n"
+     "8\n"
+     "px truthy\n"
+     "Hi! 1\n"
+     "0 105 3\n",
+     92, 0, NULL, M4_BOTH},
+    {"shortcircuit",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}\n"
+     "HEY CHRISTMAS TREE p: *i32\n"
+     "HEY CHRISTMAS TREE i: i32 YOU SET US UP 7\n"
+     "TALK TO THE HAND i < 3 && a[i] == 2, \" \", p != @PLAIN ZERO && *p == 1, \" \", IF IT BLEEDS i < 3 WE CAN KILL IT a[i] BULLSHIT -1\n"
+     "HEY CHRISTMAS TREE s: []i32\n"
+     "TALK TO THE HAND s.len > 0 && s[0] == 1, \" \", p == @PLAIN ZERO || p[0] == 1\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "0 0 -1\n"
+     "0 1\n",
+     11, 0, NULL, M4_BOTH},
+    {"args",
+     "IT'S SHOWTIME\n"
+     "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\n"
+     "GIVE THESE PEOPLE AIR i32\n"
+     "TWO WEEKS i: usize FROM 1 UNTIL args.len\n"
+     "TALK TO THE HAND i, \":\", args[i], \":\", args[i].len\n"
+     "CHILL\n"
+     "I'LL BE BACK I'M A COP YOU IDIOT(i32, args.len)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     "one 'two three' ''",
+     "1:one:3\n"
+     "2:two three:9\n"
+     "3::0\n",
+     27, 4, NULL, M4_BOTH},
+    {"panic_index",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE a: [3]i32\n"
+     "HEY CHRISTMAS TREE i: i32 YOU SET US UP -1\n"
+     "TALK TO THE HAND \"before\"\n"
+     "TALK TO THE HAND a[i]\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "before\n",
+     7, 1, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index -1, length 3 (prog.arnoldc:5:19)\n", M4_CHECKED},
+    {"panic_target",
+     "HEY CHRISTMAS TREE n: i32\n"
+     "LISTEN TO ME VERY CAREFULLY rhs() GIVE THESE PEOPLE AIR i32\n"
+     "TALK TO THE HAND \"rhs ran\"\n"
+     "I'LL BE BACK 1\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE s: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, 2)\n"
+     "GET TO THE CHOPPER s[5] HERE IS MY INVITATION rhs()\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "",
+     0, 1, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index 5, length 2 (prog.arnoldc:8:21)\n", M4_CHECKED},
+    {"panic_slice",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE s: str YOU SET US UP \"hello\"\n"
+     "HEY CHRISTMAS TREE lo: usize YOU SET US UP 4\n"
+     "TALK TO THE HAND s[lo:5], s[lo:\n"
+     "    2]\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "",
+     0, 1, "WHAT THE FUCK DID I DO WRONG: slice bounds out of range [4:2] with length 5 (prog.arnoldc:4:28)\n", M4_CHECKED},
+    {"panic_null",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE p: *[]i32\n"
+     "TALK TO THE HAND \"x\"\n"
+     "TALK TO THE HAND p.len\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "x\n",
+     2, 1, "WHAT THE FUCK DID I DO WRONG: null dereference (prog.arnoldc:4:19)\n", M4_CHECKED},
+    {"panic_oom",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE n: i64 YOU SET US UP -5\n"
+     "HEY CHRISTMAS TREE s: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, n)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "",
+     0, 1, "WHAT THE FUCK DID I DO WRONG: out of memory: negative length (prog.arnoldc:3:42)\n", M4_BOTH},
+};
+
+/* parse + sema + lower `text` as prog.arnoldc in check mode `mode`; NULL
+ * after a front-end error (reported). */
+static LProgram *m4_lower(TestState *ts, Compiler *c, const char *name, const char *text, CheckMode mode) {
+    Options o;
+    AstModule *m;
+    bool ok;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    o.error_limit = 0;
+    o.checks = mode;
+    compiler_init(c, &o);
+    m = parse_module(c, source_add(&c->sources, "prog.arnoldc", text, strlen(text)));
+    ok = !diag_has_errors(&c->diag) && sema_check(c, m) && !diag_has_errors(&c->diag);
+    if (!ok) fprintf(stderr, "m4 %s: front-end errors:\n%s\n", name, all_diags(c));
+    CHECK(ts, ok);
+    if (!ok) return NULL;
+    {
+        LProgram *p = lower_program(c, m);
+        if (diag_has_errors(&c->diag)) fprintf(stderr, "m4 %s: lowering errors:\n%s\n", name, all_diags(c));
+        CHECK(ts, !diag_has_errors(&c->diag));
+        return diag_has_errors(&c->diag) ? NULL : p;
+    }
+}
+
+/* The LIR text without its `check` lines. */
+static const char *strip_checks(Arena *a, const char *lir) {
+    StrBuf sb;
+    strbuf_init(&sb, a);
+    while (*lir) {
+        const char *e = strchr(lir, '\n');
+        size_t n = e ? (size_t)(e - lir + 1) : strlen(lir);
+        if (strncmp(lir, "  check ", 8) != 0) strbuf_append(&sb, lir, n);
+        lir += n;
+    }
+    return strbuf_cstr(&sb);
+}
+
+static char *read_file_n(Arena *a, const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    StrBuf sb;
+    char buf[4096];
+    size_t n;
+    *len = 0;
+    if (!f) return NULL;
+    strbuf_init(&sb, a);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) strbuf_append(&sb, buf, n);
+    fclose(f);
+    *len = sb.len;
+    return (char *)strbuf_cstr(&sb);
+}
+
+static void m4_run(TestState *ts, Env *env, const M4Run *r) {
+    const char *lir[2] = {NULL, NULL};
+    unsigned k;
+    for (k = 0; k < 2; k++) {
+        unsigned mode = k == 0 ? M4_CHECKED : M4_UNCHECKED;
+        Compiler *c;
+        LProgram *p;
+        Exe exe;
+        if (!(r->modes & mode)) continue;
+        c = calloc(1, sizeof *c);
+        p = m4_lower(ts, c, r->name, r->text, mode == M4_CHECKED ? CHECKS_ON : CHECKS_OFF);
+        if (p) {
+            const char *label = arena_printf(&env->a, "m4_%s_%s", r->name, mode == M4_CHECKED ? "chk" : "unchk");
+            lir[k] = arena_printf(&env->a, "%s", lir_text(c, p));
+            (void)build(ts, env, c, p, label, &exe);
+            if (exe.path) {
+                const char *out = arena_printf(&env->a, "%s/stdout.txt", env->dir);
+                const char *err = arena_printf(&env->a, "%s/stderr.txt", env->dir);
+                const char *got_out, *got_err;
+                size_t out_len, err_len;
+                int st = run_cmd(arena_printf(&env->a, "'%s' %s < /dev/null > '%s' 2> '%s'", exe.path,
+                                              r->args ? r->args : "", out, err));
+                got_out = read_file_n(&env->a, out, &out_len);
+                got_err = read_file_n(&env->a, err, &err_len);
+                if (st != r->want_status || !got_out || out_len != r->want_len ||
+                    memcmp(got_out, r->want_out, r->want_len) != 0 || !got_err ||
+                    strcmp(got_err, r->want_err ? r->want_err : "") != 0)
+                    fprintf(stderr, "m4 run %s: status %d (want %d)\n--- stdout ---\n%s--- stderr ---\n%s---\n", label, st,
+                            r->want_status, got_out ? got_out : "(none)", got_err ? got_err : "(none)");
+                CHECK(ts, st == r->want_status);
+                CHECK(ts, got_out && out_len == r->want_len && memcmp(got_out, r->want_out, r->want_len) == 0);
+                CHECK(ts, got_err && strcmp(got_err, r->want_err ? r->want_err : "") == 0);
+            }
+        }
+        compiler_free(c);
+        free(c);
+    }
+    if (lir[0] && lir[1]) {
+        const char *s = strip_checks(&env->a, lir[0]);
+        if (strcmp(s, lir[1]) != 0)
+            fprintf(stderr, "m4 %s: --checked LIR without checks differs from --unchecked:\n%s---\n%s---\n", r->name, s,
+                    lir[1]);
+        CHECK(ts, strcmp(s, lir[1]) == 0);
+    }
+}
+
+static const char M4_ORDER_SRC[] =
+    "HEY CHRISTMAS TREE log: i32\n"
+    "LISTEN TO ME VERY CAREFULLY f(v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "GET TO THE CHOPPER log HERE IS MY INVITATION log YOU'RE FIRED 10 GET UP v\n"
+    "I'LL BE BACK v\n"
+    "HASTA LA VISTA, BABY\n"
+    "IT'S SHOWTIME\n"
+    "HEY CHRISTMAS TREE a: [4]i32\n"
+    "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"
+    "GET TO THE CHOPPER a[f(1)] HERE IS MY INVITATION f(2)\n"
+    "GET TO THE CHOPPER a[f(3)] GET UP f(1)\n"
+    "GET YOUR ASS TO MARS p[f(2)]\n"
+    "DO IT NOW f(3)\n"
+    "GET TO THE CHOPPER *(p + f(1)) HERE IS MY INVITATION a[f(2)] + f(3)\n"
+    "TALK TO THE HAND log, \" \", a[0], a[1], a[2], a[3]\n"
+    "YOU HAVE BEEN TERMINATED\n";
+
+/* GET TO THE CHOPPER a[f(1)] HERE IS MY INVITATION f(2): the index (its
+ * call, its check) and the element address before f(2), then the store;
+ * a compound assignment loads once and stores once; a MARS target's
+ * address (with the null check of p) before the call's arguments. */
+static const char M4_ORDER_CHECKED_LIR[] =
+    "global i32 @log                         ; 1:1\n"
+    "\n"
+    "func f(i32 $v) i32                      ; 2:1\n"
+    "  set @log = (add i32 (mul i32 @log (i32 10)) $v) ; 3:1\n"
+    "  return $v                             ; 4:1\n"
+    "  return (i32 0)                        ; 5:1\n"
+    "\n"
+    "func main() void                        ; 6:1\n"
+    "  local [4]i32 $a                       ; 7:20\n"
+    "  local *i32 $p                         ; 8:20\n"
+    "  temp %t1 i32\n"
+    "  temp %t2 *i32\n"
+    "  temp %t3 i32\n"
+    "  temp %t4 i32\n"
+    "  temp %t5 *i32\n"
+    "  temp %t6 i32\n"
+    "  temp %t7 i32\n"
+    "  temp %t8 *i32\n"
+    "  temp %t9 i32\n"
+    "  temp %t10 *i32\n"
+    "  temp %t11 i32\n"
+    "  temp %t12 *i32\n"
+    "  temp %t13 i32\n"
+    "  temp %t14 *i32\n"
+    "  temp %t15 i32\n"
+    "  temp %t16 i32\n"
+    "  temp %t17 i32\n"
+    "  set $a = (zero [4]i32)                ; 7:1\n"
+    "  set $p = (ptradd (elems (addr $a)) (i64 0)) ; 8:1\n"
+    "  call %t1 = f((i32 1))                 ; 9:1\n"
+    "  check index %t1 (usize 4)             ; 9:21\n"
+    "  set %t2 = (ptradd (elems (addr $a)) %t1) ; 9:1\n"
+    "  call %t3 = f((i32 2))                 ; 9:1\n"
+    "  store %t2 = %t3                       ; 9:1\n"
+    "  call %t4 = f((i32 3))                 ; 10:1\n"
+    "  check index %t4 (usize 4)             ; 10:21\n"
+    "  set %t5 = (ptradd (elems (addr $a)) %t4) ; 10:1\n"
+    "  set %t6 = (load %t5)                  ; 10:1\n"
+    "  call %t7 = f((i32 1))                 ; 10:1\n"
+    "  store %t5 = (add i32 %t6 %t7)         ; 10:1\n"
+    "  set %t8 = $p                          ; 11:1\n"
+    "  call %t9 = f((i32 2))                 ; 11:1\n"
+    "  check null %t8                        ; 11:23\n"
+    "  set %t10 = (ptradd %t8 %t9)           ; 11:1\n"
+    "  call %t11 = f((i32 3))                ; 11:1\n"
+    "  store %t10 = %t11                     ; 11:1\n"
+    "  set %t12 = $p                         ; 13:1\n"
+    "  call %t13 = f((i32 1))                ; 13:1\n"
+    "  set %t14 = (ptradd %t12 %t13)         ; 13:1\n"
+    "  check null %t14                       ; 13:20\n"
+    "  call %t15 = f((i32 2))                ; 13:1\n"
+    "  check index %t15 (usize 4)            ; 13:55\n"
+    "  set %t16 = (load (ptradd (elems (addr $a)) %t15)) ; 13:1\n"
+    "  call %t17 = f((i32 3))                ; 13:1\n"
+    "  store %t14 = (add i32 %t16 %t17)      ; 13:1\n"
+    "  print_int @log                        ; 14:1\n"
+    "  print_str \" \"                         ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 0))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 1))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 2))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 3))) ; 14:1\n"
+    "  print_newline                         ; 14:1\n"
+    "  return                                ; 15:1\n";
+
+static const char M4_ORDER_UNCHECKED_LIR[] =
+    "global i32 @log                         ; 1:1\n"
+    "\n"
+    "func f(i32 $v) i32                      ; 2:1\n"
+    "  set @log = (add i32 (mul i32 @log (i32 10)) $v) ; 3:1\n"
+    "  return $v                             ; 4:1\n"
+    "  return (i32 0)                        ; 5:1\n"
+    "\n"
+    "func main() void                        ; 6:1\n"
+    "  local [4]i32 $a                       ; 7:20\n"
+    "  local *i32 $p                         ; 8:20\n"
+    "  temp %t1 i32\n"
+    "  temp %t2 *i32\n"
+    "  temp %t3 i32\n"
+    "  temp %t4 i32\n"
+    "  temp %t5 *i32\n"
+    "  temp %t6 i32\n"
+    "  temp %t7 i32\n"
+    "  temp %t8 *i32\n"
+    "  temp %t9 i32\n"
+    "  temp %t10 *i32\n"
+    "  temp %t11 i32\n"
+    "  temp %t12 *i32\n"
+    "  temp %t13 i32\n"
+    "  temp %t14 *i32\n"
+    "  temp %t15 i32\n"
+    "  temp %t16 i32\n"
+    "  temp %t17 i32\n"
+    "  set $a = (zero [4]i32)                ; 7:1\n"
+    "  set $p = (ptradd (elems (addr $a)) (i64 0)) ; 8:1\n"
+    "  call %t1 = f((i32 1))                 ; 9:1\n"
+    "  set %t2 = (ptradd (elems (addr $a)) %t1) ; 9:1\n"
+    "  call %t3 = f((i32 2))                 ; 9:1\n"
+    "  store %t2 = %t3                       ; 9:1\n"
+    "  call %t4 = f((i32 3))                 ; 10:1\n"
+    "  set %t5 = (ptradd (elems (addr $a)) %t4) ; 10:1\n"
+    "  set %t6 = (load %t5)                  ; 10:1\n"
+    "  call %t7 = f((i32 1))                 ; 10:1\n"
+    "  store %t5 = (add i32 %t6 %t7)         ; 10:1\n"
+    "  set %t8 = $p                          ; 11:1\n"
+    "  call %t9 = f((i32 2))                 ; 11:1\n"
+    "  set %t10 = (ptradd %t8 %t9)           ; 11:1\n"
+    "  call %t11 = f((i32 3))                ; 11:1\n"
+    "  store %t10 = %t11                     ; 11:1\n"
+    "  set %t12 = $p                         ; 13:1\n"
+    "  call %t13 = f((i32 1))                ; 13:1\n"
+    "  set %t14 = (ptradd %t12 %t13)         ; 13:1\n"
+    "  call %t15 = f((i32 2))                ; 13:1\n"
+    "  set %t16 = (load (ptradd (elems (addr $a)) %t15)) ; 13:1\n"
+    "  call %t17 = f((i32 3))                ; 13:1\n"
+    "  store %t14 = (add i32 %t16 %t17)      ; 13:1\n"
+    "  print_int @log                        ; 14:1\n"
+    "  print_str \" \"                         ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 0))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 1))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 2))) ; 14:1\n"
+    "  print_int (load (ptradd (elems (addr $a)) (i64 3))) ; 14:1\n"
+    "  print_newline                         ; 14:1\n"
+    "  return                                ; 15:1\n";
+
+static const char M4_FORMS_SRC[] =
+    "HEY CHRISTMAS TREE tab: [2]str YOU SET US UP {\"ab\", @PLAIN ZERO}\n"
+    "HEY CHRISTMAS TREE ptab: *str YOU SET US UP &tab[1]\n"
+    "LISTEN TO ME VERY CAREFULLY f(s: []u8, p: *[]u8) GIVE THESE PEOPLE AIR str\n"
+    "HEY CHRISTMAS TREE n: usize YOU SET US UP p.len\n"
+    "HEY CHRISTMAS TREE t: []u8 YOU SET US UP s[1:n]\n"
+    "YOU'VE JUST BEEN ERASED t\n"
+    "I'LL BE BACK I'M A COP YOU IDIOT(str, s[:])\n"
+    "HASTA LA VISTA, BABY\n"
+    "IT'S SHOWTIME\n"
+    "HEY CHRISTMAS TREE h: *i64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i64)\n"
+    "HEY CHRISTMAS TREE b: [4]u8 YOU SET US UP \"hi\"\n"
+    "HEY CHRISTMAS TREE q: *u8 YOU SET US UP &b[0] + 1\n"
+    "TALK TO THE HAND h, \" \", \"lit\", \" \", tab[0], \" \", q - &b[0], b.len\n"
+    "DILLON! YOU SON OF A BITCH *ptab, I'M A COP YOU IDIOT(usize, q) != 0\n"
+    "IT'S TURBO TIME q\n"
+    "YOU HAVE BEEN TERMINATED\n";
+
+static const char M4_FORMS_LIR[] =
+    "global [2]str @tab = (array [2]str (strlit str \"ab\") (zero str)) ; 1:1\n"
+    "global *str @ptab = (ptradd (elems (addr @tab)) (usize 1)) ; 2:1\n"
+    "\n"
+    "func f([]u8 $s, *[]u8 $p) str           ; 3:1\n"
+    "  local usize $n                        ; 4:20\n"
+    "  local []u8 $t                         ; 5:20\n"
+    "  temp %t1 []u8\n"
+    "  check null $p                         ; 4:44\n"
+    "  set $n = (field len (load $p))        ; 4:1\n"
+    "  check slice (i64 1) $n (field len $s) ; 5:43\n"
+    "  set $t = (slice []u8 (ptradd? (field ptr $s) (i64 1)) (sub usize $n (usize 1))) ; 5:1\n"
+    "  free (field ptr $t)                   ; 6:1\n"
+    "  set $t = (zero []u8)                  ; 6:1\n"
+    "  set %t1 = (slice []u8 (field ptr $s) (field len $s)) ; 7:1\n"
+    "  return (slice str (conv *const u8 (field ptr %t1)) (field len %t1)) ; 7:1\n"
+    "  return (zero str)                     ; 8:1\n"
+    "\n"
+    "func main() void                        ; 9:1\n"
+    "  local *i64 $h                         ; 10:20\n"
+    "  local [4]u8 $b                        ; 11:20\n"
+    "  local *u8 $q                          ; 12:20\n"
+    "  temp %t1 *i64\n"
+    "  temp %t2 *str\n"
+    "  temp %t3 *u8\n"
+    "  alloc %t1 = i64                       ; 10:42\n"
+    "  set $h = %t1                          ; 10:1\n"
+    "  set $b = (strlit [4]u8 \"hi\")          ; 11:1\n"
+    "  set $q = (ptradd (ptradd (elems (addr $b)) (i64 0)) (isize 1)) ; 12:1\n"
+    "  print_ptr $h                          ; 13:1\n"
+    "  print_str \" \"                         ; 13:1\n"
+    "  print_str \"lit\"                       ; 13:1\n"
+    "  print_str \" \"                         ; 13:1\n"
+    "  print_bytes (load (ptradd (elems (addr @tab)) (i64 0))) ; 13:1\n"
+    "  print_str \" \"                         ; 13:1\n"
+    "  print_int (sub isize $q (ptradd (elems (addr $b)) (i64 0))) ; 13:1\n"
+    "  print_int (usize 4)                   ; 13:1\n"
+    "  print_newline                         ; 13:1\n"
+    "  set %t2 = @ptab                       ; 14:1\n"
+    "  check null %t2                        ; 14:28\n"
+    "  print_bytes stderr (load %t2)         ; 14:1\n"
+    "  print_int stderr (ne bool (conv usize $q) (usize 0)) ; 14:1\n"
+    "  print_newline stderr                  ; 14:1\n"
+    "  set %t3 = $q                          ; 15:1\n"
+    "  set $q = (ptradd %t3 (isize 1))       ; 15:1\n"
+    "  return                                ; 16:1\n";
+
+static void m4_dump(TestState *ts, const char *name, const char *src, CheckMode mode, const char *want) {
+    Compiler *c = calloc(1, sizeof *c);
+    LProgram *p = m4_lower(ts, c, name, src, mode);
+    if (p) CHECK_STR(ts, lir_text(c, p), want);
+    compiler_free(c);
+    free(c);
+}
+
+/* emit_c_type: qualifiers after the pointee, pointer chains cut every 16
+ * levels by a named typedef, aggregates by id, str / []str from the
+ * runtime. */
+static void test_m4_ctypes(TestState *ts) {
+    static const struct { const char *spelling, *want; } rows[] = {
+        {"*const u8", "uint8_t const *"},
+        {"**const i32", "int32_t const * *"},
+        {"*const *i32", "int32_t * const *"},
+        {"*volatile u32", "uint32_t volatile *"},
+        {"*void", "void *"},
+        {"*const void", "void const *"},
+        {"const volatile i64", "const volatile int64_t"},
+        {"str", "ar_str"},
+        {"[]str", "ar_str_slice"},
+        {"*str", "ar_str *"},
+        {"isize", "ptrdiff_t"},
+        {"usize", "size_t"},
+        {"bool", "bool"},
+        {"f32", "float"},
+    };
+    Compiler c;
+    Options o;
+    size_t i;
+    options_init(&o);
+    compiler_init(&c, &o);
+    for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        const Type *t = type_from_spelling(&c, rows[i].spelling);
+        CHECK(ts, t != NULL);
+        if (t) CHECK_STR(ts, emit_c_type(&c, t), rows[i].want);
+    }
+    {
+        const Type *a3 = type_from_spelling(&c, "[3]i32");
+        const Type *pa = type_from_spelling(&c, "*[3]i32");
+        const Type *s = type_from_spelling(&c, "[][3]i32");
+        const Type *vp = type_qualified(&c, type_from_spelling(&c, "*u32"), TQ_VOLATILE);
+        CHECK(ts, a3 && pa && s && vp);
+        if (a3 && pa && s && vp) {
+            CHECK_STR(ts, emit_c_type(&c, a3), arena_printf(&c.arena, "t_A%u", (unsigned)a3->id));
+            CHECK_STR(ts, emit_c_type(&c, pa), arena_printf(&c.arena, "t_A%u *", (unsigned)a3->id));
+            CHECK_STR(ts, emit_c_type(&c, s), arena_printf(&c.arena, "t_S%u", (unsigned)s->id));
+            CHECK_STR(ts, emit_c_type(&c, vp), "uint32_t * volatile");
+        }
+    }
+    {
+        /* a 10^4-deep pointer chain: spelled with at most 16 stars, no
+         * recursion */
+        const Type *t = type_from_spelling(&c, "i32");
+        const char *sp;
+        size_t stars = 0;
+        for (i = 0; i < 10000; i++) t = type_ptr(&c, t);
+        sp = emit_c_type(&c, t);
+        for (i = 0; sp[i]; i++) stars += sp[i] == '*';
+        CHECK(ts, strncmp(sp, "t_P", 3) == 0 && stars <= 16);
+    }
+    compiler_free(&c);
+}
+
+/* The typedef section and a few C shapes of an M4 program. */
+static void test_m4_c_shape(TestState *ts) {
+    Compiler *c = calloc(1, sizeof *c);
+    LProgram *p = m4_lower(ts, c, "forms", M4_FORMS_SRC, CHECKS_ON);
+    if (p) {
+        StrBuf out;
+        const char *s;
+        strbuf_init(&out, &c->arena);
+        CHECK(ts, emit_c_program(c, p, &out));
+        s = strbuf_cstr(&out);
+        CHECK(ts, strstr(s, "/* ---- types ---- */\n") != NULL);
+        CHECK(ts, strstr(s, " a[2]; } t_A") != NULL && strstr(s, "typedef struct t_A") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(sizeof(t_A") != NULL && strstr(s, "== 32u, \"[2]str\");") != NULL);
+        CHECK(ts, strstr(s, "{ uint8_t *ptr; size_t len; } t_S") != NULL);
+        CHECK(ts, strstr(s, "ar_chk_slice((uint64_t)(int64_t)((int64_t)1LL), 1, (uint64_t)v_n, 0, (size_t)(v_s.len), "
+                            "__FILE__, 5, 43);") != NULL);
+        CHECK(ts, strstr(s, "ar_chk_null(v_p, __FILE__, 4, 44);") != NULL);
+        CHECK(ts, strstr(s, "ar_free((void *)(v_t.ptr));") != NULL);
+        CHECK(ts, strstr(s, "ar_write_ptr(AR_STREAM_STDOUT, v_h);") != NULL);
+        CHECK(ts, strstr(s, "a_t1 = (int64_t *)ar_alloc(1u, sizeof(int64_t), __FILE__, 10, 42);") != NULL);
+        CHECK(ts, strstr(s, "ar_write_bytes(AR_STREAM_STDERR, a_sv.ptr, a_sv.len); }") != NULL);
+        CHECK(ts, strstr(s, "= {{{(const uint8_t *)\"ab\", 2u}}};") != NULL); /* @tab, its zero element left out */
+        CHECK(ts, strstr(s, "static AR_UNUSED ar_str * a_g__4ptab = (((&a_g__3tab)->a) + ((size_t)1ULL));") != NULL);
+        CHECK(ts, strstr(s, "v_b = ((t_A") != NULL && strstr(s, "){{104, 105}});") != NULL);
+        CHECK(ts, strstr(s, "ar_eq_u((uint64_t)(uintptr_t)") == NULL); /* no pointer == here */
+        CHECK(ts, strstr(s, "((ptrdiff_t)(v_q - ") != NULL);
+        CHECK(ts, strstr(s, "ar_ne_u((uint64_t)((size_t)(uintptr_t)(v_q)), (uint64_t)((size_t)0ULL))") != NULL);
+    }
+    compiler_free(c);
+    free(c);
+    /* PUMPING IRON is folded by sema; the C compiler checks the value */
+    c = calloc(1, sizeof *c);
+    p = m4_lower(ts, c, "sizes",
+                 "IT'S SHOWTIME\nTALK TO THE HAND PUMPING IRON(str), PUMPING IRON(*u8), PUMPING IRON([2][3]u16), "
+                 "PUMPING IRON(str) GET UP 1\nYOU HAVE BEEN TERMINATED\n",
+                 CHECKS_ON);
+    if (p) {
+        StrBuf out;
+        const char *s;
+        strbuf_init(&out, &c->arena);
+        CHECK(ts, emit_c_program(c, p, &out));
+        s = strbuf_cstr(&out);
+        CHECK(ts, strstr(s, "_Static_assert(sizeof(ar_str) == 16u, \"PUMPING IRON str\");\n") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(sizeof(uint8_t *) == 8u, \"PUMPING IRON *u8\");\n") != NULL);
+        CHECK(ts, strstr(s, "== 12u, \"[2][3]u16\");\n") != NULL);
+        CHECK(ts, vec_len(p->sizeof_types) == 3); /* str once, though used twice */
+    }
+    compiler_free(c);
+    free(c);
+}
+
+/* Built at run time (C string literals stop at 4095 bytes): arrays nested
+ * 400 deep (a global with a nested brace initialiser, locals copied and
+ * re-zeroed byte-wise, addresses through 200-deep index chains), a 2000-
+ * deep pointer type, brace literals longer than LIR_MAX_ARRAY_LIT in a
+ * function and in a global, and string literals longer than the C limit. */
+static void test_m4_deep(TestState *ts, Env *env) {
+    enum { N = 400, K = 200 };
+    StrBuf sb;
+    M4Run r;
+    unsigned i;
+    strbuf_init(&sb, &env->a);
+#define REP(s, n) for (i = 0; i < (unsigned)(n); i++) strbuf_puts(&sb, s)
+    strbuf_puts(&sb, "HEY CHRISTMAS TREE g: "); REP("[1]", N); strbuf_puts(&sb, "i32 YOU SET US UP ");
+    REP("{", N); strbuf_puts(&sb, "9"); REP("}", N);
+    strbuf_puts(&sb, "\nHEY CHRISTMAS TREE gl: [300]i32 YOU SET US UP {");
+    for (i = 0; i < 300; i++) strbuf_printf(&sb, "%s%u", i ? ", " : "", i);
+    strbuf_puts(&sb, "}\nHEY CHRISTMAS TREE gs: str YOU SET US UP \""); REP("x", 4100);
+    strbuf_puts(&sb, "\"\nIT'S SHOWTIME\nHEY CHRISTMAS TREE a: "); REP("[1]", N);
+    strbuf_puts(&sb, "i32\nHEY CHRISTMAS TREE b: "); REP("[1]", N);
+    strbuf_puts(&sb, "i32\nGET TO THE CHOPPER a"); REP("[0]", K); strbuf_puts(&sb, " HERE IS MY INVITATION (*&g)"); REP("[0]", K);
+    strbuf_puts(&sb, "\nGET TO THE CHOPPER b HERE IS MY INVITATION a\nGET TO THE CHOPPER a HERE IS MY INVITATION @PLAIN ZERO\n");
+    strbuf_puts(&sb, "HEY CHRISTMAS TREE q: *"); REP("[1]", N - K); strbuf_puts(&sb, "i32 YOU SET US UP &b"); REP("[0]", K);
+    strbuf_puts(&sb, "\nHEY CHRISTMAS TREE r: *i32 YOU SET US UP &(*q)"); REP("[0]", K);
+    strbuf_puts(&sb, "\nHEY CHRISTMAS TREE ra: *i32 YOU SET US UP &a"); REP("[0]", N);
+    strbuf_puts(&sb, "\nTALK TO THE HAND PUMPING IRON("); REP("[1]", N); strbuf_puts(&sb, "i32), \" \", *r, \" \", *ra\n");
+    strbuf_puts(&sb, "HEY CHRISTMAS TREE p: "); REP("*", 2000);
+    strbuf_puts(&sb, "i32\nTALK TO THE HAND p == @PLAIN ZERO, \" \", PUMPING IRON("); REP("*", 2000);
+    strbuf_puts(&sb, "i32)\nHEY CHRISTMAS TREE l: [300]i32 YOU SET US UP {");
+    for (i = 0; i < 300; i++) strbuf_printf(&sb, "%s%u", i ? ", " : "", i);
+    strbuf_puts(&sb, "}\nTALK TO THE HAND l[299] + gl[298], \" \", gs.len, \" \", gs[4099]\n");
+    strbuf_puts(&sb, "HEY CHRISTMAS TREE ls: str YOU SET US UP \""); REP("y", 4200);
+    strbuf_puts(&sb, "z\"\nTALK TO THE HAND ls.len, \" \", ls[4200]\nYOU HAVE BEEN TERMINATED\n");
+#undef REP
+    memset(&r, 0, sizeof r);
+    r.name = "deep_and_long";
+    r.text = strbuf_cstr(&sb);
+    r.want_out = "4 9 0\n1 8\n597 4100 120\n4201 122\n";
+    r.want_len = strlen(r.want_out);
+    r.modes = M4_BOTH;
+    m4_run(ts, env, &r);
+}
+
+static void test_m4_pipeline(TestState *ts, Env *env) {
+    size_t i;
+    m4_dump(ts, "order", M4_ORDER_SRC, CHECKS_ON, M4_ORDER_CHECKED_LIR);
+    m4_dump(ts, "order", M4_ORDER_SRC, CHECKS_OFF, M4_ORDER_UNCHECKED_LIR);
+    /* the default mode follows the -O level */
+    m4_dump(ts, "forms", M4_FORMS_SRC, CHECKS_DEFAULT, M4_FORMS_LIR);
+    test_m4_c_shape(ts);
+    for (i = 0; i < sizeof M4_RUNS / sizeof M4_RUNS[0]; i++) m4_run(ts, env, &M4_RUNS[i]);
+    test_m4_deep(ts, env);
+}
+
 /* ==== test drivers ==================================================================== */
 
 static LProgram *lower_built(TestState *ts, B *b, const Program *pg) {
@@ -3801,6 +4692,8 @@ int main(int argc, char **argv) {
     if (pipeline) test_pipeline(&ts);
     if (pipeline && !getenv("TEST_LOWER_NO_M2_PIPELINE")) test_m2_pipeline(&ts, &env);
     if (pipeline && !getenv("TEST_LOWER_NO_M3_PIPELINE")) test_m3_pipeline(&ts, &env);
+    test_m4_ctypes(&ts);
+    if (pipeline && !getenv("TEST_LOWER_NO_M4_PIPELINE")) test_m4_pipeline(&ts, &env);
     if (ts.failures || getenv("TEST_LOWER_KEEP")) fprintf(stderr, "test_lower: test files kept in %s\n", env.dir);
     env_free(&env, ts.failures != 0 || getenv("TEST_LOWER_KEEP") != NULL);
     printf("test_lower: %d checks, %d failures\n", ts.checks, ts.failures);

@@ -1,0 +1,9 @@
+// --std=t1 rejects every M4-only construct with E0109 ("not part of ArnoldC
+// 1.x", M4 decision (a)): YOU'VE JUST BEEN ERASED.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+YOU'VE JUST BEEN ERASED x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @7

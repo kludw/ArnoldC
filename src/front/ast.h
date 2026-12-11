@@ -57,6 +57,48 @@
  *   I WON'T BE BACK [code]                               STMT_EXIT exit_
  *   I'LL BE BACK [expr]                                  STMT_RETURN (any expression)
  *
+ * M4 shapes -> node (parser: P1; grammar in parse_expr.h "M4 GRAMMAR"):
+ *   *T / POINT BLANK T                                   TYPEX_PTR ptr.pointee
+ *   [N]T / PHASED PLASMA RIFLE IN THE N WATT RANGE T     TYPEX_ARRAY array.size (any
+ *                                                         expression; sema: a const
+ *                                                         expr >= 1), array.elem
+ *   []T                                                  TYPEX_SLICE slice.elem
+ *   const T / volatile T / EVERYTHING FREEZES T          TYPEX_QUAL qual.quals (TQ_*, a
+ *     (and runs: const volatile T)                        run of qualifier words is ONE
+ *                                                         node), qual.base
+ *   str                                                  TYPEX_NAME "str" (universe)
+ *   SARAH CONNOR x / &x                                  EXPR_UNARY UN_ADDR
+ *   OPEN YOUR MIND p / *p                                EXPR_UNARY UN_DEREF
+ *   a[i]                                                 EXPR_INDEX
+ *   a[lo:hi], a[:hi], a[lo:], a[:]                       EXPR_SLICE (lo / hi NULL when
+ *                                                         omitted)
+ *   a.len / s.ptr (any `.name`; sema decides)            EXPR_MEMBER
+ *   {e1, e2, ...} (elements may be brace literals)       EXPR_BRACE
+ *   @PLAIN ZERO                                          EXPR_ZERO
+ *   PUMPING IRON(T)                                      EXPR_SIZEOF
+ *   REMEMBER IT FOR YOU WHOLESALE(T) / (T, n)            EXPR_ALLOC alloc.count NULL / n
+ *   YOU'VE JUST BEEN ERASED lv                           STMT_FREE free_.target
+ *   GET TO THE CHOPPER lv ... / IT'S TURBO TIME lv /
+ *     HE'LL LIVE lv / ONE MORE REP lv ... /
+ *     GET YOUR ASS TO MARS lv                            STMT_ASSIGN.target /
+ *                                                         STMT_CALL.call.target: any
+ *                                                         LVALUE-GRAMMAR expression
+ *                                                         (parse_expr.h): deref prefixes,
+ *                                                         a name or a parenthesised
+ *                                                         lvalue, then postfix
+ *                                                         call/index/slice/member; sema
+ *                                                         decides placeness (E0324)
+ *   IT'S SHOWTIME / I NEED YOUR CLOTHES ... args: []str  DECL_MAIN with ONE Param (any
+ *     (before or after GIVE THESE PEOPLE AIR i32)         name; sema: type must be []str,
+ *                                                         E0339)
+ * Every TypeExpr chain (ptr.pointee / array.elem / slice.elem / qual.base)
+ * is a LIST, not a tree: each node has exactly one child type, so every
+ * pass walks it with a loop, never with recursion (`[2][2]...[2]i32` may be
+ * 10^4 deep). The only other child is array.size, an Expr whose own depth
+ * the parser bounds (MAX_EXPR_DEPTH), so recursing into it is fine. Brace
+ * literals nest through EXPR_BRACE elements; the parser counts each `{`
+ * towards MAX_EXPR_DEPTH, so passes may recurse into them.
+ *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
  *   LISTEN TO ME VERY CAREFULLY f / I NEED YOUR ... x /
@@ -163,24 +205,70 @@ const char *unop_name(UnaryOp op);
 
 /* ---- type expressions (M2+; legacy code never writes types) ---------------- */
 
+/* M4: type qualifiers (bit set). Also used by sema/types.h (Type.quals). */
+typedef enum TypeQual {
+    TQ_NONE = 0,
+    TQ_CONST = 1u << 0,    /* `const` / EVERYTHING FREEZES */
+    TQ_VOLATILE = 1u << 1  /* `volatile` (no phrase form) */
+} TypeQual;
+
 typedef enum TypeExprKind {
-    TYPEX_NAME        /* i8 ... usize, int, bool (M2), and the alias phrases;
-                         user type names from M5; *T, [N]T, []T, fn from M4/M5 */
+    TYPEX_NAME,       /* i8 ... usize, int, bool (M2), and the alias phrases;
+                         f32 f64 void (M3); str (M4); user type names from M5 */
+    /* M4 */
+    TYPEX_PTR,        /* ptr: `*T` / POINT BLANK T */
+    TYPEX_ARRAY,      /* array: `[N]T` / PHASED PLASMA RIFLE IN THE N WATT RANGE T */
+    TYPEX_SLICE,      /* slice: `[]T` */
+    TYPEX_QUAL        /* qual: `const T`, `volatile T`, `const volatile T`,
+                         EVERYTHING FREEZES T (the qualifiers apply to `base`;
+                         `*const T` is TYPEX_PTR over TYPEX_QUAL) */
+    /* M5: TYPEX_FN (fn(A, B) R) */
 } TypeExprKind;
 
 struct TypeExpr {
     TypeExprKind kind;
-    Span span;          /* the name word, or the whole alias phrase */
+    Span span;          /* TYPEX_NAME: the name word, or the whole alias phrase;
+                           M4 constructors: from the constructor token(s) to
+                           the end of the innermost base type */
     union {
         Ident name;     /* TYPEX_NAME: the name as written (`i64`, `int`), or for
                            an alias phrase the canonical name from its
                            keywords.def doc (`BIG MISTAKE` -> "i64"), with
                            name.span = the phrase */
+        struct {
+            TypeExpr *pointee;  /* never NULL (a parse error yields no TypeExpr) */
+        } ptr;
+        struct {
+            Expr *size;         /* the element count as written: any expression
+                                   ([sema] a constant expression folded to a
+                                   value >= 1: E0316 if not constant, E0321 if
+                                   <= 0, E0330 if the array is too large) */
+            TypeExpr *elem;
+            Span close_span;    /* `]` or WATT RANGE */
+        } array;
+        struct {
+            TypeExpr *elem;
+        } slice;
+        struct {
+            uint8_t quals;      /* TQ_* (nonzero); a duplicate qualifier in one
+                                   run (`const const T`) is E0101 from the
+                                   parser */
+            TypeExpr *base;
+        } qual;
     };
+    Span op_span;       /* M4 constructors: the constructor token(s) (`*` / POINT
+                           BLANK; `[` .. `]` / the two array phrases with the
+                           size between; `[]`; the qualifier word run); none
+                           for TYPEX_NAME */
     TokenKind alias;    /* the KC_TYPE phrase token (TK_BIG_MISTAKE, ...), or
-                           TK_NONE when spelled as a name */
-    const struct Type *type; /* [sema] the resolved type; NULL if the name is
-                           unknown (E0305 reported) */
+                           TK_NONE when spelled as a name; M4: the KC_TYPEOP
+                           phrase of a constructor (TK_POINT_BLANK,
+                           TK_PHASED_PLASMA_RIFLE_IN_THE, TK_EVERYTHING_FREEZES)
+                           or TK_NONE for the symbol / lowercase spelling */
+    const struct Type *type; /* [sema] the resolved type (M4: hash-consed, so a
+                           qualified type keeps its qualifiers here); NULL if
+                           the name is unknown (E0305 reported) or the type
+                           is invalid (E0316 / E0321 / E0330 / E0340) */
 };
 
 /* ---- expressions ---------------------------------------------------------- */
@@ -203,8 +291,52 @@ typedef enum ExprKind {
     EXPR_CONV,      /* conv: [sema only] implicit conversion of conv.operand to
                        Expr.type (never produced by the parser) */
     /* M3 */
-    EXPR_FLOAT      /* float_lit: 1.5, 1e9 (an untyped float constant) */
+    EXPR_FLOAT,     /* float_lit: 1.5, 1e9 (an untyped float constant) */
+    /* M4 (address-of and dereference are EXPR_UNARY UN_ADDR / UN_DEREF) */
+    EXPR_INDEX,     /* index: a[i] */
+    EXPR_SLICE,     /* slice: a[lo:hi] (bounds optional) */
+    EXPR_MEMBER,    /* member: a.name (M4 sema: .len / .ptr only) */
+    EXPR_BRACE,     /* brace: {e1, e2, ...} composite array literal */
+    EXPR_ZERO,      /* @PLAIN ZERO (no payload; [sema] typed by its target) */
+    EXPR_SIZEOF,    /* sizeof_: PUMPING IRON(T) */
+    EXPR_ALLOC      /* alloc: REMEMBER IT FOR YOU WHOLESALE(T) / (T, n) */
 } ExprKind;
+
+/* M4: which run-time check an index or slice expression needs ([sema],
+ * EXPR_INDEX.index.check / EXPR_SLICE.slice.check). Whether it is emitted
+ * depends on the check mode (lower_checks.c: --checked / --unchecked). */
+typedef enum AccessCheck {
+    ACHK_NONE = 0,  /* nothing to check: an index / slice bounds of [N]T that
+                       sema folded and proved in range (an out-of-range
+                       constant is a compile error, E0329, in every mode), or
+                       slicing a pointer (p[lo:hi] is never checked) */
+    ACHK_BOUNDS,    /* a dynamic index or slice of [N]T, any index or slice
+                       of []T or str: bounds-checked under --checked */
+    ACHK_POINTER    /* p[i] on a pointer *T: never bounds-checked; under
+                       --checked p is null-checked when the element is
+                       accessed (loaded or stored, not for &p[i]) */
+} AccessCheck;
+
+/* M4: the member an EXPR_MEMBER names ([sema]). */
+typedef enum MemberKind {
+    MEMBER_NONE = 0,  /* before sema / after an error */
+    MEMBER_LEN,       /* .len: [N]T (a compile-time usize constant), []T and
+                         str (usize); read-only */
+    MEMBER_PTR        /* .ptr: []T (*T), str (*const u8); read-only */
+} MemberKind;
+
+/* M4: placeness of an expression ([sema] Expr.place, bit set). */
+typedef enum PlaceFlags {
+    PL_NONE = 0,
+    PL_PLACE = 1u << 0,    /* designates an object: has an address (&e is
+                              valid) and, unless PL_READONLY, may be assigned */
+    PL_READONLY = 1u << 1, /* reached through const: a `const T` variable, a
+                              `*const T` dereference, an element of a const
+                              array place or of str (never assignable: E0325) */
+    PL_VOLATILE = 1u << 2  /* reached through volatile (every access a separate
+                              load / store; informational for lowering, the
+                              emitted C types carry the qualifier) */
+} PlaceFlags;
 
 /* How an integer literal was written (dumps, messages, fmt). */
 typedef enum IntLitForm {
@@ -266,6 +398,14 @@ struct Expr {
     const struct Type *type; /* [sema] the expression's type (sema.h S1): never
                           NULL and never untyped after a successful sema_check */
     ExprConst cv;      /* [sema] compile-time value, see ExprConst */
+    uint8_t place;     /* [sema] M4: PlaceFlags. Set on every expression sema
+                          accepted: PL_PLACE for EXPR_NAME of a SYM_VAR /
+                          SYM_PARAM / SYM_GLOBAL, EXPR_UNARY UN_DEREF,
+                          EXPR_INDEX of a pointer or slice or str, and
+                          EXPR_INDEX of an array that is itself a place;
+                          PL_NONE for everything else (members, slices, calls,
+                          constants, literals...). Expr.type is never
+                          qualified: the qualifiers of the object live here. */
     struct Symbol *sym;/* [sema] EXPR_NAME only: the resolved symbol. SYM_VAR/SYM_PARAM
                           for operands, assignment and MARS targets; SYM_FUNC for
                           the callee of an EXPR_CALL. M3: also SYM_GLOBAL (a
@@ -354,7 +494,12 @@ struct Expr {
             Expr *operand;      /* converted to Expr.type: integer->integer is
                                    C modulo conversion, integer->bool is != 0,
                                    bool->integer is 0/1 (the same rules as an
-                                   explicit cast); Expr.span = operand's span */
+                                   explicit cast); Expr.span = operand's span.
+                                   M4 (sema.h S27): also pointer -> pointer
+                                   (conv cells 'Q' 'V' 'O'), pointer -> bool
+                                   (a condition or logical operand: != null),
+                                   and [N]T place -> []T ('A'; the operand is
+                                   an array PLACE whose address is taken) */
         } conv;
         struct {
             Expr *init;         /* HERE IS MY INVITATION operand */
@@ -382,6 +527,55 @@ struct Expr {
                                    through last (empty span right after the callee
                                    when there are none) - for fix-its and arity labels */
         } call;
+        /* ---- M4 ---- */
+        struct {
+            Expr *base;         /* [N]T, []T, str or *T ([sema]); Expr.span runs
+                                   from base to `]` */
+            Expr *index;        /* any integer type ([sema]: NOT converted; a
+                                   negative signed index is out of bounds; an
+                                   untyped constant is materialised as i64, or
+                                   u64 when it does not fit) */
+            Span lbracket;      /* `[` */
+            AccessCheck check;  /* [sema] */
+        } index;
+        struct {
+            Expr *base;         /* [N]T PLACE, []T, str or *T ([sema]) */
+            Expr *lo;           /* NULL: 0 (never NULL on a pointer: E0328) */
+            Expr *hi;           /* NULL: len (never NULL on a pointer: E0328);
+                                   lo / hi: any integer types, typed like
+                                   index.index */
+            Span lbracket;
+            Span colon_span;
+            AccessCheck check;  /* [sema] ACHK_BOUNDS or ACHK_NONE */
+        } slice;
+        struct {
+            Expr *base;         /* any expression; [sema] [N]T, []T, str, or one
+                                   pointer to one of those (auto-deref) */
+            Ident name;         /* the member word (any identifier; E0334 / E0199
+                                   from sema for anything but len / ptr) */
+            Span dot_span;
+            MemberKind which;   /* [sema] */
+            bool auto_deref;    /* [sema] base is a pointer, dereferenced first
+                                   (null-checked under --checked when the load
+                                   happens; `p.len` on *[N]T loads nothing) */
+        } member;
+        struct {
+            Expr **elems;       /* vec, in source order (may be empty: `{}` zeroes
+                                   the whole array); an element may itself be
+                                   an EXPR_BRACE (nested arrays) */
+            Span close_span;    /* `}` (Expr.span: `{` through `}`) */
+        } brace;
+        struct {
+            TypeExpr *type;     /* PUMPING IRON(T); Expr.span: phrase through `)` */
+            Span kw_span;
+        } sizeof_;
+        struct {
+            TypeExpr *type;     /* the element type T */
+            Expr *count;        /* NULL: one T, the result is *T; else n (any
+                                   integer type, not converted), the result is
+                                   []T of length n */
+            Span kw_span;       /* REMEMBER IT FOR YOU WHOLESALE */
+        } alloc;
     };
 };
 
@@ -449,7 +643,9 @@ typedef enum StmtKind {
     STMT_BREAK,       /* jump: GET OUT [label] */
     STMT_CONTINUE,    /* jump: DON'T DISTURB MY FRIEND HE'S DEAD TIRED [label] */
     STMT_SWITCH,      /* switch_: WHO IS YOUR DADDY AND WHAT DOES HE DO */
-    STMT_EXIT         /* exit_: I WON'T BE BACK [code] */
+    STMT_EXIT,        /* exit_: I WON'T BE BACK [code] */
+    /* M4 */
+    STMT_FREE         /* free_: YOU'VE JUST BEEN ERASED lv */
 } StmtKind;
 
 /* M3: one arm of a switch. */
@@ -488,8 +684,9 @@ struct Stmt {
                                    decl.type, decl.init, ..., decl.sym) */
         struct {
             AssignForm form;
-            Expr *target;       /* EXPR_NAME in M2 (sym: [sema] VAR/PARAM); M4 adds
-                                   deref/index/member lvalues */
+            Expr *target;       /* EXPR_NAME in M2 (sym: [sema] VAR/PARAM); M4: any
+                                   lvalue-grammar expression ([sema] a place
+                                   that is not PL_READONLY, S26) */
             BinOp op;           /* ASSIGN_COMPOUND / ASSIGN_INC / ASSIGN_DEC */
             Span op_span;       /* M2: the compound operator, or the IT'S TURBO TIME /
                                    HE'LL LIVE phrase; HERE IS MY INVITATION for
@@ -589,7 +786,10 @@ struct Stmt {
         struct {
             Expr *target;       /* GET YOUR ASS TO MARS target (EXPR_NAME, sym: [sema]
                                    VAR/PARAM), NULL if absent. A read-int without a
-                                   target reads and discards (1.x rejected it). */
+                                   target reads and discards (1.x rejected it).
+                                   M4: any lvalue-grammar expression, as for
+                                   assignments (its address is computed before
+                                   the call's arguments, S29) */
             Span mars_span;     /* GET YOUR ASS TO MARS phrase (none if absent) */
             Expr *call;         /* EXPR_CALL or EXPR_READ_INT (span: the
                                    I WANT TO ASK YOU ... IMMEDIATELY phrase) */
@@ -599,6 +799,11 @@ struct Stmt {
                                    BACK. [sema] M3: converted to the function's
                                    return type (S14) */
         } ret;
+        struct {
+            Expr *target;       /* M4: YOU'VE JUST BEEN ERASED target (lvalue
+                                   grammar); [sema] an assignable place of pointer
+                                   or slice type (E0338 / E0324 / E0325) */
+        } free_;
     };
 };
 
@@ -622,7 +827,11 @@ typedef enum FuncHeaderForm {
 
 typedef struct FuncDecl {
     Ident name;           /* DECL_MAIN: name.name == NULL, span = IT'S SHOWTIME */
-    Param *params;        /* vec (main: always empty in M3; `args: []str` is M4) */
+    Param *params;        /* vec (main: empty, or M4: exactly one Param, the
+                             `I NEED YOUR CLOTHES ... args: []str` line written
+                             before or after GIVE THESE PEOPLE AIR i32; any
+                             name; sema: type []str, E0339; a second one is
+                             E0101 from the parser) */
     bool returns_value;   /* GIVE THESE PEOPLE AIR present (even `... AIR void`:
                              use sig->ret / sema to know whether a value is
                              returned) */

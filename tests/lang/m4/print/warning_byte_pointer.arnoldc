@@ -1,0 +1,22 @@
+// Printing a *u8 or *const u8 prints its address, with warning W0409
+// suggesting a str slice (M4 decision (k)); other pointers do not warn, and
+// -Wno-print-byte-pointer silences it
+// (warning_byte_pointer_silenced.arnoldc).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *const u8 YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE q: *u8 YOU SET US UP I'M A COP YOU IDIOT(*u8, 0x2a)
+HEY CHRISTMAS TREE r: *i8 YOU SET US UP I'M A COP YOU IDIOT(*i8, 0x2a)
+TALK TO THE HAND p
+TALK TO THE HAND q, " ", r
+WHISPER TO THE HAND "bytes: ", p
+TALK TO THE HAND ""
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0409 @9
+// EXPECT-WARNING W0409 @10
+// EXPECT-WARNING W0409 @11
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0x0
+// 0x2a 0x2a
+// bytes: 0x0
+// EXPECT-STDOUT-END

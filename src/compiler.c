@@ -13,6 +13,7 @@ void options_init(Options *o) {
     o->diag_format = DIAG_FORMAT_HUMAN;
     o->error_limit = DIAG_DEFAULT_ERROR_LIMIT;
     o->color = COLOR_AUTO;
+    o->checks = CHECKS_DEFAULT; /* M4: checked at -O0, unchecked at -O1/-O2 */
 }
 
 void compiler_init(Compiler *c, const Options *opts) {

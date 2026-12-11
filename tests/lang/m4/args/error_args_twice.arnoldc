@@ -1,0 +1,7 @@
+// At most one I NEED YOUR CLOTHES ... line in main, directly after IT'S
+// SHOWTIME (parse_expr.h "main"): a second one is E0101.
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE more: []str
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0101 @5

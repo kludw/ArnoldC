@@ -1,0 +1,57 @@
+// A large array (over 256 bytes) assigned @PLAIN ZERO, a string literal or
+// a brace literal is zeroed and initialised in place, not through a C
+// compound literal of its own size: a local array costs its size in stack
+// once, even at -O0 (the two locals here are 3 MB each, together within the
+// usual 8 MB stack only if neither is doubled). The leaves are evaluated
+// before the target is zeroed, so a literal that reads its own target sees
+// the old value; a declaration in a loop is zeroed again on every pass.
+// MODE O0: -O0
+// MODE O2: -O2
+HEY CHRISTMAS TREE g: [1000]i32
+LISTEN TO ME VERY CAREFULLY k(v: i32) GIVE THESE PEOPLE AIR i32
+    WHISPER TO THE HAND "k", v, " "
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE big: [3000000]u8 YOU SET US UP "yo"
+TALK TO THE HAND big[0], " ", big[1], " ", big[2], " ", big[2999999]
+HEY CHRISTMAS TREE ints: [750000]i32
+GET TO THE CHOPPER ints[7] HERE IS MY INVITATION 7
+TALK TO THE HAND ints[7], " ", ints[749999]
+HEY CHRISTMAS TREE m: [100]i32 YOU SET US UP {1, 2, 3}
+GET TO THE CHOPPER m HERE IS MY INVITATION {m[2], k(m[0]), m[1] + 10}
+TALK TO THE HAND m[0], " ", m[1], " ", m[2], " ", m[3]
+HEY CHRISTMAS TREE grid: [3][100]i64 YOU SET US UP {{1}, {}, {k(5), 6}}
+TALK TO THE HAND grid[0][0], " ", grid[2][0], " ", grid[2][1], " ", grid[1][0]
+HEY CHRISTMAS TREE row: [100]i64 YOU SET US UP grid[2]
+GET TO THE CHOPPER grid HERE IS MY INVITATION {row, grid[0]}
+TALK TO THE HAND grid[0][1], " ", grid[1][0], " ", grid[2][0]
+HEY CHRISTMAS TREE p: *[100]i32 YOU SET US UP &m
+GET TO THE CHOPPER *p HERE IS MY INVITATION {k(9), (*p)[0]}
+TALK TO THE HAND m[0], " ", m[1], " ", m[2]
+GET TO THE CHOPPER g HERE IS MY INVITATION {4, 5}
+TALK TO THE HAND g[0], " ", g[1], " ", g[999]
+HEY CHRISTMAS TREE v: volatile [100]u8 YOU SET US UP "hey"
+TALK TO THE HAND v[0], " ", v[2], " ", v[3]
+HEY CHRISTMAS TREE i: i32
+STICK AROUND i < 3
+    HEY CHRISTMAS TREE w: [300]i32
+    TALK TO THE HAND w[5]
+    GET TO THE CHOPPER w[5] HERE IS MY INVITATION 99
+    IT'S TURBO TIME i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 121 111 0 0
+// 7 0
+// k1 3 1 12 0
+// k5 1 5 6 0
+// 6 1 0
+// k9 9 3 0
+// 4 5 0
+// 104 121 0
+// 0
+// 0
+// 0
+// EXPECT-STDOUT-END

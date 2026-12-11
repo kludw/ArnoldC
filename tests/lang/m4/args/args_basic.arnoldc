@@ -1,0 +1,22 @@
+// main's arguments (§4.6, M4 decision (l)): `I NEED YOUR CLOTHES YOUR
+// BOOTS AND YOUR MOTORCYCLE args: []str` right after IT'S SHOWTIME; args[0]
+// is the program path (like C's argv and Go's os.Args: not printed, its
+// path depends on the runner), the rest are the arguments in order (the
+// runner splits ARGS on blanks, so `""` is a two-byte argument); each is a
+// str whose .len counts bytes.
+// ARGS: one "" three äöä
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND "count ", args.len, ", args[0] non-empty ", args[0].len > 0
+TWO WEEKS i FROM 1 UNTIL args.len
+    TALK TO THE HAND i, ": [", args[i], "] ", args[i].len
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// count 5, args[0] non-empty 1
+// 1: [one] 3
+// 2: [""] 2
+// 3: [three] 5
+// 4: [äöä] 6
+// EXPECT-STDOUT-END

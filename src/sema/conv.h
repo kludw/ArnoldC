@@ -138,10 +138,111 @@
  * untyped float + integer T, float + integer -> E0312; any float with bool
  * or untyped bool -> E0313.
  */
+/*
+ * ======================================================================
+ * M4 REFERENCE CONVERSIONS (pointers, arrays, slices, str, string literals,
+ * @PLAIN ZERO; decision (f) of the M4 brief). ONE function decides them,
+ * conv_ref_cell(from, to), and ONE table of example pairs in conv.c
+ * (conv_ref_rows, enumerated by conv_ref_rules) states every rule as
+ * `from -> to : cell` in type_name spelling; tests/unit/test_conv.c checks
+ * conv_ref_cell against every row (instantiating the spellings with
+ * type_from_spelling) and tools/gen_conv_tests.py parses the same rows
+ * (line format in conv.c) to generate a passing and a failing ArnoldC
+ * program per row. TOP-LEVEL qualifiers of `from` and `to` are ignored
+ * (a `const i32` variable converts like an i32; initialising a `const`
+ * object is not an assignment); qualifiers BELOW a pointer matter.
+ *
+ *   cell  meaning                                          implicit?  cast?
+ *   '='   same type (after dropping top-level qualifiers)  yes        yes
+ *   'Q'   *A -> *B, unqual(A) == unqual(B) and B's         yes        yes
+ *         qualifiers include A's (*T -> *const T,
+ *         *T -> *volatile T, **T -> *const *T); one
+ *         level only, as in C (**T -> **const T is 'X')
+ *   'V'   *A -> *Q void, A not void, Q includes A's        yes        yes
+ *         qualifiers (*T -> *void, *const T -> *const void)
+ *   'O'   *Q void -> *B, B not void, B's qualifiers        yes        yes
+ *         include Q (*void -> *T, as in C)
+ *   'Z'   @PLAIN ZERO -> any value type: the zero value     yes        yes
+ *         (null pointer, empty slice / str, all-zero
+ *         array, 0, false, +0.0)
+ *   'A'   [N]T -> []T (same T): a slice of the whole       yes*       yes*
+ *         array. *Only from an array PLACE that is not
+ *         read-only: sema checks Expr.place (E0335 for a
+ *         temporary, E0325 for a const array) - this
+ *         function cannot see placeness
+ *   'L'   string literal -> str                            yes        yes
+ *   'P'   string literal -> *const u8 (NUL-terminated      yes        yes
+ *         static bytes)
+ *   'N'   string literal -> [N]u8, in INITIALISERS only    no*        no
+ *         (declaration and global initialisers and the
+ *         elements of a brace literal, recursively):
+ *         copies the bytes, NUL-pads the rest; N <
+ *         length is E0333 (N == length: no NUL, as in C).
+ *         *conv_implicit returns false: the initialiser
+ *         path checks this cell itself
+ *   'X'   *A -> *B otherwise (reinterpretation, dropping   no         yes
+ *         qualifiers included: *const T -> *T only by
+ *         cast); also *void <-> *T where qualifiers would
+ *         be dropped
+ *   'Y'   *T -> usize / isize (the address)                no         yes
+ *   'U'   usize / isize -> *T; also an untyped integer     no         yes
+ *         constant -> *T (materialised as usize: must
+ *         fit, E0310)
+ *   'E'   []u8 -> str (reinterpret the bytes read-only;    no         yes
+ *         str -> []u8 is '-': str bytes are read-only)
+ *   '-'   no conversion: any other pair involving a pointer, array,
+ *         slice, str, string literal or @PLAIN ZERO (e.g. *T -> u64 /
+ *         i64 / bool, i64 -> *T: integers convert to pointers only via
+ *         usize / isize; [N]T -> [M]T; []T -> []U; []T <-> *T (use .ptr);
+ *         str -> *const u8 (use .ptr); string literal -> *u8 / []u8)
+ * conv_ref_cell returns CONV_NONE ('-') when neither side is a pointer,
+ * array, slice, str, string literal or @PLAIN ZERO (scalar pairs are
+ * conv_cell's).
+ *
+ * M4 TRUTHINESS: pointers are truth-testable (C truthiness, null is false):
+ * conditions and the operands of && || NOT TO BE (sema converts with an
+ * EXPR_CONV to bool). Arrays, slices, str and @PLAIN ZERO are not (E0306 /
+ * E0303).
+ *
+ * M4 DEFAULTS (conv_default): string literal -> str; @PLAIN ZERO has none
+ * (returned unchanged: the caller reports E0332).
+ *
+ * M4 COMMON TYPE (conv_common; ternary branches, comparison operands):
+ *   same type -> it; pointer + @PLAIN ZERO -> the pointer (also any value
+ *   type + @PLAIN ZERO -> that type); string literal + str -> str; two
+ *   pointers: when one converts to the other by 'V' (either direction)
+ *   the *void side, else by 'Q' the more qualified side, else by 'O' the
+ *   non-void side; otherwise E0313 (also pointer + integer: compare with
+ *   @PLAIN ZERO, or cast through usize).
+ *
+ * M4 OPERATOR TYPING (conv_binary / conv_unary; OpTyping.lhs / rhs are the
+ * operand types sema converts to, result the expression type):
+ *   + : *T + int / int + *T -> *T (T not void: arithmetic on *void is
+ *       E0303); the integer operand keeps its own integer type (an untyped
+ *       constant becomes isize, E0310 if it does not fit); it counts
+ *       elements, as in C (unchecked: UB-free only inside one object)
+ *   - : *T - int -> *T; *T - *T -> isize (operands converted to their
+ *       common pointer type; pointee not void; element distance)
+ *   * / % << >> & | ^ ~ unary - with a pointer operand: E0303
+ *   == != < <= > >= : two pointers with a common type (E0313 otherwise),
+ *       or (== / != only) a pointer and @PLAIN ZERO (null); result bool.
+ *       @PLAIN ZERO in any other operator position is E0303 (E0332 when
+ *       both operands are @PLAIN ZERO). Emitted as
+ *       comparisons of the addresses as integers (uintptr_t), so ordering
+ *       unrelated pointers is defined
+ *   && || NOT TO BE : pointer operands are truth-tested (bool)
+ *   any operator with an array, slice or str operand: E0336 for the
+ *       comparisons, E0303 otherwise (no aggregate arithmetic)
+ *   UN_DEREF (conv_unary): *T with T not void -> unqual(T) (lhs = the
+ *       pointer type); anything else E0327. UN_ADDR is typed by sema
+ *       (it needs Expr.place: E0324); conv_unary returns E0303 for it.
+ * ======================================================================
+ */
 #ifndef ARNOLDC_SEMA_CONV_H
 #define ARNOLDC_SEMA_CONV_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "diag/diag.h"
 #include "front/ast.h"
@@ -157,7 +258,20 @@ typedef enum ConvCell {
     /* M3 */
     CONV_INT_TO_FLOAT = 'I',
     CONV_FLOAT_TO_INT = 'S',  /* saturating */
-    CONV_FLOAT_NARROW = 'R'   /* f64 -> f32 */
+    CONV_FLOAT_NARROW = 'R',  /* f64 -> f32 */
+    /* M4: reference conversions (conv_ref_cell; legend above) */
+    CONV_PTR_QUAL = 'Q',      /* *T -> *const T (implicit) */
+    CONV_PTR_TO_VOID = 'V',   /* *T -> *void (implicit) */
+    CONV_PTR_FROM_VOID = 'O', /* *void -> *T (implicit) */
+    CONV_ZERO = 'Z',          /* @PLAIN ZERO -> any value type (implicit) */
+    CONV_ARRAY_SLICE = 'A',   /* [N]T place -> []T (implicit, place only) */
+    CONV_LIT_STR = 'L',       /* string literal -> str (implicit) */
+    CONV_LIT_PTR = 'P',       /* string literal -> *const u8 (implicit) */
+    CONV_LIT_ARRAY = 'N',     /* string literal -> [N]u8 (initialisers only) */
+    CONV_PTR_CAST = 'X',      /* *T -> *U (cast) */
+    CONV_PTR_TO_INT = 'Y',    /* *T -> usize / isize (cast) */
+    CONV_INT_TO_PTR = 'U',    /* usize / isize -> *T (cast) */
+    CONV_BYTES_STR = 'E'      /* []u8 -> str (cast) */
 } ConvCell;
 
 /* Number of rows (and columns) of the table: bool, 10 integers, f32, f64. */
@@ -167,26 +281,48 @@ typedef enum ConvCell {
  * CONV_NONE for anything else (pseudo types, void, later kinds). */
 ConvCell conv_cell(const Type *from, const Type *to);
 
+/* M4: the reference-conversion cell (legend above) when either side is a
+ * pointer, array, slice, str, string literal (TY_UNTYPED_STR) or @PLAIN
+ * ZERO (TY_UNTYPED_ZERO); CONV_NONE otherwise. Top-level qualifiers of
+ * both sides are ignored. */
+ConvCell conv_ref_cell(const Type *from, const Type *to);
+
+/* M4: one row of the reference table (conv.c conv_ref_rows): `from` and
+ * `to` in type_name spelling (pseudo types by their names: "string
+ * literal", "@PLAIN ZERO", "untyped integer constant"), cell as above. */
+typedef struct ConvRefRow {
+    const char *from;
+    const char *to;
+    char cell;
+} ConvRefRow;
+/* The enumeration hook: every row, in table order; *n = the count. */
+const ConvRefRow *conv_ref_rules(size_t *n);
+
 /* Implicit conversion allowed (assignment, initialiser, operand, argument,
- * return)? Concrete types: cell is '=', 'W' or 'B'. Untyped int -> integer:
+ * return)? Concrete types: cell is '=', 'W' or 'B'. M4: reference cells
+ * '=', 'Q', 'V', 'O', 'Z', 'A' (caller checks placeness), 'L', 'P'; never
+ * 'N' (initialisers check it themselves). Untyped int -> integer:
  * true here; the caller must still check intconst_fits for a single constant
  * (E0310). Untyped bool -> bool/integer: true. M3: untyped int -> f32/f64
  * and untyped float -> f32/f64: true (the caller checks floatconst_fits for
  * f32). Poison: true. */
 bool conv_implicit(const Type *from, const Type *to);
 
-/* Explicit cast I'M A COP YOU IDIOT(to, e) allowed? Any cell but '-';
+/* Explicit cast I'M A COP YOU IDIOT(to, e) allowed? Any cell but '-'
+ * (M4: reference cells too, except 'N');
  * untyped int/bool -> bool or integer: true; M3: untyped int -> float:
  * true, untyped float -> float or integer: true (never bool), untyped bool
  * -> float: false. Poison: true. */
 bool conv_cast_ok(const Type *from, const Type *to);
 
-/* Usable as a condition / logical operand (C truthiness)? */
+/* Usable as a condition / logical operand (C truthiness)? M4: pointers
+ * too. */
 bool conv_truth_ok(const Type *t);
 
 /* The type an untyped constant takes when nothing else decides (§4.2
  * inference): untyped int and untyped bool -> int (i32); M3: untyped float
- * -> f64. Other types are returned unchanged. */
+ * -> f64; M4: string literal -> str (@PLAIN ZERO has no default: returned
+ * unchanged). Other types are returned unchanged. */
 const Type *conv_default(const TypeTable *tt, const Type *t);
 
 /* Common operand type of a and b per the rules above. On failure returns
@@ -205,7 +341,9 @@ typedef struct OpTyping {
 } OpTyping;
 
 /* false on a type error, with *err = DIAG_E0303 (operator not defined for
- * the operand type), DIAG_E0312 (M3), DIAG_E0313 or DIAG_E0315; `bad_rhs`
+ * the operand type), DIAG_E0312 (M3), DIAG_E0313 or DIAG_E0315 (M4: also
+ * DIAG_E0336 for comparisons of aggregates; conv_unary: DIAG_E0327 for a
+ * dereference of a non-pointer or *void); `bad_rhs`
  * (may be NULL) tells which operand to blame for E0303. Poison operands
  * give a poison result and true. */
 bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs, OpTyping *out, DiagCode *err,

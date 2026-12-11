@@ -1,0 +1,43 @@
+// REMEMBER IT FOR YOU WHOLESALE(T, n) gives a zeroed []T of length n, for a
+// count of any integer type (M4 decision (i)); freeing a slice frees its
+// buffer and leaves an empty slice; a heap slice of slices.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: u8 YOU SET US UP 10
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, n)
+HEY CHRISTMAS TREE zeros: i32
+TWO WEEKS i FROM 0 UNTIL s.len
+    BECAUSE I'M GOING TO SAY PLEASE s[i] == 0
+        IT'S TURBO TIME zeros
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER s[i] HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, i * i)
+CHILL
+TALK TO THE HAND "len ", s.len, ", zeros ", zeros, ", s[9] = ", s[9]
+HEY CHRISTMAS TREE total: i32
+TWO WEEKS i FROM 0 UNTIL s.len
+    GET TO THE CHOPPER total GET UP s[i]
+CHILL
+TALK TO THE HAND "total ", total
+YOU'VE JUST BEEN ERASED s
+TALK TO THE HAND "after free len ", s.len, ", ptr ", s.ptr
+HEY CHRISTMAS TREE rows: [][]u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE([]u8, 3)
+TWO WEEKS r FROM 0 UNTIL rows.len
+    GET TO THE CHOPPER rows[r] HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(u8, r + 1)
+    GET TO THE CHOPPER rows[r][r] HERE IS MY INVITATION 'a' + I'M A COP YOU IDIOT(u8, r)
+CHILL
+TWO WEEKS r FROM 0 UNTIL rows.len
+    TALK TO THE HAND rows[r].len, " ", rows[r][r]
+    YOU'VE JUST BEEN ERASED rows[r]
+CHILL
+YOU'VE JUST BEEN ERASED rows
+TALK TO THE HAND "rows ", rows.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// len 10, zeros 10, s[9] = 81
+// total 285
+// after free len 0, ptr 0x0
+// 1 97
+// 2 98
+// 3 99
+// rows 0
+// EXPECT-STDOUT-END

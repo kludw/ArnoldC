@@ -1,0 +1,10 @@
+// A str prints all of its bytes, embedded NULs included (M4 decision (k),
+// LS_PRINT_BYTES); so does a []u8 cast to str. Expected bytes are in the
+// .out sidecar.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "a\0b"
+TALK TO THE HAND s, " ", s.len
+HEY CHRISTMAS TREE raw: [4]u8 YOU SET US UP {65, 0, 66, 10}
+TALK TO THE HAND I'M A COP YOU IDIOT(str, raw[:])
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS

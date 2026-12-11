@@ -1,0 +1,35 @@
+// A real (non-null) address prints as the hexadecimal form of the same
+// pointer cast to usize (M4 decision (k)). The program formats the usize
+// itself into a buffer and compares it byte by byte with the formatting of
+// a fixed address, and checks the shape of a real one (0x prefix, lowercase
+// digits, no leading zero) without printing the address.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32
+HEY CHRISTMAS TREE buf: [18]u8
+HEY CHRISTMAS TREE s: str YOU SET US UP hex(I'M A COP YOU IDIOT(usize, &x), &buf)
+TALK TO THE HAND "prefix ", s[0] == '0' KNOCK KNOCK s[1] == 'x', ", no leading zero ", s[2] != '0', ", length ok ", s.len >= 3 KNOCK KNOCK s.len <= 18
+HEY CHRISTMAS TREE t: str YOU SET US UP hex(0xdeadbeef, &buf)
+TALK TO THE HAND t
+TALK TO THE HAND I'M A COP YOU IDIOT(*i32, 0xdeadbeef)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY hex(v: usize, out: *[18]u8) GIVE THESE PEOPLE AIR str
+    HEY CHRISTMAS TREE digits: str YOU SET US UP "0123456789abcdef"
+    HEY CHRISTMAS TREE at: usize YOU SET US UP out.len
+    COME ON DO IT
+        HE'LL LIVE at
+        GET TO THE CHOPPER (*out)[at] HERE IS MY INVITATION digits[v & 15]
+        GET TO THE CHOPPER v EVERYBODY CHILL 4
+    DO IT AGAIN v != 0
+    HE'LL LIVE at
+    GET TO THE CHOPPER (*out)[at] HERE IS MY INVITATION 'x'
+    HE'LL LIVE at
+    GET TO THE CHOPPER (*out)[at] HERE IS MY INVITATION '0'
+    I'LL BE BACK I'M A COP YOU IDIOT(str, (*out)[at:])
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// prefix 1, no leading zero 1, length ok 1
+// 0xdeadbeef
+// 0xdeadbeef
+// EXPECT-STDOUT-END

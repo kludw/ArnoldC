@@ -1,0 +1,26 @@
+// Every read of a volatile object is its own LIR statement, in source
+// order (decision (b), §4.3): `flag + flag` reads the volatile global twice
+// in two sequenced statements (`set %t1 = @flag`, `set %t2 = @flag`), never
+// twice inside one C expression, where the two volatile accesses would be
+// unsequenced (C11 6.5p2). The same holds for a volatile local, for loads
+// through a pointer to volatile, for a volatile pointer object itself, and
+// for a volatile operand on the right of && / || (read only when the left
+// side lets it run).
+HEY CHRISTMAS TREE flag: volatile i32 YOU SET US UP 3
+HEY CHRISTMAS TREE n: i32
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: volatile i32 YOU SET US UP 2
+HEY CHRISTMAS TREE p: *volatile i32 YOU SET US UP &a
+HEY CHRISTMAS TREE vp: volatile *i32 YOU SET US UP &n
+HEY CHRISTMAS TREE y: i32 YOU SET US UP flag + flag
+TALK TO THE HAND y
+TALK TO THE HAND *p - *p + (a YOU'RE FIRED a)
+HEY CHRISTMAS TREE b: bool YOU SET US UP a == 3 && flag == 3
+TALK TO THE HAND b, " ", vp == vp
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 6
+// 4
+// 0 1
+// EXPECT-STDOUT-END

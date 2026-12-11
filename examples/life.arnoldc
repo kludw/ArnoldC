@@ -1,0 +1,119 @@
+// Conway's Game of Life on a heap grid (§8 M4 exit): two ROWS x COLS []u8
+// buffers from REMEMBER IT FOR YOU WHOLESALE, indexed as row * COLS + col
+// on a torus; a glider and a blinker for four generations; the buffers are
+// swapped by value (slices are {ptr, len}) and freed at the end.
+ICE TO SEE YOU ROWS: usize YOU SET US UP 8
+ICE TO SEE YOU COLS: usize YOU SET US UP 10
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE grid: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
+HEY CHRISTMAS TREE next: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
+HEY CHRISTMAS TREE glider: [5][2]usize YOU SET US UP {{0, 1}, {1, 2}, {2, 0}, {2, 1}, {2, 2}}
+TWO WEEKS k FROM 0 UNTIL glider.len
+    DO IT NOW set(grid, glider[k][0], glider[k][1])
+CHILL
+TWO WEEKS c: usize FROM 6 UNTIL 9
+    DO IT NOW set(grid, 5, c)
+CHILL
+TWO WEEKS gen FROM 0 UNTIL 5
+    TALK TO THE HAND "generation ", gen, ":"
+    DO IT NOW show(grid)
+    BECAUSE I'M GOING TO SAY PLEASE gen < 4
+        DO IT NOW step(grid, next)
+        HEY CHRISTMAS TREE t: []u8 YOU SET US UP grid
+        GET TO THE CHOPPER grid HERE IS MY INVITATION next
+        GET TO THE CHOPPER next HERE IS MY INVITATION t
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+HEY CHRISTMAS TREE alive: i32
+TWO WEEKS i FROM 0 UNTIL grid.len
+    GET TO THE CHOPPER alive GET UP grid[i]
+CHILL
+TALK TO THE HAND "alive: ", alive
+YOU'VE JUST BEEN ERASED grid
+YOU'VE JUST BEEN ERASED next
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY set(g: []u8, r: usize, c: usize)
+    GET TO THE CHOPPER g[r * COLS + c] HERE IS MY INVITATION 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY at(g: []u8, r: usize, c: usize) GIVE THESE PEOPLE AIR u8
+    I'LL BE BACK g[(r + ROWS) % ROWS * COLS + (c + COLS) % COLS]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY step(from: []u8, into: []u8)
+    TWO WEEKS r FROM 0 UNTIL ROWS
+        TWO WEEKS c FROM 0 UNTIL COLS
+            HEY CHRISTMAS TREE n: u8
+            TWO WEEKS dr FROM ROWS - 1 UNTIL ROWS + 2
+                TWO WEEKS dc FROM COLS - 1 UNTIL COLS + 2
+                    BECAUSE I'M GOING TO SAY PLEASE dr != ROWS CONSIDER THAT A DIVORCE dc != COLS
+                        GET TO THE CHOPPER n GET UP at(from, r + dr, c + dc)
+                    YOU HAVE NO RESPECT FOR LOGIC
+                CHILL
+            CHILL
+            HEY CHRISTMAS TREE live: bool YOU SET US UP n == 3 CONSIDER THAT A DIVORCE (n == 2 KNOCK KNOCK at(from, r, c) == 1)
+            GET TO THE CHOPPER into[r * COLS + c] HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, live)
+        CHILL
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY show(g: []u8)
+    HEY CHRISTMAS TREE line: [10]u8
+    TWO WEEKS r FROM 0 UNTIL ROWS
+        TWO WEEKS c FROM 0 UNTIL COLS
+            GET TO THE CHOPPER line[c] HERE IS MY INVITATION IF IT BLEEDS g[r * COLS + c] == 1 WE CAN KILL IT '#' BULLSHIT '.'
+        CHILL
+        TALK TO THE HAND I'M A COP YOU IDIOT(str, line[:])
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// generation 0:
+// .#........
+// ..#.......
+// ###.......
+// ..........
+// ..........
+// ......###.
+// ..........
+// ..........
+// generation 1:
+// ..........
+// #.#.......
+// .##.......
+// .#........
+// .......#..
+// .......#..
+// .......#..
+// ..........
+// generation 2:
+// ..........
+// ..#.......
+// #.#.......
+// .##.......
+// ..........
+// ......###.
+// ..........
+// ..........
+// generation 3:
+// ..........
+// .#........
+// ..##......
+// .##.......
+// .......#..
+// .......#..
+// .......#..
+// ..........
+// generation 4:
+// ..........
+// ..#.......
+// ...#......
+// .###......
+// ..........
+// ......###.
+// ..........
+// ..........
+// alive: 8
+// EXPECT-STDOUT-END

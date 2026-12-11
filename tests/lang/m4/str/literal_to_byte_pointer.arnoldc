@@ -1,0 +1,21 @@
+// A string literal converts to *const u8 ('P'): static, NUL-terminated
+// bytes, as an initialiser and as an argument (§4.8: literals pass straight
+// to C).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *const u8 YOU SET US UP "T2"
+TALK TO THE HAND p[0], " ", p[1], " ", p[2]
+TALK TO THE HAND "c_len ", c_len("Judgment Day"), " ", c_len("")
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY c_len(s: *const u8) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE n: usize
+    STICK AROUND s[n] != 0
+        IT'S TURBO TIME n
+    CHILL
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 84 50 0
+// c_len 12 0
+// EXPECT-STDOUT-END

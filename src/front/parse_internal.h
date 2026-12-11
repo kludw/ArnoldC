@@ -199,6 +199,18 @@ bool p_finish_legacy_literal(Parser *p, Expr *e);
 /* M3: EXPR_FLOAT from a TK_FLOAT token, negated (and its span extended
  * over the `-` / GET DOWN at `minus_span`) when `negative`. parse_expr.c. */
 Expr *p_float_expr(Parser *p, const Token *ft, bool negative, Span minus_span);
+/* M4: a full expression (ternary included) INSIDE a construct that is
+ * itself part of an expression or a type (an array size): it shares the
+ * enclosing expression's nesting bound (MAX_EXPR_DEPTH, E0111 once) and
+ * stores its tree height in *depth. Never NULL (EXPR_ERROR after
+ * reporting). parse_expr.c. */
+Expr *p_parse_subexpr(Parser *p, const char *context, unsigned *depth);
+/* M4: parse_type for a type written inside an expression (a cast, @min,
+ * PUMPING IRON, REMEMBER IT FOR YOU WHOLESALE): *size_depth receives the
+ * largest height of an array-size expression in it (0 if none), which the
+ * caller adds to its own height. parse_type is this at statement level
+ * (it starts a fresh E0111 budget). parse_type.c. */
+TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth);
 /* M3: is `t` the IDENT `word` (exact spelling; the contextual words FROM,
  * UNTIL, BY, IN of the TWO WEEKS header)? parse_expr.c. */
 bool p_ident_is(const Token *t, const char *word);

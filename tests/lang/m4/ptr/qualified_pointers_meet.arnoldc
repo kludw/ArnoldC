@@ -1,0 +1,28 @@
+// Pointers to the same type with different pointee qualifiers meet at the
+// union of the qualifiers (C11 composite type): `*const i32` and
+// `*volatile i32` compare, subtract (isize) and join in IF IT BLEEDS as
+// `*const volatile i32`; `*const void` and `*volatile i32` compare as
+// `*const volatile void`. Unrelated pointee types still do not mix (E0313,
+// see error_ptr_ops).
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE a: [4]i32 YOU SET US UP {1, 2, 3, 4}
+HEY CHRISTMAS TREE cp: *const i32 YOU SET US UP &a[3]
+HEY CHRISTMAS TREE vp: *volatile i32 YOU SET US UP &a[0]
+HEY CHRISTMAS TREE cv: *const void YOU SET US UP &a[1]
+HEY CHRISTMAS TREE c: bool YOU SET US UP args.len > 5
+TALK TO THE HAND cp - vp, " ", vp - cp
+TALK TO THE HAND cp != vp, " ", cp > vp, " ", cp == vp, " ", vp <= cp
+TALK TO THE HAND cv == vp, " ", vp != cv
+HEY CHRISTMAS TREE r: *const volatile i32 YOU SET US UP IF IT BLEEDS c WE CAN KILL IT cp BULLSHIT vp
+TALK TO THE HAND *r
+TALK TO THE HAND *(IF IT BLEEDS c WE CAN KILL IT vp BULLSHIT cp)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 3 -3
+// 1 1 0 1
+// 0 1
+// 1
+// 4
+// EXPECT-STDOUT-END

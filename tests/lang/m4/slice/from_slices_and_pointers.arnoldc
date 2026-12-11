@@ -1,0 +1,32 @@
+// Re-slicing (M4 decision (e)): s[lo:hi] of a slice is relative to the
+// slice, bounds may be omitted, an empty slice at the end is fine; p[lo:hi]
+// on a pointer builds a slice with no check at all (§4.8: how a C buffer
+// (p, n) becomes a slice; both bounds are required).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [8]u16 YOU SET US UP {1, 2, 3, 4, 5, 6, 7, 8}
+HEY CHRISTMAS TREE s: []u16 YOU SET US UP a[2:7]
+HEY CHRISTMAS TREE t: []u16 YOU SET US UP s[1:4]
+HEY CHRISTMAS TREE u: []u16 YOU SET US UP t[1:]
+TALK TO THE HAND "s ", s.len, " t ", t.len, " u ", u.len, ": ", t[0], t[1], t[2], " ", u[0], u[1]
+HEY CHRISTMAS TREE end: []u16 YOU SET US UP s[s.len:]
+TALK TO THE HAND "end len ", end.len, ", s[:0] len ", s[:0].len
+GET TO THE CHOPPER u[1] HERE IS MY INVITATION 600
+TALK TO THE HAND "a[5] = ", a[5]
+HEY CHRISTMAS TREE p: *u16 YOU SET US UP &a[1]
+HEY CHRISTMAS TREE fromp: []u16 YOU SET US UP p[0:3]
+TALK TO THE HAND "fromp ", fromp.len, ": ", fromp[0], fromp[1], fromp[2], ", ptr ", fromp.ptr == p
+HEY CHRISTMAS TREE n: usize YOU SET US UP 4
+HEY CHRISTMAS TREE fromp2: []u16 YOU SET US UP (p + 2)[1:n]
+TALK TO THE HAND "fromp2 ", fromp2.len, ": ", fromp2[0], " ", fromp2[1], " ", fromp2[2]
+HEY CHRISTMAS TREE q: *u16 YOU SET US UP s.ptr
+TALK TO THE HAND "*q = ", *q, ", q[4] = ", q[4]
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// s 5 t 3 u 2: 456 56
+// end len 0, s[:0] len 0
+// a[5] = 600
+// fromp 3: 234, ptr 1
+// fromp2 3: 5 600 7
+// *q = 3, q[4] = 7
+// EXPECT-STDOUT-END

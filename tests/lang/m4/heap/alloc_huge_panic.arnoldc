@@ -1,0 +1,16 @@
+// A huge allocation that calloc refuses panics with "out of memory" (M4
+// decision (i)). 2^62 bytes exceeds the address space of both targets.
+// Under ASan (make test-asan-programs) the allocator is told to return null
+// for it, as libc's does, instead of aborting with its own report, so the
+// runtime's out-of-memory path runs sanitized too.
+// ENV: ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: usize YOU SET US UP 1 << 62
+TALK TO THE HAND "before"
+HEY CHRISTMAS TREE s: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, n)
+TALK TO THE HAND "never ", s.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: out of memory
+// EXPECT-STDERR-CONTAINS: alloc_huge_panic.arnoldc:10:42)

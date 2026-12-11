@@ -1,0 +1,28 @@
+// Pointers print as "0x" + lowercase hexadecimal, no padding, no leading
+// zeros; null prints 0x0 on every platform (M4 decision (k): never %p). The
+// addresses are made from integers and never dereferenced, so the output is
+// deterministic (pointer_matches_usize.arnoldc covers a real address);
+// pointer arithmetic counts elements; printing to stderr works the same.
+IT'S SHOWTIME
+TALK TO THE HAND I'M A COP YOU IDIOT(*i32, 0xdeadbeef)
+TALK TO THE HAND I'M A COP YOU IDIOT(*i64, 1)
+TALK TO THE HAND I'M A COP YOU IDIOT(*void, 4096)
+TALK TO THE HAND I'M A COP YOU IDIOT(**i32, @max(usize))
+TALK TO THE HAND I'M A COP YOU IDIOT(*void, 0x00000000000000F0)
+TALK TO THE HAND "null ", I'M A COP YOU IDIOT(*i32, 0), " ", I'M A COP YOU IDIOT(*f64, @PLAIN ZERO)
+HEY CHRISTMAS TREE p: *[2]i16 YOU SET US UP I'M A COP YOU IDIOT(*[2]i16, 0xABCDEF0123)
+WHISPER TO THE HAND p, " | "
+TALK TO THE HAND p + 1, " ", I'M A COP YOU IDIOT(*i16, p) + 1
+DILLON! YOU SON OF A BITCH I'M A COP YOU IDIOT(*i8, 0x10)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0xdeadbeef
+// 0x1
+// 0x1000
+// 0xffffffffffffffff
+// 0xf0
+// null 0x0 0x0
+// 0xabcdef0123 | 0xabcdef0127 0xabcdef0125
+// EXPECT-STDOUT-END
+// EXPECT-STDERR: 0x10

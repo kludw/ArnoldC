@@ -1,0 +1,23 @@
+// Global brace initialisers whose nested rows hold only zero elements
+// (`{{@PLAIN ZERO}}`, `{{}}`, `{{0, 0}}`), for rows of scalars, of str and of
+// arrays: the generated C leaves those rows to static zero-initialisation,
+// so it stays clean under gcc's -Wall -Werror (-Wmissing-braces) as well as
+// clang's. Locals of the same shapes for comparison.
+HEY CHRISTMAS TREE g: [2][2][2]i32 YOU SET US UP {{@PLAIN ZERO}}
+HEY CHRISTMAS TREE h: [2][2]i32 YOU SET US UP {{}}
+HEY CHRISTMAS TREE k: [2][2]str YOU SET US UP {{@PLAIN ZERO}}
+HEY CHRISTMAS TREE m: [3][2]str YOU SET US UP {{"", ""}, {"a"}, {@PLAIN ZERO, "b"}}
+HEY CHRISTMAS TREE n: [2][2][2]u8 YOU SET US UP {{{0, 0}, {0}}, {{0, 7}}}
+HEY CHRISTMAS TREE q: [2][2]*i32 YOU SET US UP {{@PLAIN ZERO}, {&h[1][1]}}
+IT'S SHOWTIME
+HEY CHRISTMAS TREE l: [2][2][2]i32 YOU SET US UP {{@PLAIN ZERO}}
+TALK TO THE HAND g[0][1][1], h[1][1], l[1][1][1], k[0][0], k[1][1].len
+TALK TO THE HAND m[0][0].len, m[1][0], m[1][1].len, m[2][0].len, m[2][1]
+TALK TO THE HAND n[0][0][1], n[1][0][1], n[1][1][1], " ", q[0][0] == @PLAIN ZERO, q[1][0] == &h[1][1]
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0000
+// 0a00b
+// 070 11
+// EXPECT-STDOUT-END

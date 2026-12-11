@@ -1,0 +1,27 @@
+// args is an ordinary []str value: passed to a function, sliced (args[1:]),
+// and its elements sliced and indexed. Without arguments it holds just the
+// program path.
+// ARGS: --verbose input.txt
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+GIVE THESE PEOPLE AIR i32
+HEY CHRISTMAS TREE rest: []str YOU SET US UP args[1:]
+TALK TO THE HAND "flags ", count_flags(rest), " of ", rest.len
+TALK TO THE HAND "ext ", rest[1][rest[1].len - 3:]
+I'LL BE BACK 0
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY count_flags(words: []str) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE n: i32
+    TWO WEEKS i FROM 0 UNTIL words.len
+        BECAUSE I'M GOING TO SAY PLEASE words[i].len > 1 KNOCK KNOCK words[i][0] == '-'
+            IT'S TURBO TIME n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// flags 1 of 2
+// ext txt
+// EXPECT-STDOUT-END

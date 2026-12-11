@@ -15,3 +15,4 @@ DO IT NOW forever n
 HASTA LA VISTA, BABY
 // EXPECT-STDOUT: start
 // EXPECT-EXIT 1
+// NO-SANITIZE: the runtime's stack-overflow handler is not installed under sanitizers (make test-asan-programs)

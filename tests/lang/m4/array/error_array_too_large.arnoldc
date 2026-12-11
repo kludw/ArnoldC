@@ -1,0 +1,10 @@
+// An array type whose size exceeds the largest object (2^47 - 1 bytes,
+// types.h TYPE_MAX_OBJECT_SIZE) is E0330.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *[1 << 45]i64
+HEY CHRISTMAS TREE q: *[1 << 30][1 << 30]u8
+HEY CHRISTMAS TREE ok: *[1 << 40]u8
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0330 @5
+// EXPECT-ERROR E0330 @6

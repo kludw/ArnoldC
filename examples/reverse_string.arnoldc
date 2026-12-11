@@ -1,0 +1,56 @@
+// String reversal into a buffer (§8 M4 exit): a str reversed byte by byte
+// into a fixed [64]u8 through a pointer to it, and into a heap []u8 the
+// size of the input; the bytes are printed by casting the filled part of
+// the buffer to str. ASCII only: reversing bytes would scramble UTF-8.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE line: str YOU SET US UP "I'll be back"
+HEY CHRISTMAS TREE buf: [64]u8
+HEY CHRISTMAS TREE n: usize YOU SET US UP reverse_into(line, &buf)
+TALK TO THE HAND line, " -> ", I'M A COP YOU IDIOT(str, buf[:n])
+HEY CHRISTMAS TREE quotes: [3]str YOU SET US UP {"Hasta la vista, baby", "Get to the choppa", "racecar"}
+TWO WEEKS q FROM 0 UNTIL quotes.len
+    HEY CHRISTMAS TREE out: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, quotes[q].len)
+    DO IT NOW reverse_bytes(quotes[q], out)
+    HEY CHRISTMAS TREE back: str YOU SET US UP I'M A COP YOU IDIOT(str, out)
+    WHISPER TO THE HAND quotes[q], " -> ", back
+    BECAUSE I'M GOING TO SAY PLEASE same(quotes[q], back)
+        WHISPER TO THE HAND " (a palindrome)"
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND ""
+    YOU'VE JUST BEEN ERASED out
+CHILL
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY reverse_into(s: str, dst: *[64]u8) GIVE THESE PEOPLE AIR usize
+    TWO WEEKS i FROM 0 UNTIL s.len
+        GET TO THE CHOPPER (*dst)[s.len - 1 - i] HERE IS MY INVITATION s[i]
+    CHILL
+    I'LL BE BACK s.len
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY reverse_bytes(s: str, dst: []u8)
+    HEY CHRISTMAS TREE j: usize YOU SET US UP dst.len
+    TWO WEEKS i FROM 0 UNTIL s.len
+        HE'LL LIVE j
+        GET TO THE CHOPPER dst[j] HERE IS MY INVITATION s[i]
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY same(a: str, b: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE a.len != b.len
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS i FROM 0 UNTIL a.len
+        BECAUSE I'M GOING TO SAY PLEASE a[i] != b[i]
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// I'll be back -> kcab eb ll'I
+// Hasta la vista, baby -> ybab ,atsiv al atsaH
+// Get to the choppa -> appohc eht ot teG
+// racecar -> racecar (a palindrome)
+// EXPECT-STDOUT-END

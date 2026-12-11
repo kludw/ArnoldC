@@ -1,0 +1,36 @@
+// Brace literals whose elements are zero values of nested aggregate types
+// (`{}`, `@PLAIN ZERO`, fewer elements than N), assigned, passed and
+// returned. Regression for the C shape: a zero compound literal used as an
+// element of another one must be fully braced (`((t_A27){{0}})`), because
+// gcc's -Wmissing-braces rejects the `{0}` shorthand there (--strict-c gcc).
+HEY CHRISTMAS TREE gm: [2][2]i32 YOU SET US UP {{1, 2}, {}}
+IT'S SHOWTIME
+HEY CHRISTMAS TREE m: [2][2]i32 YOU SET US UP {{1, 2}, {}}
+HEY CHRISTMAS TREE c: [2][3][2]i32 YOU SET US UP {{{1}}, @PLAIN ZERO}
+HEY CHRISTMAS TREE ss: [3][]i32 YOU SET US UP {@PLAIN ZERO, m[0][:]}
+HEY CHRISTMAS TREE st: [2][2]str YOU SET US UP {{"a"}, {}}
+HEY CHRISTMAS TREE ps: [2][2]*i32 YOU SET US UP {{}, {@PLAIN ZERO, &m[0][1]}}
+GET TO THE CHOPPER m HERE IS MY INVITATION {{}, {3, 4}}
+GET TO THE CHOPPER c HERE IS MY INVITATION {@PLAIN ZERO, {{}, {5, 6}, {}}}
+GET TO THE CHOPPER ss HERE IS MY INVITATION {@PLAIN ZERO, m[1][1:], @PLAIN ZERO}
+GET TO THE CHOPPER st HERE IS MY INVITATION {{}, {"b", @PLAIN ZERO}}
+GET TO THE CHOPPER ps HERE IS MY INVITATION {{&m[1][0]}, {}}
+TALK TO THE HAND m[0][0], m[0][1], m[1][0], m[1][1], " ", gm[0][1], gm[1][0]
+TALK TO THE HAND c[0][0][0], c[1][1][0], c[1][1][1], c[1][2][1]
+TALK TO THE HAND ss[0].len, ss[1].len, ss[2].len, " ", st[1][0], st[0][0].len, st[1][1].len
+TALK TO THE HAND *ps[0][0], " ", ps[1][1] == @PLAIN ZERO
+GET TO THE CHOPPER m HERE IS MY INVITATION f({{}, {7}})
+TALK TO THE HAND m[0][0], m[1][0], m[1][1]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f(x: [2][2]i32) GIVE THESE PEOPLE AIR [2][2]i32
+    GET TO THE CHOPPER x[0][1] HERE IS MY INVITATION 9
+    I'LL BE BACK {x[1], {}}
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 0034 20
+// 0560
+// 010 b00
+// 3 1
+// 700
+// EXPECT-STDOUT-END

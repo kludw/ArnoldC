@@ -528,6 +528,213 @@
  *       DBL_MAX (the finite extremes).
  *   Lowering still never consults the dialect (S12).
  */
+/*
+ * ======================================================================
+ * M4 "POINT BLANK": POINTERS, ARRAYS, SLICES, STRINGS, HEAP (P2: src/sema)
+ * Types: sema/types.h (hash-consed TY_PTR / TY_ARRAY / TY_SLICE / TY_STR,
+ * qualified types, TY_UNTYPED_ZERO). Conversions and operator typing:
+ * sema/conv.h "M4 REFERENCE CONVERSIONS" (conv_ref_cell, ONE table).
+ *
+ * M4 TYPING RULES
+ *   - TypeExpr resolution (iterative over the chain, ast.h): TYPEX_PTR ->
+ *     type_ptr; TYPEX_ARRAY -> the size is a const context (sema_fold;
+ *     E0321 not constant or <= 0, E0330 too large; any integer type,
+ *     untyped folded exactly); TYPEX_SLICE -> type_slice; TYPEX_QUAL ->
+ *     type_qualified; `str` -> the universe TY_STR. void only as a pointee
+ *     (*void) or return type (E0307 for [N]void, []void, a void variable).
+ *   - Qualifiers (decision (b)): allowed ONLY at the top of the declared
+ *     type of a local, global or parameter (`HEY CHRISTMAS TREE x: const
+ *     i32`, `f(p: volatile *u32)`) and directly on a pointee (`*const T`,
+ *     at any pointer depth). Anywhere else - array / slice elements, return
+ *     types, casts, PUMPING IRON, REMEMBER IT FOR YOU WHOLESALE, ICE TO SEE
+ *     YOU, loop variables - E0340. A `const T` object is read-only after
+ *     its initialisation (E0325 for assignment, compound, ++/--, MARS, free,
+ *     and for converting &x to a non-const pointer, which E0302 reports
+ *     with a note); a `volatile T` object is accessed with every read and
+ *     write kept (the emitted C object is volatile).
+ *   - ICE TO SEE YOU constants stay scalar (bool, integers, floats): a
+ *     constant of pointer, array, slice or str type, declared or inferred
+ *     (`ICE TO SEE YOU S YOU SET US UP "s"`), is E0199 (M4 has no
+ *     aggregate constants; use a global).
+ *   - Inference: `HEY CHRISTMAS TREE p YOU SET US UP &x` is *T; a string
+ *     literal infers str; an array value infers its array type (a copy); a
+ *     brace literal or @PLAIN ZERO with no declared type is E0332.
+ *   - Expressions: see S26-S41 for the exact typing. E0324 not a place,
+ *     E0325 read-only, E0327 bad dereference, E0328 bad index / slice,
+ *     E0329 constant index out of range (every mode), E0331 too many
+ *     elements, E0332 no target type, E0333 literal too long, E0334 no such
+ *     member (a member of a type that is not an array, slice or str, or a
+ *     pointer to one, is E0199 "record members are M5"), E0335 slice of a
+ *     temporary, E0336 aggregate comparison, E0337 unprintable value, E0338
+ *     free of a non-pointer, E0339 main's args type, W0409 printing *u8 /
+ *     *const u8, W0509 returning the address of a local.
+ *   - W0509 (check_stmt.c, default on, -Wno-return-local-address):
+ *     `I'LL BE BACK e` where e, after sema's conversions and through
+ *     pointer-to-pointer conversions and casts, is `&x` or `&x[i]...`, an
+ *     'A' array-to-slice conversion of x, or a slice `x[lo:hi]` of x, with
+ *     x a local array / variable or a parameter of the function (the object
+ *     dies at the return). No escape analysis beyond this direct form.
+ *   - --std=t1: every M4 form is E0109 from the parser (decision (a)); the
+ *     sema t1 guard rejects any that slipped through (check_stmt.c).
+ *
+ * M4 DECISIONS (P2; beyond the brief's (a)-(o), documented for
+ * docs/MIGRATION.md)
+ *   - Assigning an ICE TO SEE YOU constant stays E0210 (M3) in every form;
+ *     E0324 is for its address (`&K`) and for other non-places (calls,
+ *     operator results, literals, slices).
+ *   - A ternary choosing between string literals (or a literal and a str)
+ *     is a `str`; one choosing between two @PLAIN ZEROs takes its target's
+ *     type like a lone @PLAIN ZERO.
+ *   - The .len of an array (also through a pointer) is the constant N and
+ *     its base is NEVER evaluated, even when it contains a call (like C's
+ *     sizeof): `f().len`, `a[g()].len` call nothing.
+ *   - Slicing a `*const T` / `*volatile T` pointer, or slicing (or
+ *     converting with 'A') a const or volatile array, is E0325: slice
+ *     elements are never qualified, so the qualifier would be lost silently
+ *     (cast the pointer first; for text from a `*const u8` W0409's help
+ *     shows the cast).
+ *   - Constant index checks: E0329 for a known index outside [0, N) of an
+ *     array (every mode); for slices a known negative bound, a known lo >
+ *     hi, or (arrays) a known bound beyond N. A known index into a slice /
+ *     str is checked at run time only.
+ *   - An index, slice bound or allocation count keeps its own integer type
+ *     (never converted); an untyped constant one is i64 (u64 when a literal
+ *     needs it). A bool or float index is E0302.
+ *   - A legacy chain into a pointer or aggregate place takes only its
+ *     HERE IS MY INVITATION value; a step on it is E0303.
+ *   - Casting [N]T to []T ('A') checks placeness like the implicit
+ *     conversion and is represented by an EXPR_CONV under the (then
+ *     identity) cast, so lowering sees 'A' only as EXPR_CONV.
+ *   - Main's parameter must be exactly `[]str` (untyped: E0339; qualified:
+ *     E0340).
+ *   - Top-level declarations are ordered over two nodes per global (its
+ *     written type, then its initialiser); a cycle through types (`g1:
+ *     [g2.len]i32`, `g2: [g1.len]i32`, `ICE TO SEE YOU M ... g.len` with
+ *     `g: [M]i32`, an untyped `g YOU SET US UP &g`) is E0213
+ *     ("declarations defined in terms of each other").
+ *   - Function signatures are resolved after the top-level declarations
+ *     (parameter and return types may use constants), so their type errors
+ *     follow the globals' in report order.
+ *
+ * M4 GUARANTEES TO LOWERING (in addition to G1-G8, S1-S25; when sema_check
+ * returns true):
+ *   S26 types: every Expr.type is UNQUALIFIED (qualifiers of objects are in
+ *       Expr.place and Symbol.type) and is now also a pointer, array,
+ *       slice or str type where the rules below say so (S1' extended);
+ *       never TY_UNTYPED_ZERO; TY_UNTYPED_STR only for EXPR_STRING print
+ *       arguments (as in M3). Symbol.type of a VAR / PARAM / GLOBAL may be
+ *       qualified at the top level (never TY_UNTYPED_*). Every TypeExpr
+ *       reachable from a statement, a declaration or an expression has
+ *       TypeExpr.type set (S11 extended to the chain).
+ *   S27 conversions (S3 extended): implicit reference conversions are an
+ *       EXPR_CONV whose (operand type, type) has conv_ref_cell 'Q', 'V' or
+ *       'O' (pointer -> pointer), or 'A' ([N]T -> []T; the operand is an
+ *       array PLACE that is not PL_READONLY); a pointer used as a
+ *       condition or as an operand of && || NOT TO BE is an EXPR_CONV to
+ *       bool. String literals and @PLAIN ZERO are MATERIALISED, never
+ *       wrapped: an EXPR_STRING has type str, *const u8 or (only as an
+ *       initialiser or brace-literal element) [N]u8 with N >= its length;
+ *       an EXPR_ZERO has its target's type. EXPR_CAST: conv_cast_ok(operand
+ *       type, cast type); an untyped integer operand cast to a pointer is
+ *       materialised as usize (it fits).
+ *   S28 places: Expr.place is set as documented in ast.h. Every
+ *       STMT_ASSIGN target, STMT_CALL MARS target and STMT_FREE target has
+ *       PL_PLACE and not PL_READONLY. Every EXPR_UNARY UN_ADDR operand has
+ *       PL_PLACE; its type is *Q T with T = operand->type and Q = const if
+ *       the operand is PL_READONLY, volatile if PL_VOLATILE. EXPR_UNARY
+ *       UN_DEREF: operand type *T with T not void; type unqual(T); place
+ *       PL_PLACE plus T's qualifiers. SYM_CONST names are never places.
+ *   S29 order (§4.2, decision (n)): nothing to annotate; lowering
+ *       evaluates a target's address (base, indexes left to right, with
+ *       its checks) before the right-hand side / the MARS call's
+ *       arguments (lir.h "M4 LOWERING CONTRACT").
+ *   S30 EXPR_INDEX: base type [N]T, []T, str or *T (T not void); type T
+ *       unqualified (u8 for str); index.index has a concrete integer type
+ *       (an untyped constant is materialised as i64, or u64 when it needs
+ *       it), never converted. check: ACHK_NONE iff the base is [N]T and
+ *       the index is cv.known and 0 <= index < N (a known index outside
+ *       that range is E0329 in every mode); ACHK_BOUNDS for any other
+ *       array index and every []T / str index; ACHK_POINTER for *T. place:
+ *       *T -> PL_PLACE + pointee qualifiers; []T -> PL_PLACE; str ->
+ *       PL_PLACE | PL_READONLY; [N]T -> the base's place flags (an rvalue
+ *       array gives PL_NONE: readable, not assignable or addressable).
+ *   S31 constants: every EXPR_SIZEOF has cv.known (usize: the Type.size of
+ *       its type, types.h LP64 layout) and is allowed in const contexts
+ *       (array sizes, ICE TO SEE YOU, globals, case labels); so is .len of
+ *       an array (directly or through a pointer: EXPR_MEMBER with cv.known
+ *       N, its base never evaluated) - unless the base contains a call or
+ *       an allocation (Go's rule for len): then cv is unknown and lowering
+ *       evaluates the base once, for its effects only (no dereference of a
+ *       pointer base), giving N.
+ *   S32 EXPR_SLICE: base [N]T (a PL_PLACE that is not PL_READONLY: E0335 /
+ *       E0325), []T, str, or *T (T not void, lo and hi both present:
+ *       E0328); type []T (str for str); lo / hi NULL or typed like an
+ *       index (S30). check: ACHK_NONE for a pointer base and for an array
+ *       whose bounds are all known and 0 <= lo <= hi <= N (known bounds
+ *       outside that are E0329); ACHK_BOUNDS otherwise. place PL_NONE.
+ *   S33 EXPR_MEMBER: which LEN or PTR; the base after auto-deref is [N]T
+ *       (LEN only), []T or str; auto_deref iff base->type is a pointer to
+ *       one of those; type usize (LEN), *T ([]T PTR) or *const u8 (str
+ *       PTR); place PL_NONE (assigning one is E0325).
+ *   S34 EXPR_BRACE: type is an array type [N]T; vec_len(elems) <= N (E0331);
+ *       every element has type T exactly (converted as an initialiser:
+ *       'N' string literals and nested brace literals included; elements
+ *       left out are zero). A brace literal appears only where the target
+ *       type is known: initialiser of a typed declaration or global,
+ *       right-hand side of an assignment to an array place, argument of
+ *       an array parameter, returned value of an array-returning function,
+ *       or element of an enclosing brace literal (E0332 elsewhere).
+ *   S35 EXPR_ZERO: typed by its target (any value type); never an operand
+ *       of anything but == / != with a pointer (S27 materialisation).
+ *   S36 globals (S18 extended): a global's initialiser is NULL or a
+ *       CONSTANT tree: cv.known scalars as before, plus EXPR_ZERO,
+ *       EXPR_STRING (str / *const u8 / [N]u8), EXPR_BRACE of constant
+ *       elements, EXPR_SIZEOF, `&g` / `&g[k]` / `&g[k][j]` (g a global
+ *       array, every index known and in range), EXPR_CONV / EXPR_CAST
+ *       between pointer types over those, an identity EXPR_CAST over one,
+ *       and EXPR_CONV 'A' whose operand is `g` / `g[k]` (a global array
+ *       place) (E0316 for anything else: reading a global, locals'
+ *       addresses, loads, calls, heap, pointer -> integer casts). Lowering
+ *       turns it into the constant LExpr tree of lir.h "globals".
+ *       init->type == unqual(sym->type).
+ *   S37 EXPR_ALLOC: alloc.type->type is an unqualified value type T (E0340
+ *       / E0307); count NULL (type *T) or a concrete integer type (type
+ *       []T; an untyped constant materialised as i64 / u64; not converted).
+ *   S38 STMT_FREE: free_.target is a writable place (S28) of pointer type
+ *       (any pointee, *void included) or slice type (E0338).
+ *   S39 print (S8 / S24 extended): an argument may also be a pointer (any;
+ *       W0409 when the pointee is u8 with any qualifiers) or a str value;
+ *       never an array, a slice (E0337) or @PLAIN ZERO (E0332).
+ *   S40 main: DECL_MAIN has 0 or 1 Param; with 1, its Symbol.type is []str
+ *       (E0339), possibly with a top-level const / volatile like any
+ *       parameter, sig->nparams == 1 and type_unqual(sig->params[0]) ==
+ *       []str (S14's "main has no params" is amended accordingly).
+ *   S41 operators (S3 / S19 extended, conv.h "M4 OPERATOR TYPING"):
+ *       BIN_ADD / BIN_SUB with a pointer: exactly one of lhs / rhs is a
+ *       pointer *T (T not void) and the other a concrete integer (not
+ *       converted), the type is the pointer's; BIN_SUB of two pointers:
+ *       lhs->type == rhs->type (pointers, T not void), type isize;
+ *       comparisons of pointers: lhs->type == rhs->type (a pointer; an
+ *       @PLAIN ZERO operand is an EXPR_ZERO of that type), type bool. No
+ *       other operator has a pointer, array, slice or str operand.
+ *       Compound assignment and ++ / -- on a pointer place: += / -= with
+ *       an integer right-hand side (not converted), ++ / -- step by one
+ *       element; any other compound operator on a pointer is E0303.
+ *       Array assignment (GET TO THE CHOPPER a HERE IS MY INVITATION b):
+ *       value->type == target->type (a copy). Compound assignment, ++ / --
+ *       on an array, slice or str place: E0303.
+ *   S13' (amends S13) a parameter's type may be qualified at the top
+ *       (`p: const *i32`): sig->params[i] (== its Symbol.type) keeps the
+ *       qualifier and args[i]->type == type_unqual(sig->params[i]). A MARS
+ *       target may be any writable place (S28), not only a name;
+ *       conv_implicit(call->type, target->type) holds.
+ *   S5' (amends S5) STMT_DECL init->type == type_unqual(decl.sym->type);
+ *       an assignment target is any writable place; COMPOUND on a pointer
+ *       place has an integer value (S41); INC / DEC also on a pointer to a
+ *       non-void type.
+ *   S7' (amends S7) a legacy chain whose target is a pointer or aggregate
+ *       has no steps (init only, of the target's type).
+ */
 #ifndef ARNOLDC_SEMA_SEMA_H
 #define ARNOLDC_SEMA_SEMA_H
 

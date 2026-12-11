@@ -1,0 +1,6 @@
+// A missing `]` in an array or slice type is E0122 (parse_expr.h "M4
+// GRAMMAR").
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3 i32
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0122 @4

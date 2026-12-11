@@ -1,0 +1,5 @@
+// A qualifier word repeated in one run is E0101 (parse_expr.h "qualrun").
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *const const i32
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0101 @3

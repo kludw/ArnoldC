@@ -1,0 +1,35 @@
+// const errors (M4 decision (b)): assigning, ++ / --, compound-assigning a
+// const variable or a place behind *const is E0325 (read-only place); a
+// *const T does not convert implicitly to *T (E0302: only a cast drops
+// const), and &k of a const variable is *const T, so it cannot initialise
+// a *T either. The cast at the end is fine.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE k: const i32 YOU SET US UP 1
+HEY CHRISTMAS TREE x: i32
+HEY CHRISTMAS TREE cp: *const i32 YOU SET US UP &x
+HEY CHRISTMAS TREE fa: const [2]i32 YOU SET US UP {1, 2}
+GET TO THE CHOPPER k HERE IS MY INVITATION 2
+IT'S TURBO TIME k
+GET TO THE CHOPPER k GET UP 1
+GET TO THE CHOPPER *cp HERE IS MY INVITATION 3
+HE'LL LIVE *cp
+GET TO THE CHOPPER cp[0] YOU'RE FIRED 2
+GET TO THE CHOPPER fa[1] HERE IS MY INVITATION 0
+GET TO THE CHOPPER fa HERE IS MY INVITATION {3, 4}
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP cp
+HEY CHRISTMAS TREE q: *i32 YOU SET US UP &k
+HEY CHRISTMAS TREE r: *i32 YOU SET US UP &fa[0]
+GET TO THE CHOPPER p HERE IS MY INVITATION I'M A COP YOU IDIOT(*i32, cp)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0325 @12
+// EXPECT-ERROR E0325 @13
+// EXPECT-ERROR E0325 @14
+// EXPECT-ERROR E0325 @15
+// EXPECT-ERROR E0325 @16
+// EXPECT-ERROR E0325 @17
+// EXPECT-ERROR E0325 @18
+// EXPECT-ERROR E0325 @19
+// EXPECT-ERROR E0302 @20
+// EXPECT-ERROR E0302 @21
+// EXPECT-ERROR E0302 @22

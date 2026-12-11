@@ -1,10 +1,15 @@
-// Address-of and dereference (M4) are E0199 "not supported yet"; lines 8-9
-// (float literal, call in an expression) were E0199 in M2, accepted since M3.
+// Member access on a scalar was E0199 "not supported yet" through M3; since
+// M4 (review fix) it is the definitive E0334 "no member" (an i32 never has
+// members, M5 records or not), in an expression and as an assignment
+// target; lines 13-14 (float literal, call in
+// an expression) were E0199 in M2, accepted since M3. (Through M3 lines 9-10
+// were M4's address-of `&x` and dereference `*x`; M4 accepts `&x` and
+// reports `*x` as E0327, tests/lang/m4/ptr/error_ptr_ops.arnoldc.)
 // FLAGS: --error-limit=0
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x: i32 YOU SET US UP 1
-TALK TO THE HAND &x
-TALK TO THE HAND *x
+TALK TO THE HAND x.kills
+GET TO THE CHOPPER x.kills HERE IS MY INVITATION 1
 TALK TO THE HAND 1.5
 TALK TO THE HAND f(1) + 1
 YOU HAVE BEEN TERMINATED
@@ -14,5 +19,5 @@ I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
 GIVE THESE PEOPLE AIR
 I'LL BE BACK a
 HASTA LA VISTA, BABY
-// EXPECT-ERROR E0199 @6
-// EXPECT-ERROR E0199 @7
+// EXPECT-ERROR E0334 @11 "no member `kills` on `i32`"
+// EXPECT-ERROR E0334 @12 "no member `kills` on `i32`"

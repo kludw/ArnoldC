@@ -2,7 +2,7 @@
  *
  * Usage:
  *   runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter S]...
- *          [--timeout SECS] [--compiler-arg ARG]... [--strict-c CC] [--keep]
+ *          [--timeout SECS] [--no-retry] [--compiler-arg ARG]... [--strict-c CC] [--keep]
  *          [--dialects LIST] [--update-goldens] [--verbose]
  *          [DIR | FILE.arnoldc]...
  *
@@ -88,6 +88,29 @@
  *   A quoted TEXT (no `"` or `\` inside) must occur in the diagnostic's
  *   message, so the legacy wording (§7) is asserted, not just the code.
  *              // XFAIL[: reason]        expected to fail at this milestone
+ *              // MODE NAME: FLAGS...    (M4) run the test once per MODE line,
+ *                                        adding FLAGS to the compile (e.g.
+ *                                        `// MODE checked: -O0`, `// MODE
+ *                                        unchecked: -O2`); reported as
+ *                                        `PATH [NAME]`. A directive written
+ *              // [NAME] DIRECTIVE...    applies only in mode NAME (e.g.
+ *                                        `// [unchecked] EXPECT-STDERR: ...`;
+ *                                        DIRECTIVE: EXPECT-*, STDIN*, ARGS:,
+ *                                        FLAGS:, NO-SANITIZE, XFAIL, ENV:; its MODE
+ *                                        line must come first); unprefixed
+ *                                        directives apply in every mode.
+ *                                        NAME: [A-Za-z0-9_-]+
+ *              // NO-SANITIZE[: reason]  compile this test without the
+ *                                        ARNOLDC_SANITIZE environment
+ *                                        variable (programs that rely on the
+ *                                        runtime's SIGSEGV handler, which
+ *                                        sanitizers replace by design)
+ *              // ENV: NAME=VALUE        set an environment variable for
+ *                                        the compile and the run (e.g. a
+ *                                        test's own ASAN_OPTIONS)
+ *   A program whose stderr contains a sanitizer report (ASan, UBSan, ...)
+ *   FAILs even when its exit status and output match (ARNOLDC_SANITIZE
+ *   runs, `make test-sanitize-programs`).
  *   One space after a directive's colon is dropped; the rest of the line is
  *   taken byte for byte (a trailing CR is ignored). With no stdout
  *   expectation the program must print nothing. When EXPECT-ERROR is used,
@@ -102,6 +125,15 @@
  * signal, hung past the timeout, reported a sanitizer error or an internal
  * compiler error (E0699). A CRASH is a hard failure even for listed tests.
  * The exit status is 0 iff there is no FAIL and no CRASH.
+ *
+ * Timeouts (--timeout SECS, default 10, per compile and per run; `make
+ * TIMEOUT=n`): a test that FAILs or CRASHes after its compiler or program
+ * hit the limit is, once every test has run, rerun ONE AT A TIME with twice
+ * the limit (at most MAX_TIMEOUT_RETRIES of them; more than that is not
+ * host load but a real regression, reported as is). The second result
+ * stands and is listed in a NOTE, so a load spike on the host (seen: a
+ * virus scanner at 200% CPU, load 15) does not fail a gen-test run while a
+ * real hang still FAILs. --no-retry turns this off.
  *
  * Portable POSIX.1-2008 C11; no mutable globals (all state lives in Runner).
  */
@@ -129,6 +161,7 @@
 #include <unistd.h>
 
 #define DEFAULT_TIMEOUT_SECS 10
+#define MAX_TIMEOUT_RETRIES 32
 #define MAX_SHOWN 600       /* bytes of expected/actual output shown on a mismatch */
 #define MAX_STDERR_LINES 25 /* lines of compiler/program stderr shown on failure */
 
@@ -395,10 +428,15 @@ typedef struct XfailEntry {
 typedef struct Test {
     char *path;
     const char *dialect; /* --dialects: NULL, or the dialect name (label) */
+    char *mode;          /* `// MODE NAME:` expansion: NULL, or NAME (label) */
+    char **mode_flags;   /* that MODE line's compiler flags */
+    size_t nmode_flags;
     const char *std;     /* --std=<std> to pass, or NULL for the default dialect */
     bool xfail;          /* from an XFAIL list (the worker also honours `// XFAIL`) */
     Status status;
     bool done;
+    bool timed_out;      /* the compiler or the program hit the timeout */
+    bool retried;        /* run a second time after a timeout (see main) */
     char *msg;
     double secs;
 } Test;
@@ -424,6 +462,8 @@ typedef struct Runner {
     size_t ndialects;
     int jobs;
     int timeout_secs;
+    bool no_retry;         /* --no-retry: no serial rerun of tests that timed out */
+    bool *timeout_seen;    /* worker only: set by run_proc on a timeout */
     bool verbose;
     bool keep;
     bool update_goldens;   /* --update-goldens: rewrite .tokens/.ast/.lir sidecars */
@@ -660,6 +700,80 @@ static void expand_dialects(Runner *r) {
     free(old);
 }
 
+static void split_words(const char *s, size_t n, char ***v, size_t *count);
+static bool comment_body(const char *s, size_t n, const char **body, size_t *blen);
+
+static bool is_mode_char(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+/* `// MODE NAME: FLAGS...` lines of a test file: names and flag strings.
+ * A malformed MODE line is left to parse_directives to report. */
+static size_t read_modes(const char *path, char ***names, char ***flags) {
+    Buf src = {0};
+    size_t pos = 0, n = 0;
+    *names = NULL;
+    *flags = NULL;
+    if (!read_file(path, &src)) return 0;
+    while (pos < src.len) {
+        size_t end = pos, len, k = 0, a;
+        const char *line = src.data + pos, *b;
+        size_t bl;
+        while (end < src.len && src.data[end] != '\n') end++;
+        len = end - pos;
+        if (len && line[len - 1] == '\r') len--;
+        pos = end + 1;
+        if (!comment_body(line, len, &b, &bl)) continue;
+        while (k < bl && (b[k] == ' ' || b[k] == '\t')) k++;
+        if (bl - k < 5 || memcmp(b + k, "MODE ", 5) != 0) continue;
+        k += 5;
+        while (k < bl && b[k] == ' ') k++;
+        a = k;
+        while (k < bl && is_mode_char(b[k])) k++;
+        if (k == a || k >= bl || b[k] != ':') continue;
+        *names = xrealloc(*names, (n + 1) * sizeof **names);
+        *flags = xrealloc(*flags, (n + 1) * sizeof **flags);
+        (*names)[n] = xstrndup(b + a, k - a);
+        (*flags)[n] = xstrndup(b + k + 1, bl - k - 1);
+        n++;
+    }
+    free(src.data);
+    return n;
+}
+
+/* `// MODE` lines: a test becomes one test per mode (after --dialects). */
+static void expand_modes(Runner *r) {
+    Test *old = r->tests;
+    size_t n = r->ntests, i, m;
+    r->tests = NULL;
+    r->ntests = r->tests_cap = 0;
+    for (i = 0; i < n; i++) {
+        char **names, **flags;
+        size_t nm = read_modes(old[i].path, &names, &flags);
+        if (nm == 0) {
+            add_test(r, old[i].path);
+            r->tests[r->ntests - 1].xfail = old[i].xfail;
+            r->tests[r->ntests - 1].dialect = old[i].dialect;
+            r->tests[r->ntests - 1].std = old[i].std;
+        }
+        for (m = 0; m < nm; m++) {
+            Test *t;
+            add_test(r, old[i].path);
+            t = &r->tests[r->ntests - 1];
+            t->xfail = old[i].xfail;
+            t->dialect = old[i].dialect;
+            t->std = old[i].std;
+            t->mode = names[m];
+            split_words(flags[m], strlen(flags[m]), &t->mode_flags, &t->nmode_flags);
+            free(flags[m]);
+        }
+        free(names);
+        free(flags);
+        free(old[i].path);
+    }
+    free(old);
+}
+
 static void discover(Runner *r, char **roots, size_t nroots) {
     size_t i, k;
     for (i = 0; i < nroots; i++) {
@@ -689,6 +803,7 @@ static void discover(Runner *r, char **roots, size_t nroots) {
         }
     }
     if (r->ndialects) expand_dialects(r);
+    expand_modes(r);
 }
 
 static bool selected(const Runner *r, const Test *t) {
@@ -730,6 +845,11 @@ typedef struct Spec {
     size_t nexpects;
     bool strict_warnings; /* EXPECT-NO-OTHER-WARNINGS, or a legacy-dir test */
     bool xfail;
+    bool no_sanitize;   /* NO-SANITIZE */
+    char **env;         /* ENV: NAME=VALUE */
+    size_t nenv;
+    char **modes;       /* MODE names declared in the file */
+    size_t nmodes;
     Buf error;          /* malformed test file */
 } Spec;
 
@@ -858,7 +978,20 @@ static void rest_text(const char *s, size_t n, size_t at, const char **out, size
     *olen = n - at;
 }
 
-static void parse_directives(const char *src, size_t len, Spec *sp) {
+/* Does a comment body `[NAME] ...` carry a mode-prefixed directive? */
+static bool mode_prefixed_directive(const char *b, size_t bl) {
+    static const char *const words[] = {"EXPECT-", "STDIN", "ARGS:", "FLAGS:", "NO-SANITIZE", "XFAIL", "ENV:"};
+    size_t e = 1, k;
+    while (e < bl && is_mode_char(b[e])) e++;
+    if (e == 1 || e >= bl || b[e] != ']') return false;
+    e++;
+    while (e < bl && (b[e] == ' ' || b[e] == '\t')) e++;
+    for (k = 0; k < sizeof words / sizeof words[0]; k++)
+        if (bl - e >= strlen(words[k]) && memcmp(b + e, words[k], strlen(words[k])) == 0) return true;
+    return false;
+}
+
+static void parse_directives(const char *src, size_t len, Spec *sp, const char *mode) {
     size_t pos = 0;
     unsigned lineno = 0;
     bool in_block = false;
@@ -902,7 +1035,40 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
             b += k;
             bl -= k;
         }
-        if (starts_with_word(b, bl, "STDIN-NO-EOL:", &after)) {
+        if (bl && b[0] == '[' && mode_prefixed_directive(b, bl)) {
+            /* `[NAME] DIRECTIVE`: only in mode NAME (any other comment that
+             * starts with `[`, such as "// []T converts...", is prose) */
+            size_t e = 1;
+            while (e < bl && is_mode_char(b[e])) e++;
+            {
+                bool known = false, active = mode && strlen(mode) == e - 1 && memcmp(mode, b + 1, e - 1) == 0;
+                size_t q;
+                for (q = 0; q < sp->nmodes; q++)
+                    if (strlen(sp->modes[q]) == e - 1 && memcmp(sp->modes[q], b + 1, e - 1) == 0) known = true;
+                if (!known) {
+                    buf_printf(&sp->error, "line %u: mode `%.*s` has no `// MODE %.*s:` line before it\n", lineno,
+                               (int)(e - 1), b + 1, (int)(e - 1), b + 1);
+                    continue;
+                }
+                if (!active) continue;
+            }
+            e++;
+            while (e < bl && (b[e] == ' ' || b[e] == '\t')) e++;
+            b += e;
+            bl -= e;
+        }
+        if (starts_with_word(b, bl, "MODE ", &after)) {
+            size_t k = after, a;
+            while (k < bl && b[k] == ' ') k++;
+            a = k;
+            while (k < bl && is_mode_char(b[k])) k++;
+            if (k == a || k >= bl || b[k] != ':')
+                buf_printf(&sp->error, "line %u: malformed MODE (want `// MODE NAME: FLAGS...`)\n", lineno);
+            else
+                push_str(&sp->modes, &sp->nmodes, xstrndup(b + a, k - a));
+        } else if (starts_with_word(b, bl, "NO-SANITIZE", &after) && is_bare_or_colon(b + after, bl - after)) {
+            sp->no_sanitize = true;
+        } else if (starts_with_word(b, bl, "STDIN-NO-EOL:", &after)) {
             rest_text(b, bl, after, &t, &tl);
             buf_add(&sp->in, t, tl);
             sp->has_in = true;
@@ -913,6 +1079,12 @@ static void parse_directives(const char *src, size_t len, Spec *sp) {
             sp->has_in = true;
         } else if (starts_with_word(b, bl, "ARGS:", &after)) {
             split_words(b + after, bl - after, &sp->args, &sp->nargs);
+        } else if (starts_with_word(b, bl, "ENV:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            if (tl == 0 || !memchr(t, '=', tl) || t[0] == '=')
+                buf_printf(&sp->error, "line %u: malformed ENV (want `// ENV: NAME=VALUE`)\n", lineno);
+            else
+                push_str(&sp->env, &sp->nenv, xstrndup(t, tl));
         } else if (starts_with_word(b, bl, "FLAGS:", &after)) {
             split_words(b + after, bl - after, &sp->flags, &sp->nflags);
         } else if (starts_with_word(b, bl, "EXPECT-STDOUT-NO-EOL:", &after)) {
@@ -1016,11 +1188,11 @@ static void parse_diag_sidecar(const char *text, size_t len, const char *path, S
     }
 }
 
-static void load_spec(const char *path, const Buf *src, Spec *sp) {
+static void load_spec(const char *path, const Buf *src, Spec *sp, const char *mode) {
     char *base = xstrndup(path, strlen(path) - (ends_with(path, ".arnoldc") ? strlen(".arnoldc") : 0));
     Buf side = {0};
 
-    parse_directives(src->data, src->len, sp);
+    parse_directives(src->data, src->len, sp, mode);
     {
         Buf name = {0};
         buf_printf(&name, "%s.in", base);
@@ -1116,8 +1288,12 @@ static ProcOutcome run_proc(const Runner *r, char *const argv[], const char *in_
         if (w == pid) break;
         if (w < 0 && errno != EINTR) break;
         if (stop_requested(r) || now_secs() >= deadline) {
-            if (now_secs() >= deadline) o.timed_out = true;
-            else o.interrupted = true;
+            if (now_secs() >= deadline) {
+                o.timed_out = true;
+                if (r->timeout_seen) *r->timeout_seen = true;
+            } else {
+                o.interrupted = true;
+            }
             kill(-pid, SIGKILL);
             kill(pid, SIGKILL);
             while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
@@ -1353,6 +1529,7 @@ static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, co
         push_str(&argv, &argc, (char *)t->path);
         for (i = 0; i < r->ncompiler_args; i++) push_str(&argv, &argc, r->compiler_args[i]);
         for (i = 0; i < sp->nflags; i++) push_str(&argv, &argc, sp->flags[i]);
+        for (i = 0; i < t->nmode_flags; i++) push_str(&argv, &argc, t->mode_flags[i]);
         if (t->std) {
             Buf f = {0};
             buf_printf(&f, "--std=%s", t->std);
@@ -1422,7 +1599,14 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         buf_printf(msg, "cannot read %s: %s\n", path, strerror(errno));
         return V_FAIL;
     }
-    load_spec(path, &src, &sp);
+    load_spec(path, &src, &sp, t->mode);
+    if (sp.no_sanitize) unsetenv("ARNOLDC_SANITIZE"); /* this worker process only */
+    for (i = 0; i < sp.nenv; i++) {
+        char *eq = strchr(sp.env[i], '=');
+        *eq = '\0';
+        setenv(sp.env[i], eq + 1, 1); /* this worker process only */
+        *eq = '=';
+    }
     /* decision (d): a 1.x program keeps its exact diagnostics, so a ported
      * legacy case may not gain a warning nobody expected */
     if (in_legacy_dir(path)) sp.strict_warnings = true;
@@ -1447,6 +1631,7 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
     push_str(&argv, &argc, prog);
     for (i = 0; i < r->ncompiler_args; i++) push_str(&argv, &argc, r->compiler_args[i]);
     for (i = 0; i < sp.nflags; i++) push_str(&argv, &argc, sp.flags[i]);
+    for (i = 0; i < t->nmode_flags; i++) push_str(&argv, &argc, t->mode_flags[i]);
     if (t->std) {
         Buf f = {0};
         buf_printf(&f, "--std=%s", t->std);
@@ -1596,6 +1781,10 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
             buf_printf(msg, "program exit status %d, expected %d\n", o.exit_code, sp.exit_code);
             ok = false;
         }
+        if (!o.timed_out && sanitizer_report(&perr)) {
+            buf_printf(msg, "program sanitizer report (%s)\n", sanitizer_report(&perr));
+            ok = false;
+        }
         if (!o.timed_out && (pout.len != sp.out.len || (pout.len && memcmp(pout.data, sp.out.data, pout.len) != 0))) {
             describe_mismatch(msg, "stdout", &sp.out, &pout);
             ok = false;
@@ -1622,11 +1811,14 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
     return V_OK;
 }
 
-/* Worker process body: run one test, write "<status char><message>" to fd. */
-static void worker_main(const Runner *r, size_t idx, int fd) {
+/* Worker process body: run one test, write "<status char><timeout char:
+ * T or .><message>" to fd. */
+static void worker_main(const Runner *r0, size_t idx, int fd) {
+    Runner rw = *r0; /* this process's copy, to note timeouts in */
+    const Runner *r = &rw;
     const Test *t = &r->tests[idx];
     Buf dirb = {0}, msg = {0}, res = {0};
-    bool xfail_directive = false, xfail;
+    bool xfail_directive = false, xfail, timeout_seen = false;
     Verdict v;
     Status st;
 
@@ -1635,6 +1827,7 @@ static void worker_main(const Runner *r, size_t idx, int fd) {
         buf_printf(&msg, "cannot create %s: %s\n", dirb.data, strerror(errno));
         v = V_FAIL;
     } else {
+        rw.timeout_seen = &timeout_seen;
         v = run_test(r, t, dirb.data, &xfail_directive, &msg);
     }
     xfail = t->xfail || xfail_directive;
@@ -1648,6 +1841,7 @@ static void worker_main(const Runner *r, size_t idx, int fd) {
     else buf_printf(&msg, "kept: %s\n", dirb.data);
 
     buf_addc(&res, status_chars[st]);
+    buf_addc(&res, timeout_seen ? 'T' : '.');
     buf_add(&res, msg.data ? msg.data : "", msg.len);
     (void)write_all_fd(fd, res.data, res.len);
     close(fd);
@@ -1698,10 +1892,12 @@ static void finish_worker(Runner *r, Slot *s) {
     s->fd = -1;
     t->secs = now_secs() - s->start;
     t->done = true;
-    if (s->out.len >= 1) {
+    t->timed_out = false;
+    if (s->out.len >= 2) {
         const char *c = strchr(status_chars, s->out.data[0]);
         t->status = c && *c ? (Status)(c - status_chars) : ST_FAIL;
-        t->msg = xstrndup(s->out.data + 1, s->out.len - 1);
+        t->timed_out = s->out.data[1] == 'T';
+        t->msg = xstrndup(s->out.data + 2, s->out.len - 2);
     } else {
         Buf m = {0};
         if (WIFSIGNALED(st)) buf_printf(&m, "runner worker killed by %s\n", signal_name(WTERMSIG(st)));
@@ -1772,13 +1968,43 @@ static void run_all(Runner *r, size_t *order, size_t n) {
     free(map);
 }
 
+/* Rerun, one at a time and with twice the timeout, the tests that failed
+ * after a timeout (see the header). Returns how many were rerun. */
+static size_t retry_timeouts(Runner *r, const size_t *order, size_t n) {
+    size_t *again, nagain = 0, i;
+    int jobs = r->jobs;
+    if (r->no_retry || r->interrupted || r->update_goldens) return 0;
+    for (i = 0; i < n; i++) {
+        const Test *t = &r->tests[order[i]];
+        if (t->done && t->timed_out && (t->status == ST_FAIL || t->status == ST_CRASH)) nagain++;
+    }
+    if (nagain == 0 || nagain > MAX_TIMEOUT_RETRIES) return 0;
+    again = xmalloc(nagain * sizeof *again);
+    nagain = 0;
+    for (i = 0; i < n; i++) {
+        Test *t = &r->tests[order[i]];
+        if (!(t->done && t->timed_out && (t->status == ST_FAIL || t->status == ST_CRASH))) continue;
+        free(t->msg);
+        t->msg = NULL;
+        t->done = false;
+        t->retried = true;
+        again[nagain++] = order[i];
+    }
+    r->jobs = 1;
+    r->timeout_secs = r->timeout_secs > 50000 ? 100000 : r->timeout_secs * 2;
+    run_all(r, again, nagain);
+    r->jobs = jobs;
+    free(again);
+    return nagain;
+}
+
 /* ------------------------------------------------------------------------ */
 /* main                                                                     */
 /* ------------------------------------------------------------------------ */
 
 static void usage(FILE *f) {
     fputs("usage: runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter SUBSTR]...\n"
-          "              [--timeout SECS] [--compiler-arg ARG]... [--strict-c CC] [--keep]\n"
+          "              [--timeout SECS] [--no-retry] [--compiler-arg ARG]... [--strict-c CC] [--keep]\n"
           "              [--dialects default,t1] [--update-goldens] [-v | --verbose]\n"
           "              [DIR | FILE.arnoldc]...\n"
           "Runs every *.arnoldc test below the given directories (default: tests/legacy tests/lang).\n",
@@ -1821,6 +2047,7 @@ int main(int argc, char **argv) {
     size_t nroots = 0, i, nsel = 0;
     size_t *order;
     size_t counts[ST_COUNT] = {0};
+    size_t nretried;
     double t0;
     char tmpl[PATH_MAX];
     const char *tmpdir;
@@ -1847,6 +2074,8 @@ int main(int argc, char **argv) {
             r.verbose = true;
         } else if (strcmp(arg, "--keep") == 0) {
             r.keep = true;
+        } else if (strcmp(arg, "--no-retry") == 0) {
+            r.no_retry = true;
         } else if (strcmp(arg, "--update-goldens") == 0) {
             r.update_goldens = true;
         } else if (TAKES_VALUE("--arnoldc") || TAKES_VALUE("--compiler")) {
@@ -1958,6 +2187,7 @@ int main(int argc, char **argv) {
            r.jobs == 1 ? "" : "s", r.compiler);
     t0 = now_secs();
     run_all(&r, order, nsel);
+    nretried = retry_timeouts(&r, order, nsel);
 
     for (i = 0; i < nsel; i++) {
         Test *t = &r.tests[order[i]];
@@ -1966,7 +2196,11 @@ int main(int argc, char **argv) {
         counts[t->status]++;
         show = r.verbose || t->status == ST_FAIL || t->status == ST_CRASH || t->status == ST_XPASS;
         if (!show) continue;
-        if (t->dialect) printf("%-5s %s [%s] (%.2fs)\n", status_names[t->status], t->path, t->dialect, t->secs);
+        if (t->dialect && t->mode)
+            printf("%-5s %s [%s] [%s] (%.2fs)\n", status_names[t->status], t->path, t->dialect, t->mode, t->secs);
+        else if (t->dialect || t->mode)
+            printf("%-5s %s [%s] (%.2fs)\n", status_names[t->status], t->path, t->dialect ? t->dialect : t->mode,
+                   t->secs);
         else printf("%-5s %s (%.2fs)\n", status_names[t->status], t->path, t->secs);
         if (t->msg && *t->msg && (t->status != ST_PASS)) {
             Buf ind = {0};
@@ -1988,6 +2222,20 @@ int main(int argc, char **argv) {
         if (counts[ST_XPASS])
             printf("runner: NOTE: %zu unexpected pass%s (XPASS): update the XFAIL list\n", counts[ST_XPASS],
                    counts[ST_XPASS] == 1 ? "" : "es");
+        if (nretried) {
+            size_t passed = 0;
+            for (i = 0; i < nsel; i++) {
+                const Test *t = &r.tests[order[i]];
+                if (t->retried && t->status == ST_PASS) passed++;
+            }
+            printf("runner: NOTE: %zu test%s timed out and %s rerun one at a time with a %ds limit: %zu passed "
+                   "(a loaded host; --no-retry to disable)\n",
+                   nretried, nretried == 1 ? "" : "s", nretried == 1 ? "was" : "were", r.timeout_secs, passed);
+            for (i = 0; i < nsel; i++) {
+                const Test *t = &r.tests[order[i]];
+                if (t->retried && t->status == ST_PASS) printf("runner:       passed on retry: %s\n", t->path);
+            }
+        }
         if (r.interrupted) return 130;
         if (ran < nsel) any_bad = true;
     }

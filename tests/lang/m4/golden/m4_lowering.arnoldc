@@ -1,0 +1,28 @@
+// LIR golden (§9 item 4, lir.h "M4 LOWERING CONTRACT") under --checked: the
+// address of an assignment target first (base, then each index left to
+// right, with its bounds and null checks), then the right-hand side, then
+// the store; a compound assignment loads through the address once; GET YOUR
+// ASS TO MARS computes the target before the call's arguments; slices of
+// arrays, slices and pointers (the last unchecked), str indexing, pointer
+// arithmetic, allocation, free, and pointer / str printing.
+// FLAGS: --checked
+HEY CHRISTMAS TREE ga: [4]i32
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP &ga[1]
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP ga[1:]
+HEY CHRISTMAS TREE t: str YOU SET US UP "abc"
+GET TO THE CHOPPER ga[k(1)] HERE IS MY INVITATION k(2)
+GET TO THE CHOPPER s[k(2)] GET UP k(4)
+GET TO THE CHOPPER *p HERE IS MY INVITATION t[k(0)]
+GET YOUR ASS TO MARS p[k(1)]
+DO IT NOW k(7)
+HEY CHRISTMAS TREE u: []i32 YOU SET US UP p[0:k(2)]
+HEY CHRISTMAS TREE h: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, k(3))
+TALK TO THE HAND I'M A COP YOU IDIOT(*i32, 16), " ", t, " ", u.len, " ", ga[1], ga[2], ga[3], " ", h.len
+YOU'VE JUST BEEN ERASED h
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY k(v: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: 0x10 abc 2 9774 3

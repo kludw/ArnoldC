@@ -91,8 +91,42 @@ to binary32 / binary64 here (round to nearest, ties to even, with subnormals and
 overflow), and the shortest round-trip text of §4.11 is searched digit count by
 digit count against that rounding, so nothing depends on the host's strtof.
 
+M4 (pointers, arrays, slices, str, string literals, @PLAIN ZERO) writes
+tests/lang/m4/conv/*.arnoldc from the REFERENCE table of src/sema/conv.c
+(conv_ref_rows, the enumeration hook conv_ref_rules: one `{"from", "to",
+'c'},` row per rule, parsed here). Every row's cell is first recomputed by
+ref_cell() below from the rules of conv.h "M4 REFERENCE CONVERSIONS" (an
+independent model: a disagreement stops the script). Then, per row NN:
+    ref_NN_<from>_to_<to>_ok.arnoldc   every context the cell allows, each
+                                 printing an observation of the converted
+                                 value (the same address, length, bytes or
+                                 elements as the source; null / empty /
+                                 zero for @PLAIN ZERO): initialiser,
+                                 assignment and argument for the implicit
+                                 cells ('=' 'Q' 'V' 'O' 'Z' 'A' 'L' 'P'; 'N'
+                                 as an initialiser only), plus the cast
+                                 I'M A COP YOU IDIOT(to, src) for every
+                                 cell but 'N' and '-'
+    ref_NN_<from>_to_<to>_err.arnoldc  every context the cell forbids:
+                                 implicit 'X' 'Y' 'U' 'E' '-' (E0302 as an
+                                 initialiser and an assignment, E0318 as an
+                                 argument), casts of '-' and 'N' (E0304),
+                                 'N' outside an initialiser (E0302 / E0318)
+                                 or too short (E0333), and for the cells
+                                 that allow everything the closest failing
+                                 use of that cell: '=' into a const object
+                                 (E0325 on assignment), 'Q' back (E0302),
+                                 'V' dereferenced (E0327), 'O' source used
+                                 in arithmetic (E0303), 'Z' with no target
+                                 (E0332), 'A' from a temporary (E0335) or a
+                                 const array (E0325), 'L' / 'P' written
+                                 through (E0325)
+plus truthiness_ptr.arnoldc (pointers in every condition and logical
+operand, null false) and truthiness_err_aggregate.arnoldc (arrays, slices
+and str there: E0306 / E0303).
+
 The output is committed; rerun after changing the matrix:
-    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/ and m3/conv/
+    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/, m3/conv/, m4/conv/
     python3 tools/gen_conv_tests.py --check    # verify the committed files match
 The script also parses the table in src/sema/conv.c and stops if it disagrees
 with the rules here. Only the standard library is used.
@@ -107,6 +141,7 @@ from fractions import Fraction
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO, "tests", "lang", "m2", "conv")
 OUT_DIR_M3 = os.path.join(REPO, "tests", "lang", "m3", "conv")
+OUT_DIR_M4 = os.path.join(REPO, "tests", "lang", "m4", "conv")
 CONV_C = os.path.join(REPO, "src", "sema", "conv.c")
 
 # name: (bits, signed, (min_bits, max_bits) for the implicit rules)
@@ -470,8 +505,9 @@ def truthiness():
 
 def truthiness_err():
     p = Prog(["A string literal is not a condition (E0306) nor a logical operand (E0303).",
-              "(Parenthesised: a lone string after BECAUSE I'M GOING TO SAY PLEASE is the 1.x",
-              "syntax error E0106, which the legacy suite keeps.)"], flags="--error-limit=0")
+              "(Parenthesised, so the condition is an expression in both dialects: under",
+              "--std=t1 a lone string after BECAUSE I'M GOING TO SAY PLEASE is still the 1.x",
+              "syntax error E0106; the default dialect reports it as E0306 too.)"], flags="--error-limit=0")
     p.add("IT'S SHOWTIME")
     ln = p.add("BECAUSE I'M GOING TO SAY PLEASE (\"yes\")")
     p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
@@ -1024,6 +1060,457 @@ def m3_files():
     return {k: v.text() for k, v in files.items()}
 
 
+
+# ---------------------------------------------------------------------------
+# M4: reference conversions (tests/lang/m4/conv)
+# ---------------------------------------------------------------------------
+
+REF_ROW_RE = re.compile(r'^\s*\{\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\'(.)\'\s*\}\s*,\s*$')
+
+
+def parse_ref_rows():
+    """conv_ref_rows of src/sema/conv.c (line format documented there)."""
+    try:
+        with open(CONV_C, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return None
+    rows, inside = [], False
+    for line in lines:
+        if "conv_ref_rows[] = {" in line:
+            inside = True
+            continue
+        if inside and line.strip() == "};":
+            break
+        if inside:
+            m = REF_ROW_RE.match(line)
+            if m:
+                rows.append((m.group(1), m.group(2), m.group(3)))
+    return rows
+
+
+SCALARS = set(NAMES) | set(FLOATS) | {"void", "int"}
+PSEUDO = {"string literal": ("lit",), "@PLAIN ZERO": ("zero",), "untyped integer constant": ("uint",)}
+
+
+def parse_ref_type(s):
+    """A type_name spelling -> nested tuples: ('ptr', quals, T) with the
+    pointee's qualifiers, ('arr', n, T), ('slice', T), ('str',),
+    ('scalar', name), pseudo types; top-level qualifiers returned apart."""
+    if s in PSEUDO:
+        return PSEUDO[s], frozenset()
+
+    def typ(i):
+        quals = set()
+        while True:
+            for q in ("const ", "volatile "):
+                if s.startswith(q, i):
+                    quals.add(q.strip())
+                    i += len(q)
+                    break
+            else:
+                break
+        if s.startswith("*", i):
+            t, i = typ(i + 1)
+            return ("ptr", t), quals, i
+        if s.startswith("[]", i):
+            t, i = typ(i + 2)
+            return ("slice", t), quals, i
+        if s.startswith("[", i):
+            j = s.index("]", i)
+            t, i2 = typ(j + 1)
+            return ("arr", int(s[i + 1:j]), t), quals, i2
+        name = re.match(r"[a-z_0-9]+", s[i:]).group(0)
+        return (("str",) if name == "str" else ("scalar", name)), quals, i + len(name)
+
+    def typ_full(i):
+        # (kind..., quals) nesting: pointee qualifiers live in the ptr node
+        t, quals, i = typ(i)
+        return t, frozenset(quals), i
+
+    # rebuild with qualifiers kept on pointees
+    def build(i):
+        quals = set()
+        while True:
+            for q in ("const ", "volatile "):
+                if s.startswith(q, i):
+                    quals.add(q.strip())
+                    i += len(q)
+                    break
+            else:
+                break
+        if s.startswith("*", i):
+            inner, iq, i = build(i + 1)
+            return ("ptr", iq, inner), frozenset(quals), i
+        if s.startswith("[]", i):
+            inner, iq, i = build(i + 2)
+            return ("slice", inner), frozenset(quals), i
+        if s.startswith("[", i):
+            j = s.index("]", i)
+            inner, iq, i2 = build(j + 1)
+            return ("arr", int(s[i + 1:j]), inner), frozenset(quals), i2
+        name = re.match(r"[a-z_0-9]+", s[i:]).group(0)
+        return (("str",) if name == "str" else ("scalar", name)), frozenset(quals), i + len(name)
+
+    t, q, i = build(0)
+    assert i == len(s), s
+    return t, q
+
+
+def ref_cell(frm, to):
+    """conv.h "M4 REFERENCE CONVERSIONS", recomputed independently."""
+    a, _ = parse_ref_type(frm)
+    b, _ = parse_ref_type(to)
+    refs = ("ptr", "arr", "slice", "str", "lit", "zero")
+    if a[0] not in refs and b[0] not in refs:
+        return None
+    if a == b:
+        return "="
+    if a[0] == "zero":
+        return "Z" if b != ("scalar", "void") else "-"
+    if a[0] == "lit":
+        if b[0] == "str":
+            return "L"
+        if b[0] == "ptr" and b[2] == ("scalar", "u8") and b[1] == frozenset(["const"]):
+            return "P"
+        if b[0] == "arr" and b[2] == ("scalar", "u8"):
+            return "N"
+        return "-"
+    if a[0] == "ptr":
+        if b[0] == "ptr":
+            qa, ta, qb, tb = a[1], a[2], b[1], b[2]
+            if qa <= qb:
+                if ta == tb:
+                    return "=" if qa == qb else "Q"
+                if tb == ("scalar", "void") and ta != ("scalar", "void"):
+                    return "V"
+                if ta == ("scalar", "void") and tb != ("scalar", "void"):
+                    return "O"
+            return "X"
+        return "Y" if b in (("scalar", "usize"), ("scalar", "isize")) else "-"
+    if b[0] == "ptr" and (a in (("scalar", "usize"), ("scalar", "isize")) or a[0] == "uint"):
+        return "U"
+    if a[0] == "arr" and b[0] == "slice" and a[2] == b[1]:
+        return "A"
+    if a[0] == "slice" and a[1] == ("scalar", "u8") and b[0] == "str":
+        return "E"
+    return "-"
+
+
+def strip_top(t):
+    for q in ("const ", "volatile "):
+        if t.startswith(q):
+            return strip_top(t[len(q):])
+    return t
+
+
+def is_const_top(t):
+    return t.startswith("const ")
+
+
+def slug(t):
+    for a, b in (("string literal", "lit"), ("@PLAIN ZERO", "zero"), ("untyped integer constant", "untyped_int"),
+                 ("const ", "const_"), ("volatile ", "volatile_"), ("*", "p"), ("[]", "s")):
+        t = t.replace(a, b)
+    return re.sub(r"\[(\d+)\]", r"a\1", t)
+
+
+X_DECL = "HEY CHRISTMAS TREE x: i32 YOU SET US UP 7"
+# from spelling -> (setup lines, source expression, address expression or None)
+REF_SOURCES = {
+    "*i32": ([X_DECL, "HEY CHRISTMAS TREE src: *i32 YOU SET US UP &x"], "src", "&x"),
+    "*const i32": ([X_DECL, "HEY CHRISTMAS TREE src: *const i32 YOU SET US UP &x"], "src", "&x"),
+    "*volatile i32": ([X_DECL, "HEY CHRISTMAS TREE src: *volatile i32 YOU SET US UP &x"], "src", "&x"),
+    "**i32": ([X_DECL, "HEY CHRISTMAS TREE px: *i32 YOU SET US UP &x",
+               "HEY CHRISTMAS TREE src: **i32 YOU SET US UP &px"], "src", "&px"),
+    "*void": ([X_DECL, "HEY CHRISTMAS TREE src: *void YOU SET US UP &x"], "src", "&x"),
+    "*const void": ([X_DECL, "HEY CHRISTMAS TREE src: *const void YOU SET US UP &x"], "src", "&x"),
+    "*[3]i32": (["HEY CHRISTMAS TREE arr: [3]i32 YOU SET US UP {7, 8, 9}",
+                 "HEY CHRISTMAS TREE src: *[3]i32 YOU SET US UP &arr"], "src", "&arr"),
+    "usize": ([X_DECL, "HEY CHRISTMAS TREE src: usize YOU SET US UP I'M A COP YOU IDIOT(usize, &x)"], "src", "&x"),
+    "isize": ([X_DECL, "HEY CHRISTMAS TREE src: isize YOU SET US UP I'M A COP YOU IDIOT(isize, &x)"], "src", "&x"),
+    "untyped integer constant": ([], "0", None),
+    "u64": (["HEY CHRISTMAS TREE src: u64 YOU SET US UP 7"], "src", None),
+    "i64": (["HEY CHRISTMAS TREE src: i64 YOU SET US UP 7"], "src", None),
+    "i32": (["HEY CHRISTMAS TREE src: i32 YOU SET US UP 7"], "src", None),
+    "bool": (["HEY CHRISTMAS TREE src: bool YOU SET US UP @NO PROBLEMO"], "src", None),
+    "[3]i32": (["HEY CHRISTMAS TREE src: [3]i32 YOU SET US UP {7, 8, 9}"], "src", None),
+    "[2][3]i32": (["HEY CHRISTMAS TREE src: [2][3]i32 YOU SET US UP {{7, 8, 9}, {1, 2, 3}}"], "src", None),
+    "[3]u8": (["HEY CHRISTMAS TREE src: [3]u8 YOU SET US UP {104, 105, 33}"], "src", None),
+    "[]i32": (["HEY CHRISTMAS TREE arr: [3]i32 YOU SET US UP {7, 8, 9}",
+               "HEY CHRISTMAS TREE src: []i32 YOU SET US UP arr"], "src", None),
+    "[]u8": (["HEY CHRISTMAS TREE bytes: [3]u8 YOU SET US UP {104, 105, 33}",
+              "HEY CHRISTMAS TREE src: []u8 YOU SET US UP bytes"], "src", None),
+    "[]i8": (["HEY CHRISTMAS TREE ib: [3]i8 YOU SET US UP {104, 105, 33}",
+              "HEY CHRISTMAS TREE src: []i8 YOU SET US UP ib"], "src", None),
+    "str": (["HEY CHRISTMAS TREE src: str YOU SET US UP \"hi!\""], "src", None),
+    "string literal": ([], "\"hi!\"", None),
+    "@PLAIN ZERO": ([], "@PLAIN ZERO", None),
+    "const *i32": ([X_DECL, "HEY CHRISTMAS TREE src: const *i32 YOU SET US UP &x"], "src", "&x"),
+    "const [3]i32": (["HEY CHRISTMAS TREE src: const [3]i32 YOU SET US UP {7, 8, 9}"], "src", None),
+}
+
+
+def ref_observe(frm, to, d):
+    """(print arguments, expected text) observing the converted value d of type to."""
+    t = strip_top(to)
+    _, _, addr = REF_SOURCES[frm]
+    if t.startswith("*"):
+        if frm == "string literal":
+            return "%s[0], \" \", %s[2], \" \", %s[3]" % (d, d, d), "104 33 0"
+        if addr:
+            return "I'M A COP YOU IDIOT(usize, %s) == I'M A COP YOU IDIOT(usize, %s)" % (d, addr), "1"
+        return "%s == @PLAIN ZERO" % d, "1"
+    if t in ("usize", "isize"):
+        return "%s == I'M A COP YOU IDIOT(%s, %s)" % (d, t, addr), "1"
+    if t == "str":
+        if frm == "@PLAIN ZERO":
+            return "\"[\", %s, \"] \", %s.len" % (d, d), "[] 0"
+        return "\"[\", %s, \"] \", %s.len" % (d, d), "[hi!] 3"
+    if t.startswith("[]"):
+        if frm == "@PLAIN ZERO":
+            return "%s.len" % d, "0"
+        if frm == "[2][3]i32":
+            return "%s.len, \" \", %s[1][0]" % (d, d), "2 1"
+        return "%s.len, \" \", %s[0], \" \", %s[2]" % (d, d, d), "3 7 9"
+    if t.startswith("["):
+        if frm == "string literal":
+            return "%s[0], \" \", %s[2], \" \", %s[3]" % (d, d, d), "104 33 0"
+        if frm == "@PLAIN ZERO":
+            return "%s[0], \" \", %s[2]" % (d, d), "0 0"
+        return "%s[0], \" \", %s[2]" % (d, d), "7 9"
+    if frm == "@PLAIN ZERO":
+        return d, "0"
+    raise SystemExit("gen_conv_tests: no observation for %s -> %s" % (frm, to))
+
+
+IMPLICIT_REF = "=QVOZALP"
+CAST_REF = "=QVOZALPXYUE"
+
+
+def ref_prog(idx, frm, to, cell, ok):
+    kind = "every context it allows" if ok else "every context it forbids"
+    title = ["M4 reference conversion row %d of src/sema/conv.c: %s -> %s, cell '%s' (conv.h" % (idx, frm, to, cell),
+             "\"M4 REFERENCE CONVERSIONS\"): %s." % kind]
+    if cell == "A" and frm.startswith("const ["):
+        # the cell ignores top-level qualifiers (conv.h); the read-only
+        # source makes every use E0325, so this row is never allowed
+        title += ["The cell ignores the top-level const; 'A' needs an array place that may be written,",
+                  "so from a const array every use is E0325 (there is no _ok file for this row)."]
+    p = Prog(title, flags=None if ok else "--error-limit=0")
+    p.helpers = []
+    p.add("IT'S SHOWTIME")
+    for line in REF_SOURCES[frm][0]:
+        p.add(line)
+    return p
+
+
+def ref_finish(p):
+    p.add("YOU HAVE BEEN TERMINATED")
+    for h in p.helpers:
+        p.add("")
+        for line in h:
+            p.add(line)
+
+
+def ref_ok(idx, frm, to, cell):
+    _, src, _ = REF_SOURCES[frm]
+    t = strip_top(to)
+    const_place = frm.startswith("const [")
+    implicit_ok = cell in IMPLICIT_REF and not const_place
+    if not implicit_ok and cell not in CAST_REF and cell != "N":
+        return None
+    if const_place:
+        return None
+    p = ref_prog(idx, frm, to, cell, True)
+    if implicit_ok or cell == "N":
+        p.add("HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        args, want = ref_observe(frm, to, "d_init")
+        p.add("TALK TO THE HAND \"init \", %s" % args)
+        p.out.append("init " + want)
+    if implicit_ok:
+        if not is_const_top(to):
+            p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+            p.add("GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+            args, want = ref_observe(frm, to, "d_assign")
+            p.add("TALK TO THE HAND \"assign \", %s" % args)
+            p.out.append("assign " + want)
+        p.add("HEY CHRISTMAS TREE d_arg: %s YOU SET US UP pass(%s)" % (t, src))
+        args, want = ref_observe(frm, to, "d_arg")
+        p.add("TALK TO THE HAND \"argument \", %s" % args)
+        p.out.append("argument " + want)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY pass(v: %s) GIVE THESE PEOPLE AIR %s" % (to, t),
+                          "    I'LL BE BACK v", "HASTA LA VISTA, BABY"])
+        if REF_SOURCES[frm][0] == []:
+            p.add("HEY CHRISTMAS TREE d_ret: %s YOU SET US UP give()" % t)
+            args, want = ref_observe(frm, to, "d_ret")
+            p.add("TALK TO THE HAND \"return \", %s" % args)
+            p.out.append("return " + want)
+            p.helpers.append(["LISTEN TO ME VERY CAREFULLY give() GIVE THESE PEOPLE AIR %s" % t,
+                              "    I'LL BE BACK %s" % src, "HASTA LA VISTA, BABY"])
+    if cell == "N":
+        p.add("HEY CHRISTMAS TREE d_elem: [2]%s YOU SET US UP {%s}" % (to, src))
+        args, want = ref_observe(frm, to, "d_elem[0]")
+        p.add("TALK TO THE HAND \"brace element \", %s" % args)
+        p.out.append("brace element " + want)
+    if cell in CAST_REF:
+        p.add("HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (t, t, src))
+        args, want = ref_observe(frm, to, "d_cast")
+        p.add("TALK TO THE HAND \"cast \", %s" % args)
+        p.out.append("cast " + want)
+    ref_finish(p)
+    return p
+
+
+def ref_err(idx, frm, to, cell):
+    _, src, addr = REF_SOURCES[frm]
+    t = strip_top(to)
+    const_place = frm.startswith("const [")
+    p = ref_prog(idx, frm, to, cell, False)
+
+    def expect(code, line):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+
+    if t == "void":
+        expect("E0307", "HEY CHRISTMAS TREE d: void YOU SET US UP %s" % src)
+        ref_finish(p)
+        return p
+    if const_place:
+        # 'A' from a read-only array place: every use of the cell (E0325)
+        expect("E0325", "HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+        expect("E0325", "GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+        expect("E0325", "HEY CHRISTMAS TREE d_arg: %s YOU SET US UP pass(%s)" % (t, src))
+        expect("E0325", "HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (t, t, src))
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY pass(v: %s) GIVE THESE PEOPLE AIR %s" % (to, t),
+                          "    I'LL BE BACK v", "HASTA LA VISTA, BABY"])
+        ref_finish(p)
+        return p
+    if cell not in IMPLICIT_REF:
+        if cell != "N":
+            expect("E0302", "HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        if not is_const_top(to):
+            p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+            expect("E0302", "GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+        expect("E0318", "DO IT NOW take(%s)" % src)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY take(v: %s)" % to, "HASTA LA VISTA, BABY"])
+    if cell not in CAST_REF:
+        expect("E0304", "HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (t, t, src))
+    # the closest failing use of a cell that allows every context
+    if cell == "N":
+        expect("E0333", "HEY CHRISTMAS TREE d_short: [2]u8 YOU SET US UP %s" % src)
+    elif cell == "=":
+        p.add("HEY CHRISTMAS TREE d_const: const %s YOU SET US UP %s" % (t, src))
+        expect("E0325", "GET TO THE CHOPPER d_const HERE IS MY INVITATION %s" % src)
+    elif cell == "Q":
+        p.add("HEY CHRISTMAS TREE d_q: %s YOU SET US UP %s" % (to, src))
+        expect("E0302", "HEY CHRISTMAS TREE d_back: %s YOU SET US UP d_q" % strip_top(frm))
+    elif cell == "V":
+        p.add("HEY CHRISTMAS TREE d_v: %s YOU SET US UP %s" % (to, src))
+        expect("E0327", "TALK TO THE HAND *d_v")
+    elif cell == "O":
+        expect("E0303", "TALK TO THE HAND %s GET UP 1" % src)
+    elif cell == "Z":
+        expect("E0332", "HEY CHRISTMAS TREE d_untyped YOU SET US UP %s" % src)
+    elif cell == "A":
+        expect("E0335", "HEY CHRISTMAS TREE d_temp: %s YOU SET US UP make()" % to)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY make() GIVE THESE PEOPLE AIR %s" % strip_top(frm),
+                          "    I'LL BE BACK @PLAIN ZERO", "HASTA LA VISTA, BABY"])
+    elif cell in "LP":
+        p.add("HEY CHRISTMAS TREE d_ro: %s YOU SET US UP %s" % (to, src))
+        expect("E0325", "GET TO THE CHOPPER d_ro[0] HERE IS MY INVITATION 1")
+    if not p.expects:
+        return None
+    ref_finish(p)
+    return p
+
+
+def truthiness_ptr():
+    p = Prog(["Pointers are conditions and logical operands with C truthiness (§4.2, conv.h",
+              "\"M4 TRUTHINESS\"): null is false. Every pointer kind, in if / else-if / while /",
+              "ternary conditions and as operands of KNOCK KNOCK, CONSIDER THAT A DIVORCE, NOT TO BE."])
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE x: i32 YOU SET US UP 7")
+    p.add("HEY CHRISTMAS TREE arr: [3]i32")
+    kinds = [("*i32", "&x"), ("*const i32", "&x"), ("*void", "&x"), ("**i32", "&px"), ("*[3]i32", "&arr"),
+             ("*volatile i32", "&x")]
+    p.add("HEY CHRISTMAS TREE px: *i32 YOU SET US UP &x")
+    for k, (t, a) in enumerate(kinds):
+        for set_ in (True, False):
+            n = "p%d_%s" % (k, "set" if set_ else "null")
+            p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %s" % (n, t, a if set_ else "@PLAIN ZERO"))
+            b = 1 if set_ else 0
+            tag = "%s %s" % (t, "set" if set_ else "null")
+            p.add("BECAUSE I'M GOING TO SAY PLEASE %s" % n)
+            p.add("TALK TO THE HAND \"if %s\"" % tag)
+            p.add("BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE %s" % n)
+            p.add("TALK TO THE HAND \"else-if %s\"" % tag)
+            p.add("YOU HAVE NO RESPECT FOR LOGIC")
+            p.out.append(("if " if b else "else-if ") + tag)
+            p.add("TALK TO THE HAND \"? %s \", IF IT BLEEDS %s WE CAN KILL IT 1 BULLSHIT 2" % (tag, n))
+            p.out.append("? %s %d" % (tag, 1 if b else 2))
+            p.add("TALK TO THE HAND \"&& %s \", %s KNOCK KNOCK @NO PROBLEMO, \" || \", @I LIED CONSIDER THAT A DIVORCE %s, \" ! \", NOT TO BE %s" % (tag, n, n, n))
+            p.out.append("&& %s %d || %d ! %d" % (tag, b, b, 1 - b))
+            p.add("STICK AROUND %s" % n)
+            p.add("TALK TO THE HAND \"while %s\"" % tag)
+            p.add("GET TO THE CHOPPER %s HERE IS MY INVITATION @PLAIN ZERO" % n)
+            p.add("CHILL")
+            if b:
+                p.out.append("while " + tag)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def truthiness_err_aggregate():
+    p = Prog(["Arrays, slices and str are not conditions (E0306) nor logical operands (E0303)",
+              "(conv.h \"M4 TRUTHINESS\")."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE a: [2]i32")
+    p.add("HEY CHRISTMAS TREE s: []i32 YOU SET US UP a")
+    p.add("HEY CHRISTMAS TREE t: str YOU SET US UP \"x\"")
+    for n in ("a", "s", "t"):
+        ln = p.add("BECAUSE I'M GOING TO SAY PLEASE %s" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        p.add("YOU HAVE NO RESPECT FOR LOGIC")
+        ln = p.add("STICK AROUND %s" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        p.add("CHILL")
+        ln = p.add("TALK TO THE HAND IF IT BLEEDS %s WE CAN KILL IT 1 BULLSHIT 2" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        ln = p.add("TALK TO THE HAND @NO PROBLEMO KNOCK KNOCK %s" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+        ln = p.add("TALK TO THE HAND %s CONSIDER THAT A DIVORCE @I LIED" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+        ln = p.add("TALK TO THE HAND NOT TO BE %s" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def m4_files():
+    rows = parse_ref_rows()
+    if not rows:
+        sys.exit("gen_conv_tests: cannot read conv_ref_rows from %s" % CONV_C)
+    files = {}
+    for idx, (frm, to, c) in enumerate(rows, 1):
+        mine = ref_cell(frm, to)
+        if mine != c:
+            sys.exit("gen_conv_tests: conv_ref_rows row %d %s -> %s is '%s' in src/sema/conv.c, the script's"
+                     " rules give '%s'" % (idx, frm, to, c, mine))
+        if frm not in REF_SOURCES:
+            sys.exit("gen_conv_tests: no source program for type %r (row %d): extend REF_SOURCES" % (frm, idx))
+        base = "ref_%02d_%s_to_%s" % (idx, slug(frm), slug(to))
+        ok = ref_ok(idx, frm, to, c)
+        if ok:
+            files[base + "_ok.arnoldc"] = ok
+        err = ref_err(idx, frm, to, c)
+        if err:
+            files[base + "_err.arnoldc"] = err
+    files["truthiness_ptr.arnoldc"] = truthiness_ptr()
+    files["truthiness_err_aggregate.arnoldc"] = truthiness_err_aggregate()
+    return {k: v.text() for k, v in files.items()}
+
 def check_rules():
     # the script's rules must reproduce the 13x13 table, and the table must be
     # the one in src/sema/conv.c
@@ -1057,11 +1544,11 @@ def all_files():
     files["cast_err.arnoldc"] = cast_err()
     files["truthiness.arnoldc"] = truthiness()
     files["truthiness_err.arnoldc"] = truthiness_err()
-    return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files()}
+    return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files(), OUT_DIR_M4: m4_files()}
 
 
 USAGE = """usage: gen_conv_tests.py [--check]
-  (no argument)  (re)write tests/lang/m2/conv/ and tests/lang/m3/conv/
+  (no argument)  (re)write tests/lang/m2/conv/, m3/conv/ and m4/conv/
                  (only files whose text changed)
   --check        verify the committed files match; exit 1 if any differ
   -h, --help     show this help"""

@@ -1,0 +1,44 @@
+// Slices of arrays (M4 decisions (e), (f)): [N]T converts implicitly to
+// []T (a view of the whole array), a[lo:hi] with each bound optional
+// ([:hi], [lo:], [:]), .len and .ptr, writing through a slice changes the
+// array, and bounds of any integer type.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [6]i32 YOU SET US UP {0, 10, 20, 30, 40, 50}
+HEY CHRISTMAS TREE all: []i32 YOU SET US UP a
+HEY CHRISTMAS TREE mid: []i32 YOU SET US UP a[2:5]
+HEY CHRISTMAS TREE head: []i32 YOU SET US UP a[:2]
+HEY CHRISTMAS TREE tail: []i32 YOU SET US UP a[4:]
+HEY CHRISTMAS TREE whole: []i32 YOU SET US UP a[:]
+TALK TO THE HAND "lens ", all.len, " ", mid.len, " ", head.len, " ", tail.len, " ", whole.len
+TALK TO THE HAND "mid ", mid[0], " ", mid[1], " ", mid[2], "; tail ", tail[0], " ", tail[1]
+TALK TO THE HAND "ptrs ", all.ptr == &a[0], " ", mid.ptr == &a[2], " ", tail.ptr == &a[4], " ", whole.ptr == all.ptr
+GET TO THE CHOPPER mid[1] HERE IS MY INVITATION 333
+GET TO THE CHOPPER head[0] GET DOWN 1
+IT'S TURBO TIME tail[1]
+TALK TO THE HAND "a = ", a[0], " ", a[1], " ", a[2], " ", a[3], " ", a[4], " ", a[5]
+HEY CHRISTMAS TREE lo: u8 YOU SET US UP 1
+HEY CHRISTMAS TREE hi: i64 YOU SET US UP 3
+HEY CHRISTMAS TREE dyn: []i32 YOU SET US UP a[lo:hi]
+TALK TO THE HAND "dyn ", dyn.len, ": ", dyn[0], " ", dyn[1]
+HEY CHRISTMAS TREE e: []i32 YOU SET US UP a[3:3]
+TALK TO THE HAND "empty len ", e.len
+TALK TO THE HAND "sum(a) = ", sum(a), ", sum(a[1:3]) = ", sum(a[1:3])
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sum(s: []i32) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE total: i64
+    TWO WEEKS i FROM 0 UNTIL s.len
+        GET TO THE CHOPPER total GET UP s[i]
+    CHILL
+    I'LL BE BACK total
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// lens 6 3 2 2 6
+// mid 20 30 40; tail 40 50
+// ptrs 1 1 1 1
+// a = -1 10 20 333 40 51
+// dyn 2: 10 20
+// empty len 0
+// sum(a) = 453, sum(a[1:3]) = 30
+// EXPECT-STDOUT-END

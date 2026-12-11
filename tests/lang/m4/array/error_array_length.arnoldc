@@ -1,0 +1,25 @@
+// E0321 (M4 decision (b)): an array length must be a constant of at least
+// 1, so [0]T and [-1]T are errors, in a local, a global, a parameter, a
+// pointee and an element type (the Arnold alias included).
+// FLAGS: --error-limit=0
+HEY CHRISTMAS TREE g: [0]i32
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [0]i32
+HEY CHRISTMAS TREE b: [-1]u8
+HEY CHRISTMAS TREE c: *[0]i64
+HEY CHRISTMAS TREE d: [2][0]i32
+HEY CHRISTMAS TREE e: PHASED PLASMA RIFLE IN THE 0 WATT RANGE i32
+HEY CHRISTMAS TREE f: [1 - 1]i32
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY take(v: [0]bool)
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0321 @5
+// EXPECT-ERROR E0321 @8
+// EXPECT-ERROR E0321 @9
+// EXPECT-ERROR E0321 @10
+// EXPECT-ERROR E0321 @11
+// EXPECT-ERROR E0321 @12
+// EXPECT-ERROR E0321 @13
+// EXPECT-ERROR E0321 @16

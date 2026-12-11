@@ -6,12 +6,13 @@
  * sema_check (sema.h G1-G8, S1-S12 and the M3 guarantees S1'-S25),
  * lowering never reports user errors and never reads the dialect. The only
  * diagnostics it can produce are E0199 for constructs of later milestones
- * (address-of / dereference) and E0699 when an annotation that sema
- * guarantees is missing (an internal error, never a user error).
+ * and E0699 when an annotation that sema guarantees is missing (an
+ * internal error, never a user error). M4: sema.h S26-S41 as well.
  *
  * Files (§3.2): lower.c (functions, globals, statements and control flow:
  * if, loops, switch, break / continue, exit), lower_expr.c (expressions,
- * calls, chains).
+ * calls, chains), M4: lower_checks.c (bounds / slice / null checks; the
+ * ONLY place that knows the check mode).
  *
  * Hand-built ASTs (tests/unit/test_lower.c) may leave Expr.type and
  * Symbol.type NULL in LEGACY shapes: a NULL type means the legacy `int`
@@ -44,6 +45,10 @@ typedef struct Lowerer {
     Span stmt_span;   /* span given to the LStmts an expression appends (the
                          statement or chain step being lowered) */
     LoopCtx *loops;   /* M3: vec, the enclosing loops, innermost last */
+    bool checked;     /* M4: compiler_checks_enabled(c), set by lower_program;
+                         read ONLY by lower_checks.c */
+    Map sizeof_seen;  /* M4: Type* of every PUMPING IRON already in
+                         LProgram.sizeof_types */
 } Lowerer;
 
 /* E0199: a construct of a later milestone reached lowering (kept so that a
@@ -54,6 +59,19 @@ void lower_ice(Lowerer *L, Span span, const char *what);
 
 /* LType of a symbol (Symbol.type; NULL = the legacy int, LT_I32). lower.c. */
 LType lower_sym_ltype(const Symbol *sym);
+
+/* ---- lower_checks.c (M4; P3) -------------------------------------------------
+ * Every run-time access check goes through these three functions. Under
+ * --checked (L->checked) each appends one LS_CHECK with span `at` (the `[`,
+ * the `*` / OPEN YOUR MIND, or the `.`: the panic position); under
+ * --unchecked each does nothing. The operands must be pure LExprs that
+ * stay valid until the access they guard (spill them first when a later
+ * statement could change what they read); a check may be dropped when it
+ * is statically true (a constant index below a constant length, an LE_ADDR
+ * pointer). Division by zero is NOT here: ar_div_* always check it. */
+void lower_check_index(Lowerer *L, LExpr *index, LExpr *len, Span at);         /* 0 <= index < len */
+void lower_check_slice(Lowerer *L, LExpr *lo, LExpr *hi, LExpr *len, Span at); /* 0 <= lo <= hi <= len */
+void lower_check_null(Lowerer *L, LExpr *ptr, Span at);                        /* ptr != null */
 
 /* ---- lower.c: shared statement helpers -------------------------------------- */
 
@@ -76,6 +94,51 @@ typedef struct LTarget {
 LTarget lower_target(Lowerer *L, const Expr *name);
 LExpr *lower_target_load(Lowerer *L, LTarget t);
 void lower_target_store(Lowerer *L, LTarget t, LExpr *value, Span span);
+
+/* ---- M4 places (lower_expr.c) ----------------------------------------------------
+ * A place is an object that can be read, written or have its address taken
+ * (sema S28): a whole local or global variable (read with LE_LOCAL /
+ * LE_GLOBAL, written with LS_SET_LOCAL / LS_SET_GLOBAL, so a scalar local
+ * never has its address taken unless the program does), or memory at a pure
+ * LT_PTR address (LE_LOAD / LS_STORE). */
+typedef enum LPlaceKind { LPLACE_LOCAL, LPLACE_GLOBAL, LPLACE_MEM } LPlaceKind;
+
+typedef struct LPlace {
+    LPlaceKind kind;
+    uint32_t id;               /* LLocalId / LGlobalId */
+    LExpr *addr;               /* LPLACE_MEM: the address (pure, checks done) */
+    const struct Type *type;   /* the object's UNQUALIFIED type */
+    unsigned quals;            /* TQ_* of the object (a const local, a *const T
+                                  pointee, an element of a volatile array...) */
+} LPlace;
+
+/* Lower the place expression e (sema PL_PLACE, or an rvalue array that is
+ * indexed: copied into a temp). Appends the statements its address needs,
+ * left to right (bases, then each index), with their checks: bounds checks
+ * always, null checks of the pointers it goes through only when `access`
+ * (the place will be loaded or stored; not for SARAH CONNOR or slicing).
+ * Iterative over chains of dereferences and indexes. Returns false after an
+ * ICE (then *out is a dummy local place). */
+bool lower_place(Lowerer *L, const Expr *e, bool access, LPlace *out);
+/* The address of a place (an LE_ADDR for a whole variable); its sty is
+ * *Q T with the place's qualifiers. */
+LExpr *lower_place_addr(Lowerer *L, const LPlace *pl);
+LExpr *lower_place_load(Lowerer *L, const LPlace *pl);
+void lower_place_store(Lowerer *L, const LPlace *pl, LExpr *value, Span span);
+/* Make a place's address safe to use after statements that may write
+ * memory or locals (a right-hand side, call arguments): an LPLACE_MEM
+ * address that is not a temp or a constant address is evaluated into an
+ * LT_PTR temp now. */
+void lower_place_pin(Lowerer *L, LPlace *pl);
+/* e evaluated into a temp unless reading it twice is the same as reading it
+ * once (a constant, a temp, a constant address, a non-volatile local). */
+LExpr *lower_stable(Lowerer *L, LExpr *e);
+/* The zero value of sema type t (a constant; LE_ZERO for pointers and
+ * aggregates). */
+LExpr *lower_zero_of(Lowerer *L, const struct Type *t);
+/* A global's initialiser (sema S36) as a constant LExpr tree of the
+ * global's type, or NULL after an ICE. */
+LExpr *lower_global_init(Lowerer *L, const Expr *init, const struct Type *gty);
 
 /* ---- lower_expr.c ----------------------------------------------------------- */
 
@@ -135,5 +198,9 @@ LLocalId lower_name_local(Lowerer *L, const Expr *name);
  * one per step (each with the step's span) and returns the temp holding the
  * result (0 after an ICE). */
 LTempId lower_chain(Lowerer *L, const Expr *chain, LType acc);
+/* M4: the same with the accumulator's sema type (required when acc is
+ * LT_PTR or LT_AGG; pointer steps GET UP / GET DOWN are pointer
+ * arithmetic). */
+LTempId lower_chain_sty(Lowerer *L, const Expr *chain, LType acc, const struct Type *sty);
 
 #endif

@@ -1,0 +1,79 @@
+global [4]i32 @ga                       ; 9:1
+
+func main() void                        ; 10:1
+  local *i32 $p                         ; 11:20
+  local []i32 $s                        ; 12:20
+  local str $t                          ; 13:20
+  local []i32 $u                        ; 19:20
+  local []i32 $h                        ; 20:20
+  temp %t1 i32
+  temp %t2 *i32
+  temp %t3 i32
+  temp %t4 []i32
+  temp %t5 i32
+  temp %t6 *i32
+  temp %t7 i32
+  temp %t8 i32
+  temp %t9 *i32
+  temp %t10 str
+  temp %t11 i32
+  temp %t12 *i32
+  temp %t13 i32
+  temp %t14 *i32
+  temp %t15 i32
+  temp %t16 *i32
+  temp %t17 i32
+  temp %t18 i32
+  temp %t19 *i32
+  set $p = (ptradd (elems (addr @ga)) (i64 1)) ; 11:1
+  set $s = (slice []i32 (ptradd (elems (addr @ga)) (i64 1)) (sub usize (usize 4) (usize 1))) ; 12:1
+  set $t = (strlit str "abc")           ; 13:1
+  call %t1 = k((i32 1))                 ; 14:1
+  check index %t1 (usize 4)             ; 14:22
+  set %t2 = (ptradd (elems (addr @ga)) %t1) ; 14:1
+  call %t3 = k((i32 2))                 ; 14:1
+  store %t2 = %t3                       ; 14:1
+  set %t4 = $s                          ; 15:1
+  call %t5 = k((i32 2))                 ; 15:1
+  check index %t5 (field len %t4)       ; 15:21
+  set %t6 = (ptradd (field ptr %t4) %t5) ; 15:1
+  set %t7 = (load %t6)                  ; 15:1
+  call %t8 = k((i32 4))                 ; 15:1
+  store %t6 = (add i32 %t7 %t8)         ; 15:1
+  check null $p                         ; 16:20
+  set %t9 = $p                          ; 16:1
+  set %t10 = $t                         ; 16:1
+  call %t11 = k((i32 0))                ; 16:1
+  check index %t11 (field len %t10)     ; 16:46
+  store %t9 = (conv i32 (load (ptradd (field ptr %t10) %t11))) ; 16:1
+  set %t12 = $p                         ; 17:1
+  call %t13 = k((i32 1))                ; 17:1
+  check null %t12                       ; 17:23
+  set %t14 = (ptradd %t12 %t13)         ; 17:1
+  call %t15 = k((i32 7))                ; 17:1
+  store %t14 = %t15                     ; 17:1
+  set %t16 = $p                         ; 19:1
+  call %t17 = k((i32 2))                ; 19:1
+  set $u = (slice []i32 %t16 (conv usize %t17)) ; 19:1
+  call %t18 = k((i32 3))                ; 20:1
+  alloc %t19 = i32 %t18                 ; 20:43
+  set $h = (slice []i32 %t19 (conv usize %t18)) ; 20:1
+  print_ptr (conv *i32 (usize 16))      ; 21:1
+  print_str " "                         ; 21:1
+  print_bytes $t                        ; 21:1
+  print_str " "                         ; 21:1
+  print_int (field len $u)              ; 21:1
+  print_str " "                         ; 21:1
+  print_int (load (ptradd (elems (addr @ga)) (i64 1))) ; 21:1
+  print_int (load (ptradd (elems (addr @ga)) (i64 2))) ; 21:1
+  print_int (load (ptradd (elems (addr @ga)) (i64 3))) ; 21:1
+  print_str " "                         ; 21:1
+  print_int (field len $h)              ; 21:1
+  print_newline                         ; 21:1
+  free (field ptr $h)                   ; 22:1
+  set $h = (zero []i32)                 ; 22:1
+  return                                ; 23:1
+
+func k(i32 $v) i32                      ; 25:1
+  return $v                             ; 26:5
+  return (i32 0)                        ; 27:1

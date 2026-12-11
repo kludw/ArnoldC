@@ -1,0 +1,36 @@
+// const (M4 decision (b)): *const T reads but does not write; &k of a
+// `const T` variable is *const T; *T converts implicitly to *const T (also
+// as an argument); a const local takes a run-time initialiser; EVERYTHING
+// FREEZES is the alias of const; a const array is readable and its
+// elements' addresses are *const T; a *const T variable itself may be
+// repointed.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 4
+HEY CHRISTMAS TREE k: const i32 YOU SET US UP x GET UP 1
+HEY CHRISTMAS TREE ck: *const i32 YOU SET US UP &k
+HEY CHRISTMAS TREE cx: *EVERYTHING FREEZES i32 YOU SET US UP &x
+TALK TO THE HAND "*ck = ", *ck, ", *cx = ", *cx
+GET TO THE CHOPPER x HERE IS MY INVITATION 40
+TALK TO THE HAND "*cx = ", *cx, ", total = ", total(&x, &k)
+HEY CHRISTMAS TREE frozen: EVERYTHING FREEZES [3]i32 YOU SET US UP {1, 2, 3}
+TALK TO THE HAND "frozen[2] = ", frozen[2], ", len ", frozen.len
+HEY CHRISTMAS TREE fp: *const i32 YOU SET US UP &frozen[1]
+TALK TO THE HAND "*fp = ", *fp
+GET TO THE CHOPPER ck HERE IS MY INVITATION cx
+TALK TO THE HAND "*ck = ", *ck
+HEY CHRISTMAS TREE cpc: const *const i32 YOU SET US UP ck
+TALK TO THE HAND "*cpc = ", *cpc
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY total(a: *const i32, b: *const i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK *a GET UP *b
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// *ck = 5, *cx = 4
+// *cx = 40, total = 45
+// frozen[2] = 3, len 3
+// *fp = 2
+// *ck = 40
+// *cpc = 40
+// EXPECT-STDOUT-END

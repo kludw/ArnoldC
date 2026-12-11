@@ -1,0 +1,41 @@
+// Global arrays (M4 deliverable, S36): brace-initialised (partially, rest
+// zero), @PLAIN ZERO and uninitialised (zero), a [N]u8 from a string
+// literal (NUL-padded), an array of pointers to globals, a global slice
+// viewing a whole global array, and functions sharing them.
+HEY CHRISTMAS TREE primes: [8]i32 YOU SET US UP {2, 3, 5, 7, 11}
+HEY CHRISTMAS TREE zeros: [4]i64 YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE plain: [3]u8
+HEY CHRISTMAS TREE word: [6]u8 YOU SET US UP "abc"
+HEY CHRISTMAS TREE ga: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE gb: i32 YOU SET US UP 2
+HEY CHRISTMAS TREE ptrs: [2]*i32 YOU SET US UP {&ga, &gb}
+HEY CHRISTMAS TREE view: []i32 YOU SET US UP primes
+
+IT'S SHOWTIME
+TALK TO THE HAND "primes ", primes[0], primes[1], primes[2], primes[3], primes[4], primes[5], primes[6], primes[7]
+TALK TO THE HAND "zeros ", zeros[0], zeros[3], ", plain ", plain[0], plain[2]
+TALK TO THE HAND "word ", word[0], " ", word[2], " ", word[3], " ", word[5]
+GET TO THE CHOPPER *ptrs[1] GET UP 40
+TALK TO THE HAND "gb = ", gb, ", *ptrs[0] = ", *ptrs[0]
+DO IT NOW bump_all()
+TALK TO THE HAND "primes ", primes[0], " ", primes[1], " ", primes[7]
+TALK TO THE HAND "view ", view.len, ": ", view[1], " ", view[2], " ", view[3]
+GET TO THE CHOPPER view[1] HERE IS MY INVITATION 0
+TALK TO THE HAND "primes[1] = ", primes[1]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY bump_all()
+    TWO WEEKS i FROM 0 UNTIL primes.len
+        IT'S TURBO TIME primes[i]
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// primes 235711000
+// zeros 00, plain 00
+// word 97 99 0 0
+// gb = 42, *ptrs[0] = 1
+// primes 3 4 1
+// view 8: 4 6 8
+// primes[1] = 0
+// EXPECT-STDOUT-END

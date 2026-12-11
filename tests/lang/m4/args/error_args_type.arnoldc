@@ -1,0 +1,7 @@
+// main's parameter must be declared `name: []str` (E0339), an untyped one
+// included (error_args_untyped.arnoldc).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []i32
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0339 @5

@@ -542,7 +542,8 @@ static void jv_stmt(JvmSim *v, const Stmt *st) {
     case STMT_CONTINUE:
     case STMT_SWITCH:
     case STMT_EXIT:
-        return; /* M3 forms never reach the --std=t1 replay (E0109) */
+    case STMT_FREE:
+        return; /* M3 / M4 forms never reach the --std=t1 replay (E0109) */
     }
 }
 

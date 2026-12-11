@@ -3,8 +3,11 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "compiler.h"
+#include "util/vec.h"
 
 static void add_scalar(TypeTable *tt, Interner *strs, TypeKind kind, const char *name, uint32_t size) {
     Type *t = &tt->scalars[kind];
@@ -13,6 +16,7 @@ static void add_scalar(TypeTable *tt, Interner *strs, TypeKind kind, const char 
     t->size = size;
     t->align = size ? size : 1;
     t->id = tt->next_id++;
+    t->unqual = t;
 }
 
 static void add_name(TypeTable *tt, Interner *strs, const char *name, TypeKind kind) {
@@ -43,6 +47,7 @@ const TypeTable *types_get(Compiler *c) {
     add_scalar(tt, s, TY_UNTYPED_BOOL, "untyped boolean constant", 0);
     add_scalar(tt, s, TY_UNTYPED_FLOAT, "untyped floating-point constant", 0);
     add_scalar(tt, s, TY_UNTYPED_STR, "string literal", 0);
+    add_scalar(tt, s, TY_UNTYPED_ZERO, "@PLAIN ZERO", 0);
     add_scalar(tt, s, TY_POISON, "<error>", 0);
     /* The universe of type names. M3 adds f32, f64 and void (void is valid
      * only as a return type: sema reports E0307 elsewhere). Until the M3
@@ -63,8 +68,241 @@ const TypeTable *types_get(Compiler *c) {
     add_name(tt, s, "f32", TY_F32);
     add_name(tt, s, "f64", TY_F64);
     add_name(tt, s, "void", TY_VOID);
+    /* M4: str, the one structural singleton (parse_type.c reports E0199 for
+     * the name until the M4 parser lands, so this changes nothing before) */
+    map_init(&tt->structural, &c->arena);
+    {
+        Type *str = ARENA_NEW(&c->arena, Type);
+        str->kind = TY_STR;
+        str->name = intern_cstr(s, "str");
+        str->size = 2u * (TYPE_PTR_BITS / 8u);
+        str->align = TYPE_PTR_BITS / 8u;
+        str->id = tt->next_id++;
+        str->unqual = str;
+        tt->str = str;
+        map_put(&tt->by_name, str->name, str);
+    }
     c->types = tt;
     return tt;
+}
+
+/* ---- M4: structural types ---------------------------------------------------------- */
+
+static TypeTable *table(Compiler *c) {
+    types_get(c);
+    return c->types;
+}
+
+/* prefix + inner name, bounded by TYPE_NAME_MAX (types.h NAMES). */
+static StrId bounded_name(Compiler *c, const char *prefix, const char *inner) {
+    size_t lp = strlen(prefix), li = strlen(inner);
+    char buf[TYPE_NAME_MAX + 8];
+    if (lp + li <= TYPE_NAME_MAX) {
+        memcpy(buf, prefix, lp);
+        memcpy(buf + lp, inner, li);
+        return compiler_intern(c, buf, lp + li);
+    }
+    {
+        /* keep the first half and the last half around "..." */
+        const size_t half = (TYPE_NAME_MAX - 3u) / 2u;
+        size_t n = 0, take;
+        char *joined = arena_printf(&c->scratch, "%s%s", prefix, inner);
+        size_t lj = lp + li;
+        take = half;
+        memcpy(buf, joined, take);
+        n = take;
+        memcpy(buf + n, "...", 3);
+        n += 3;
+        memcpy(buf + n, joined + lj - half, half);
+        n += half;
+        return compiler_intern(c, buf, n);
+    }
+}
+
+/* Look up or create the structural type with hash-consing key `key`. */
+static Type *intern_type(Compiler *c, const char *key, bool *created) {
+    TypeTable *tt = table(c);
+    StrId k = compiler_intern(c, key, strlen(key));
+    Type *t = (Type *)map_get(&tt->structural, k);
+    *created = false;
+    if (t) return t;
+    t = ARENA_NEW(&c->arena, Type);
+    memset(t, 0, sizeof *t);
+    t->id = tt->next_id++;
+    t->unqual = t;
+    map_put(&tt->structural, k, t);
+    *created = true;
+    return t;
+}
+
+const Type *type_ptr(Compiler *c, const Type *pointee) {
+    char key[32];
+    bool created;
+    Type *t;
+    if (!pointee) return NULL;
+    snprintf(key, sizeof key, "P%u", (unsigned)pointee->id);
+    t = intern_type(c, key, &created);
+    if (created) {
+        t->kind = TY_PTR;
+        t->elem = pointee;
+        t->size = TYPE_PTR_BITS / 8u;
+        t->align = TYPE_PTR_BITS / 8u;
+        t->name = bounded_name(c, "*", type_name(pointee));
+    }
+    return t;
+}
+
+const Type *type_array(Compiler *c, const Type *elem, uint64_t count) {
+    char key[48], prefix[32];
+    bool created;
+    Type *t;
+    if (!elem || count == 0 || elem->size == 0) return NULL;
+    if (count > TYPE_MAX_OBJECT_SIZE / elem->size) return NULL;
+    snprintf(key, sizeof key, "A%llu:%u", (unsigned long long)count, (unsigned)elem->id);
+    t = intern_type(c, key, &created);
+    if (created) {
+        t->kind = TY_ARRAY;
+        t->elem = elem;
+        t->count = count;
+        t->size = count * elem->size;
+        t->align = elem->align;
+        snprintf(prefix, sizeof prefix, "[%llu]", (unsigned long long)count);
+        t->name = bounded_name(c, prefix, type_name(elem));
+    }
+    return t;
+}
+
+const Type *type_slice(Compiler *c, const Type *elem) {
+    char key[32];
+    bool created;
+    Type *t;
+    if (!elem) return NULL;
+    snprintf(key, sizeof key, "S%u", (unsigned)elem->id);
+    t = intern_type(c, key, &created);
+    if (created) {
+        t->kind = TY_SLICE;
+        t->elem = elem;
+        t->size = 2u * (TYPE_PTR_BITS / 8u);
+        t->align = TYPE_PTR_BITS / 8u;
+        t->name = bounded_name(c, "[]", type_name(elem));
+    }
+    return t;
+}
+
+const Type *type_str(Compiler *c) { return table(c)->str; }
+
+const Type *type_qualified(Compiler *c, const Type *base, unsigned quals) {
+    char key[32];
+    bool created;
+    Type *t;
+    const Type *u;
+    if (!base) return NULL;
+    quals = (quals | base->quals) & (unsigned)(TQ_CONST | TQ_VOLATILE);
+    u = type_unqual(base);
+    if (quals == 0) return u;
+    if (u->kind >= TY_UNTYPED_INT && u->kind <= TY_POISON) return base;
+    if (quals == base->quals) return base;
+    snprintf(key, sizeof key, "Q%u:%u", quals, (unsigned)u->id);
+    t = intern_type(c, key, &created);
+    if (created) {
+        uint32_t id = t->id;     /* assigned by intern_type */
+        *t = *u;                 /* same kind, size, align, elem, count */
+        t->id = id;
+        t->quals = (uint8_t)quals;
+        t->unqual = u;
+        t->name = bounded_name(c,
+                               quals == (TQ_CONST | TQ_VOLATILE) ? "const volatile "
+                               : quals == TQ_CONST               ? "const "
+                                                                 : "volatile ",
+                               type_name(u));
+    }
+    return t;
+}
+
+/* Parse one prefix of a canonical spelling at *s: "*", "[]", "[N]",
+ * "const ", "volatile ". Returns its kind letter ('P', 'S', 'A', 'Q') or 0. */
+static char spelling_prefix(const char **s, uint64_t *n, unsigned *quals) {
+    const char *p = *s;
+    if (*p == '*') {
+        *s = p + 1;
+        return 'P';
+    }
+    if (p[0] == '[' && p[1] == ']') {
+        *s = p + 2;
+        return 'S';
+    }
+    if (*p == '[') {
+        uint64_t v = 0;
+        p++;
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') {
+            if (v > (UINT64_MAX - 9u) / 10u) return 0;
+            v = v * 10u + (uint64_t)(*p - '0');
+            p++;
+        }
+        if (*p != ']') return 0;
+        *n = v;
+        *s = p + 1;
+        return 'A';
+    }
+    if (strncmp(p, "const ", 6) == 0 || strncmp(p, "volatile ", 9) == 0) {
+        unsigned q = 0;
+        for (;;) {
+            if (strncmp(p, "const ", 6) == 0) {
+                q |= TQ_CONST;
+                p += 6;
+            } else if (strncmp(p, "volatile ", 9) == 0) {
+                q |= TQ_VOLATILE;
+                p += 9;
+            } else {
+                break;
+            }
+        }
+        *quals = q;
+        *s = p;
+        return 'Q';
+    }
+    return 0;
+}
+
+const Type *type_from_spelling(Compiler *c, const char *spelling) {
+    typedef struct Pre {
+        char kind;
+        uint64_t n;
+        unsigned quals;
+    } Pre;
+    Pre *pres = NULL;
+    const char *s = spelling;
+    const Type *t;
+    size_t i;
+    if (!s) return NULL;
+    for (;;) {
+        Pre pr;
+        pr.n = 0;
+        pr.quals = 0;
+        pr.kind = spelling_prefix(&s, &pr.n, &pr.quals);
+        if (!pr.kind) break;
+        vec_push(&c->scratch, pres, pr);
+    }
+    {
+        const TypeTable *tt = types_get(c);
+        StrId name = compiler_intern(c, s, strlen(s));
+        t = type_lookup(tt, name);
+        /* pseudo types by their names ("string literal", "@PLAIN ZERO",
+         * "untyped integer constant", ...), unprefixed only */
+        for (i = 0; !t && vec_len(pres) == 0 && i < TY_SCALAR_COUNT; i++)
+            if (tt->scalars[i].name == name) t = &tt->scalars[i];
+    }
+    for (i = vec_len(pres); t && i-- > 0;) {
+        switch (pres[i].kind) {
+        case 'P': t = type_ptr(c, t); break;
+        case 'S': t = type_slice(c, t); break;
+        case 'A': t = type_array(c, t, pres[i].n); break;
+        case 'Q': t = type_qualified(c, t, pres[i].quals); break;
+        default: t = NULL; break;
+        }
+    }
+    return t;
 }
 
 const Type *type_scalar(const TypeTable *tt, TypeKind kind) {

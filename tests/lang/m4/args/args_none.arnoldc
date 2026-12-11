@@ -1,0 +1,7 @@
+// With no arguments, args holds only the program path (args.len == 1).
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND args.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 1

@@ -1,0 +1,36 @@
+// A null dereference (M4 decision (m)): under --checked (the default at
+// -O0) the access panics with `null dereference` at the `*`; under
+// --unchecked (the default at -O1 and -O2) the load reaches the runtime's
+// SIGSEGV handler, which reports `null dereference` (fault address below
+// 4096) without a position. Exit status 1 either way, output flushed. The
+// pointer is null only at run time (it depends on the argument count).
+// MODE O0:
+// MODE O1: -O1
+// MODE O2: -O2
+// MODE O2-checked: -O2 --checked
+// MODE O0-unchecked: -O0 --unchecked
+// The unchecked modes rely on the runtime's SIGSEGV handler, which is not
+// installed under sanitizers; the checked ones run sanitized.
+// [O1] NO-SANITIZE
+// [O2] NO-SANITIZE
+// [O0-unchecked] NO-SANITIZE
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE p: *i32
+BECAUSE I'M GOING TO SAY PLEASE args.len > 100
+    GET TO THE CHOPPER p HERE IS MY INVITATION &x
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "before"
+TALK TO THE HAND OPEN YOUR MIND p
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// [O0] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [O0] EXPECT-STDERR-CONTAINS: null_dereference.arnoldc:25:18)
+// [O2-checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [O2-checked] EXPECT-STDERR-CONTAINS: null_dereference.arnoldc:25:18)
+// [O1] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference
+// [O2] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference
+// [O0-unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

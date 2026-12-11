@@ -1,0 +1,19 @@
+// An out-of-bounds index panics (§8 M4 exit, §7): with checks on (the
+// default at -O0, or --checked) the program stops at the `[` with
+// `index out of bounds: index I, length N (file:line:col)` and exit status
+// 1, after printing what came before. (At -O1 / -O2 checks are off by
+// default and such an access is undefined, as in C.)
+IT'S SHOWTIME
+HEY CHRISTMAS TREE squad: [3]str YOU SET US UP {"Dutch", "Dillon", "Mac"}
+TWO WEEKS i FROM 0 UNTIL 4
+    TALK TO THE HAND "Get to the choppa, ", squad[i]
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// Get to the choppa, Dutch
+// Get to the choppa, Dillon
+// Get to the choppa, Mac
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (
+// EXPECT-STDERR-CONTAINS: out_of_bounds.arnoldc:9:50)

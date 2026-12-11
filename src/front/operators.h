@@ -44,7 +44,8 @@ typedef enum OpPrec {
     PREC_ADD,       /* + - */
     PREC_MUL,       /* * / % */
     PREC_PREFIX,    /* - ! ~ & * (prefix) */
-    PREC_POSTFIX    /* call, index, member (M3/M4) */
+    PREC_POSTFIX    /* call (M3), index, slice, member (M4): parse_expr.c's postfix
+                       loop, not operators.def rows */
 } OpPrec;
 
 typedef enum OpAssoc { ASSOC_LEFT, ASSOC_RIGHT, ASSOC_NONASSOC } OpAssoc;
@@ -96,7 +97,7 @@ bool binop_compound_ok(BinOp op);
  * opcode: fix-its, `fmt --arnold`, -Wsymbols, messages. */
 TokenKind binop_phrase(BinOp op);
 TokenKind binop_symbol(BinOp op);
-TokenKind unop_phrase(UnaryOp op);   /* TK_GET_DOWN, TK_NOT_TO_BE, ...; TK_NONE before M4 for & * */
+TokenKind unop_phrase(UnaryOp op);   /* TK_GET_DOWN, TK_NOT_TO_BE, ...; M4: TK_SARAH_CONNOR, TK_OPEN_YOUR_MIND */
 TokenKind unop_symbol(UnaryOp op);   /* TK_MINUS, TK_BANG, TK_TILDE, TK_AMP, TK_STAR */
 
 #endif

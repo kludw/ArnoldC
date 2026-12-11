@@ -1,0 +1,69 @@
+// Evaluation order of assignments (§4.2, M4 decision (n)): the target's
+// address first (base, then each index left to right), then the
+// right-hand side, then the store. Every helper prints its name when it
+// runs; idx() returns an index, val() a value, and set_i() changes the
+// global index variable i, which the target already read.
+HEY CHRISTMAS TREE a: [4]i32
+HEY CHRISTMAS TREE m: [3][3]i32
+HEY CHRISTMAS TREE i: i64 YOU SET US UP 1
+
+IT'S SHOWTIME
+GET TO THE CHOPPER a[idx("t", 2)] HERE IS MY INVITATION val("rhs", 5)
+TALK TO THE HAND "a[2] = ", a[2]
+GET TO THE CHOPPER m[idx("row", 1)][idx("col", 2)] HERE IS MY INVITATION val("rhs1", 1) GET UP val("rhs2", 2)
+TALK TO THE HAND "m[1][2] = ", m[1][2]
+GET TO THE CHOPPER a[i] HERE IS MY INVITATION set_i(3)
+TALK TO THE HAND "a[1] = ", a[1], ", a[3] = ", a[3], ", i = ", i
+GET TO THE CHOPPER a[i] GET UP set_i(0)
+TALK TO THE HAND "a[3] = ", a[3], ", a[0] = ", a[0]
+GET TO THE CHOPPER a[idx("ce", 0)] YOU'RE FIRED val("cr", 7)
+TALK TO THE HAND "a[0] = ", a[0]
+IT'S TURBO TIME a[idx("inc", 0)]
+HE'LL LIVE m[idx("dr", 1)][idx("dc", 2)]
+TALK TO THE HAND "a[0] = ", a[0], ", m[1][2] = ", m[1][2]
+GET YOUR ASS TO MARS a[idx("mars-target", 1)]
+DO IT NOW val("mars-call", idx("mars-arg", 9))
+TALK TO THE HAND "a[1] = ", a[1]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY idx(name: str, k: i64) GIVE THESE PEOPLE AIR i64
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK k
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY val(name: str, v: i64) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, v)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY set_i(v: i64) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "  set_i ", v
+    GET TO THE CHOPPER i HERE IS MY INVITATION v
+    I'LL BE BACK 10
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//   t
+//   rhs
+// a[2] = 5
+//   row
+//   col
+//   rhs1
+//   rhs2
+// m[1][2] = 3
+//   set_i 3
+// a[1] = 10, a[3] = 0, i = 3
+//   set_i 0
+// a[3] = 10, a[0] = 0
+//   ce
+//   cr
+// a[0] = 0
+//   inc
+//   dr
+//   dc
+// a[0] = 1, m[1][2] = 2
+//   mars-target
+//   mars-arg
+//   mars-call
+// a[1] = 9
+// EXPECT-STDOUT-END

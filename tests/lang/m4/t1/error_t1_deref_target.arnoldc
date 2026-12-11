@@ -1,0 +1,11 @@
+// --std=t1 rejects every M4-only construct with E0109 ("not part of ArnoldC
+// 1.x", M4 decision (a)): a dereference as the GET TO THE CHOPPER target.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 1
+GET TO THE CHOPPER *x
+HERE IS MY INVITATION 2
+ENOUGH TALK
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @7

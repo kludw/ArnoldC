@@ -1,0 +1,17 @@
+// The array branch of an IF IT BLEEDS that meets a slice converts like any
+// [N]T -> []T: a temporary array cannot be sliced (E0335), nor can a const
+// one (E0325) - ternary_array_and_slice.arnoldc has the valid forms.
+// FLAGS: --error-limit=0
+LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR [3]i32
+    I'LL BE BACK {7, 8, 9}
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE s: []i32
+HEY CHRISTMAS TREE c: bool YOU SET US UP args.len < 5
+HEY CHRISTMAS TREE ca: const [3]i32
+HEY CHRISTMAS TREE x: []i32 YOU SET US UP IF IT BLEEDS c WE CAN KILL IT f() BULLSHIT s
+HEY CHRISTMAS TREE y: []i32 YOU SET US UP IF IT BLEEDS c WE CAN KILL IT s BULLSHIT ca
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0335 @13:73
+// EXPECT-ERROR E0325 @14:84

@@ -270,6 +270,166 @@
  * %g that reads back; nan inf -inf -0), print_float [stderr] e, set @g = e,
  * switch e [k -> Ln, ...] default Lm, exit e.
  */
+/*
+ * M4 LOWERING CONTRACT ("POINT BLANK"; input: sema.h S26-S40 in addition to
+ * the above; P3 owns lower.c, lower_expr.c, the new lower_checks.c,
+ * lir_dump.c, emit_c.c and the new emit_types.c).
+ *   types      LT_PTR (any pointer) and LT_AGG (an array wrapper, a slice or
+ *              str, passed and copied BY VALUE as a C struct) join the
+ *              scalar LTypes. Every LExpr, LVar, LGlobal, temp and LFunc
+ *              return of type LT_PTR or LT_AGG carries its sema Type in
+ *              `sty` (emit_c spells the C type from it: emit_c_type); for
+ *              scalars sty may be NULL. ltype_of maps TY_PTR -> LT_PTR,
+ *              TY_ARRAY / TY_SLICE / TY_STR -> LT_AGG. Every sty is
+ *              UNQUALIFIED at the top level (qualifiers below a pointer
+ *              stay: *const u8); the top-level qualifiers of a declared
+ *              local / parameter / global are LVar.quals / LGlobal.quals
+ *              (emit_c keeps `volatile`, drops `const`).
+ *   places     an assignable place lowers to its ADDRESS, a pure LT_PTR
+ *              LExpr built from:
+ *                LE_ADDR        &local / &global / &temp (a whole object)
+ *                LE_ARRAY_ELEMS p: *[N]T -> *T (its first element)
+ *                LE_PTR_ADD     p + i (elements, i any integer type)
+ *                LE_FIELD PTR   s.ptr of a slice / str VALUE
+ *                (and any pointer-valued expression: *p is the place at p)
+ *              e.g. a[i] (a: local [N]T) = LE_PTR_ADD(LE_ARRAY_ELEMS(
+ *              LE_ADDR(a)), i); s[i] (s: []T) = LE_PTR_ADD(LE_FIELD(s,
+ *              PTR), i); p[i] = LE_PTR_ADD(p, i); *p = p. A plain local /
+ *              global target may keep using LS_SET_LOCAL / LS_SET_GLOBAL
+ *              (whole-object stores, aggregates included: C struct
+ *              assignment), and reads of whole locals stay LE_LOCAL.
+ *              Reading a place through its address is LE_LOAD, writing it
+ *              LS_STORE (volatile_ set when the place is PL_VOLATILE).
+ *   rvalue     an EXPR_INDEX of an array that is not a place (f()[i]) spills
+ *   arrays     the array value into a temp and indexes LE_ADDR(temp).
+ *   order      (§4.2, S29) GET TO THE CHOPPER lv ... : lower lv's address
+ *              (base, then each index left to right, each operand that
+ *              needs statements evaluated at its position, earlier ones
+ *              spilled first, as for operators), INCLUDING its checks; if
+ *              the right-hand side needs statements, spill the address
+ *              (LT_PTR temp) first; then the right-hand side; then
+ *              LS_STORE. Compound / ++ / --: the address once, LE_LOAD,
+ *              the right-hand side, LS_STORE. GET YOUR ASS TO MARS lv:
+ *              lv's address (with checks, spilled) before the call's
+ *              arguments, LS_STORE after the call. YOU'VE JUST BEEN ERASED
+ *              lv: address, LE_LOAD, LS_FREE, LS_STORE of LE_ZERO.
+ *   checks     every run-time check goes through lower_checks.c
+ *              (lower_internal.h), which appends LS_CHECK under --checked
+ *              (Lowerer.checked = compiler_checks_enabled) and nothing under
+ *              --unchecked; lowering never tests the mode itself:
+ *                ACHK_BOUNDS index i of length n: LS_CHECK LCHK_INDEX
+ *                  (i, n) right after i is evaluated, before the access
+ *                  (n: the constant N, or LE_FIELD LEN of the slice / str
+ *                  value, which is spilled first when it is not a local);
+ *                ACHK_BOUNDS slice [lo:hi] of length n: LCHK_SLICE (lo,
+ *                  hi, n) after both bounds (omitted lo = 0, hi = n);
+ *                null: LCHK_NULL (p) before every LE_LOAD / LS_STORE
+ *                  through a pointer that is not an LE_ADDR (dereference,
+ *                  p[i] on a pointer, auto-deref member load), at the
+ *                  position the address is computed (for targets: before
+ *                  the right-hand side). &*p, &p[i] and p[lo:hi] check
+ *                  nothing; p.len on *[N]T is the constant N (no load).
+ *              Span of an LS_CHECK: the `[` of the index / slice, the
+ *              `*` / OPEN YOUR MIND of a dereference, the `.` of a member
+ *              (the panic's line:col, §7). Division by zero is unchanged
+ *              (ar_div_*, always).
+ *   conv       EXPR_CONV pointer -> pointer ('Q' 'V' 'O') and EXPR_CAST
+ *              ('X'): LE_CONV LT_PTR -> LT_PTR (a C cast); pointer ->
+ *              usize / isize and back ('Y' 'U'): LE_CONV (emit_c goes
+ *              through uintptr_t); pointer -> bool (conditions, logical
+ *              operands): LE_CONV to LT_BOOL (!= null) or the pointer
+ *              itself as an LS_BRANCH condition; [N]T place -> []T ('A'):
+ *              LE_MAKE_SLICE(LE_ARRAY_ELEMS(address), N); []u8 -> str
+ *              ('E'): LE_MAKE_SLICE(LE_CONV(*const u8, LE_FIELD PTR),
+ *              LE_FIELD LEN) over a spilled slice. LE_CONV never has an
+ *              LT_AGG operand or result.
+ *   literals   EXPR_STRING typed str -> LE_STRLIT (LT_AGG, sty str);
+ *              *const u8 -> LE_STRLIT (LT_PTR); [N]u8 (initialiser) ->
+ *              LE_STRLIT (LT_AGG, sty [N]u8: the bytes, NUL-padded).
+ *              EXPR_ZERO -> LE_ZERO of its type. EXPR_BRACE -> LE_ARRAY_LIT
+ *              (elements left to right, nested literals nested, missing
+ *              trailing elements zero). EXPR_SIZEOF / .len of an array are
+ *              folded by sema (cv.known, usize): lower_const.
+ *   pointer    LE_PTR_ADD for + and - with an integer (- negates: emit
+ *   arithmetic `p - (ptrdiff_t)i`; a BIN_SUB flag in ptr_add.sub);
+ *              *T - *T: LE_BINARY BIN_SUB of type LT_ISIZE over two LT_PTR
+ *              operands (element distance); comparisons: LE_BINARY of
+ *              LT_BOOL over two LT_PTR operands (emit_c compares the
+ *              addresses as uintptr_t). ++ / -- / += / -= on a pointer
+ *              place: LE_PTR_ADD.
+ *   heap       REMEMBER IT FOR YOU WHOLESALE(T) -> LS_ALLOC dst (LT_PTR
+ *              temp, sty *T), count NULL; (T, n) -> LS_ALLOC with count n
+ *              (its own integer type), then LE_MAKE_SLICE(dst, (usize)n)
+ *              with n spilled first. The span is the phrase (out-of-memory
+ *              panic position). YOU'VE JUST BEEN ERASED: LS_FREE of the
+ *              pointer (a slice: its LE_FIELD PTR), then store LE_ZERO.
+ *   print      a pointer argument -> LS_PRINT_PTR; a str argument that is
+ *              not a literal -> LS_PRINT_BYTES (the bytes, NULs
+ *              included); string literals keep LS_PRINT_STR.
+ *   main args  a main with `args: []str` has nparams == 1 (an LT_AGG param,
+ *              sty []str); emit_c's C main passes ar_args().
+ *   globals    LGlobal.init (M4): NULL (zero) or a CONSTANT LExpr tree
+ *              built only from LE_INT, LE_FLOAT, LE_ZERO, LE_STRLIT,
+ *              LE_ARRAY_LIT, LE_ADDR of a global, LE_ARRAY_ELEMS /
+ *              LE_PTR_ADD with constant indexes over those, LE_MAKE_SLICE
+ *              of such an address and a constant length, LE_CONV between
+ *              pointer types: exactly what a C static initialiser accepts
+ *              (sema S36 guarantees nothing else reaches a global).
+ *   depth      the M2 rule holds: lowering spills any LExpr taller than
+ *              LIR_MAX_EXPR_DEPTH; LE_ARRAY_LIT counts as one level above
+ *              its tallest element, and an array literal with more than
+ *              LIR_MAX_ARRAY_LIT elements is built in a temp element by
+ *              element (LS_STORE through LE_PTR_ADD) instead.
+ *   labels     unchanged (LS_CHECK is not control flow: it panics or falls
+ *              through).
+ * DUMP (lir_dump.c, P3 chooses the exact text): one form per new kind, e.g.
+ *   (addr v), (addr @g), (elems e), (ptradd e i), (load e), (field ptr e),
+ *   (slice e n), (zero T), (str "..."), (array T e1 e2 ...); statements
+ *   store e = v, check index i n / check slice lo hi n / check null p,
+ *   alloc %t = T [n], free e, print_ptr [stderr] e, print_bytes [stderr] e.
+ * AS IMPLEMENTED (P3: lower_expr.c "M4" section, lower.c, lower_checks.c;
+ * dumps and runs in test_lower.c test_m4_pipeline):
+ *   - places: lower_place (lower_internal.h) walks a chain of
+ *     dereferences and indexes ITERATIVELY (outermost collected first, then
+ *     lowered inside out), so `***p` or `a[0][0]...[0]` never recurse once
+ *     per level; a whole variable stays LE_LOCAL / LE_GLOBAL /
+ *     LS_SET_LOCAL / LS_SET_GLOBAL; an rvalue array that is indexed lives in
+ *     a temp (LE_ADDR LADDR_TEMP). The address sty carries the place's
+ *     qualifiers (*volatile T, *const T: the C pointer types then make
+ *     every access volatile, and a const place is never stored to);
+ *   - checks: bounds checks wherever the index is evaluated (also for &a[i]);
+ *     a null check only when the place is ACCESSED (loaded or stored; for an
+ *     inner dereference whose pointer is loaded to reach the outer place,
+ *     always). The null check of p[i] / p.len follows the index /
+ *     precedes the load. lower_check_* drop statically true checks in every
+ *     mode (constant index < constant length, x[:] / x[0:], an LE_ADDR or
+ *     LE_ARRAY_ELEMS pointer);
+ *   - mode independence: lower_needs_stmts is true for every index / slice
+ *     with an AccessCheck, every dereference, every auto-deref member and
+ *     every allocation WHATEVER the mode, and values used twice (by a check
+ *     and the access) are made stable (lower_stable) in both modes, so the
+ *     --checked LIR minus its `check` lines is exactly the --unchecked LIR
+ *     (test_m4_pipeline checks this for every program);
+ *   - assignment targets: the address (with checks) first; an LPLACE_MEM
+ *     address is kept in an LT_PTR temp when the right-hand side needs
+ *     statements (one-line), always for chains, compound assignment, ++ /
+ *     --, MARS and free; compound loads the old value into a temp before the
+ *     right-hand side (as in M2); a MARS result is converted to the place's
+ *     scalar type at the store (S13 leaves it implicit);
+ *   - slices: lo / hi evaluated left to right after the base, each made
+ *     stable; `(ptradd? ptr lo)` is a NULLABLE ptr_add for slice / str /
+ *     pointer bases (a null buffer with lo == 0 is legal, null + 0 is not in
+ *     C); lo == 0 builds no ptradd at all; the length is (sub usize hi lo);
+ *   - members: auto-deref loads the whole slice / str through the
+ *     (null-checked) pointer, then takes the field;
+ *   - long brace literals (> LIR_MAX_ARRAY_LIT): set %t = (zero T), then
+ *     one store per element, left to right;
+ *   - globals: lower_global_init builds the constant tree (S36); &g[k] is
+ *     (ptradd (elems (addr @g)) (usize k));
+ *   - PUMPING IRON: every folded EXPR_SIZEOF (also inside a folded tree and
+ *     in global initialisers) records its type once in
+ *     LProgram.sizeof_types for emit_types.c's static assertions.
+ */
 #ifndef ARNOLDC_LIR_LIR_H
 #define ARNOLDC_LIR_LIR_H
 
@@ -288,15 +448,16 @@
 struct Compiler;
 struct Type;
 
-/* Scalar LIR types. Later milestones add aggregate types via `const struct
- * Type *` from sema; scalar kinds stay. */
+/* LIR value classes. Scalars are complete in themselves; LT_PTR and LT_AGG
+ * (M4) need the sema type (`sty` on the node) for their C spelling. */
 typedef enum LType {
     LT_VOID,
     LT_BOOL,
     LT_I8, LT_I16, LT_I32, LT_I64, LT_ISIZE,   /* isize: ptrdiff_t */
     LT_U8, LT_U16, LT_U32, LT_U64, LT_USIZE,   /* usize: size_t */
     LT_F32, LT_F64,
-    LT_PTR,
+    LT_PTR,     /* any pointer (M4: sty = the TY_PTR type) */
+    LT_AGG,     /* M4: [N]T wrapper struct, []T or str (sty = that type) */
     LT_COUNT_
 } LType;
 
@@ -311,7 +472,7 @@ static inline unsigned ltype_bits(LType t) {
     case LT_I16: case LT_U16: return 16;
     case LT_I32: case LT_U32: case LT_F32: return 32;
     case LT_I64: case LT_U64: case LT_ISIZE: case LT_USIZE: case LT_F64: case LT_PTR: return 64;
-    case LT_VOID: case LT_COUNT_: break;
+    case LT_VOID: case LT_AGG: case LT_COUNT_: break;
     }
     return 0;
 }
@@ -320,8 +481,9 @@ const char *ltype_c_name(LType t);  /* emit_c.c */
 const char *ltype_name(LType t);    /* "i32", "isize", ... (lir_dump.c; also the
                                        ar_div_<name> helper suffix) */
 /* The LType of a sema type (types.h): bool, every integer type and (M3)
- * f32 / f64; LT_VOID for void; anything else (pseudo types: a sema
- * guarantee was broken) is LT_VOID too. lower.c. */
+ * f32 / f64; LT_VOID for void; M4: TY_PTR -> LT_PTR, TY_ARRAY / TY_SLICE /
+ * TY_STR -> LT_AGG (top-level qualifiers ignored); anything else (pseudo
+ * types: a sema guarantee was broken) is LT_VOID too. lower.c. */
 LType ltype_of(const struct Type *t);
 
 typedef uint32_t LTempId;   /* 1-based within a function; 0 = none */
@@ -352,12 +514,39 @@ typedef enum LExprKind {
     /* M3 */
     LE_FLOAT,   /* fimm: float constant of type LT_F32 / LT_F64 (an f32
                    value is exactly representable as float) */
-    LE_GLOBAL   /* global: reads a global variable (LProgram.globals) */
+    LE_GLOBAL,  /* global: reads a global variable (LProgram.globals) */
+    /* M4 (pure: no effect; LE_LOAD may fault on a bad pointer under
+     * --unchecked, which ends the program through the SIGSEGV handler) */
+    LE_ADDR,        /* addr: &local / &global / &temp (LT_PTR) */
+    LE_ARRAY_ELEMS, /* un.a: *[N]T -> *T, the first element (C: p->a) */
+    LE_PTR_ADD,     /* ptr_add: p + i / p - i (LT_PTR; i any integer LType,
+                       counted in elements) */
+    LE_LOAD,        /* load: *p (type = the pointee's LType, aggregates
+                       included: a struct copy) */
+    LE_FIELD,       /* field: .ptr / .len of a slice or str VALUE (LT_AGG
+                       operand; result LT_PTR / LT_USIZE) */
+    LE_MAKE_SLICE,  /* make_slice: {ptr, len} -> a []T or str value (LT_AGG) */
+    LE_ZERO,        /* the zero value of `sty` (null, empty slice / str,
+                       all-zero array; scalars may use LE_INT / LE_FLOAT) */
+    LE_STRLIT,      /* strlit: a string literal as str (LT_AGG, sty str),
+                       *const u8 (LT_PTR) or [N]u8 (LT_AGG, NUL-padded) */
+    LE_ARRAY_LIT    /* array_lit: an array value from its elements (LT_AGG,
+                       sty [N]T; elems may be fewer than N: the rest are
+                       zero) */
 } LExprKind;
+
+/* M4: what LE_ADDR takes the address of. */
+typedef enum LAddrBase { LADDR_LOCAL, LADDR_GLOBAL, LADDR_TEMP } LAddrBase;
+/* M4: LE_FIELD selectors. */
+typedef enum LFieldKind { LFIELD_PTR, LFIELD_LEN } LFieldKind;
 
 struct LExpr {
     LExprKind kind;
     LType type;
+    const struct Type *sty; /* M4: the sema type of the value; REQUIRED for
+                        LT_PTR and LT_AGG (never top-level qualified), NULL
+                        allowed for scalars (the M1-M3 constructors leave it
+                        NULL) */
     uint32_t depth;  /* height of this tree: 1 for a leaf, set by the lir_*
                         constructors below (0 in a hand-zeroed node). Lowering
                         spills any expression taller than LIR_MAX_EXPR_DEPTH
@@ -378,8 +567,25 @@ struct LExpr {
                            the panic position of BIN_DIV / BIN_MOD */
         } bin;
         struct { LExpr *a; } conv;
+        /* M4 */
+        struct { LAddrBase base; uint32_t id; } addr;       /* LLocalId / LGlobalId / LTempId */
+        struct { LExpr *p; LExpr *i; bool sub; bool nullable; } ptr_add; /* p + i, or p - i
+                                    when sub. nullable (P3): p may be null with
+                                    i == 0 (a slice's buffer); emit_c then adds
+                                    only a nonzero i, since even null + 0 is
+                                    undefined in C (UBSan pointer-overflow) */
+        struct { LExpr *p; bool volatile_; } load;
+        struct { LExpr *agg; LFieldKind which; } field;
+        struct { LExpr *ptr; LExpr *len; } make_slice;      /* len: LT_USIZE */
+        struct { StrId bytes; size_t len; } strlit;         /* decoded bytes (interned) */
+        struct { LExpr **elems; /* vec */ } array_lit;
     };
 };
+
+/* M4: array literals with more elements than this are built element by
+ * element in a temp instead of one LE_ARRAY_LIT (C compilers handle long
+ * initialiser lists, but the emitted line stays bounded). */
+#define LIR_MAX_ARRAY_LIT 256u
 
 /* Tallest pure LExpr tree lowering hands to emit_c (lower_expr spills a
  * taller one into a temp; emit_c writes at most 3 bracket levels per node). */
@@ -433,11 +639,38 @@ typedef enum LStmtKind {
                          emit_c: `switch ((<int type>)v) { case K: goto L; ...
                          default: goto Ld; }` - every arm is a goto; a bool
                          value is cast to int (gcc -Wswitch-bool) */
-    LS_EXIT           /* exit_: ar_exit(code); code is an LT_I32 LExpr */
+    LS_EXIT,          /* exit_: ar_exit(code); code is an LT_I32 LExpr */
+    /* M4 */
+    LS_STORE,         /* store: *ptr = value (value of the pointee's LType,
+                         aggregates included); volatile_ informational */
+    LS_CHECK,         /* check: a run-time check, created ONLY by
+                         lower_checks.c and only under --checked; panics or
+                         falls through (span: the operator, §7) */
+    LS_ALLOC,         /* alloc: dst := zeroed heap memory for count elements
+                         of elem (count NULL: one); out of memory, a
+                         negative count or a size overflow panics
+                         (AR_PANIC_OOM); dst is an LT_PTR temp (sty *elem) */
+    LS_FREE,          /* free_: ar_free(ptr) (null is a no-op) */
+    LS_PRINT_PTR,     /* print_ptr: ar_write_ptr(stream, value): "0x" + lowercase
+                         hex, "0x0" for null */
+    LS_PRINT_BYTES    /* print_bytes: the bytes of a str VALUE (LT_AGG, sty
+                         str), embedded NULs included */
 } LStmtKind;
 
+/* M4: LS_CHECK kinds (emit_c calls the matching ar_chk_* helper of
+ * arnold_rt_api.h). */
+typedef enum LCheckKind {
+    LCHK_INDEX,       /* 0 <= a < c (a: the index, any integer LType; a
+                         negative signed index fails), c: LT_USIZE length */
+    LCHK_SLICE,       /* 0 <= a <= b <= c (a lo, b hi: any integer LTypes) */
+    LCHK_NULL         /* a != null (a: LT_PTR) */
+} LCheckKind;
+
 /* LS_PANIC kinds lowering creates: the AR_PANIC_* values of
- * runtime/arnold_rt_api.h (the compiler does not include that header). */
+ * runtime/arnold_rt_api.h (the compiler does not include that header).
+ * M4 checks are LS_CHECK, not LS_PANIC; their panic kinds (AR_PANIC_BOUNDS,
+ * AR_PANIC_SLICE, AR_PANIC_NULL, AR_PANIC_OOM) are chosen by the runtime
+ * helpers. */
 #define LIR_PANIC_ZERO_STEP 7 /* AR_PANIC_ZERO_STEP */
 
 /* M3: one entry of an LS_SWITCH jump table. */
@@ -469,6 +702,13 @@ typedef struct LStmt {
         struct { LGlobalId dst; LExpr *value; } set_global;
         struct { LExpr *value; LCase *cases; /* vec */ LLabelId default_label; } sw;
         struct { LExpr *code; } exit_;
+        /* M4 */
+        struct { LExpr *ptr; LExpr *value; bool volatile_; } store;
+        struct { LCheckKind kind; LExpr *a; LExpr *b; LExpr *c; } check;
+        struct { LTempId dst; const struct Type *elem; LExpr *count; /* NULL: one */ } alloc;
+        struct { LExpr *ptr; } free_;
+        struct { LExpr *value; LPrintStream stream; } print_ptr;
+        struct { LExpr *value; LPrintStream stream; } print_bytes;
     };
 } LStmt;
 
@@ -478,7 +718,13 @@ typedef struct LGlobal {
                          name, so it can never clash with a function, a
                          local or a runtime symbol) */
     LType type;
-    LExpr *init;      /* NULL: zero; else an LE_INT / LE_FLOAT of `type` */
+    const struct Type *sty; /* M4: the UNQUALIFIED declared type; required for
+                         LT_PTR / LT_AGG */
+    uint8_t quals;    /* M4: TQ_* of the declared global (emit_c: `volatile`
+                         kept, `const` dropped) */
+    LExpr *init;      /* NULL: zero; else an LE_INT / LE_FLOAT of `type`
+                         (M4: a constant tree, see "globals" in the M4
+                         contract) */
     Span span;        /* the declaration */
     bool is_const;    /* ICE TO SEE YOU: never referenced by LIR (folded) */
 } LGlobal;
@@ -486,6 +732,13 @@ typedef struct LGlobal {
 typedef struct LVar {
     StrId name;       /* source name */
     LType type;
+    const struct Type *sty; /* M4: the UNQUALIFIED declared type
+                         (type_unqual(Symbol.type)); required for LT_PTR /
+                         LT_AGG; set after lir_add_local (lower.c) */
+    uint8_t quals;    /* M4: TQ_* of the declared object (`const T` / `volatile
+                         T` variable or parameter): emit_c declares a volatile
+                         one `volatile`, never `const` (C locals are assigned
+                         after their declaration; sema enforces const) */
     Span span;
     bool is_param;
     uint32_t dup;     /* 0: first local of this name in the function, emitted
@@ -496,8 +749,10 @@ typedef struct LVar {
 
 struct LFunc {
     StrId name;       /* source name; NULL for main */
-    bool is_main;     /* IT'S SHOWTIME */
+    bool is_main;     /* IT'S SHOWTIME (M4: nparams 1 when it takes
+                         `args: []str`; emit_c's C main passes ar_args()) */
     LType ret;        /* LT_VOID for main in M0 */
+    const struct Type *ret_sty; /* M4: sig->ret when ret is LT_PTR / LT_AGG */
     Span span;
     LVar *locals;     /* vec: params first (is_param), then locals */
     Map local_names;  /* lir_add_local: StrId -> uint32_t * count of locals with
@@ -505,6 +760,9 @@ struct LFunc {
                          the first local) */
     size_t nparams;
     LType *temp_types;/* vec indexed by LTempId; slot 0 unused */
+    const struct Type **temp_stys; /* M4: vec parallel to temp_types (sema type
+                         of LT_PTR / LT_AGG temps, else NULL); filled by
+                         lir_new_temp / lir_new_temp_sty */
     uint32_t nlabels;
     LStmt **body;     /* vec */
 };
@@ -522,6 +780,9 @@ typedef struct LProgram {
                                 calling anything; NULL otherwise */
     Span load_failure_span;
     LGlobal *globals;        /* M3: vec, AstModule.globals order (LGlobalId) */
+    const struct Type **sizeof_types; /* M4 (P3): vec, the distinct types of every
+                                PUMPING IRON lowering folded, in first-use order;
+                                emit_types.c asserts sizeof == Type.size for each */
 } LProgram;
 
 /* ---- construction helpers (inline so every phase can build LIR) ---------- */
@@ -560,9 +821,23 @@ static inline LStmt *lir_stmt(Arena *a, LFunc *f, LStmtKind kind, Span span) {
     return s;
 }
 static inline LTempId lir_new_temp(Arena *a, LFunc *f, LType t) {
-    if (vec_len(f->temp_types) == 0) vec_push(a, f->temp_types, LT_VOID); /* slot 0 */
+    if (vec_len(f->temp_types) == 0) {
+        const struct Type *none = NULL;
+        vec_push(a, f->temp_types, LT_VOID); /* slot 0 */
+        vec_push(a, f->temp_stys, none);
+    }
     vec_push(a, f->temp_types, t);
+    {
+        const struct Type *none = NULL;
+        vec_push(a, f->temp_stys, none);
+    }
     return (LTempId)(vec_len(f->temp_types) - 1);
+}
+/* M4: a temp of LType t with sema type sty (required for LT_PTR / LT_AGG). */
+static inline LTempId lir_new_temp_sty(Arena *a, LFunc *f, LType t, const struct Type *sty) {
+    LTempId id = lir_new_temp(a, f, t);
+    f->temp_stys[id] = sty;
+    return id;
 }
 static inline LLabelId lir_new_label(LFunc *f) { return ++f->nlabels; }
 
@@ -594,6 +869,7 @@ static inline LExpr *lir_temp(Arena *a, const LFunc *f, LTempId t) {
     LExpr *e = ARENA_NEW(a, LExpr);
     e->kind = LE_TEMP;
     e->type = f->temp_types[t];
+    e->sty = t < vec_len(f->temp_stys) ? f->temp_stys[t] : NULL;
     e->depth = 1;
     e->temp = t;
     return e;
@@ -602,6 +878,7 @@ static inline LExpr *lir_local(Arena *a, const LFunc *f, LLocalId id) {
     LExpr *e = ARENA_NEW(a, LExpr);
     e->kind = LE_LOCAL;
     e->type = f->locals[id].type;
+    e->sty = f->locals[id].sty; /* M4: unqualified (LVar.sty) */
     e->depth = 1;
     e->local = id;
     return e;
@@ -638,6 +915,85 @@ static inline LExpr *lir_conv(Arena *a, LType to, LExpr *x) {
     e->type = to;
     e->depth = 1 + lir_depth_of(x);
     e->conv.a = x;
+    return e;
+}
+
+/* ---- M4 constructors (every one sets type, sty and depth) ---------------- */
+static inline LExpr *lir_new_m4(Arena *a, LExprKind kind, LType t, const struct Type *sty, uint32_t depth) {
+    LExpr *e = ARENA_NEW(a, LExpr);
+    e->kind = kind;
+    e->type = t;
+    e->sty = sty;
+    e->depth = depth;
+    return e;
+}
+static inline uint32_t lir_depth_max(const LExpr *x, const LExpr *y) {
+    return lir_depth_of(x) > lir_depth_of(y) ? lir_depth_of(x) : lir_depth_of(y);
+}
+/* &local / &global / &temp; ptr_sty = the pointer type (*T). */
+static inline LExpr *lir_addr(Arena *a, LAddrBase base, uint32_t id, const struct Type *ptr_sty) {
+    LExpr *e = lir_new_m4(a, LE_ADDR, LT_PTR, ptr_sty, 1);
+    e->addr.base = base;
+    e->addr.id = id;
+    return e;
+}
+/* p: *[N]T -> *T; ptr_sty = *T. */
+static inline LExpr *lir_array_elems(Arena *a, LExpr *p, const struct Type *ptr_sty) {
+    LExpr *e = lir_new_m4(a, LE_ARRAY_ELEMS, LT_PTR, ptr_sty, 1 + lir_depth_of(p));
+    e->un.op = UN_NONE;
+    e->un.a = p;
+    return e;
+}
+/* p + i (sub: p - i); the result has p's type. */
+static inline LExpr *lir_ptr_add(Arena *a, LExpr *p, LExpr *i, bool sub) {
+    LExpr *e = lir_new_m4(a, LE_PTR_ADD, LT_PTR, p ? p->sty : NULL, 1 + lir_depth_max(p, i));
+    e->ptr_add.p = p;
+    e->ptr_add.i = i;
+    e->ptr_add.sub = sub;
+    return e;
+}
+/* *p; t / sty = the pointee's LType and unqualified sema type. */
+static inline LExpr *lir_load(Arena *a, LExpr *p, LType t, const struct Type *sty, bool volatile_) {
+    LExpr *e = lir_new_m4(a, LE_LOAD, t, sty, 1 + lir_depth_of(p));
+    e->load.p = p;
+    e->load.volatile_ = volatile_;
+    return e;
+}
+/* .ptr (ptr_sty = *T or *const u8) / .len (LT_USIZE, ptr_sty ignored) of a
+ * slice or str value. */
+static inline LExpr *lir_field(Arena *a, LExpr *agg, LFieldKind which, const struct Type *ptr_sty) {
+    LExpr *e = lir_new_m4(a, LE_FIELD, which == LFIELD_PTR ? LT_PTR : LT_USIZE, which == LFIELD_PTR ? ptr_sty : NULL,
+                          1 + lir_depth_of(agg));
+    e->field.agg = agg;
+    e->field.which = which;
+    return e;
+}
+/* {ptr, len} as a value of slice / str type sty (len: LT_USIZE). */
+static inline LExpr *lir_make_slice(Arena *a, LExpr *ptr, LExpr *len, const struct Type *sty) {
+    LExpr *e = lir_new_m4(a, LE_MAKE_SLICE, LT_AGG, sty, 1 + lir_depth_max(ptr, len));
+    e->make_slice.ptr = ptr;
+    e->make_slice.len = len;
+    return e;
+}
+/* The zero value of sty (t = ltype_of(sty)). */
+static inline LExpr *lir_zero(Arena *a, LType t, const struct Type *sty) { return lir_new_m4(a, LE_ZERO, t, sty, 1); }
+/* A string literal at sty: str (LT_AGG), *const u8 (LT_PTR) or [N]u8
+ * (LT_AGG). */
+static inline LExpr *lir_strlit(Arena *a, LType t, const struct Type *sty, StrId bytes, size_t len) {
+    LExpr *e = lir_new_m4(a, LE_STRLIT, t, sty, 1);
+    e->strlit.bytes = bytes;
+    e->strlit.len = len;
+    return e;
+}
+/* An array value of type sty from elems (a vec, at most N elements). */
+static inline LExpr *lir_array_lit(Arena *a, const struct Type *sty, LExpr **elems) {
+    uint32_t d = 0;
+    size_t i;
+    LExpr *e;
+    for (i = 0; i < vec_len(elems); i++)
+        if (lir_depth_of(elems[i]) > d) d = lir_depth_of(elems[i]);
+    e = lir_new_m4(a, LE_ARRAY_LIT, LT_AGG, sty, 1 + d);
+    e->array_lit.elems = elems;
     return e;
 }
 

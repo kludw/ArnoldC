@@ -502,6 +502,7 @@ static const char RT_PROGRAM[] =
     "static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }\n"
     "static int num(const char *s) { int n = 0; while (*s >= '0' && *s <= '9') n = n * 10 + (*s++ - '0'); return n; }\n"
     "static int deep(int n) { volatile char pad[512]; pad[0] = (char)n; return deep(n + 1) + pad[0]; }\n"
+    "static int rt_m4(int argc, char **argv);\n"
     "int main(int argc, char **argv) {\n"
     "    ar_rt_init(argc, argv);\n"
     "    if (argc < 2) return 2;\n"
@@ -538,6 +539,81 @@ static const char RT_PROGRAM[] =
     "    if (streq(argv[1], \"stack\")) return deep(1);\n"
     "    if (streq(argv[1], \"oom\")) { ar_alloc(SIZE_MAX, 16, \"big.arnoldc\", 5, 0); return 0; }\n"
     "    if (streq(argv[1], \"panic\")) ar_panic(AR_PANIC_EXPLICIT, \"p.arnoldc\", 9, 0, \"I'll be back\");\n"
+    "    return rt_m4(argc, argv);\n"
+    "}\n";
+
+/* M4 (API 4): pointer / byte printing, main's args, counted allocation, the
+ * access checks, the fault report kinds, the deep-array byte helpers. A
+ * separate literal (C's 4095-byte string limit). */
+static const char RT_PROGRAM_M4[] =
+    "static int rt_m4(int argc, char **argv) {\n"
+    "    if (streq(argv[1], \"nulloff\")) {\n"
+    "        volatile int *volatile p = 0;\n"
+    "        return p[1000];\n"
+    "    }\n"
+    "    if (streq(argv[1], \"segv\")) {\n"
+    "        volatile int *volatile p = (int *)(uintptr_t)0x10;\n"
+    "        p = (int *)((uintptr_t)p << 40);\n"
+    "        return *p;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"ptr\")) {\n"
+    "        int x = 0;\n"
+    "        ar_write_ptr(AR_STREAM_STDOUT, (void *)0); ar_print_newline();\n"
+    "        ar_write_ptr(AR_STREAM_STDOUT, (void *)(uintptr_t)0x1234abcdu); ar_print_newline();\n"
+    "        ar_write_ptr(AR_STREAM_STDOUT, (void *)(uintptr_t)0x10u); ar_print_newline();\n"
+    "        ar_write_ptr(AR_STREAM_STDOUT, (void *)(uintptr_t)UINTPTR_MAX); ar_print_newline();\n"
+    "        ar_write_ptr(AR_STREAM_STDERR, &x);\n"
+    "        return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"bytes\")) {\n"
+    "        ar_write_bytes(AR_STREAM_STDOUT, (const uint8_t *)\"a\\0b\", 3);\n"
+    "        ar_write_bytes(AR_STREAM_STDOUT, (const uint8_t *)0, 0);\n"
+    "        ar_write_bytes(AR_STREAM_STDERR, (const uint8_t *)\"err\", 3);\n"
+    "        return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"args\")) {\n"
+    "        ar_str_slice s = ar_args(), t = ar_args();\n"
+    "        size_t i;\n"
+    "        if (s.ptr != t.ptr || s.len != t.len || (int)s.len != argc) return 5;\n"
+    "        for (i = 0; i < s.len; i++) {\n"
+    "            ar_print_u64(s.ptr[i].len); ar_print_str(\":\", 1);\n"
+    "            ar_print_str((const char *)s.ptr[i].ptr, s.ptr[i].len); ar_print_newline();\n"
+    "        }\n"
+    "        return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"alloc\")) {\n"
+    "        int64_t *p = (int64_t *)ar_alloc_s(4, sizeof(int64_t), \"h.arnoldc\", 1, 1);\n"
+    "        int64_t *q = (int64_t *)ar_alloc_u(3, sizeof(int64_t), \"h.arnoldc\", 1, 1);\n"
+    "        ar_print_i64(p[3] + q[2]); ar_print_newline();\n"
+    "        ar_print_i64(ar_alloc_s(0, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
+    "        ar_print_i64(ar_alloc_u(0, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
+    "        ar_free(p); ar_free(q); ar_free(0);\n"
+    "        return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"allocneg\")) { ar_alloc_s(-1, 1, \"h.arnoldc\", 7, 3); return 0; }\n"
+    "    if (streq(argv[1], \"allocovf\")) { ar_alloc_u(UINT64_MAX / 2, 4, \"h.arnoldc\", 8, 2); return 0; }\n"
+    "    if (streq(argv[1], \"allocbig\")) { ar_alloc_s(INT64_MAX, 1, \"h.arnoldc\", 9, 1); return 0; }\n"
+    "    if (streq(argv[1], \"chkok\")) {\n"
+    "        ar_chk_index_s(0, 1, \"c.arnoldc\", 1, 1); ar_chk_index_u(2, 3, \"c.arnoldc\", 1, 1);\n"
+    "        ar_chk_slice(0, 0, 3, 0, 3, \"c.arnoldc\", 1, 1); ar_chk_slice(3, 0, 3, 0, 3, \"c.arnoldc\", 1, 1);\n"
+    "        ar_chk_null(&argc, \"c.arnoldc\", 1, 1);\n"
+    "        ar_print_str(\"ok\", 2);\n"
+    "        return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"chkneg\")) { ar_chk_index_s(-1, 3, \"c.arnoldc\", 4, 9); return 0; }\n"
+    "    if (streq(argv[1], \"chkhi\")) { ar_chk_index_u(UINT64_MAX, 3, \"c.arnoldc\", 5, 2); return 0; }\n"
+    "    if (streq(argv[1], \"chkslice\")) {\n"
+    "        ar_chk_slice((uint64_t)(int64_t)-2, 1, 1, 0, 4, \"c.arnoldc\", 6, 7); return 0;\n"
+    "    }\n"
+    "    if (streq(argv[1], \"chkslice2\")) { ar_chk_slice(3, 0, 2, 0, 4, \"c.arnoldc\", 6, 8); return 0; }\n"
+    "    if (streq(argv[1], \"chkslice3\")) { ar_chk_slice(1, 0, 5, 1, 4, \"c.arnoldc\", 6, 9); return 0; }\n"
+    "    if (streq(argv[1], \"chknull\")) { ar_print_str(\"x\", 1); ar_chk_null(0, \"c.arnoldc\", 7, 4); return 0; }\n"
+    "    if (streq(argv[1], \"copy\")) {\n"
+    "        int32_t a[4] = {1, 2, 3, 4}, b[4] = {0, 0, 0, 0};\n"
+    "        ar_copy_bytes(b, a, sizeof a); ar_copy_bytes(a, a, sizeof a); ar_zero_bytes(a, 2 * sizeof a[0]);\n"
+    "        ar_print_i64(b[0] * 1000 + b[3] * 100 + a[1] * 10 + a[2]); ar_print_newline();\n"
+    "        return 0;\n"
+    "    }\n"
     "    return 3;\n"
     "}\n";
 
@@ -571,6 +647,7 @@ static void test_runtime_program(TestState *ts, const char *dir) {
     strbuf_init(&sb, &c.arena);
     strbuf_append(&sb, api->data, api->len);
     strbuf_puts(&sb, RT_PROGRAM);
+    strbuf_puts(&sb, RT_PROGRAM_M4);
     write_text(csrc, strbuf_cstr(&sb));
     CHECK(ts, cc_compile_and_link(&c, &cc, csrc, rt, exe));
     if (diag_has_errors(&c.diag)) diag_flush(&c.diag, stderr);
@@ -621,14 +698,72 @@ static void test_runtime_program(TestState *ts, const char *dir) {
     r = RUN("./rtprog oom");
     CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "out of memory"));
 
-    /* SIGSEGV handler on the alternate stack: exit 1, not a signal. */
+    /* SIGSEGV handler on the alternate stack: exit 1, not a signal. M4: a
+     * fault in the first page is a null dereference (also p[1000] through
+     * a null p), one in the main stack's reservation a stack overflow,
+     * anything else a segmentation fault; no position (§7). */
     r = RUN("./rtprog null");
     CHECK(ts, r.exited && r.exit_code == 1);
     CHECK_STR(ts, r.out, "before\n");
-    CHECK(ts, r.err && strstr(r.err, "segmentation fault") != NULL);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: null dereference\n");
+    r = RUN("./rtprog nulloff");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: null dereference\n");
     r = RUN("./rtprog stack");
     CHECK(ts, r.exited && r.exit_code == 1);
-    CHECK(ts, r.err && strstr(r.err, "stack overflow") != NULL);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: stack overflow\n");
+    r = RUN("./rtprog segv");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: segmentation fault\n");
+
+    /* M4: pointers print as 0x + lowercase hex, unpadded, null as 0x0. */
+    r = RUN("./rtprog ptr");
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, sizeof(void *) == 8 ? "0x0\n0x1234abcd\n0x10\n0xffffffffffffffff\n" : "0x0\n0x1234abcd\n0x10\n0xffffffff\n");
+    CHECK(ts, r.err && strncmp(r.err, "0x", 2) == 0 && strlen(r.err) > 3 && r.err[2] != '0');
+    r = RUN("./rtprog bytes");
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && r.out_len == 3 && memcmp(r.out, "a\0b", 3) == 0);
+    CHECK_STR(ts, r.err, "err");
+    /* main's args: built once from argv, args[0] the program path */
+    r = RUN("./rtprog args '' 'two words' \"$(printf 'x\\001y')\"");
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, "8:./rtprog\n4:args\n0:\n9:two words\n3:x\001y\n");
+    /* counted allocation: zeroed, n == 0 is the empty (null) slice */
+    r = RUN("./rtprog alloc");
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, "0\n1\n1\n");
+    r = RUN("./rtprog allocneg");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: out of memory: negative length (h.arnoldc:7:3)\n");
+    r = RUN("./rtprog allocovf");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: out of memory: allocation size overflows (h.arnoldc:8:2)\n");
+    r = RUN("./rtprog allocbig");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK(ts, r.err && strncmp(r.err, "WHAT THE FUCK DID I DO WRONG: out of memory", 43) == 0);
+    /* the --checked access checks (§7 texts) */
+    r = RUN("./rtprog chkok");
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, "ok");
+    r = RUN("./rtprog chkneg");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index -1, length 3 (c.arnoldc:4:9)\n");
+    r = RUN("./rtprog chkhi");
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index 18446744073709551615, length 3 "
+                         "(c.arnoldc:5:2)\n");
+    r = RUN("./rtprog chkslice");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: slice bounds out of range [-2:1] with length 4 (c.arnoldc:6:7)\n");
+    r = RUN("./rtprog chkslice2");
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: slice bounds out of range [3:2] with length 4 (c.arnoldc:6:8)\n");
+    r = RUN("./rtprog chkslice3");
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: slice bounds out of range [1:5] with length 4 (c.arnoldc:6:9)\n");
+    r = RUN("./rtprog chknull");
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK_STR(ts, r.out, "x");
+    CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: null dereference (c.arnoldc:7:4)\n");
+    r = RUN("./rtprog copy");
+    CHECK_STR(ts, r.out, "1403\n");
 #undef RUN
     compiler_free(&c);
 }
@@ -750,6 +885,33 @@ static void test_driver_run(TestState *ts, const char *dir) {
         CHECK(ts, txt && strstr(txt, "ar_rt_init") != NULL);
     }
     compiler_free(&c);
+
+    /* --emit=c -o -: standard output, not a file named "-" (M4 audit: the
+     * help says "to stdout or -o"; a stray "-" was left in a working dir). */
+    {
+        int saved = dup(1);
+        const char *cap = path_join(&a, dir, "emit-dash.txt");
+        int fd = open(cap, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        bool dash_before = access("-", F_OK) == 0;
+        fflush(stdout);
+        dup2(fd, 1);
+        close(fd);
+        options_init(&o);
+        o.input_path = hello;
+        o.emit = EMIT_C;
+        o.output_path = "-";
+        st = run_driver(&o, &c);
+        fflush(stdout);
+        dup2(saved, 1);
+        close(saved);
+        CHECK(ts, st == 0);
+        {
+            char *txt = read_text(&a, cap);
+            CHECK(ts, txt && strstr(txt, "ar_rt_init") != NULL);
+        }
+        CHECK(ts, dash_before || access("-", F_OK) != 0);
+        compiler_free(&c);
+    }
 
     /* run: program output on our stdout (redirected here), status 0. */
     {
@@ -916,10 +1078,57 @@ static void test_cli(TestState *ts, const char *dir) {
     CHECK(ts, r.exited && r.exit_code == 1 && r.out && r.out[0] == '\0');
 
     /* Planned flags (§2) are "not supported yet" (E0199), values consumed. */
-    r = CLI("'%s' --plain -I inc -D FOO=1 -lm --checked -c hello.arnoldc", bin);
+    r = CLI("'%s' --plain -I inc -D FOO=1 -lm --main -c hello.arnoldc", bin);
     CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0199]: `-I` is not supported yet"));
-    CHECK(ts, r.err && strstr(r.err, "`-D`") && strstr(r.err, "`-l`") && strstr(r.err, "`--checked`") &&
-                  strstr(r.err, "`-c`") && !strstr(r.err, "E0637"));
+    CHECK(ts, r.err && strstr(r.err, "`-D`") && strstr(r.err, "`-l`") && strstr(r.err, "`--main`") &&
+                  strstr(r.err, "`-c`") && !strstr(r.err, "E0637") && !strstr(r.err, "checked"));
+
+    /* M4 (§2 checks policy): --checked by default at -O0, --unchecked at -O1
+     * / -O2; the flags override the level (the last one wins); division by
+     * zero is checked in every mode. The LIR shows the checks. */
+    CHECK(ts, write_text(path_join(a, cli, "oob.arnoldc"),
+                         "IT'S SHOWTIME\nHEY CHRISTMAS TREE a: [3]i32\nHEY CHRISTMAS TREE i: i32 YOU SET US UP 3\n"
+                         "HEY CHRISTMAS TREE z: i32\nTALK TO THE HAND \"in\"\nBECAUSE I'M GOING TO SAY PLEASE i == 4\n"
+                         "TALK TO THE HAND 1 / z\nYOU HAVE NO RESPECT FOR LOGIC\n"
+                         "GET TO THE CHOPPER a[i] HERE IS MY INVITATION 1\nTALK TO THE HAND \"out\"\nYOU HAVE BEEN TERMINATED\n"));
+    {
+        static const struct { const char *flags; bool checked; } modes[] = {
+            {"", true},           {"-O0", true},          {"-O1", false},          {"-O2", false},
+            {"--unchecked", false}, {"-O2 --checked", true}, {"--checked -O1", true}, {"-O0 --unchecked", false},
+            {"--checked --unchecked", false}, {"-O2 --unchecked --checked", true},
+        };
+        size_t k;
+        for (k = 0; k < sizeof modes / sizeof modes[0]; k++) {
+            r = CLI("'%s' --plain --emit=lir %s oob.arnoldc", bin, modes[k].flags);
+            CHECK(ts, r.exited && r.exit_code == 0);
+            CHECK(ts, r.out && (strstr(r.out, "check index") != NULL) == modes[k].checked);
+            CHECK(ts, r.out && strstr(r.out, "(div i32") != NULL); /* ar_div_i32: always checked */
+            if (!r.out || (strstr(r.out, "check index") != NULL) != modes[k].checked)
+                fprintf(stderr, "check mode `%s`: want %s\n%s", modes[k].flags, modes[k].checked ? "checked" : "unchecked",
+                        r.out ? r.out : "");
+        }
+        r = CLI("'%s' --plain run oob.arnoldc", bin);
+        CHECK(ts, r.exited && r.exit_code == 1);
+        CHECK_STR(ts, r.out, "in\n");
+        CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (oob.arnoldc:9:21)\n");
+        r = CLI("'%s' --plain -O2 --checked run oob.arnoldc", bin);
+        CHECK(ts, r.exited && r.exit_code == 1);
+        CHECK_STR(ts, r.err, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (oob.arnoldc:9:21)\n");
+        r = CLI("'%s' --plain --help", bin);
+        CHECK(ts, r.out && strstr(r.out, "--checked | --unchecked"));
+    }
+    /* `run file -- args`: main's args: []str, args[0] the program path */
+    CHECK(ts, write_text(path_join(a, cli, "echo.arnoldc"),
+                         "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR i32\n"
+                         "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE argv: []str\n"
+                         "TWO WEEKS i: usize FROM 1 UNTIL argv.len\nTALK TO THE HAND i, \"=\", argv[i], \"|\"\nCHILL\n"
+                         "I'LL BE BACK I'M A COP YOU IDIOT(i32, argv.len)\nYOU HAVE BEEN TERMINATED\n"));
+    r = CLI("'%s' --plain run echo.arnoldc -- one 'two three' '' --flag", bin);
+    CHECK(ts, r.exited && r.exit_code == 5);
+    CHECK_STR(ts, r.out, "1=one|\n2=two three|\n3=|\n4=--flag|\n");
+    r = CLI("'%s' --plain echo.arnoldc -o echo && ./echo x", bin);
+    CHECK(ts, r.exited && r.exit_code == 2);
+    CHECK_STR(ts, r.out, "1=x|\n");
 
     /* SIGTERM while cc builds the runtime: no stray .tmp in the cache, no
      * temp dir left behind, and we die by the signal. */

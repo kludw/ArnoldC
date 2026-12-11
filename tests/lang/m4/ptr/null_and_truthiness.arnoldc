@@ -1,0 +1,48 @@
+// @PLAIN ZERO is the null pointer (§4.8): pointer locals start null, == and
+// != against @PLAIN ZERO (on either side), pointers are truthy in
+// conditions, loops, the ternary and the logical operators (null is false,
+// M4 decision (f)), and null prints as 0x0 (decision (k)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 3
+HEY CHRISTMAS TREE p: *i32
+HEY CHRISTMAS TREE q: *i32 YOU SET US UP @PLAIN ZERO
+TALK TO THE HAND "p == @PLAIN ZERO ", p == @PLAIN ZERO, ", q != @PLAIN ZERO ", q != @PLAIN ZERO, ", p == q ", p == q
+TALK TO THE HAND "zero first ", @PLAIN ZERO YOU ARE NOT YOU YOU ARE ME q
+TALK TO THE HAND "null prints ", p
+BECAUSE I'M GOING TO SAY PLEASE p
+    TALK TO THE HAND "p is set"
+BULLSHIT
+    TALK TO THE HAND "p is null"
+YOU HAVE NO RESPECT FOR LOGIC
+GET TO THE CHOPPER p HERE IS MY INVITATION &x
+BECAUSE I'M GOING TO SAY PLEASE p
+    TALK TO THE HAND "p is set"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "NOT TO BE p ", NOT TO BE p, ", NOT TO BE q ", NOT TO BE q
+TALK TO THE HAND "p KNOCK KNOCK q ", p KNOCK KNOCK q, ", p CONSIDER THAT A DIVORCE q ", p CONSIDER THAT A DIVORCE q
+TALK TO THE HAND "ternary ", IF IT BLEEDS q WE CAN KILL IT 1 BULLSHIT 2, " ", IF IT BLEEDS p WE CAN KILL IT 1 BULLSHIT 2
+HEY CHRISTMAS TREE n: i32
+STICK AROUND p
+    IT'S TURBO TIME n
+    GET TO THE CHOPPER p HERE IS MY INVITATION @PLAIN ZERO
+CHILL
+TALK TO THE HAND "loop ran ", n, " time(s), p ", p
+GET TO THE CHOPPER q HERE IS MY INVITATION &x
+TALK TO THE HAND "q != @PLAIN ZERO ", q != @PLAIN ZERO
+GET TO THE CHOPPER q HERE IS MY INVITATION @PLAIN ZERO
+TALK TO THE HAND "q reset to ", q
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// p == @PLAIN ZERO 1, q != @PLAIN ZERO 0, p == q 1
+// zero first 1
+// null prints 0x0
+// p is null
+// p is set
+// NOT TO BE p 0, NOT TO BE q 1
+// p KNOCK KNOCK q 0, p CONSIDER THAT A DIVORCE q 1
+// ternary 2 1
+// loop ran 1 time(s), p 0x0
+// q != @PLAIN ZERO 1
+// q reset to 0x0
+// EXPECT-STDOUT-END

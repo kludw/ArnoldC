@@ -1,0 +1,16 @@
+// What cannot be printed (M4 decision (k), S39): arrays and slices other
+// than str (E0337: cast []u8 to str), @PLAIN ZERO with no type (E0332).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [2]u8
+HEY CHRISTMAS TREE s: []u8 YOU SET US UP a
+TALK TO THE HAND a
+TALK TO THE HAND s
+WHISPER TO THE HAND a[0:1]
+DILLON! YOU SON OF A BITCH @PLAIN ZERO
+TALK TO THE HAND "ok ", I'M A COP YOU IDIOT(str, s)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0337 @7
+// EXPECT-ERROR E0337 @8
+// EXPECT-ERROR E0337 @9
+// EXPECT-ERROR E0332 @10

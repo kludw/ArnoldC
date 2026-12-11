@@ -1,0 +1,33 @@
+// A compound assignment computes the address once, loads through it, THEN
+// evaluates the right-hand side and stores (§4.2): a right-hand side that
+// writes the same element is overwritten; through a pointer too; and a
+// pointer the right-hand side repoints is not re-read.
+HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {100, 200}
+HEY CHRISTMAS TREE p: *i32
+
+IT'S SHOWTIME
+GET TO THE CHOPPER a[0] GET UP clobber(0, 5)
+TALK TO THE HAND "a[0] = ", a[0]
+GET TO THE CHOPPER p HERE IS MY INVITATION &a[1]
+GET TO THE CHOPPER *p GET UP clobber(1, 7)
+TALK TO THE HAND "a[1] = ", a[1]
+GET TO THE CHOPPER p HERE IS MY INVITATION &a[0]
+GET TO THE CHOPPER *p HERE IS MY INVITATION repoint()
+TALK TO THE HAND "a = ", a[0], " ", a[1]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY clobber(k: usize, v: i32) GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER a[k] HERE IS MY INVITATION 0
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY repoint() GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER p HERE IS MY INVITATION &a[1]
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// a[0] = 105
+// a[1] = 207
+// a = -1 207
+// EXPECT-STDOUT-END

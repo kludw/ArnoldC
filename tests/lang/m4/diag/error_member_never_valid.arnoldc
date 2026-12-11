@@ -1,0 +1,19 @@
+// A member of something that will never have members is the definitive
+// E0334 "no member", not E0199 "not supported yet ... M5": a scalar, an
+// untyped constant, @PLAIN ZERO and a pointer to a pointer (members
+// auto-dereference one pointer only; the help suggests `(*pp).len`).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [2][3]i32
+HEY CHRISTMAS TREE ppa: **[2][3]i32
+HEY CHRISTMAS TREE x: i32
+TALK TO THE HAND ppa.len
+TALK TO THE HAND a.len.len
+TALK TO THE HAND @PLAIN ZERO.len
+TALK TO THE HAND x.kills
+TALK TO THE HAND (*ppa).len
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0334 @10:22 "no member `len` on `**[2][3]i32`"
+// EXPECT-ERROR E0334 @11:24 "no member `len` on `usize`"
+// EXPECT-ERROR E0334 @12:30 "no member `len` on `@PLAIN ZERO`"
+// EXPECT-ERROR E0334 @13:20 "no member `kills` on `i32`"

@@ -1,0 +1,11 @@
+// Division by zero is checked in every mode (M4 decision (m)), --unchecked
+// and -O2 included.
+// MODE O2: -O2
+// MODE unchecked: -O0 --unchecked
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {7, 0}
+TALK TO THE HAND a[0] / a[1]
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (
+// EXPECT-STDERR-CONTAINS: division_by_zero_always_checked.arnoldc:7:23)

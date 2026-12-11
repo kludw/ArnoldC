@@ -155,7 +155,12 @@ typedef enum KeywordClass {
     KC_TERNARY,/* IF IT BLEEDS, WE CAN KILL IT (the separator is soft BULLSHIT) */
     KC_EXPR,   /* other expression-level phrase: I'M A COP YOU IDIOT (cast) */
     KC_TYPE,   /* type alias: MILK IS FOR BABIES, ... (doc = canonical type name) */
-    KC_COMMENT /* SHUT UP */
+    KC_COMMENT,/* SHUT UP */
+    /* M4 */
+    KC_TYPEOP  /* type constructor / qualifier phrase, valid only in type
+                  position (parse_type.c): POINT BLANK (*), EVERYTHING FREEZES
+                  (const), PHASED PLASMA RIFLE IN THE ... WATT RANGE ([N]).
+                  doc = the symbol form, NOT a type name (unlike KC_TYPE) */
 } KeywordClass;
 
 typedef enum KeywordSince { SINCE_T1, SINCE_T2 } KeywordSince;

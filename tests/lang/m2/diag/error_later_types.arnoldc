@@ -1,23 +1,25 @@
 // Type names of later milestones (§4.2) are E0199 "not supported yet" with
-// their milestone, not E0305 "unknown type": str, POINT BLANK, EVERYTHING
-// FREEZES (M4), c_* (M6). f32/f64/void/THE ICE AGE/THERE IS NO BATHROOM (lines
-// 7-9, 11, 14, 15) were E0199 in M2, accepted since M3 (E0307: m3/diag).
+// their milestone, not E0305 "unknown type": c_* (M6) and function types
+// (M5), also behind POINT BLANK. f32/f64/void/THE ICE AGE/THERE IS NO
+// BATHROOM (lines 9-11, 13, 16, 17) were E0199 in M2, accepted since M3
+// (E0307: m3/diag); str, POINT BLANK and EVERYTHING FREEZES (lines 12, 18,
+// 19 through M3) were E0199 and are M4 types (tests/lang/m4).
 // FLAGS: --error-limit=0
 IT'S SHOWTIME
 HEY CHRISTMAS TREE a: f32
 HEY CHRISTMAS TREE b: f64 YOU SET US UP 3
 TALK TO THE HAND I'M A COP YOU IDIOT(f64, 1)
-TALK TO THE HAND @max(str)
+TALK TO THE HAND @max(c_long)
 HEY CHRISTMAS TREE c: void
 HEY CHRISTMAS TREE d: c_int
 HEY CHRISTMAS TREE e: c_va_list
 HEY CHRISTMAS TREE f: THE ICE AGE YOU SET US UP 1
 HEY CHRISTMAS TREE g: THERE IS NO BATHROOM
-HEY CHRISTMAS TREE h: POINT BLANK i32
-HEY CHRISTMAS TREE i: EVERYTHING FREEZES i32
+HEY CHRISTMAS TREE h: POINT BLANK c_char
+HEY CHRISTMAS TREE i: EVERYTHING FREEZES fn(i32) i32
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @10:23 "string types"
 // EXPECT-ERROR E0199 @12:23 "C interop"
-// EXPECT-ERROR E0199 @13:23 "c_va_list"
-// EXPECT-ERROR E0199 @16:23 "POINT BLANK"
-// EXPECT-ERROR E0199 @17:23 "EVERYTHING FREEZES"
+// EXPECT-ERROR E0199 @14:23 "C interop"
+// EXPECT-ERROR E0199 @15:23 "c_va_list"
+// EXPECT-ERROR E0199 @18:35 "C interop"
+// EXPECT-ERROR E0199 @19:42 "function types"

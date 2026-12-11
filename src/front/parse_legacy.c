@@ -130,6 +130,11 @@ static const char *t2_operand_form(Parser *p, const Token *t) {
     case TK_MINUS: return "an expression (`-` that is not part of a negative number)";
     case TK_IF_IT_BLEEDS: return "the ternary `IF IT BLEEDS`";
     case TK_IM_A_COP_YOU_IDIOT: return "the cast `I'M A COP YOU IDIOT`";
+    /* M4 */
+    case TK_LBRACE: return "a brace literal (`{1, 2, 3}`)";
+    case TK_AT_PLAIN_ZERO: return "`@PLAIN ZERO`";
+    case TK_PUMPING_IRON: return "the size of a type (`PUMPING IRON`)";
+    case TK_REMEMBER_IT_FOR_YOU_WHOLESALE: return "heap allocation (`REMEMBER IT FOR YOU WHOLESALE`)";
     default: break;
     }
     if (op_prefix(t->kind)) return arena_printf(&p->c->arena, "the prefix operator `%s`", p_spelling(t->kind));
@@ -180,6 +185,10 @@ Expr *parse_atom(Parser *p, const char *context, Span ctx_span) {
     case TK_AT_I_LIED: {
         Token tok = p_advance(p);
         return p_bool_expr(p, &tok);
+    }
+    case TK_AT_PLAIN_ZERO: { /* M4, default dialect (E0109 above under t1) */
+        Token tok = p_advance(p);
+        return ast_new_expr(&p->c->arena, EXPR_ZERO, tok.span);
     }
     case TK_CHAR: {
         Token tok = p_advance(p);
@@ -278,7 +287,10 @@ static void check_step_mix(Parser *p, const Expr *chain, const Token *op, const 
 
 Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
     DiagEngine *e = &p->c->diag;
-    const Ident name = s->assign.target->name;
+    const Expr *target = s->assign.target;
+    const char *name = target->kind == EXPR_NAME && target->parens == 0
+                           ? target->name.name
+                           : p_span_str_short(p, p_outer_span(target)); /* M4: any lvalue */
     Expr *chain, *init;
     const Token *t;
     Token inv;
@@ -296,11 +308,11 @@ Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
     t = p_peek(p);
     if (t->kind != TK_HERE_IS_MY_INVITATION) {
         if (!already_reported_tok(t)) {
-            Span at = t->kind == TK_EOF ? p_after(name.span) : t->span;
+            Span at = t->kind == TK_EOF ? p_after(p_outer_span(target)) : t->span;
             Diagnostic *d = diag_report(e, DIAG_E0101, at,
                                         "expected `HERE IS MY INVITATION` on the line after `GET TO THE CHOPPER %s`, "
                                         "found %s",
-                                        name.name, p_describe(p, t));
+                                        name, p_describe(p, t));
             diag_primary_label(e, d, "expected the chain's first operand here");
             diag_label(e, d, s->span, "chain started here");
             if (line_is_one_atom(p)) {
@@ -448,6 +460,14 @@ bool parse_atom_list(Parser *p, Expr ***args, Span **resplit_spans) {
             a = parse_atom(p, "in the argument list", t->span);
             if (!a) return false;
             break;
+        case TK_AT_PLAIN_ZERO: /* M4: an ArnoldC 2 @-literal, an atom like @NO PROBLEMO */
+            if (!p->dialect.new_syntax) {
+                p_t1_reject(p, t->span, "`@PLAIN ZERO`");
+                return false;
+            }
+            a = parse_atom(p, "in the argument list", t->span);
+            if (!a) return false;
+            break;
         case TK_MINUS:
             if ((t->flags & TF_SPACE_BEFORE) && (t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_FLOAT &&
                 p->dialect.new_syntax) {
@@ -482,6 +502,11 @@ bool parse_atom_list(Parser *p, Expr ***args, Span **resplit_spans) {
             diag_primary_label(e, d, "not an argument");
             if (t->kind == TK_COMMA && p->dialect.paren_calls)
                 diag_help(e, d, "legacy arguments are separated by spaces; with commas, use `DO IT NOW f(a, b)`");
+            else if ((t->kind == TK_LBRACKET || t->kind == TK_DOT) && p->dialect.paren_calls)
+                diag_help(e, d, "a legacy argument is a single atom; indexing and members need the parenthesised "
+                                "form `DO IT NOW f(a[i])`");
+            else if (t->kind == TK_STRING && p->dialect.paren_calls && p->dialect.new_syntax)
+                diag_help(e, d, "string arguments need the parenthesised form `DO IT NOW f(\"text\")`");
             return false;
         }
         vec_push(&p->c->arena, *args, a);
@@ -522,11 +547,12 @@ static void report_resplits(Parser *p, Expr *call, const Span *spans) {
 }
 
 /* One argument of `DO IT NOW f(...)`: a full expression (default dialect;
- * operands that cannot start one keep the M1 E0106), an atom under t1. */
+ * operands that cannot start one keep the M1 E0106; M4: a string literal
+ * is a value, so it is an expression too), an atom under t1. */
 static Expr *paren_arg(Parser *p, Span lp_span) {
     const Token *t = p_peek(p);
     Expr *a;
-    if (!p->dialect.new_syntax || t->kind == TK_STRING || (!p_can_start_expr(t->kind) && !op_infix(t->kind)))
+    if (!p->dialect.new_syntax || (!p_can_start_expr(t->kind) && !op_infix(t->kind) && t->kind != TK_STRING))
         return parse_atom(p, "in the argument list", lp_span);
     a = parse_expr(p, "in the argument list");
     return a->kind == EXPR_ERROR ? NULL : a;
@@ -581,24 +607,27 @@ Stmt *parse_call_stmt(Parser *p) {
     memset(&dot, 0, sizeof dot);
     if (p_kind(p) == TK_GET_YOUR_ASS_TO_MARS) {
         Token m = p_advance(p);
-        Ident name;
+        const char *name;
         mars_span = m.span;
-        if (!p_parse_name(p, m.kind, m.span, &name)) {
+        /* M4: any lvalue (deref prefixes and postfix; a single name under
+         * --std=t1, parse_expr.h "LVALUE GRAMMAR") */
+        target = parse_lvalue_expr(p, m.kind, m.span);
+        if (target->kind == EXPR_ERROR) {
             p_skip_line(p);
             return p_error_stmt(p, m.span);
         }
-        target = ast_new_expr(a, EXPR_NAME, name.span);
-        target->name = name;
-        stmt_span = span_join(m.span, name.span);
+        name = target->kind == EXPR_NAME && target->parens == 0 ? target->name.name
+                                                               : p_span_str_short(p, p_outer_span(target));
+        stmt_span = span_join(m.span, p_outer_span(target));
         if (!p_expect_eol(p, "the variable name")) return p_error_stmt(p, stmt_span);
         p_skip_newlines(p); /* `SHUT UP` comment lines */
         p_try_phrase_typo(p);
         t = p_peek(p);
         if (t->kind != TK_DO_IT_NOW) {
             if (!already_reported_tok(t)) {
-                d = diag_report(e, DIAG_E0101, t->kind == TK_EOF ? p_after(name.span) : t->span,
+                d = diag_report(e, DIAG_E0101, t->kind == TK_EOF ? p_after(p_outer_span(target)) : t->span,
                                 "expected `DO IT NOW` on the line after `GET YOUR ASS TO MARS %s`, found %s",
-                                name.name, p_describe(p, t));
+                                name, p_describe(p, t));
                 diag_primary_label(e, d, "expected a call here");
                 diag_label(e, d, stmt_span, "the result of the call on the next line goes here");
             }

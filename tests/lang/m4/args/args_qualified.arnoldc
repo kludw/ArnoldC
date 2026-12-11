@@ -1,0 +1,19 @@
+// main's arguments are a parameter like any other: a top-level `const`
+// (read-only: assigning `args` is E0325, see
+// error_args_const) or `volatile` (args_volatile) is allowed on `[]str`.
+// ARGS: hi there
+// MODE O0: -O0
+// MODE O2: -O2
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: const []str
+HEY CHRISTMAS TREE i: usize YOU SET US UP 1
+STICK AROUND i < args.len
+    TALK TO THE HAND args[i]
+    IT'S TURBO TIME i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// hi
+// there
+// EXPECT-STDOUT-END

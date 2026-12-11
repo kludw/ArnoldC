@@ -1,0 +1,5 @@
+// An untyped main parameter is int, not []str: E0339 (M4 decision (l)).
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0339 @3

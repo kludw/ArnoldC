@@ -1,0 +1,13 @@
+// Indexing a str past its length panics under --checked (M4 decision (d)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "abc"
+HEY CHRISTMAS TREE i: usize
+STICK AROUND @NO PROBLEMO
+    WHISPER TO THE HAND s[i], " "
+    IT'S TURBO TIME i
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-NO-EOL: 97 98 99 
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (
+// EXPECT-STDERR-CONTAINS: str_index_out_of_bounds.arnoldc:6:26)

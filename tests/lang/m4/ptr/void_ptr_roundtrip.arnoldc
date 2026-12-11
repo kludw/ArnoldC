@@ -1,0 +1,30 @@
+// *void (M4 decision (f)): *T -> *void and *void -> *T convert implicitly in
+// both directions (as in C), *const T -> *const void and back, a cast
+// reinterprets *i32 as *u8 (both supported targets are little-endian), and
+// *void compares with any pointer (the common type is the *void side).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 0x01020304
+HEY CHRISTMAS TREE v: *void YOU SET US UP &x
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP v
+TALK TO THE HAND "*p = ", *p
+HEY CHRISTMAS TREE b: *u8 YOU SET US UP I'M A COP YOU IDIOT(*u8, p)
+TALK TO THE HAND "bytes ", b[0], " ", b[1], " ", b[2], " ", b[3]
+HEY CHRISTMAS TREE b2: *u8 YOU SET US UP v
+GET TO THE CHOPPER b2[3] HERE IS MY INVITATION 0x7F
+TALK TO THE HAND "x = ", x
+TALK TO THE HAND "v == p ", v == p, ", v == b ", v == I'M A COP YOU IDIOT(*void, b)
+HEY CHRISTMAS TREE cv: *const void YOU SET US UP p
+HEY CHRISTMAS TREE cp: *const i32 YOU SET US UP cv
+TALK TO THE HAND "*cp = ", *cp
+GET TO THE CHOPPER v HERE IS MY INVITATION @PLAIN ZERO
+TALK TO THE HAND "v ", v
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// *p = 16909060
+// bytes 4 3 2 1
+// x = 2130838276
+// v == p 1, v == b 1
+// *cp = 2130838276
+// v 0x0
+// EXPECT-STDOUT-END

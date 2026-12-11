@@ -25,7 +25,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m3"
+#define ARNOLDC_VERSION "2.0.0-m4"
 
 struct Trie;
 struct TypeTable;
@@ -58,13 +58,32 @@ typedef enum LangStd {
 
 typedef enum ColorMode { COLOR_AUTO, COLOR_ALWAYS, COLOR_NEVER } ColorMode;
 
+/* M4 (§2 "Checks policy"): run-time bounds, slice and null checks.
+ * CHECKS_DEFAULT means checked at -O0 and unchecked at -O1 / -O2; the
+ * flags --checked / --unchecked override it whatever the -O level (the
+ * last one on the command line wins). Integer division by zero is ALWAYS
+ * checked (ar_div_* / ar_mod_*), whatever the mode. Lowering reads the
+ * resolved mode with compiler_checks_enabled (lower_checks.c); nothing else
+ * in the compiler depends on it, and the runtime object does not either
+ * (the checks are static inline helpers in arnold_rt_api.h, so the runtime
+ * cache key does not include the mode). */
+typedef enum CheckMode {
+    CHECKS_DEFAULT = 0, /* by -O level */
+    CHECKS_ON,          /* --checked */
+    CHECKS_OFF          /* --unchecked */
+} CheckMode;
+
 typedef struct Options {
     Command command;
     const char *input_path;     /* NULL: none given */
     const char *output_path;    /* -o; NULL: derive (driver_output_path) or stdout for --emit */
     EmitMode emit;
     bool keep_c;                /* --keep-c */
-    int opt_level;              /* -O0..-O2 (default 0) */
+    int opt_level;              /* -O0..-O2 (default 0); passed to cc unchanged (cc.c,
+                                   rtcache.c) and, M4, selects the default check
+                                   mode */
+    CheckMode checks;           /* M4: --checked / --unchecked (default
+                                   CHECKS_DEFAULT; main.c parses the flags) */
     bool debug_info;            /* -g */
     const char *cc;             /* --cc=PATH; NULL: probe */
     LangStd std;                /* --std=t1|t2 */
@@ -169,6 +188,11 @@ void compiler_init(Compiler *c, const Options *opts);
 void compiler_free(Compiler *c);
 
 static inline Dialect compiler_dialect(const Compiler *c) { return dialect_for(c->opts.std); }
+
+/* M4: are bounds / slice / null checks emitted? (CheckMode above) */
+static inline bool compiler_checks_enabled(const Compiler *c) {
+    return c->opts.checks == CHECKS_ON || (c->opts.checks == CHECKS_DEFAULT && c->opts.opt_level == 0);
+}
 
 /* Convenience: intern a C string / byte range in c->strs. */
 static inline StrId compiler_intern(Compiler *c, const char *s, size_t len) {

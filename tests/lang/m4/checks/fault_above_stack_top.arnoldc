@@ -1,0 +1,26 @@
+// A fault ABOVE the top of the main stack is not a stack overflow (M4
+// decision (m), auditor regression): an unchecked pointer slice of a small
+// local buffer (pointer slicing is never checked) is read byte by byte
+// until it runs off the top of the stack, and the runtime's SIGSEGV handler
+// reports a plain `segmentation fault`, not `stack overflow` (the stack
+// grows down, so an overflow only ever faults near its limit). Undefined
+// behaviour, as in C; exit status 1 after flushing stdout. The bytes are
+// read in ArnoldC code, not handed to write(2), which would fail with
+// EFAULT instead of faulting.
+// MODE O0:
+// MODE O2: -O2
+// NO-SANITIZE: relies on the runtime's SIGSEGV handler
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: [4]u8 YOU SET US UP {72, 105, 33, 10}
+HEY CHRISTMAS TREE p: *u8 YOU SET US UP &b[0]
+HEY CHRISTMAS TREE s: str YOU SET US UP I'M A COP YOU IDIOT(str, p[0:100000000])
+HEY CHRISTMAS TREE sum: u64 YOU SET US UP 0
+TALK TO THE HAND "reading"
+TWO WEEKS i FROM 0 UNTIL s.len
+    GET TO THE CHOPPER sum HERE IS MY INVITATION sum + s[i]
+CHILL
+TALK TO THE HAND "never ", sum
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: reading
+// EXPECT-EXIT 1
+// EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: segmentation fault

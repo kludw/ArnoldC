@@ -2,7 +2,8 @@
  *
  * This text is PASTED verbatim into every generated translation unit (it is
  * never #included from user code) and #included by runtime/arnold_rt.c.
- * It contains exactly four things:
+ * It contains exactly four things (M4: plus the two struct typedefs ar_str
+ * and ar_str_slice, which are part of the runtime interface):
  *   1. the freestanding headers <stdint.h> <stddef.h> <stdbool.h> <stdarg.h>;
  *   2. the AR_* attribute macros;
  *   3. static inline arithmetic helpers with defined semantics:
@@ -60,6 +61,15 @@
  *                                on `u >= 0`, -Wbool-operation on `~` of a
  *                                comparison) see a call, never a pattern
  *                                written by the user's program
+ *        ar_chk_index_s / _u, ar_chk_slice, ar_chk_null   (M4, API 4)
+ *                                the --checked access checks (emitted only
+ *                                under --checked, from LS_CHECK): panic
+ *                                through ar_panic_index / ar_panic_slice /
+ *                                ar_panic(AR_PANIC_NULL) (§7 texts below)
+ *        ar_copy_bytes, ar_zero_bytes   (M4) byte copy / zeroing of deeply
+ *                                nested arrays and of large arrays
+ *                                initialised in place; _v variants for
+ *                                volatile objects
  *      for <t> in i8 i16 i32 i64 isize u8 u16 u32 u64 usize (isize is
  *      ptrdiff_t, usize is size_t). `file`/`line`/`col` arguments are the
  *      .arnoldc position: generated code passes __FILE__ and __LINE__ (which
@@ -77,9 +87,13 @@
 #include <stdbool.h>
 #include <stdarg.h>
 
-#define AR_RT_API_VERSION 3 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
+#define AR_RT_API_VERSION 4 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
                                3 (M3): ar_f2i_<t>_f32/_f64, float compare and bits
-                               helpers, ar_fmod_*, float printing, ar_exit */
+                               helpers, ar_fmod_*, float printing, ar_exit;
+                               4 (M4): ar_str / ar_str_slice, ar_args, ar_write_ptr,
+                               ar_write_bytes, ar_alloc_s / _u, the ar_chk_* checks,
+                               ar_panic_index / _slice, AR_PANIC_SLICE /
+                               AR_PANIC_STACK_OVERFLOW, the signal report texts */
 
 /* ---- attribute macros ------------------------------------------------------ */
 #if defined(__GNUC__) || defined(__clang__)
@@ -116,19 +130,79 @@ enum {
     AR_PANIC_OOM,           /* out of memory */
     AR_PANIC_ZERO_STEP,     /* TWO WEEKS ... BY 0 at run time (M3; text "TWO WEEKS
                                with a zero step"; col = the BY expression) */
-    AR_PANIC_SIGNAL,        /* SIGSEGV/SIGBUS: null dereference or stack overflow */
+    AR_PANIC_SIGNAL,        /* SIGSEGV/SIGBUS that is neither a null dereference nor a
+                               stack overflow; M4 text "segmentation fault" */
     AR_PANIC_MOD_ZERO,      /* "I LET HIM GO BY ZERO" (modulo by zero) */
     AR_PANIC_LEGACY_LOAD,   /* --std=t1: the 1.x JVM could not load or start the
                                program (msg says why); raised before any statement */
+    /* M4 (API 4) */
+    AR_PANIC_SLICE,         /* "slice bounds out of range" (ar_panic_slice) */
+    AR_PANIC_STACK_OVERFLOW,/* "stack overflow" (the signal handler) */
     AR_PANIC_KIND_COUNT_
 };
+/* M4 (§7) EXACT stderr lines of the access panics, each followed by the
+ * position as for every panic (" (file:line:col)"; the signal handler has
+ * none), then exit status 1:
+ *   WHAT THE FUCK DID I DO WRONG: index out of bounds: index I, length N
+ *   WHAT THE FUCK DID I DO WRONG: slice bounds out of range [LO:HI] with length N
+ *   WHAT THE FUCK DID I DO WRONG: null dereference
+ *   WHAT THE FUCK DID I DO WRONG: out of memory[: detail]
+ * I, LO, HI in decimal with their sign (a negative signed index prints
+ * "-1"), N in decimal. AR_PANIC_BOUNDS / AR_PANIC_NULL / AR_PANIC_OOM keep
+ * their M1 texts ("index out of bounds", "null dereference", "out of
+ * memory"); the index / slice details come from ar_panic_index /
+ * ar_panic_slice.
+ * SIGNALS (ar_rt_init installs the SIGSEGV / SIGBUS handler on an alternate
+ * stack, not under sanitizers): the handler (SA_SIGINFO) reports
+ *   WHAT THE FUCK DID I DO WRONG: null dereference       fault address < 4096
+ *   WHAT THE FUCK DID I DO WRONG: stack overflow         fault address within
+ *                                                        the far (low) half
+ *                                                        of the main thread's
+ *                                                        stack reservation
+ *                                                        (or just below it),
+ *                                                        or (Linux) between
+ *                                                        a stack pointer
+ *                                                        past the limit and
+ *                                                        the stack's top (a
+ *                                                        frame larger than
+ *                                                        the guard area)
+ *   WHAT THE FUCK DID I DO WRONG: segmentation fault     anything else
+ * with no position, flushes stdout (best effort) and exits 1
+ * (ARNOLDC_PANIC=abort: re-raises the signal with the default action
+ * instead). So an --unchecked null dereference still says "null
+ * dereference", and unbounded recursion still says "stack overflow". */
 
 AR_NORETURN void ar_panic(int kind, const char *file, int line, int col, const char *msg);
+/* M4: "index out of bounds: index I, length N"; i is the index's value as a
+ * uint64_t, i_signed says whether it is an int64_t (so -1 prints "-1"). */
+AR_NORETURN void ar_panic_index(uint64_t i, int i_signed, size_t len, const char *file, int line, int col);
+/* M4: "slice bounds out of range [LO:HI] with length N" (as above). */
+AR_NORETURN void ar_panic_slice(uint64_t lo, int lo_signed, uint64_t hi, int hi_signed, size_t len, const char *file,
+                                int line, int col);
+
+/* ---- M4: str and main's arguments ----------------------------------------------
+ * `str` is this struct in every TU (emit_types.c never emits its own), and
+ * `[]str` is ar_str_slice (the type of main's `args`). Field names and
+ * order are the language's .ptr / .len. */
+typedef struct ar_str {
+    const uint8_t *ptr;
+    size_t len;
+} ar_str;
+typedef struct ar_str_slice {
+    ar_str *ptr;
+    size_t len;
+} ar_str_slice;
 
 /* ---- runtime entry points ----------------------------------------------------- */
-/* Called first by the generated C main: records argv, installs the signal
- * handler (not under sanitizers). */
+/* Called first by the generated C main: records argv, builds the argument
+ * slice (M4, below), installs the signal handler (not under sanitizers). */
 void ar_rt_init(int argc, char **argv);
+/* M4: main's `args: []str`: argc entries, args[0] the program path as the OS
+ * passed it (like C's argv and Go's os.Args), each .len = strlen of the C
+ * string, .ptr pointing at argv's own bytes (read-only). Built ONCE by
+ * ar_rt_init (an empty slice if argc <= 0); every call returns the same
+ * slice; the memory lives for the whole process. */
+ar_str_slice ar_args(void);
 
 /* Printing to stdout (shares stdio's stdout buffer with printf). Shorthands
  * for ar_write_*(AR_STREAM_STDOUT, ...). */
@@ -149,6 +223,13 @@ void ar_write_i64(int stream, int64_t v);
 void ar_write_u64(int stream, uint64_t v);
 void ar_write_bool(int stream, bool v);
 void ar_write_newline(int stream);
+/* M4: a pointer as "0x" + lowercase hexadecimal of its address, no padding,
+ * no leading zeros; null prints "0x0" on every platform (never %p, whose
+ * output differs between libcs). */
+void ar_write_ptr(int stream, const volatile void *p);
+/* M4: the bytes of a str (len bytes from p, embedded NULs included; p may
+ * be NULL when len is 0). */
+void ar_write_bytes(int stream, const uint8_t *p, size_t len);
 
 /* ---- M3: floating point (implemented in arnold_rt.c) ------------------------
  * Printing (§4.11): the SHORTEST decimal that reads back exactly (strtod
@@ -206,8 +287,17 @@ int32_t ar_read_int(const char *file, int line, int col);
 
 /* Heap: overflow-checked, zeroed allocation of count * size bytes (a zero
  * size still returns a unique pointer); out of memory panics with
- * AR_PANIC_OOM. ar_free(NULL) is a no-op. */
+ * AR_PANIC_OOM. ar_free(NULL) is a no-op.
+ * M4 (REMEMBER IT FOR YOU WHOLESALE): (T) is ar_alloc(1, sizeof(T), ...);
+ * (T, n) is ar_alloc_s((int64_t)n, ...) for a signed n and
+ * ar_alloc_u((uint64_t)n, ...) for an unsigned one: a negative n panics
+ * ("out of memory: negative length"), a count * size beyond SIZE_MAX panics
+ * ("out of memory: allocation size overflows"), calloc failure panics; n ==
+ * 0 returns a pointer that may be NULL (the empty slice). YOU'VE JUST BEEN
+ * ERASED calls ar_free (const volatile pointers are cast by the caller). */
 void *ar_alloc(size_t count, size_t size, const char *file, int line, int col);
+void *ar_alloc_s(int64_t n, size_t size, const char *file, int line, int col);
+void *ar_alloc_u(uint64_t n, size_t size, const char *file, int line, int col);
 void ar_free(void *p);
 
 /* stdio / errno shims: the generated TU has no libc headers, so `stdout`,
@@ -346,5 +436,57 @@ static inline AR_UNUSED uint64_t ar_sub_u(uint64_t a, uint64_t b) { return a - b
 static inline AR_UNUSED uint64_t ar_mul_u(uint64_t a, uint64_t b) { return a * b; }
 static inline AR_UNUSED uint64_t ar_neg_u(uint64_t a) { return 0u - a; }
 static inline AR_UNUSED uint64_t ar_b2u(bool b) { return b ? 1u : 0u; }
+
+/* ---- M4: --checked access checks (from LS_CHECK; never under --unchecked) -------
+ * Indexes and slice bounds of any integer type are passed as uint64_t with
+ * a flag saying whether the value is really an int64_t, so one comparison
+ * covers negative indexes ((uint64_t)-1 >= len) and the panic prints the
+ * value as written. emit_c passes (uint64_t)(int64_t)x, 1 for a signed x
+ * and (uint64_t)x, 0 for an unsigned one. */
+static inline AR_UNUSED void ar_chk_index_s(int64_t i, size_t len, const char *file, int line, int col) {
+    if ((uint64_t)i >= (uint64_t)len) ar_panic_index((uint64_t)i, 1, len, file, line, col);
+}
+static inline AR_UNUSED void ar_chk_index_u(uint64_t i, size_t len, const char *file, int line, int col) {
+    if (i >= (uint64_t)len) ar_panic_index(i, 0, len, file, line, col);
+}
+static inline AR_UNUSED void ar_chk_slice(uint64_t lo, int lo_signed, uint64_t hi, int hi_signed, size_t len,
+                                          const char *file, int line, int col) {
+    /* a negative bound is a huge uint64_t: it fails `<= len` (len <= PTRDIFF_MAX) */
+    if (lo > hi || hi > (uint64_t)len) ar_panic_slice(lo, lo_signed, hi, hi_signed, len, file, line, col);
+}
+static inline AR_UNUSED void ar_chk_null(const volatile void *p, const char *file, int line, int col) {
+    if (!p) ar_panic(AR_PANIC_NULL, file, line, col, (const char *)0);
+}
+
+/* M4: copy n bytes from s to d (the same object, or two that do not
+ * overlap). emit_c copies values of DEEPLY nested array types (64 levels
+ * or more) with it instead of a struct assignment, because C compilers
+ * copy and zero-initialise nested structs recursively, once per level, and
+ * run out of stack at a few hundred (zeroing) to a few thousand (copying)
+ * levels. Compilers turn the loop into memcpy. */
+static inline AR_UNUSED void ar_copy_bytes(void *d, const void *s, size_t n) {
+    unsigned char *dp = (unsigned char *)d;
+    const unsigned char *sp = (const unsigned char *)s;
+    if (dp == sp) return;
+    while (n--) *dp++ = *sp++;
+}
+/* M4: zero n bytes at d (a deeply nested array local, see above, or a
+ * large array initialised in place). */
+static inline AR_UNUSED void ar_zero_bytes(void *d, size_t n) {
+    unsigned char *dp = (unsigned char *)d;
+    while (n--) *dp++ = 0;
+}
+/* M4: the same for a volatile object on either side: every byte is its own
+ * volatile access (the qualifier is kept, never cast away). */
+static inline AR_UNUSED void ar_copy_bytes_v(volatile void *d, const volatile void *s, size_t n) {
+    volatile unsigned char *dp = (volatile unsigned char *)d;
+    const volatile unsigned char *sp = (const volatile unsigned char *)s;
+    if (dp == sp) return;
+    while (n--) *dp++ = *sp++;
+}
+static inline AR_UNUSED void ar_zero_bytes_v(volatile void *d, size_t n) {
+    volatile unsigned char *dp = (volatile unsigned char *)d;
+    while (n--) *dp++ = 0;
+}
 
 #endif /* ARNOLD_RT_API_H */

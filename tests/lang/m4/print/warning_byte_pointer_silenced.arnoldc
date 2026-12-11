@@ -1,0 +1,8 @@
+// -Wno-print-byte-pointer silences W0409 (codes.def name).
+// FLAGS: -Wno-print-byte-pointer
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *u8
+TALK TO THE HAND p
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 0x0

@@ -53,6 +53,174 @@ ConvCell conv_cell(const Type *from, const Type *to) {
     return (ConvCell)conv_table[i][j];
 }
 
+/* ---- M4: reference conversions ------------------------------------------------------ */
+
+/* THE M4 reference table (conv.h "M4 REFERENCE CONVERSIONS"): every rule
+ * as an example pair, in type_name spelling. test_conv.c checks
+ * conv_ref_cell against every row; tools/gen_conv_tests.py may parse these
+ * lines. Keep the layout: one row per line, exactly
+ *     {"<from>", "<to>", '<cell>'},
+ * (any amount of blank space between the fields), between the
+ * `conv_ref_rows[] = {` line and the closing `};`. T is i32 or u8 and U
+ * another type where the relation matters. */
+static const ConvRefRow conv_ref_rows[] = {
+    /* pointers: qualifiers and void */
+    {"*i32",                     "*i32",                 '='},
+    {"*i32",                     "*const i32",           'Q'},
+    {"*i32",                     "*volatile i32",        'Q'},
+    {"*i32",                     "*const volatile i32",  'Q'},
+    {"*const i32",               "*const volatile i32",  'Q'},
+    {"*const i32",               "*i32",                 'X'},
+    {"*volatile i32",            "*i32",                 'X'},
+    {"*volatile i32",            "*const i32",           'X'},
+    {"**i32",                    "*const *i32",          'Q'},
+    {"**i32",                    "**const i32",          'X'},
+    {"*i32",                     "*void",                'V'},
+    {"*const i32",               "*const void",          'V'},
+    {"*const i32",               "*void",                'X'},
+    {"**i32",                    "*void",                'V'},
+    {"*void",                    "*i32",                 'O'},
+    {"*void",                    "*const i32",           'O'},
+    {"*const void",              "*const i32",           'O'},
+    {"*const void",              "*i32",                 'X'},
+    {"*void",                    "*const void",          'Q'},
+    {"*void",                    "*void",                '='},
+    /* pointers: reinterpretation */
+    {"*i32",                     "*u8",                  'X'},
+    {"*i32",                     "*i64",                 'X'},
+    {"*[3]i32",                  "*i32",                 'X'},
+    {"*i32",                     "**i32",                'X'},
+    /* pointers and integers */
+    {"*i32",                     "usize",                'Y'},
+    {"*i32",                     "isize",                'Y'},
+    {"*void",                    "usize",                'Y'},
+    {"*i32",                     "u64",                  '-'},
+    {"*i32",                     "i64",                  '-'},
+    {"*i32",                     "u32",                  '-'},
+    {"*i32",                     "bool",                 '-'},
+    {"*i32",                     "f64",                  '-'},
+    {"usize",                    "*i32",                 'U'},
+    {"isize",                    "*void",                'U'},
+    {"untyped integer constant", "*u8",                  'U'},
+    {"u64",                      "*i32",                 '-'},
+    {"i64",                      "*i32",                 '-'},
+    {"i32",                      "*i32",                 '-'},
+    {"bool",                     "*i32",                 '-'},
+    /* arrays */
+    {"[3]i32",                   "[3]i32",               '='},
+    {"[3]i32",                   "[]i32",                'A'},
+    {"[2][3]i32",                "[][3]i32",             'A'},
+    {"[3]i32",                   "[]u8",                 '-'},
+    {"[3]i32",                   "[4]i32",               '-'},
+    {"[3]i32",                   "*i32",                 '-'},
+    {"[3]i32",                   "*[3]i32",              '-'},
+    {"[3]u8",                    "str",                  '-'},
+    {"[3]i32",                   "i32",                  '-'},
+    /* slices */
+    {"[]i32",                    "[]i32",                '='},
+    {"[]i32",                    "[]u8",                 '-'},
+    {"[]i32",                    "[3]i32",               '-'},
+    {"[]i32",                    "*i32",                 '-'},
+    {"*i32",                     "[]i32",                '-'},
+    {"[]u8",                     "str",                  'E'},
+    {"[]i8",                     "str",                  '-'},
+    {"[]i32",                    "usize",                '-'},
+    /* str */
+    {"str",                      "str",                  '='},
+    {"str",                      "[]u8",                 '-'},
+    {"str",                      "*const u8",            '-'},
+    {"str",                      "*u8",                  '-'},
+    {"str",                      "[4]u8",                '-'},
+    /* string literals */
+    {"string literal",           "str",                  'L'},
+    {"string literal",           "*const u8",            'P'},
+    {"string literal",           "*u8",                  '-'},
+    {"string literal",           "*const i8",            '-'},
+    {"string literal",           "*const void",          '-'},
+    {"string literal",           "[4]u8",                'N'},
+    {"string literal",           "[4]i8",                '-'},
+    {"string literal",           "[]u8",                 '-'},
+    {"string literal",           "i32",                  '-'},
+    /* @PLAIN ZERO */
+    {"@PLAIN ZERO",              "*i32",                 'Z'},
+    {"@PLAIN ZERO",              "*const void",          'Z'},
+    {"@PLAIN ZERO",              "[]i32",                'Z'},
+    {"@PLAIN ZERO",              "str",                  'Z'},
+    {"@PLAIN ZERO",              "[3]i32",               'Z'},
+    {"@PLAIN ZERO",              "i32",                  'Z'},
+    {"@PLAIN ZERO",              "bool",                 'Z'},
+    {"@PLAIN ZERO",              "f64",                  'Z'},
+    {"@PLAIN ZERO",              "void",                 '-'},
+    /* top-level qualifiers are ignored BY THE CELL. The last row is still
+     * never allowed: 'A' needs an array place that may be written (legend),
+     * and sema rejects a const or volatile array in every context with
+     * E0325, so its generated test is a failing one only. */
+    {"const *i32",               "*i32",                 '='},
+    {"*i32",                     "const *const i32",     'Q'},
+    {"const [3]i32",             "[]i32",                'A'},
+};
+
+const ConvRefRow *conv_ref_rules(size_t *n) {
+    if (n) *n = sizeof conv_ref_rows / sizeof conv_ref_rows[0];
+    return conv_ref_rows;
+}
+
+static bool is_ref_kind(const Type *t) {
+    if (!t) return false;
+    switch (t->kind) {
+    case TY_PTR: case TY_ARRAY: case TY_SLICE: case TY_STR: case TY_UNTYPED_STR: case TY_UNTYPED_ZERO: return true;
+    default: return false;
+    }
+}
+
+static bool is_ptr_int(const Type *t) { return t && (t->kind == TY_USIZE || t->kind == TY_ISIZE); }
+
+/* *A -> *B (a != b after dropping top-level qualifiers). */
+static ConvCell ptr_ptr_cell(const Type *a, const Type *b) {
+    const Type *A = a->elem, *B = b->elem, *ua = type_unqual(A), *ub = type_unqual(B);
+    unsigned qa = type_quals(A), qb = type_quals(B);
+    if ((qb & qa) == qa) { /* B keeps every qualifier of A */
+        if (ua == ub) return qa == qb ? CONV_IDENTITY : CONV_PTR_QUAL;
+        if (ub->kind == TY_VOID && ua->kind != TY_VOID) return CONV_PTR_TO_VOID;
+        if (ua->kind == TY_VOID && ub->kind != TY_VOID) return CONV_PTR_FROM_VOID;
+    }
+    return CONV_PTR_CAST;
+}
+
+ConvCell conv_ref_cell(const Type *from, const Type *to) {
+    if (!from || !to) return CONV_NONE;
+    from = type_unqual(from);
+    to = type_unqual(to);
+    if (!is_ref_kind(from) && !is_ref_kind(to)) return CONV_NONE;
+    if (from == to) return CONV_IDENTITY;
+    switch (from->kind) {
+    case TY_UNTYPED_ZERO:
+        return type_is_value(to) ? CONV_ZERO : CONV_NONE;
+    case TY_UNTYPED_STR:
+        if (to->kind == TY_STR) return CONV_LIT_STR;
+        if (to->kind == TY_PTR && type_unqual(to->elem)->kind == TY_U8 && type_quals(to->elem) == TQ_CONST)
+            return CONV_LIT_PTR;
+        if (to->kind == TY_ARRAY && to->elem && to->elem->kind == TY_U8) return CONV_LIT_ARRAY;
+        return CONV_NONE;
+    case TY_PTR:
+        if (to->kind == TY_PTR) return ptr_ptr_cell(from, to);
+        return is_ptr_int(to) ? CONV_PTR_TO_INT : CONV_NONE;
+    case TY_ARRAY:
+        return to->kind == TY_SLICE && to->elem == from->elem ? CONV_ARRAY_SLICE : CONV_NONE;
+    case TY_SLICE:
+        return to->kind == TY_STR && from->elem && from->elem->kind == TY_U8 ? CONV_BYTES_STR : CONV_NONE;
+    default:
+        break;
+    }
+    if (to->kind == TY_PTR && (is_ptr_int(from) || from->kind == TY_UNTYPED_INT)) return CONV_INT_TO_PTR;
+    return CONV_NONE;
+}
+
+static bool ref_cell_implicit(ConvCell c) {
+    return c == CONV_IDENTITY || c == CONV_PTR_QUAL || c == CONV_PTR_TO_VOID || c == CONV_PTR_FROM_VOID ||
+           c == CONV_ZERO || c == CONV_ARRAY_SLICE || c == CONV_LIT_STR || c == CONV_LIT_PTR;
+}
+
 static bool is_untyped_num(const Type *t) {
     return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL);
 }
@@ -67,6 +235,8 @@ bool conv_implicit(const Type *from, const Type *to) {
     if (!from || !to) return false;
     if (type_is_poison(from) || type_is_poison(to)) return true;
     if (from == to) return true;
+    if (is_ref_kind(type_unqual(from)) || is_ref_kind(type_unqual(to))) /* M4 */
+        return ref_cell_implicit(conv_ref_cell(from, to));
     if (from->kind == TY_UNTYPED_INT) return type_is_integer(to) || type_is_float(to);
     if (from->kind == TY_UNTYPED_BOOL) return type_is_integer(to) || type_is_bool(to);
     if (from->kind == TY_UNTYPED_FLOAT) return type_is_float(to);
@@ -77,20 +247,51 @@ bool conv_implicit(const Type *from, const Type *to) {
 bool conv_cast_ok(const Type *from, const Type *to) {
     if (!from || !to) return false;
     if (type_is_poison(from) || type_is_poison(to)) return true;
+    if (is_ref_kind(type_unqual(from)) || is_ref_kind(type_unqual(to))) { /* M4 */
+        ConvCell c = conv_ref_cell(from, to);
+        return c != CONV_NONE && c != CONV_LIT_ARRAY;
+    }
     if (from->kind == TY_UNTYPED_INT) return type_is_integer(to) || type_is_bool(to) || type_is_float(to);
     if (from->kind == TY_UNTYPED_BOOL) return type_is_integer(to) || type_is_bool(to);
     if (from->kind == TY_UNTYPED_FLOAT) return type_is_integer(to) || type_is_float(to);
     return conv_cell(from, to) != CONV_NONE;
 }
 
-bool conv_truth_ok(const Type *t) {
+/* The M2/M3 meaning of conv_truth_ok: bool, integers, untyped int/bool
+ * constants, poison (the operand check of == != & | ^ on scalars). */
+static bool scalar_value_ok(const Type *t) {
     return t && (type_is_poison(t) || type_is_bool(t) || type_is_integer(t) || is_untyped_num(t));
 }
+
+bool conv_truth_ok(const Type *t) { return scalar_value_ok(t) || type_is_ptr(t); /* M4: pointers */ }
 
 const Type *conv_default(const TypeTable *tt, const Type *t) {
     if (is_untyped_num(t)) return type_scalar(tt, TY_I32);
     if (is_untyped_float(t)) return type_scalar(tt, TY_F64);
+    if (t && t->kind == TY_UNTYPED_STR && tt->str) return tt->str; /* M4 */
     return t;
+}
+
+/* M4: common type when a pointer, aggregate, string literal or @PLAIN
+ * ZERO is involved (conv.h "M4 COMMON TYPE"); neither is poison, a != b. */
+static const Type *conv_common_ref(const Type *a, const Type *b, DiagCode *err) {
+    ConvCell ab, ba;
+    if (a->kind == TY_UNTYPED_ZERO && type_is_value(b)) return b;
+    if (b->kind == TY_UNTYPED_ZERO && type_is_value(a)) return a;
+    if (a->kind == TY_UNTYPED_STR && type_is_str(b)) return b;
+    if (b->kind == TY_UNTYPED_STR && type_is_str(a)) return a;
+    if (type_is_ptr(a) && type_is_ptr(b)) {
+        ab = conv_ref_cell(a, b);
+        ba = conv_ref_cell(b, a);
+        if (ab == CONV_PTR_TO_VOID) return b;
+        if (ba == CONV_PTR_TO_VOID) return a;
+        if (ab == CONV_PTR_QUAL) return b;
+        if (ba == CONV_PTR_QUAL) return a;
+        if (ab == CONV_PTR_FROM_VOID) return b;
+        if (ba == CONV_PTR_FROM_VOID) return a;
+    }
+    if (err) *err = DIAG_E0313;
+    return NULL;
 }
 
 /* M3: common type when at least one operand is a float or an untyped float
@@ -113,6 +314,7 @@ const Type *conv_common(const TypeTable *tt, const Type *a, const Type *b, DiagC
     if (type_is_poison(a)) return a;
     if (type_is_poison(b)) return b;
     if (a == b) return a;
+    if (is_ref_kind(a) || is_ref_kind(b)) return conv_common_ref(a, b, err); /* M4 */
     if (is_floatish(a) || is_floatish(b)) return conv_common_float(tt, a, b, err);
     if (is_untyped_num(a) && is_untyped_num(b)) {
         /* different untyped kinds: an untyped bool counts as the integer 1/0 */
@@ -159,6 +361,77 @@ static void set_typing(OpTyping *out, const Type *l, const Type *r, const Type *
     out->result = res;
 }
 
+/* M4: an operand that makes an operator a pointer / aggregate operation. */
+static bool is_ref_operand(const Type *t) {
+    return type_is_ptr(t) || type_is_aggregate(t) || (t && t->kind == TY_UNTYPED_ZERO);
+}
+static bool is_aggregateish(const Type *t) { return type_is_aggregate(t) || (t && t->kind == TY_UNTYPED_STR); }
+/* An element count of pointer arithmetic: a concrete integer or an untyped
+ * integer constant (which becomes isize). */
+static bool is_count(const Type *t) { return type_is_integer(t) || (t && t->kind == TY_UNTYPED_INT); }
+static const Type *count_type(const TypeTable *tt, const Type *t) {
+    return t->kind == TY_UNTYPED_INT ? type_scalar(tt, TY_ISIZE) : t;
+}
+static bool is_object_ptr(const Type *t) { return type_is_ptr(t) && !type_is_void_ptr(t); }
+
+/* M4: conv.h "M4 OPERATOR TYPING"; at least one operand is_ref_operand. */
+static bool conv_binary_ref(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs, OpTyping *out,
+                            DiagCode *err, bool *bad_rhs) {
+    const Type *b = type_scalar(tt, TY_BOOL), *common;
+    OpClass k = binop_class(op);
+    if (k == OPC_LOGICAL) {
+        if (!conv_truth_ok(lhs) || !conv_truth_ok(rhs)) {
+            if (bad_rhs) *bad_rhs = conv_truth_ok(lhs);
+            if (err) *err = DIAG_E0303;
+            return false;
+        }
+        set_typing(out, b, b, b);
+        return true;
+    }
+    if (is_aggregateish(lhs) || is_aggregateish(rhs)) {
+        if (bad_rhs) *bad_rhs = !is_aggregateish(lhs);
+        if (err) *err = k == OPC_EQ || k == OPC_REL ? DIAG_E0336 : DIAG_E0303;
+        return false;
+    }
+    if (lhs->kind == TY_UNTYPED_ZERO || rhs->kind == TY_UNTYPED_ZERO) {
+        /* @PLAIN ZERO is an operand only of == / != next to a pointer
+         * (sema.h S35); both @PLAIN ZERO: no type at all */
+        const Type *other = lhs->kind == TY_UNTYPED_ZERO ? rhs : lhs;
+        if (k != OPC_EQ || !type_is_ptr(other)) {
+            if (bad_rhs) *bad_rhs = rhs->kind == TY_UNTYPED_ZERO && lhs->kind != TY_UNTYPED_ZERO;
+            if (err) *err = other->kind == TY_UNTYPED_ZERO ? DIAG_E0332 : DIAG_E0303;
+            return false;
+        }
+    }
+    if (k == OPC_EQ || k == OPC_REL) {
+        common = conv_common(tt, lhs, rhs, err);
+        if (!common) return false;
+        set_typing(out, common, common, b);
+        return true;
+    }
+    if (op == BIN_ADD && is_object_ptr(lhs) && is_count(rhs)) {
+        set_typing(out, lhs, count_type(tt, rhs), lhs);
+        return true;
+    }
+    if (op == BIN_ADD && is_count(lhs) && is_object_ptr(rhs)) {
+        set_typing(out, count_type(tt, lhs), rhs, rhs);
+        return true;
+    }
+    if (op == BIN_SUB && is_object_ptr(lhs) && is_count(rhs)) {
+        set_typing(out, lhs, count_type(tt, rhs), lhs);
+        return true;
+    }
+    if (op == BIN_SUB && is_object_ptr(lhs) && is_object_ptr(rhs)) {
+        common = conv_common(tt, lhs, rhs, err);
+        if (!common) return false;
+        set_typing(out, common, common, type_scalar(tt, TY_ISIZE));
+        return true;
+    }
+    if (bad_rhs) *bad_rhs = !is_ref_operand(lhs) || (is_object_ptr(lhs) && (op == BIN_ADD || op == BIN_SUB));
+    if (err) *err = DIAG_E0303;
+    return false;
+}
+
 bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs, OpTyping *out, DiagCode *err,
                  bool *bad_rhs) {
     const Type *b = type_scalar(tt, TY_BOOL), *common;
@@ -169,6 +442,8 @@ bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs
         set_typing(out, p, p, p);
         return true;
     }
+    if (is_ref_operand(lhs) || is_ref_operand(rhs)) /* M4 */
+        return conv_binary_ref(tt, op, lhs, rhs, out, err, bad_rhs);
     if (k == OPC_EQ && (is_floatish(lhs) || is_floatish(rhs))) { /* M3: IEEE == / != */
         bool lok = is_floatish(lhs) || conv_truth_ok(lhs), rok = is_floatish(rhs) || conv_truth_ok(rhs);
         if (!lok || !rok) {
@@ -222,8 +497,8 @@ bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs
         return true;
     case OPC_EQ:
     case OPC_BITWISE:
-        if (!conv_truth_ok(lhs) || !conv_truth_ok(rhs)) { /* scalar values only (floats: E0303 for & | ^) */
-            if (bad_rhs) *bad_rhs = conv_truth_ok(lhs);
+        if (!scalar_value_ok(lhs) || !scalar_value_ok(rhs)) { /* scalar values only (floats: E0303 for & | ^) */
+            if (bad_rhs) *bad_rhs = scalar_value_ok(lhs);
             if (err) *err = DIAG_E0303;
             return false;
         }
@@ -264,8 +539,14 @@ bool conv_unary(const TypeTable *tt, UnaryOp op, const Type *operand, OpTyping *
             return true;
         }
         break;
-    case UN_ADDR:
-    case UN_DEREF:
+    case UN_DEREF: /* M4 */
+        if (is_object_ptr(operand)) {
+            set_typing(out, operand, NULL, type_unqual(operand->elem));
+            return true;
+        }
+        if (err) *err = DIAG_E0327;
+        return false;
+    case UN_ADDR: /* M4: typed by sema (needs Expr.place) */
     case UN_NONE:
     case UN_COUNT_:
         break;

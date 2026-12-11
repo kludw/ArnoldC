@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -145,3 +145,13 @@ Switch `WHO IS YOUR DADDY AND WHAT DOES HE DO x`, Case `MY DADDY IS 1, 2`, Defau
 Constant `ICE TO SEE YOU MAX: i32 YOU SET US UP 100`, Exit `I WON'T BE BACK 3`
 
 Floats `f32`, `f64` alias `THE ICE AGE`: `HEY CHRISTMAS TREE temperature: THE ICE AGE YOU SET US UP -273.15`
+
+Pointers `POINT BLANK i32` (`*i32`), AddressOf `SARAH CONNOR x` (`&x`), Dereference `OPEN YOUR MIND p` (`*p`, also as a target: `GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION 1`), Null `@PLAIN ZERO`, ReadOnly `EVERYTHING FREEZES` (`const`): `HEY CHRISTMAS TREE skynet: POINT BLANK EVERYTHING FREEZES u8`
+
+Arrays `PHASED PLASMA RIFLE IN THE 40 WATT RANGE u8` (`[40]u8`, a value: it copies), `{1, 2, 3}`, `a[i]`, `a.len`; slices `[]i32` and `a[lo:hi]`; strings `str`: `HEY CHRISTMAS TREE line: str YOU SET US UP "I'll be back"`
+
+Heap `REMEMBER IT FOR YOU WHOLESALE(i32, n)` (zeroed), Free `YOU'VE JUST BEEN ERASED p` (and it really is null afterwards), SizeOf `PUMPING IRON(T)`
+
+MainArguments `IT'S SHOWTIME` / `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str` (`./arnoldc run examples/echo_args.arnoldc -- Come with me if you want to live`)
+
+An index out of range is `WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (prog.arnoldc:9:50)` at `-O0` (`--checked`); `-O1` / `-O2` turn the checks off (`--unchecked`), except for division by zero, which is always checked

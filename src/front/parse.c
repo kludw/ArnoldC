@@ -157,9 +157,9 @@ Stmt *p_error_stmt(Parser *p, Span span) { return ast_new_stmt(&p->c->arena, STM
 Expr *p_error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
 
 #define MILESTONE_NOTE                                                                                      \
-    "this milestone (M3) accepts ArnoldC 1.x plus expressions over typed integers, booleans and floats, typed " \
-    "functions, globals and constants, and the loop, jump, switch and exit statements; pointers, arrays, "      \
-    "strings, aggregates, modules and the remaining statements arrive from M4"
+    "this milestone (M4) accepts ArnoldC 1.x plus expressions over typed integers, booleans and floats, typed " \
+    "functions, globals and constants, the loop, jump, switch and exit statements, and pointers, arrays, "     \
+    "slices, strings and the heap; aggregates, modules, C interop and the remaining statements arrive from M5"
 
 void p_unsupported(Parser *p, Span span, const char *what, const char *milestone) {
     Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, span, "%s are not supported yet in this milestone", what);
@@ -1175,27 +1175,19 @@ static Stmt *parse_return(Parser *p) {
     return s;
 }
 
-/* An assignment target (M2: a name). `*p`, `a[i]` and `s.f` are E0199
- * (M4/M5). Returns NULL after reporting (nothing skipped). */
+/* An assignment, increment, free or (parse_legacy.c) MARS target: the M4
+ * lvalue grammar (parse_expr.h; parse_lvalue_expr: deref prefixes, a name
+ * or a parenthesised expression, then postfix; under --std=t1 a single
+ * name). Returns NULL after reporting (nothing skipped). */
 static Expr *parse_lvalue(Parser *p, const Token *kw) {
-    Ident name;
-    Expr *target;
-    const Token *t = p_peek(p);
-    if (p->dialect.new_syntax && t->kind == TK_STAR) {
-        p_unsupported(p, t->span, "assignments through a pointer (`*p`)", "M4");
-        return NULL;
-    }
-    if (!p_parse_name(p, kw->kind, kw->span, &name)) return NULL;
-    target = ast_new_expr(&p->c->arena, EXPR_NAME, name.span);
-    target->name = name;
-    t = p_peek(p);
-    if (p->dialect.new_syntax && (t->kind == TK_LBRACKET || t->kind == TK_DOT)) {
-        p_unsupported(p, t->span,
-                      t->kind == TK_LBRACKET ? "assignments to an element (`a[i]`)" : "assignments to a member (`s.f`)",
-                      t->kind == TK_LBRACKET ? "M4" : "M5");
-        return NULL;
-    }
-    return target;
+    Expr *e = parse_lvalue_expr(p, kw->kind, kw->span);
+    return e->kind == EXPR_ERROR ? NULL : e;
+}
+
+/* The source text of an assignment target, for messages and fix-its. */
+static const char *target_text(Parser *p, const Expr *target) {
+    if (target->kind == EXPR_NAME && target->parens == 0) return target->name.name;
+    return p_span_str_short(p, p_outer_span(target));
 }
 
 /* Does `x op= (a rhs_op b)` differ from the chain reading `(x op a) rhs_op b`
@@ -1217,7 +1209,7 @@ static bool same_prec_regroups(BinOp op, BinOp rhs_op) {
 static void check_compound_rhs(Parser *p, const Stmt *s, const Token *op_tok, const OpInfo *op) {
     DiagEngine *e = &p->c->diag;
     const Expr *v = s->assign.value;
-    const char *x = s->assign.target->name.name;
+    const char *x = target_text(p, s->assign.target);
     const char *sym = p_spelling(op_tok->kind);
     Diagnostic *d;
     Span vs = p_outer_span(v);
@@ -1327,14 +1319,19 @@ static Stmt *parse_assign_from(Parser *p, const Token *kw, bool step) {
     op = op_infix(t->kind);
     if (!op) {
         if (!p->dialect.new_syntax) {
+            /* p_expect_eol consumes the line (E0109 for `[`, `.`, `(` ...
+             * after the name): only a chain's remaining lines are left */
             p_expect_eol(p, "the variable name");
-        } else if (!already_reported_tok(t)) {
+            if (!step) p_skip_chain_rest(p);
+            return p_error_stmt(p, s->span);
+        }
+        if (!already_reported_tok(t)) {
             Diagnostic *d;
             if (step) {
                 d = diag_report(e, DIAG_E0101, p_kind_at_eol(t->kind) ? p_after(target->span) : t->span,
                                 "expected `HERE IS MY INVITATION` or a compound assignment operator after `ONE MORE "
                                 "REP %s`, found %s",
-                                target->name.name, p_describe(p, t));
+                                target_text(p, target), p_describe(p, t));
                 diag_primary_label(e, d, "the step is one assignment on this line");
                 diag_help(e, d, "`ONE MORE REP i HERE IS MY INVITATION value` assigns; `ONE MORE REP i GET UP 1` adds; "
                                 "`ONE MORE REP IT'S TURBO TIME i` increments");
@@ -1342,7 +1339,7 @@ static Stmt *parse_assign_from(Parser *p, const Token *kw, bool step) {
                 d = diag_report(e, DIAG_E0101, t->span,
                                 "expected end of line, `HERE IS MY INVITATION` or a compound assignment "
                                 "operator after `GET TO THE CHOPPER %s`, found %s",
-                                target->name.name, p_describe(p, t));
+                                target_text(p, target), p_describe(p, t));
                 diag_primary_label(e, d, "unexpected here");
                 diag_help(e, d, "`GET TO THE CHOPPER x HERE IS MY INVITATION value` assigns; `GET TO THE CHOPPER x "
                                 "GET UP value` adds; a chain starts with `GET TO THE CHOPPER x` alone on its line");
@@ -1358,7 +1355,7 @@ static Stmt *parse_assign_from(Parser *p, const Token *kw, bool step) {
     }
     ot = p_advance(p);
     if (!binop_compound_ok(op->bin)) {
-        const char *x = target->name.name;
+        const char *x = target_text(p, target);
         Diagnostic *d = diag_report(e, DIAG_E0115, ot.span, "`%s` cannot be used as a compound assignment",
                                     p_spelling(ot.kind));
         diag_primary_label(e, d, "a %s operator", binop_class(op->bin) == OPC_LOGICAL ? "logical" : "comparison");
@@ -1430,6 +1427,28 @@ static Stmt *parse_incdec_from(Parser *p, const Token *kwp, bool step) {
 static Stmt *parse_incdec(Parser *p) {
     Token kw = p_advance(p);
     return parse_incdec_from(p, &kw, false);
+}
+
+/* M4: YOU'VE JUST BEEN ERASED lvalue EOL (STMT_FREE; sema: an assignable
+ * place of pointer or slice type). */
+static Stmt *parse_free(Parser *p) {
+    Token kw = p_advance(p);
+    Expr *target;
+    Stmt *s;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, "freeing memory (`YOU'VE JUST BEEN ERASED`)");
+        p_recover(p);
+        return p_error_stmt(p, kw.span);
+    }
+    target = parse_lvalue(p, &kw);
+    if (!target) {
+        p_recover(p);
+        return p_error_stmt(p, kw.span);
+    }
+    s = ast_new_stmt(&p->c->arena, STMT_FREE, span_join(kw.span, p_outer_span(target)));
+    s->free_.target = target;
+    if (!p_expect_eol(p, "the freed place")) return p_error_stmt(p, s->span);
+    return s;
 }
 
 /* ---- M3 loops, jumps, switch, exit ------------------------------------------------- */
@@ -1866,6 +1885,28 @@ static void misplaced_exit_status(Parser *p, const Token *t) {
     diag_fixit(e, d, span_make(t->span.file, lo, hi + 1), "");
 }
 
+/* M4: main's `I NEED YOUR CLOTHES ... args: []str` line inside IT'S
+ * SHOWTIME, not in its header (directly after IT'S SHOWTIME): E0101. The
+ * caller skips the line. */
+static void misplaced_main_args(Parser *p, const Token *t) {
+    DiagEngine *e = &p->c->diag;
+    const FuncDecl *f = p->cur_func;
+    Diagnostic *d;
+    if (vec_len(f->params) > 0) {
+        d = diag_report(e, DIAG_E0101, t->span, "a second argument line for `IT'S SHOWTIME`");
+        diag_primary_label(e, d, "repeated");
+        diag_label(e, d, f->params[0].span, "first one here");
+        return;
+    }
+    d = diag_report(e, DIAG_E0101, t->span,
+                    "the argument line `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE` must come directly after "
+                    "`IT'S SHOWTIME`");
+    diag_primary_label(e, d, "too late: statements of `IT'S SHOWTIME` come before it");
+    diag_label(e, d, f->open_span, "`IT'S SHOWTIME` is here");
+    diag_help(e, d, "move this line up: `IT'S SHOWTIME`, then `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE "
+                    "args: []str`, then the statements");
+}
+
 /* One statement inside a block; the current token is not a closer of this
  * or an enclosing block. Returns the statement, or NULL when nothing is to
  * be recorded (a phrase typo was rewritten, or a comment was skipped: the
@@ -1927,6 +1968,8 @@ static Stmt *parse_stmt(Parser *p) {
     case TK_WHAT_THE_FUCK_DID_I_DO_WRONG:
         p_unsupported(p, span, "panic statements (`WHAT THE FUCK DID I DO WRONG`)", "M7");
         break;
+    case TK_YOUVE_JUST_BEEN_ERASED: /* M4 */
+        return parse_free(p);
     case TK_I_WANT_TO_ASK_YOU_A_BUNCH_OF_QUESTIONS_AND_I_WANT_TO_HAVE_THEM_ANSWERED_IMMEDIATELY:
         d = diag_report(e, DIAG_E0101, span, "reading a number needs `DO IT NOW` on the line before");
         diag_primary_label(e, d, "not a statement on its own");
@@ -1943,6 +1986,11 @@ static Stmt *parse_stmt(Parser *p) {
         }
         /* fall through */
     case TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE:
+        if (t->kind == TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE && p->dialect.new_syntax && p->cur_func &&
+            p->cur_func->header == FUNC_HEADER_MAIN) {
+            misplaced_main_args(p, t);
+            break;
+        }
         d = diag_report(e, DIAG_E0101, span,
                         "`%s` is only valid in a method header, right after `LISTEN TO ME VERY CAREFULLY <name>`",
                         p_phrase(t->kind));
@@ -2001,9 +2049,44 @@ static void second_give(Parser *p, const FuncDecl *f, const Token *rt) {
     diag_label(e, d, f->returns_span, "first one here");
 }
 
-/* IT'S SHOWTIME EOL [GIVE THESE PEOPLE AIR [type] EOL] stmt* YOU HAVE BEEN
- * TERMINATED. M3: the GIVE line gives main an exit status (sema: i32 only,
- * E0309); `I NEED YOUR CLOTHES ... args: []str` is M4 (E0199). */
+/* The rest of an `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE` line
+ * (consumed, `pt`): name [':' type] EOL, into `prm` (typed parameters are
+ * M3, E0109 under --std=t1). Returns false when the name is missing (the
+ * line is skipped, no parameter). */
+static bool parse_param_line(Parser *p, const Token *pt, Param *prm) {
+    memset(prm, 0, sizeof *prm);
+    prm->span = pt->span;
+    if (!p_parse_name(p, pt->kind, pt->span, &prm->name)) {
+        p_skip_line(p);
+        return false;
+    }
+    prm->span = span_join(pt->span, prm->name.span);
+    if (p_kind(p) == TK_COLON) {
+        /* M3: a typed parameter line */
+        if (!p->dialect.new_syntax) {
+            p_t1_reject(p, p_peek(p)->span, "a typed parameter (`I NEED YOUR CLOTHES ... x: i32`)");
+            p_skip_line(p);
+        } else {
+            p_advance(p);
+            prm->type = parse_type(p);
+            if (!prm->type) {
+                p_skip_line(p);
+            } else {
+                prm->span = span_join(prm->span, prm->type->span);
+                p_expect_eol(p, "the parameter type");
+            }
+        }
+    } else {
+        p_expect_eol(p, "the parameter name");
+    }
+    return true;
+}
+
+/* IT'S SHOWTIME EOL hdr* stmt* YOU HAVE BEEN TERMINATED, hdr := GIVE THESE
+ * PEOPLE AIR [type] EOL (M3: an exit status; sema: i32 only, E0309) | I NEED
+ * YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE name [':' type] EOL (M4: the
+ * program arguments; sema: `[]str`, E0339), at most one of each, in either
+ * order (decision (l)). */
 static void parse_main(Parser *p) {
     Token open = p_advance(p);
     Decl *decl = ast_new_decl(&p->c->arena, DECL_MAIN, open.span);
@@ -2017,18 +2100,31 @@ static void parse_main(Parser *p) {
     vec_push(&p->c->arena, p->m->decls, decl);
     p_expect_eol(p, "`IT'S SHOWTIME`");
     {
-        bool reported = false;
         for (;;) {
             TokenKind k;
             p_skip_newlines(p);
             k = p_kind(p);
             if (k == TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE) {
-                if (!reported)
-                    p_unsupported(p, p_peek(p)->span,
-                                  "main parameters (`I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str`)",
-                                  "M4");
-                reported = true;
-                p_skip_line(p);
+                Token pt = p_advance(p);
+                Param prm;
+                if (!p->dialect.new_syntax) {
+                    p_t1_reject(p, pt.span,
+                                "program arguments for `IT'S SHOWTIME` (`I NEED YOUR CLOTHES YOUR BOOTS AND YOUR "
+                                "MOTORCYCLE args: []str`)");
+                    p_skip_line(p);
+                    continue;
+                }
+                if (vec_len(f->params) > 0) {
+                    Diagnostic *d = diag_report(&p->c->diag, DIAG_E0101, pt.span,
+                                                "a second argument line for `IT'S SHOWTIME`");
+                    diag_primary_label(&p->c->diag, d, "repeated");
+                    diag_label(&p->c->diag, d, f->params[0].span, "first one here");
+                    diag_help(&p->c->diag, d, "the program's arguments are one `[]str`: `args[0]` is the program "
+                                              "path, `args[1]` the first argument");
+                    p_skip_line(p);
+                    continue;
+                }
+                if (parse_param_line(p, &pt, &prm)) vec_push(&p->c->arena, f->params, prm);
                 continue;
             }
             if (k == TK_GIVE_THESE_PEOPLE_AIR) {
@@ -2203,29 +2299,7 @@ static void parse_method(Parser *p) {
                 diag_primary_label(e, d, "parameter after the return marker");
                 diag_label(e, d, f->returns_span, "`GIVE THESE PEOPLE AIR` is here");
             }
-            if (!p_parse_name(p, pt.kind, pt.span, &prm.name)) {
-                p_skip_line(p);
-                continue;
-            }
-            prm.span = span_join(pt.span, prm.name.span);
-            if (p_kind(p) == TK_COLON) {
-                /* M3: a typed parameter line */
-                if (!p->dialect.new_syntax) {
-                    p_t1_reject(p, p_peek(p)->span, "a typed parameter (`I NEED YOUR CLOTHES ... x: i32`)");
-                    p_skip_line(p);
-                } else {
-                    p_advance(p);
-                    prm.type = parse_type(p);
-                    if (!prm.type) {
-                        p_skip_line(p);
-                    } else {
-                        prm.span = span_join(prm.span, prm.type->span);
-                        p_expect_eol(p, "the parameter type");
-                    }
-                }
-            } else {
-                p_expect_eol(p, "the parameter name");
-            }
+            if (!parse_param_line(p, &pt, &prm)) continue;
             vec_push(&p->c->arena, f->params, prm);
             continue;
         }

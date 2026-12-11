@@ -1,0 +1,46 @@
+// AST and token goldens (§9 item 4) for the M4 parses (parse_expr.h "M4
+// GRAMMAR"): postfix binds tighter than every prefix operator (`*p[i]` is
+// *(p[i]), `SARAH CONNOR a[i]` is &(a[i]), `-a.len` is -(a.len)); `(*p)[i]`
+// indexes through a pointer; type chains with qualifiers on pointees and on
+// the declared object, the PHASED PLASMA RIFLE IN THE N WATT RANGE and
+// POINT BLANK aliases; every slice-bound form; brace literals (nested,
+// trailing comma, empty); @PLAIN ZERO, PUMPING IRON and both allocation
+// forms; lvalues of every shape; `*` / `&` as prefix and infix on one line;
+// main with its two header lines in the other order; and `const` /
+// `volatile` as ordinary names outside type position.
+HEY CHRISTMAS TREE g: const *volatile [2][3]u8
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE a: PHASED PLASMA RIFLE IN THE 4 WATT RANGE POINT BLANK EVERYTHING FREEZES i64
+HEY CHRISTMAS TREE m: [2][2]i32 YOU SET US UP {{1, 2,}, {}}
+HEY CHRISTMAS TREE x: *i32 YOU SET US UP &m[0][0]
+HEY CHRISTMAS TREE p: **i32 YOU SET US UP &x
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP m[1][:]
+HEY CHRISTMAS TREE const: i32 YOU SET US UP 1
+TALK TO THE HAND *p[0], " ", SARAH CONNOR m[1] == &m[1], " ", -s.len, " ", (*p)[1], " ", s[1:].len, s[:const].len, s[0:1].len, " ", &*p == p
+TALK TO THE HAND const * *p[0] & 7, " ", PUMPING IRON([]str), " ", @PLAIN ZERO == p, " ", g == @PLAIN ZERO, " ", a[3] == @PLAIN ZERO
+GET TO THE CHOPPER **p HERE IS MY INVITATION OPEN YOUR MIND OPEN YOUR MIND p * 2
+GET TO THE CHOPPER (*p)[const] * 3
+GET TO THE CHOPPER m[0][1] GET UP 1
+GET YOUR ASS TO MARS s[0]
+DO IT NOW f(&m)
+IT'S TURBO TIME *(*p + 1)
+TALK TO THE HAND m[0][0], m[0][1], m[1][0]
+GET TO THE CHOPPER s HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(i32, args.len)
+GET TO THE CHOPPER p HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(*i32)
+TALK TO THE HAND s.len, " ", *p == @PLAIN ZERO
+YOU'VE JUST BEEN ERASED s
+YOU'VE JUST BEEN ERASED p
+I'LL BE BACK 0
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f(q: *[2][2]i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, q.len)
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 1 1 18446744073709551614 2 111 1
+// 1 16 0 1 1
+// 282
+// 1 1
+// EXPECT-STDOUT-END

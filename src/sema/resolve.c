@@ -150,6 +150,33 @@ static void t1_reject_decl(Sema *s, Span span, const char *what) {
     diag_help(&s->c->diag, dg, "the default dialect accepts it");
 }
 
+/* M4: `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str` after
+ * IT'S SHOWTIME (sema.h S40): the type must be []str (E0339), optionally
+ * with a top-level qualifier like any parameter (`args: const []str`). */
+static const Type *main_param_type(Sema *s, Param *p) {
+    const Type *want = type_slice(s->c, s->t_str), *t;
+    Diagnostic *dg;
+    if (!p->type) {
+        dg = diag_report(&s->c->diag, DIAG_E0339, p->name.span,
+                         "the arguments of `IT'S SHOWTIME` must be declared `%s: []str`",
+                         p->name.name ? p->name.name : "args");
+        diag_primary_label(&s->c->diag, dg, "no type written");
+        diag_help(&s->c->diag, dg, "write `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE %s: []str`",
+                  p->name.name ? p->name.name : "args");
+        return s->t_poison;
+    }
+    /* a parameter like any other: a top-level `const` / `volatile` is allowed */
+    t = sema_object_type(s, p->type, "a parameter");
+    if (type_is_poison(t) || type_unqual(t) == want) return t;
+    dg = diag_report(&s->c->diag, DIAG_E0339, p->type->span,
+                     "the arguments of `IT'S SHOWTIME` must be `[]str`, not `%s`", type_name(t));
+    diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(t));
+    diag_note(&s->c->diag, dg, span_none(),
+              "the program's arguments arrive as one `[]str`; element 0 is the program path, like C's argv");
+    diag_help(&s->c->diag, dg, "write `%s: []str`", p->name.name ? p->name.name : "args");
+    return s->t_poison;
+}
+
 static void build_sig(Sema *s, Decl *d) {
     FuncDecl *f = &d->func;
     FuncSig *sig = ARENA_NEW(&s->c->arena, FuncSig);
@@ -158,10 +185,13 @@ static void build_sig(Sema *s, Decl *d) {
     bool typed = false;
     for (i = 0; i < n; i++) {
         Param *p = &f->params[i];
-        if (p->type) {
+        if (d->kind == DECL_MAIN) {
+            ps[i] = main_param_type(s, p); /* M4 (S40) */
+        } else if (p->type) {
             typed = true;
             if (s->t1_guard) t1_reject_decl(s, p->type->span, "a typed parameter");
-            ps[i] = sema_value_type(s, p->type, "a parameter");
+            /* M4: a parameter is an object: `const T` / `volatile T` allowed */
+            ps[i] = sema_object_type(s, p->type, "a parameter");
         } else {
             ps[i] = s->t_int;
         }
@@ -173,7 +203,7 @@ static void build_sig(Sema *s, Decl *d) {
     } else if (!f->ret_type) {
         sig->ret = s->t_int; /* bare GIVE THESE PEOPLE AIR: int */
     } else {
-        const Type *t = sema_type_expr(s, f->ret_type);
+        const Type *t = sema_type_expr_in(s, f->ret_type, "a return type");
         if (s->t1_guard) t1_reject_decl(s, f->ret_type->span, "a typed result");
         sig->ret = t ? t : s->t_poison;
     }
@@ -193,6 +223,15 @@ static void build_sig(Sema *s, Decl *d) {
     }
     f->sig = sig;
     if (f->sym) f->sym->sig = sig;
+}
+
+void sema_build_sigs(Sema *s) {
+    size_t i;
+    Scope *saved = s->scope;
+    s->scope = s->module_scope; /* array sizes in parameter types see the constants */
+    s->fn = NULL;
+    for (i = 0; i < vec_len(s->m->decls); i++) build_sig(s, s->m->decls[i]);
+    s->scope = saved;
 }
 
 /* ---- M3: globals and constants -------------------------------------------------------- */
@@ -242,38 +281,75 @@ void sema_collect(Sema *s) {
         if (d->kind == DECL_MAIN) collect_main(s, d);
         else collect_func(s, d, (uint32_t)i);
     }
-    for (i = 0; i < vec_len(m->decls); i++) build_sig(s, m->decls[i]);
     if (m->main) check_main_clash(s);
     else resolve_entry(s);
     collect_globals(s);
 }
 
-/* The top-level constants an initialiser mentions (by name, in the module
- * scope), each with the span of its first mention; walked with an explicit
- * stack. */
+/* ---- pass 1b: top-level declarations in dependency order ------------------------
+ *
+ * M3: constants before the declarations that mention them. M4: also global
+ * variables, because an initialiser or a type may need a global's TYPE
+ * (`&g`, `g.len`, `s: []i32 YOU SET US UP g`). The graph has two nodes per
+ * top-level declaration i of n:
+ *   D(i) = i        the whole declaration (type and initialiser);
+ *   T(i) = n + i    only the declared TYPE of a global written `g: T`.
+ * A mention of a constant c is an edge to D(c); of a global g with a written
+ * type an edge to T(g) (only its type is needed, so `p: *void YOU SET US
+ * UP &q` / `q: *void YOU SET US UP &p` is no cycle); of a global without one
+ * an edge to D(g) (its type is its initialiser's). D(g) of a typed global
+ * depends on T(g) plus its initialiser's mentions; T(g) on its type's
+ * mentions (array sizes). A strongly connected component of several nodes,
+ * or a node mentioning itself, is a cycle: E0213, its members poison. */
+
 typedef struct ConstRef {
-    uint32_t index; /* AstModule.globals position */
+    uint32_t index; /* node id (D or T, see above) */
     Span span;
 } ConstRef;
 
-static ConstRef *const_refs(Sema *s, Expr *root) {
+/* The module-scope constants and globals mentioned by name anywhere in a type
+ * expression and / or an expression (array sizes, PUMPING IRON / cast /
+ * allocation types included), each once with the span of its first mention,
+ * mapped to graph nodes; walked with explicit stacks (types are chains). */
+static ConstRef *decl_refs(Sema *s, TypeExpr *te0, Expr *root, size_t n) {
     Arena *a = &s->c->arena;
     Expr **stack = NULL;
+    TypeExpr **tstack = NULL;
     ConstRef *refs = NULL;
     size_t i;
     if (root) vec_push(a, stack, root);
-    while (vec_len(stack)) {
-        Expr *e = vec_pop(stack);
+    if (te0) vec_push(a, tstack, te0);
+    while (vec_len(stack) || vec_len(tstack)) {
+        Expr *e;
+        if (vec_len(tstack)) {
+            TypeExpr *te = vec_pop(tstack);
+            while (te) {
+                switch (te->kind) {
+                case TYPEX_NAME: te = NULL; break;
+                case TYPEX_PTR: te = te->ptr.pointee; break;
+                case TYPEX_SLICE: te = te->slice.elem; break;
+                case TYPEX_QUAL: te = te->qual.base; break;
+                case TYPEX_ARRAY:
+                    if (te->array.size) vec_push(a, stack, te->array.size);
+                    te = te->array.elem;
+                    break;
+                }
+            }
+            continue;
+        }
+        e = vec_pop(stack);
         if (!e) continue;
         switch (e->kind) {
         case EXPR_NAME: {
             Symbol *sym = e->name.name ? scope_lookup_local(s->module_scope, e->name.name) : NULL;
+            uint32_t node;
             bool dup = false;
-            if (!sym || sym->kind != SYM_CONST) break;
-            for (i = 0; i < vec_len(refs); i++) dup = dup || refs[i].index == sym->index;
+            if (!sym || (sym->kind != SYM_CONST && sym->kind != SYM_GLOBAL)) break;
+            node = sym->kind == SYM_GLOBAL && sym->var && sym->var->type ? (uint32_t)(n + sym->index) : sym->index;
+            for (i = 0; i < vec_len(refs); i++) dup = dup || refs[i].index == node;
             if (!dup) {
                 ConstRef r;
-                r.index = sym->index;
+                r.index = node;
                 r.span = e->span;
                 vec_push(a, refs, r);
             }
@@ -293,12 +369,40 @@ static ConstRef *const_refs(Sema *s, Expr *root) {
             break;
         case EXPR_CAST:
             vec_push(a, stack, e->cast.operand);
+            if (e->cast.to) vec_push(a, tstack, e->cast.to);
             break;
         case EXPR_CONV:
             vec_push(a, stack, e->conv.operand);
             break;
         case EXPR_CALL:
             for (i = vec_len(e->call.args); i-- > 0;) vec_push(a, stack, e->call.args[i]);
+            break;
+        case EXPR_INTRINSIC:
+            if (e->intrinsic.type_arg) vec_push(a, tstack, e->intrinsic.type_arg);
+            for (i = vec_len(e->intrinsic.args); i-- > 0;) vec_push(a, stack, e->intrinsic.args[i]);
+            break;
+        /* M4 */
+        case EXPR_INDEX:
+            vec_push(a, stack, e->index.index);
+            vec_push(a, stack, e->index.base);
+            break;
+        case EXPR_SLICE:
+            vec_push(a, stack, e->slice.hi);
+            vec_push(a, stack, e->slice.lo);
+            vec_push(a, stack, e->slice.base);
+            break;
+        case EXPR_MEMBER:
+            vec_push(a, stack, e->member.base);
+            break;
+        case EXPR_BRACE:
+            for (i = vec_len(e->brace.elems); i-- > 0;) vec_push(a, stack, e->brace.elems[i]);
+            break;
+        case EXPR_SIZEOF:
+            if (e->sizeof_.type) vec_push(a, tstack, e->sizeof_.type);
+            break;
+        case EXPR_ALLOC:
+            vec_push(a, stack, e->alloc.count);
+            if (e->alloc.type) vec_push(a, tstack, e->alloc.type);
             break;
         default:
             break;
@@ -307,7 +411,8 @@ static ConstRef *const_refs(Sema *s, Expr *root) {
     return refs;
 }
 
-/* Check one constant or global declaration at top level. */
+/* Check one constant or global declaration at top level. A global with a
+ * written type has it already (its T node, resolve_global_type). */
 static void check_global_decl(Sema *s, Decl *g) {
     VarDecl *v = &g->var;
     Symbol *sym = v->sym;
@@ -315,38 +420,68 @@ static void check_global_decl(Sema *s, Decl *g) {
     Target t;
     bool bad = false;
     if (v->type) {
-        T = sema_value_type(s, v->type, v->is_const ? "a constant" : "a global variable");
+        if (!v->is_const && sym && sym->type) T = sym->type; /* resolved by its T node */
+        else if (v->is_const) T = sema_value_type(s, v->type, "a constant");
+        else T = sema_object_type(s, v->type, "a global variable");
         bad = type_is_poison(T);
+    }
+    if (v->is_const && T && !bad && !sema_value_t(T)) {
+        /* M4: constants stay scalar */
+        Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, v->type->span,
+                                     "constants of type `%s` are not supported yet", type_name(T));
+        diag_primary_label(&s->c->diag, dg, "`ICE TO SEE YOU` holds a bool, an integer or a float");
+        diag_help(&s->c->diag, dg, "use a global: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
+                  v->name.name ? v->name.name : "x", type_name(T));
+        T = s->t_poison;
+        bad = true;
     }
     memset(&t, 0, sizeof t);
     t.kind = TGT_INIT;
-    t.type = T;
+    t.type = T ? type_unqual(T) : NULL;
     t.span = v->type ? v->type->span : v->name.span;
+    t.sym = NULL;
     if (v->init && !bad) {
         const Type *it = sema_const_expr(s, &v->init, T ? &t : NULL);
         if (!T || type_is_poison(it)) T = it;
+        if (v->is_const && !v->type && !type_is_poison(T) && !sema_value_t(T)) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, v->init->span,
+                                         "constants of type `%s` are not supported yet", type_name(T));
+            diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(T));
+            diag_help(&s->c->diag, dg, "use a global: `HEY CHRISTMAS TREE %s YOU SET US UP ...`",
+                      v->name.name ? v->name.name : "x");
+            T = s->t_poison;
+        }
     } else if (!T) {
         T = s->t_int; /* no type, no initialiser: int, zero */
     }
     if (sym) sym->type = T ? T : s->t_poison;
 }
 
-/* E0213 for one strongly connected component of constants (cycle members
- * marked by comp[] == cid), found when its root `u` is finished: a
- * breadth-first search from u inside the component finds a shortest cycle
- * through u, which the message names (at most CYCLE_SHOWN names: one
- * diagnostic per component however large, linear time overall). `queue`
- * and `parent` are scratch arrays of n entries; `seen` holds stamps. */
+/* T(i): the written type of a global (an object type: `const` / `volatile`
+ * allowed at the top). */
+static void resolve_global_type(Sema *s, Decl *g) {
+    VarDecl *v = &g->var;
+    if (!v->sym || v->is_const || !v->type) return;
+    v->sym->type = sema_object_type(s, v->type, "a global variable");
+}
+
+/* E0213 for one strongly connected component of the declaration graph
+ * (cycle members marked by comp[] == cid), found when its root `u` is
+ * finished: a breadth-first search from u inside the component finds a
+ * shortest cycle through u, which the message names (at most CYCLE_SHOWN
+ * names: one diagnostic per component however large, linear time overall).
+ * `queue` and `parent` are scratch arrays of 2n entries; `seen` holds
+ * stamps. Node x names the declaration x % n. */
 #define CYCLE_SHOWN 8
 static void report_const_cycle(Sema *s, ConstRef *const *edges, const uint32_t *comp, uint32_t cid, uint32_t u,
-                               uint32_t *queue, uint32_t *parent, uint32_t *seen) {
+                               uint32_t *queue, uint32_t *parent, uint32_t *seen, size_t n) {
     AstModule *m = s->m;
     Arena *a = &s->c->arena;
-    const VarDecl *head = &m->globals[u]->var;
+    const VarDecl *head = &m->globals[u % n]->var;
     size_t qh = 0, qt = 0, k, len = 0;
     uint32_t last = u, x;
     Span at = head->name.span;
-    bool found = false;
+    bool found = false, all_const = true;
     StrBuf path;
     Diagnostic *dg;
     uint32_t *rev;
@@ -370,33 +505,72 @@ static void report_const_cycle(Sema *s, ConstRef *const *edges, const uint32_t *
         }
     }
     if (last == u) {
-        dg = diag_report(&s->c->diag, DIAG_E0213, at, "constant `%s` is defined in terms of itself", head->name.name);
+        dg = diag_report(&s->c->diag, DIAG_E0213, at,
+                         head->is_const ? "constant `%s` is defined in terms of itself"
+                                        : "`%s` is defined in terms of itself",
+                         head->name.name);
     } else {
         for (x = last, len = 1; x != u; x = parent[x]) len++;
         rev = ARENA_NEW_ARRAY(a, uint32_t, len);
         for (x = last, k = len; x != u; x = parent[x]) rev[--k] = x;
         rev[0] = u;
+        for (k = 0; k < len; k++) all_const = all_const && m->globals[rev[k] % n]->var.is_const;
         strbuf_init(&path, a);
         for (k = 0; k < len; k++) {
             if (len > CYCLE_SHOWN && k == CYCLE_SHOWN - 2) {
                 strbuf_printf(&path, "... (%zu more) -> ", len - (CYCLE_SHOWN - 1));
                 k = len - 1;
             }
-            strbuf_printf(&path, "%s -> ", m->globals[rev[k]]->var.name.name);
+            strbuf_printf(&path, "%s -> ", m->globals[rev[k] % n]->var.name.name);
         }
         strbuf_puts(&path, head->name.name);
-        dg = diag_report(&s->c->diag, DIAG_E0213, at, "constants defined in terms of each other: %s",
+        dg = diag_report(&s->c->diag, DIAG_E0213, at,
+                         all_const ? "constants defined in terms of each other: %s"
+                                   : "declarations defined in terms of each other: %s",
                          strbuf_cstr(&path));
     }
     diag_primary_label(&s->c->diag, dg, "`%s` is needed to compute itself here", head->name.name);
     diag_note(&s->c->diag, dg, head->name.span, "`%s` declared here", head->name.name);
-    diag_help(&s->c->diag, dg, "a constant can only use constants whose values do not depend on it");
+    diag_help(&s->c->diag, dg,
+              all_const && head->is_const ? "a constant can only use constants whose values do not depend on it"
+                                          : "a declaration can only use declarations whose types and values do not "
+                                            "depend on it");
+}
+
+/* E0341: the global variables, in source order, must fit in
+ * TYPE_MAX_STATIC_SIZE together (reported once, at the first global that
+ * crosses it). */
+static void check_static_size(Sema *s) {
+    AstModule *m = s->m;
+    uint64_t total = 0;
+    size_t i;
+    for (i = 0; i < vec_len(m->globals); i++) {
+        const VarDecl *v = &m->globals[i]->var;
+        const Type *t = v->sym && !v->is_const ? type_unqual(v->sym->type) : NULL;
+        Diagnostic *dg;
+        if (!t || type_is_poison(t)) continue;
+        total += t->size; /* each at most TYPE_MAX_OBJECT_SIZE: no overflow */
+        if (total <= TYPE_MAX_STATIC_SIZE) continue;
+        dg = diag_report(&s->c->diag, DIAG_E0341, v->type ? v->type->span : v->name.span,
+                         "global variables too large: `%s: %s` brings static storage to %llu bytes%s",
+                         v->name.name ? v->name.name : "?", type_name(t), (unsigned long long)total,
+                         t->size > TYPE_MAX_STATIC_SIZE ? "" : " (with the globals before it)");
+        diag_primary_label(&s->c->diag, dg, "more than %llu bytes (1 GiB) of globals in total",
+                           (unsigned long long)TYPE_MAX_STATIC_SIZE);
+        diag_note(&s->c->diag, dg, span_none(),
+                  "globals live in static storage, which the default code model of the targets addresses within "
+                  "2 GiB (x86-64) or 4 GiB (arm64) together with the code");
+        if (type_is_array(t))
+            diag_help(&s->c->diag, dg, "allocate it on the heap: `REMEMBER IT FOR YOU WHOLESALE(%s, %llu)`",
+                      type_name(t->elem), (unsigned long long)t->count);
+        return;
+    }
 }
 
 void sema_check_globals(Sema *s) {
     AstModule *m = s->m;
     Arena *a = &s->c->arena;
-    size_t n = vec_len(m->globals), i;
+    size_t n = vec_len(m->globals), nn = 2 * n, i;
     ConstRef **edges;
     uint32_t *idx, *low, *comp, *tstack, *queue, *parent, *seen;
     size_t tlen = 0;
@@ -412,40 +586,54 @@ void sema_check_globals(Sema *s) {
     s->scope = s->module_scope;
     s->fn = NULL;
     vec_clear(s->blocks);
-    edges = ARENA_NEW_ARRAY(a, ConstRef *, n);
-    idx = ARENA_NEW_ARRAY(a, uint32_t, n);
-    low = ARENA_NEW_ARRAY(a, uint32_t, n);
-    comp = ARENA_NEW_ARRAY(a, uint32_t, n);
-    tstack = ARENA_NEW_ARRAY(a, uint32_t, n);
-    queue = ARENA_NEW_ARRAY(a, uint32_t, n);
-    parent = ARENA_NEW_ARRAY(a, uint32_t, n);
-    seen = ARENA_NEW_ARRAY(a, uint32_t, n);
-    on = ARENA_NEW_ARRAY(a, bool, n);
-    self = ARENA_NEW_ARRAY(a, bool, n);
-    cyclic = ARENA_NEW_ARRAY(a, bool, n);
-    for (i = 0; i < n; i++) {
-        Decl *g = m->globals[i];
-        bool entered = g->var.sym && g->var.name.name && scope_lookup_local(s->module_scope, g->var.name.name) == g->var.sym;
+    edges = ARENA_NEW_ARRAY(a, ConstRef *, nn);
+    idx = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    low = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    comp = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    tstack = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    queue = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    parent = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    seen = ARENA_NEW_ARRAY(a, uint32_t, nn);
+    on = ARENA_NEW_ARRAY(a, bool, nn);
+    self = ARENA_NEW_ARRAY(a, bool, nn);
+    cyclic = ARENA_NEW_ARRAY(a, bool, nn);
+    for (i = 0; i < nn; i++) {
         idx[i] = low[i] = comp[i] = seen[i] = 0;
         on[i] = self[i] = cyclic[i] = false;
-        edges[i] = entered || !g->var.is_const ? const_refs(s, g->var.init) : NULL;
+        edges[i] = NULL;
+    }
+    for (i = 0; i < n; i++) {
+        Decl *g = m->globals[i];
+        VarDecl *v = &g->var;
+        bool entered = v->sym && v->name.name && scope_lookup_local(s->module_scope, v->name.name) == v->sym;
+        bool typed_global = !v->is_const && v->type;
+        if (!entered && v->is_const) continue; /* a duplicate constant: nobody can mention it */
+        if (typed_global) {
+            ConstRef self_t;
+            edges[n + i] = decl_refs(s, v->type, NULL, n);
+            self_t.index = (uint32_t)(n + i);
+            self_t.span = v->type->span;
+            edges[i] = decl_refs(s, NULL, v->init, n);
+            vec_push(a, edges[i], self_t); /* the type before the initialiser */
+        } else {
+            edges[i] = decl_refs(s, v->type, v->init, n);
+        }
     }
     /* Tarjan's strongly connected components, iteratively, from every
-     * declaration in source order. The post-order checks each declaration
-     * after the constants it mentions, and otherwise in source order; a
-     * component of several constants, or one mentioning itself, is a cycle
-     * (only constants are ever mentioned): one E0213 each, its members are
-     * poison. O(declarations + references). */
-    for (i = 0; i < n; i++) {
-        if (idx[i]) continue;
+     * declaration in source order (its T node right before its D node). The
+     * post-order checks each node after the nodes it mentions, and
+     * otherwise in source order. O(declarations + references). */
+    for (i = 0; i < nn; i++) {
+        uint32_t start = (uint32_t)(i % 2 == 0 ? n + i / 2 : i / 2);
+        if (idx[start]) continue;
         {
             struct Frame f0;
-            f0.node = (uint32_t)i;
+            f0.node = start;
             f0.next = 0;
             vec_push(a, stack, f0);
-            idx[i] = low[i] = counter++;
-            tstack[tlen++] = (uint32_t)i;
-            on[i] = true;
+            idx[start] = low[start] = counter++;
+            tstack[tlen++] = start;
+            on[start] = true;
         }
         while (vec_len(stack)) {
             struct Frame *top = &stack[vec_len(stack) - 1];
@@ -480,18 +668,21 @@ void sema_check_globals(Sema *s) {
                     comp[w] = cid;
                     cyclic[w] = cycle;
                 } while (w != u);
-                if (cycle && !sema_stop(s)) report_const_cycle(s, edges, comp, cid, u, queue, parent, seen);
+                if (cycle && !sema_stop(s)) report_const_cycle(s, edges, comp, cid, u, queue, parent, seen, n);
             }
         }
     }
-    /* dependencies first; a constant on a cycle is poison */
+    /* dependencies first; a declaration on a cycle is poison */
     for (i = 0; i < vec_len(order) && !sema_stop(s); i++) {
-        Decl *g = m->globals[order[i]];
-        if (cyclic[order[i]]) {
+        uint32_t x = order[i];
+        Decl *g = m->globals[x % n];
+        if (cyclic[x] || (x < n && cyclic[n + x])) {
             if (g->var.sym) g->var.sym->type = s->t_poison;
             continue;
         }
-        check_global_decl(s, g);
+        if (x >= n) resolve_global_type(s, g);
+        else check_global_decl(s, g);
     }
     s->scope = saved_scope;
+    check_static_size(s);
 }

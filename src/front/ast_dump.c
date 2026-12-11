@@ -32,6 +32,19 @@
  *     (default @l:c ...))
  *   (exit @l:c) (exit @l:c CODE)
  *
+ * M4 forms:
+ *   (ptr T) (ptr POINT_BLANK T)          *T / POINT BLANK T
+ *   (array N T) (array PHASED_PLASMA_RIFLE_IN_THE N T)   [N]T, N the size
+ *                              expression as written
+ *   (slice T)                  []T
+ *   (qual const T) (qual volatile T) (qual const volatile T)
+ *   (qual const EVERYTHING_FREEZES T)    a qualifier run (one node)
+ *   (unary addr E) (unary deref E)       & / SARAH CONNOR, * / OPEN YOUR MIND
+ *   (index B I) (slice B LO HI)          `_` for an omitted slice bound
+ *   (member B name) (brace E ...) (zero) (sizeof T) (alloc T) (alloc T N)
+ *   (free @l:c TARGET)
+ *   (main @l:c (params (args (slice (type str)))) (returns (type i32)) ...)
+ *
  * Declarations and statements get one line each, indented by two spaces per
  * level and tagged with "@line:col" of their span start; expressions are
  * printed inline after their statement. The module is named by the basename
@@ -94,19 +107,67 @@ static void ident(Dumper *d, Ident id) {
     else strbuf_puts(d->out, "<none>");
 }
 
+static void dump_expr(Dumper *d, const Expr *e);
+
+/* M4: a TypeExpr chain is a list (ast.h), dumped with a loop:
+ *   (ptr [POINT_BLANK] T)  (array [PHASED_PLASMA_RIFLE_IN_THE] <size> T)
+ *   (slice T)  (qual const|volatile|const volatile [EVERYTHING_FREEZES] T)
+ *   (type name [ALIAS]) */
 static void dump_type(Dumper *d, const TypeExpr *t) {
-    if (!t) {
-        strbuf_puts(d->out, "(type <none>)");
-        return;
+    size_t closers = 0;
+    for (;;) {
+        if (!t) {
+            strbuf_puts(d->out, "(type <none>)");
+            break;
+        }
+        if (t->kind == TYPEX_NAME) {
+            strbuf_puts(d->out, "(type ");
+            ident(d, t->name);
+            if (t->alias != TK_NONE) strbuf_printf(d->out, " %s", token_kind_name(t->alias));
+            strbuf_push(d->out, ')');
+            break;
+        }
+        switch (t->kind) {
+        case TYPEX_PTR:
+            strbuf_puts(d->out, "(ptr ");
+            break;
+        case TYPEX_ARRAY:
+            strbuf_puts(d->out, "(array ");
+            break;
+        case TYPEX_SLICE:
+            strbuf_puts(d->out, "(slice ");
+            break;
+        case TYPEX_QUAL:
+            strbuf_printf(d->out, "(qual %s ",
+                          t->qual.quals == (TQ_CONST | TQ_VOLATILE) ? "const volatile"
+                          : t->qual.quals == TQ_VOLATILE            ? "volatile"
+                                                                    : "const");
+            break;
+        case TYPEX_NAME:
+            break;
+        }
+        if (t->alias != TK_NONE) strbuf_printf(d->out, "%s ", token_kind_name(t->alias));
+        closers++;
+        switch (t->kind) {
+        case TYPEX_PTR:
+            t = t->ptr.pointee;
+            break;
+        case TYPEX_ARRAY:
+            dump_expr(d, t->array.size);
+            strbuf_push(d->out, ' ');
+            t = t->array.elem;
+            break;
+        case TYPEX_SLICE:
+            t = t->slice.elem;
+            break;
+        case TYPEX_QUAL:
+            t = t->qual.base;
+            break;
+        case TYPEX_NAME:
+            break;
+        }
     }
-    switch (t->kind) {
-    case TYPEX_NAME:
-        strbuf_puts(d->out, "(type ");
-        ident(d, t->name);
-        if (t->alias != TK_NONE) strbuf_printf(d->out, " %s", token_kind_name(t->alias));
-        strbuf_push(d->out, ')');
-        break;
-    }
+    while (closers--) strbuf_push(d->out, ')');
 }
 
 static void dump_expr_inner(Dumper *d, const Expr *e);
@@ -250,6 +311,57 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
     case EXPR_CONV:
         strbuf_puts(d->out, "(conv ");
         dump_expr(d, e->conv.operand);
+        strbuf_push(d->out, ')');
+        break;
+    /* M4 */
+    case EXPR_INDEX:
+        strbuf_puts(d->out, "(index ");
+        dump_expr(d, e->index.base);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, e->index.index);
+        strbuf_push(d->out, ')');
+        break;
+    case EXPR_SLICE:
+        strbuf_puts(d->out, "(slice ");
+        dump_expr(d, e->slice.base);
+        strbuf_push(d->out, ' ');
+        if (e->slice.lo) dump_expr(d, e->slice.lo);
+        else strbuf_puts(d->out, "_");
+        strbuf_push(d->out, ' ');
+        if (e->slice.hi) dump_expr(d, e->slice.hi);
+        else strbuf_puts(d->out, "_");
+        strbuf_push(d->out, ')');
+        break;
+    case EXPR_MEMBER:
+        strbuf_puts(d->out, "(member ");
+        dump_expr(d, e->member.base);
+        strbuf_push(d->out, ' ');
+        ident(d, e->member.name);
+        strbuf_push(d->out, ')');
+        break;
+    case EXPR_BRACE:
+        strbuf_puts(d->out, "(brace");
+        for (i = 0; i < vec_len(e->brace.elems); i++) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, e->brace.elems[i]);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case EXPR_ZERO:
+        strbuf_puts(d->out, "(zero)");
+        break;
+    case EXPR_SIZEOF:
+        strbuf_puts(d->out, "(sizeof ");
+        dump_type(d, e->sizeof_.type);
+        strbuf_push(d->out, ')');
+        break;
+    case EXPR_ALLOC:
+        strbuf_puts(d->out, "(alloc ");
+        dump_type(d, e->alloc.type);
+        if (e->alloc.count) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, e->alloc.count);
+        }
         strbuf_push(d->out, ')');
         break;
     }
@@ -460,16 +572,41 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
         }
         strbuf_push(d->out, ')');
         break;
+    case STMT_FREE: /* M4 */
+        strbuf_puts(d->out, "(free");
+        pos(d, s->span);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, s->free_.target);
+        strbuf_push(d->out, ')');
+        break;
     }
+}
+
+static void dump_params(Dumper *d, const FuncDecl *f) {
+    size_t i;
+    strbuf_puts(d->out, " (params");
+    for (i = 0; i < vec_len(f->params); i++) {
+        strbuf_push(d->out, ' ');
+        if (f->params[i].type) {
+            strbuf_push(d->out, '(');
+            ident(d, f->params[i].name);
+            strbuf_push(d->out, ' ');
+            dump_type(d, f->params[i].type);
+            strbuf_push(d->out, ')');
+        } else {
+            ident(d, f->params[i].name);
+        }
+    }
+    strbuf_push(d->out, ')');
 }
 
 static void dump_decl(Dumper *d, const Decl *decl, int depth) {
     const FuncDecl *f = &decl->func;
-    size_t i;
     switch (decl->kind) {
     case DECL_MAIN:
         strbuf_puts(d->out, "(main");
         pos(d, f->open_span);
+        if (vec_len(f->params) > 0) dump_params(d, f); /* M4: args: []str */
         if (f->returns_value) { /* M3: GIVE THESE PEOPLE AIR i32 */
             strbuf_puts(d->out, " (returns");
             if (f->ret_type) {
@@ -484,20 +621,7 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         pos(d, f->open_span);
         strbuf_push(d->out, ' ');
         ident(d, f->name);
-        strbuf_puts(d->out, " (params");
-        for (i = 0; i < vec_len(f->params); i++) {
-            strbuf_push(d->out, ' ');
-            if (f->params[i].type) {
-                strbuf_push(d->out, '(');
-                ident(d, f->params[i].name);
-                strbuf_push(d->out, ' ');
-                dump_type(d, f->params[i].type);
-                strbuf_push(d->out, ')');
-            } else {
-                ident(d, f->params[i].name);
-            }
-        }
-        strbuf_push(d->out, ')');
+        dump_params(d, f);
         if (f->returns_value) {
             strbuf_puts(d->out, " (returns");
             if (f->ret_type) {

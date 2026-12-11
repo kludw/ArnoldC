@@ -1,0 +1,11 @@
+// What is not an access is not checked (brief note 6): &*p of a null
+// pointer is null, p.len of a null *[N]T is N, and p[lo:hi] on a pointer is
+// never checked.
+// MODE checked: --checked
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *i32
+HEY CHRISTMAS TREE pa: *[3]u8
+TALK TO THE HAND &*p, " ", pa.len, " ", p[0:0].len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 0x0 3 0

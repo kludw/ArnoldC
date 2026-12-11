@@ -1,0 +1,16 @@
+// A negative signed index is out of bounds (M4 decision (d)) and is
+// printed with its sign (index_unsigned_huge.arnoldc: an unsigned one prints
+// as unsigned); the check of an assignment target runs before its
+// right-hand side.
+// MODE checked: --checked
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [4]u8
+HEY CHRISTMAS TREE k: i64 YOU SET US UP -1
+HEY CHRISTMAS TREE u: u64 YOU SET US UP @max(u64)
+TALK TO THE HAND "a[u % 4] = ", a[u % 4]
+GET TO THE CHOPPER a[k] HERE IS MY INVITATION 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: a[u % 4] = 0
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index -1, length 4 (
+// EXPECT-STDERR-CONTAINS: index_negative.arnoldc:11:21)

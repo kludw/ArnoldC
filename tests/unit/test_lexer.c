@@ -170,8 +170,8 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 71); /* M2: 24 new phrases; M3 contract: 14 more */
-    CHECK(ts, TK_KEYWORD_COUNT == 71);
+    CHECK(ts, n == 81); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more */
+    CHECK(ts, TK_KEYWORD_COUNT == 81);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -896,6 +896,40 @@ static void test_m3_phrases(TestState *ts) {
     }
     /* a statement phrase at a line start ends an unclosed bracket */
     CHECK_STR(ts, lex_kinds(&c, "f(1\nGET OUT\nx"), "IDENT LPAREN INT NEWLINE GET_OUT NEWLINE IDENT NEWLINE EOF");
+    compiler_free(&c);
+}
+
+/* M4 phrases (keywords.def "M4 PHRASES"): whole phrases only, partial
+ * matches fall back to identifiers, const / volatile stay identifiers,
+ * punctuation `[ ] { } . :` and newline suppression inside `[ {`. */
+static void test_m4_phrases(TestState *ts) {
+    Compiler c;
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "x: POINT BLANK EVERYTHING FREEZES u8"),
+              "IDENT COLON POINT_BLANK EVERYTHING_FREEZES IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "PHASED PLASMA RIFLE IN THE 3 WATT RANGE i32"),
+              "PHASED_PLASMA_RIFLE_IN_THE INT WATT_RANGE IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "SARAH CONNOR x OPEN YOUR MIND p"), "SARAH_CONNOR IDENT OPEN_YOUR_MIND IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "PUMPING IRON(str) REMEMBER IT FOR YOU WHOLESALE(u8, n)"),
+              "PUMPING_IRON LPAREN IDENT RPAREN REMEMBER_IT_FOR_YOU_WHOLESALE LPAREN IDENT COMMA IDENT RPAREN NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "YOU'VE JUST BEEN ERASED p"), "YOUVE_JUST_BEEN_ERASED IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "p == @PLAIN ZERO"), "IDENT EQEQ AT_PLAIN_ZERO NEWLINE EOF");
+    /* partial phrases are identifiers (legacy names keep working) */
+    CHECK_STR(ts, lex_kinds(&c, "POINT SARAH OPEN YOUR PUMPING REMEMBER IT WATT PHASED PLASMA"),
+              "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF");
+    /* const / volatile are identifiers; only parse_type.c reads them */
+    CHECK_STR(ts, lex_kinds(&c, "*const u8 *volatile u32 const volatile"),
+              "STAR IDENT IDENT STAR IDENT IDENT IDENT IDENT NEWLINE EOF");
+    /* postfix and brace punctuation */
+    CHECK_STR(ts, lex_kinds(&c, "a[1:2].len {1, 2,} &x **p"),
+              "IDENT LBRACKET INT COLON INT RBRACKET DOT IDENT LBRACE INT COMMA INT COMMA RBRACE AMP IDENT STAR STAR "
+              "IDENT NEWLINE EOF");
+    /* NEWLINE is suppressed inside `[` and `{`; a statement phrase at the
+     * start of a line still ends an unclosed one */
+    CHECK_STR(ts, lex_kinds(&c, "{1,\n 2}\na[\n0]"), "LBRACE INT COMMA INT RBRACE NEWLINE IDENT LBRACKET INT RBRACKET NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "{1,\nYOU'VE JUST BEEN ERASED p"),
+              "LBRACE INT COMMA NEWLINE YOUVE_JUST_BEEN_ERASED IDENT NEWLINE EOF");
+    CHECK(ts, !diag_has_errors(&c.diag));
     compiler_free(&c);
 }
 
@@ -1693,6 +1727,7 @@ int main(int argc, char **argv) {
     test_integer_forms(&ts);
     test_floats(&ts);
     test_m3_phrases(&ts);
+    test_m4_phrases(&ts);
     test_char_literals(&ts);
     test_intrinsics(&ts);
     test_strings(&ts);

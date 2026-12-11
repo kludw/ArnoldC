@@ -22,8 +22,20 @@
  * (no "= ..." when zero-initialised) and a blank line. New instructions:
  *     print_float [stderr] <expr>     set @g = <expr>     exit <expr>
  *     switch <expr> [<k> -> L3, <k> -> L4] default L5
+ *
+ * M4: pointer and aggregate values are named by their sema type wherever
+ * an LType would print ("temp %t3 *i32", "local [3]i32 $a", "func f([]u8
+ * $s) str", "(conv *void %t1)"). Forms:
+ *     (addr $x) (addr @g) (addr %t2)   (elems p)   (ptradd p i) (ptrsub p i)
+ *     (load p) (load volatile p)       (field ptr s) (field len s)
+ *     (slice []T p n)  (zero T)  (strlit T "...")  (array T e1 e2 ...)
+ *     store [volatile] p = v    check index i n    check slice lo hi n
+ *     check null p    alloc %t = T [n]    free p    print_ptr [stderr] p
+ *     print_bytes [stderr] s
+ * A ptradd that may meet a null slice buffer prints as (ptradd? p i).
  */
 #include "lir/lir.h"
+#include "sema/types.h" /* M4: type_name of sty */
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -49,6 +61,7 @@ const char *ltype_name(LType t) {
     case LT_F32: return "f32";
     case LT_F64: return "f64";
     case LT_PTR: return "ptr";
+    case LT_AGG: return "agg"; /* M4: the dump prints sty where it matters */
     case LT_COUNT_: break;
     }
     return "?";
@@ -58,6 +71,13 @@ typedef struct LDumper {
     const LProgram *p;
     StrBuf *out;
 } LDumper;
+
+/* M4: the name of a value's type: the sema type of a pointer / aggregate,
+ * else the LType. */
+static const char *vt_name(LType t, const struct Type *sty) {
+    if ((t == LT_PTR || t == LT_AGG) && sty) return type_name(sty);
+    return ltype_name(t);
+}
 
 static void dump_imm(StrBuf *out, LType t, uint64_t bits) {
     unsigned w = ltype_bits(t);
@@ -141,7 +161,7 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         strbuf_push(d->out, ')');
         break;
     case LE_CONV:
-        strbuf_printf(d->out, "(conv %s ", ltype_name(e->type));
+        strbuf_printf(d->out, "(conv %s ", vt_name(e->type, e->sty));
         dump_expr(d, f, e->conv.a);
         strbuf_push(d->out, ')');
         break;
@@ -156,13 +176,81 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         else
             strbuf_printf(d->out, "@%u", (unsigned)e->global);
         break;
+    /* M4 (forms listed in lir.h "DUMP"; P3 may refine them) */
+    case LE_ADDR:
+        strbuf_puts(d->out, "(addr ");
+        if (e->addr.base == LADDR_TEMP) {
+            strbuf_printf(d->out, "%%t%u", (unsigned)e->addr.id);
+        } else if (e->addr.base == LADDR_GLOBAL) {
+            if (e->addr.id < vec_len(d->p->globals) && d->p->globals[e->addr.id].name)
+                strbuf_printf(d->out, "@%s", d->p->globals[e->addr.id].name);
+            else
+                strbuf_printf(d->out, "@%u", (unsigned)e->addr.id);
+        } else {
+            LExpr tmp;
+            memset(&tmp, 0, sizeof tmp);
+            tmp.kind = LE_LOCAL;
+            tmp.local = e->addr.id;
+            dump_expr(d, f, &tmp);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case LE_ARRAY_ELEMS:
+        strbuf_puts(d->out, "(elems ");
+        dump_expr(d, f, e->un.a);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_PTR_ADD:
+        strbuf_puts(d->out, e->ptr_add.sub ? (e->ptr_add.nullable ? "(ptrsub? " : "(ptrsub ")
+                                           : (e->ptr_add.nullable ? "(ptradd? " : "(ptradd "));
+        dump_expr(d, f, e->ptr_add.p);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, f, e->ptr_add.i);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_LOAD:
+        strbuf_puts(d->out, e->load.volatile_ ? "(load volatile " : "(load ");
+        dump_expr(d, f, e->load.p);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_FIELD:
+        strbuf_puts(d->out, e->field.which == LFIELD_PTR ? "(field ptr " : "(field len ");
+        dump_expr(d, f, e->field.agg);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_MAKE_SLICE:
+        strbuf_printf(d->out, "(slice %s ", type_name(e->sty));
+        dump_expr(d, f, e->make_slice.ptr);
+        strbuf_push(d->out, ' ');
+        dump_expr(d, f, e->make_slice.len);
+        strbuf_push(d->out, ')');
+        break;
+    case LE_ZERO:
+        strbuf_printf(d->out, "(zero %s)", e->sty ? type_name(e->sty) : ltype_name(e->type));
+        break;
+    case LE_STRLIT:
+        strbuf_printf(d->out, "(strlit %s \"", type_name(e->sty));
+        strbuf_append_escaped(d->out, e->strlit.bytes ? e->strlit.bytes : "", e->strlit.len, ESC_SHOW);
+        strbuf_puts(d->out, "\")");
+        break;
+    case LE_ARRAY_LIT: {
+        size_t i;
+        strbuf_printf(d->out, "(array %s", type_name(e->sty));
+        for (i = 0; i < vec_len(e->array_lit.elems); i++) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, f, e->array_lit.elems[i]);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    }
     }
 }
 
 static const char *panic_kind_name(int kind) {
     static const char *const names[] = {"explicit", "div_zero",  "bad_input", "bounds",
                                         "null",     "assert",    "oom",       "zero_step",
-                                        "signal",   "mod_zero",  "legacy_load"};
+                                        "signal",   "mod_zero",  "legacy_load", "slice",
+                                        "stack_overflow"};
     if (kind >= 0 && (size_t)kind < sizeof names / sizeof names[0]) return names[kind];
     return "?";
 }
@@ -284,6 +372,45 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
         strbuf_puts(d->out, "exit ");
         dump_expr(d, f, s->exit_.code);
         break;
+    /* M4 */
+    case LS_STORE:
+        strbuf_puts(d->out, s->store.volatile_ ? "store volatile " : "store ");
+        dump_expr(d, f, s->store.ptr);
+        strbuf_puts(d->out, " = ");
+        dump_expr(d, f, s->store.value);
+        break;
+    case LS_CHECK:
+        strbuf_puts(d->out, s->check.kind == LCHK_INDEX ? "check index " : s->check.kind == LCHK_SLICE ? "check slice "
+                                                                                                    : "check null ");
+        dump_expr(d, f, s->check.a);
+        if (s->check.b) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, f, s->check.b);
+        }
+        if (s->check.c) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, f, s->check.c);
+        }
+        break;
+    case LS_ALLOC:
+        strbuf_printf(d->out, "alloc %%t%u = %s", (unsigned)s->alloc.dst, type_name(s->alloc.elem));
+        if (s->alloc.count) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, f, s->alloc.count);
+        }
+        break;
+    case LS_FREE:
+        strbuf_puts(d->out, "free ");
+        dump_expr(d, f, s->free_.ptr);
+        break;
+    case LS_PRINT_PTR:
+        strbuf_puts(d->out, s->print_ptr.stream == LPRINT_STDERR ? "print_ptr stderr " : "print_ptr ");
+        dump_expr(d, f, s->print_ptr.value);
+        break;
+    case LS_PRINT_BYTES:
+        strbuf_puts(d->out, s->print_bytes.stream == LPRINT_STDERR ? "print_bytes stderr " : "print_bytes ");
+        dump_expr(d, f, s->print_bytes.value);
+        break;
     }
     comment_pos(d, line_start, s->span);
     strbuf_push(d->out, '\n');
@@ -295,21 +422,23 @@ static void dump_func(LDumper *d, const LFunc *f) {
     strbuf_printf(d->out, "func %s(", func_display_name(f));
     for (i = 0; i < f->nparams && i < vec_len(f->locals); i++) {
         if (i) strbuf_puts(d->out, ", ");
-        strbuf_printf(d->out, "%s ", ltype_name(f->locals[i].type));
+        strbuf_printf(d->out, "%s ", vt_name(f->locals[i].type, f->locals[i].sty));
         dump_local_name(d, f, (LLocalId)i);
     }
-    strbuf_printf(d->out, ") %s", ltype_name(f->ret));
+    strbuf_printf(d->out, ") %s", vt_name(f->ret, f->ret_sty));
     comment_pos(d, line_start, f->span);
     strbuf_push(d->out, '\n');
     for (i = f->nparams; i < vec_len(f->locals); i++) {
         line_start = d->out->len;
-        strbuf_printf(d->out, "  local %s ", ltype_name(f->locals[i].type));
+        strbuf_printf(d->out, "  local %s%s ", (f->locals[i].quals & TQ_VOLATILE) ? "volatile " : "",
+                      vt_name(f->locals[i].type, f->locals[i].sty));
         dump_local_name(d, f, (LLocalId)i);
         comment_pos(d, line_start, f->locals[i].span);
         strbuf_push(d->out, '\n');
     }
     for (i = 1; i < vec_len(f->temp_types); i++)
-        strbuf_printf(d->out, "  temp %%t%u %s\n", (unsigned)i, ltype_name(f->temp_types[i]));
+        strbuf_printf(d->out, "  temp %%t%u %s\n", (unsigned)i,
+                      vt_name(f->temp_types[i], i < vec_len(f->temp_stys) ? f->temp_stys[i] : NULL));
     for (i = 0; i < vec_len(f->body); i++) dump_stmt(d, f, f->body[i]);
 }
 
@@ -318,8 +447,8 @@ static void dump_globals(LDumper *d) {
     for (i = 0; i < vec_len(d->p->globals); i++) {
         const LGlobal *g = &d->p->globals[i];
         size_t line_start = d->out->len;
-        strbuf_printf(d->out, "%s %s @%s", g->is_const ? "const" : "global", ltype_name(g->type),
-                      g->name ? g->name : "?");
+        strbuf_printf(d->out, "%s %s%s @%s", g->is_const ? "const" : "global",
+                      (g->quals & TQ_VOLATILE) ? "volatile " : "", vt_name(g->type, g->sty), g->name ? g->name : "?");
         if (g->init) {
             strbuf_puts(d->out, " = ");
             dump_expr(d, NULL, g->init);

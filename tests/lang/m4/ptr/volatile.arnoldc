@@ -1,0 +1,27 @@
+// volatile (M4 decision (b)): a `volatile T` variable, a *volatile T
+// pointer and a volatile array read and write like ordinary ones (every
+// access is its own load or store in C); &v of a volatile variable is
+// *volatile T and *T converts implicitly to *volatile T.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE v: volatile i32 YOU SET US UP 1
+GET TO THE CHOPPER v GET UP 2
+IT'S TURBO TIME v
+TALK TO THE HAND "v = ", v
+HEY CHRISTMAS TREE x: i64 YOU SET US UP 10
+HEY CHRISTMAS TREE vp: *volatile i64 YOU SET US UP &x
+GET TO THE CHOPPER *vp HERE IS MY INVITATION *vp YOU'RE FIRED 3
+TALK TO THE HAND "x = ", x, ", *vp = ", *vp
+HEY CHRISTMAS TREE pv: *volatile i32 YOU SET US UP &v
+GET TO THE CHOPPER *pv HE HAD TO SPLIT 2
+TALK TO THE HAND "v = ", v
+HEY CHRISTMAS TREE arr: volatile [3]u8 YOU SET US UP {1, 2, 3}
+GET TO THE CHOPPER arr[1] GET UP arr[2]
+TALK TO THE HAND "arr[1] = ", arr[1]
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// v = 4
+// x = 30, *vp = 30
+// v = 2
+// arr[1] = 5
+// EXPECT-STDOUT-END

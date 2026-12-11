@@ -1,0 +1,29 @@
+// Echo the program's arguments (§8 M4 exit, §4.6): main receives them as
+// `args: []str`; args[0] is the program path (skipped, like echo), the rest
+// are printed separated by one space, with a -n flag to omit the newline.
+// `arnoldc run echo_args.arnoldc -- I will be back` runs it.
+// ARGS: -n Come with me if you want to live
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE words: []str YOU SET US UP args[1:]
+HEY CHRISTMAS TREE newline: bool YOU SET US UP @NO PROBLEMO
+BECAUSE I'M GOING TO SAY PLEASE words.len > 0 KNOCK KNOCK is_dash_n(words[0])
+    GET TO THE CHOPPER newline HERE IS MY INVITATION @I LIED
+    GET TO THE CHOPPER words HERE IS MY INVITATION words[1:]
+YOU HAVE NO RESPECT FOR LOGIC
+TWO WEEKS i FROM 0 UNTIL words.len
+    BECAUSE I'M GOING TO SAY PLEASE i > 0
+        WHISPER TO THE HAND " "
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHISPER TO THE HAND words[i]
+CHILL
+BECAUSE I'M GOING TO SAY PLEASE newline
+    TALK TO THE HAND ""
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY is_dash_n(s: str) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK s.len == 2 KNOCK KNOCK s[0] == '-' KNOCK KNOCK s[1] == 'n'
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-NO-EOL: Come with me if you want to live

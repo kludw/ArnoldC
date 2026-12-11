@@ -1,0 +1,15 @@
+// A negative count panics with "out of memory: negative length" at the
+// phrase (M4 decision (i), brief note 14), in every check mode: it is not
+// a --checked access check.
+// MODE checked: -O0
+// MODE unchecked: -O2
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP -3
+TALK TO THE HAND "before"
+HEY CHRISTMAS TREE s: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, n)
+TALK TO THE HAND "never ", s.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: out of memory: negative length (
+// EXPECT-STDERR-CONTAINS: alloc_negative_count_panic.arnoldc:9:42)

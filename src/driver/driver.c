@@ -281,7 +281,11 @@ static int compile_file(Compiler *c, bool *keep_temp) {
         return 1;
     }
     if (o->emit != EMIT_EXE) {
-        if (o->output_path && !(dump_out = driver_output_path(c, input, o->output_path))) return 1;
+        /* `-o -` is standard output for a dump (the usual convention), never
+         * a file named "-". */
+        if (o->output_path && strcmp(o->output_path, "-") != 0 &&
+            !(dump_out = driver_output_path(c, input, o->output_path)))
+            return 1;
     } else if (o->command == CMD_BUILD) {
         out = driver_output_path(c, input, o->output_path);
         if (!out || !check_output_path(c, out)) return 1;

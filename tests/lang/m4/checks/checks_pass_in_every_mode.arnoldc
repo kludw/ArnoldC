@@ -1,0 +1,27 @@
+// A program whose accesses are all in range prints the same in every mode
+// (M4 decision (m): -O0 / -O1 / -O2 with their default check mode and with
+// --checked / --unchecked overriding it).
+// MODE O0:
+// MODE O1: -O1
+// MODE O2: -O2
+// MODE O0-unchecked: -O0 --unchecked
+// MODE O2-checked: -O2 --checked
+IT'S SHOWTIME
+HEY CHRISTMAS TREE grid: [3][3]i32
+TWO WEEKS r FROM 0 UNTIL grid.len
+    TWO WEEKS c FROM 0 UNTIL grid[r].len
+        GET TO THE CHOPPER grid[r][c] HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, r * 3 + c)
+    CHILL
+CHILL
+HEY CHRISTMAS TREE flat: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, 9)
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP flat.ptr
+TWO WEEKS k FROM 0 UNTIL flat.len
+    GET TO THE CHOPPER flat[k] HERE IS MY INVITATION grid[k / 3][k % 3] YOU'RE FIRED 2
+CHILL
+HEY CHRISTMAS TREE mid: []i32 YOU SET US UP flat[2:7]
+HEY CHRISTMAS TREE text: str YOU SET US UP "checked"
+TALK TO THE HAND mid[0], " ", mid[mid.len - 1], " ", *p, " ", p[8], " ", text[1:4], " ", text[text.len - 1]
+YOU'VE JUST BEEN ERASED flat
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 4 12 0 16 hec 100

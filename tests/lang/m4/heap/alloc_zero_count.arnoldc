@@ -1,0 +1,17 @@
+// A count of 0 gives an empty slice (M4 decision (i): its .ptr may be null,
+// so only .len is printed), which slices, loops and frees like any other.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i64
+HEY CHRISTMAS TREE s: []u64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u64, n)
+TALK TO THE HAND "len ", s.len, ", s[0:0] len ", s[0:0].len
+TWO WEEKS i FROM 0 UNTIL s.len
+    TALK TO THE HAND "never"
+CHILL
+YOU'VE JUST BEEN ERASED s
+TALK TO THE HAND "freed, len ", s.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// len 0, s[0:0] len 0
+// freed, len 0
+// EXPECT-STDOUT-END

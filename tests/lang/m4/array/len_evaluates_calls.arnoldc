@@ -1,0 +1,43 @@
+// .len of an array whose base contains a call or an allocation evaluates
+// the base once for its side effects (Go's rule for len), then gives the
+// array's length; a pointer base is not dereferenced (a null *[N]T from a
+// call still gives N). Without a call the base is never evaluated, and a
+// call base is not a compile-time constant.
+HEY CHRISTMAS TREE ga: [6]i32
+HEY CHRISTMAS TREE gm: [2][3]i32
+LISTEN TO ME VERY CAREFULLY pa() GIVE THESE PEOPLE AIR *[6]i32
+    WHISPER TO THE HAND "pa "
+    I'LL BE BACK &ga
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY nothing() GIVE THESE PEOPLE AIR *[4]i32
+    WHISPER TO THE HAND "nothing "
+    I'LL BE BACK @PLAIN ZERO
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY arr() GIVE THESE PEOPLE AIR [2]u8
+    WHISPER TO THE HAND "arr "
+    I'LL BE BACK {7, 8}
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY k(v: usize) GIVE THESE PEOPLE AIR usize
+    WHISPER TO THE HAND "k", v, " "
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE np: *[5]i32
+TALK TO THE HAND pa().len
+TALK TO THE HAND nothing().len
+TALK TO THE HAND arr().len
+TALK TO THE HAND gm[k(1)].len
+TALK TO THE HAND (*pa()).len
+TALK TO THE HAND REMEMBER IT FOR YOU WHOLESALE([9]u8).len
+TALK TO THE HAND np.len, " ", gm[1].len, " ", ga.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// pa 6
+// nothing 4
+// arr 2
+// k1 3
+// pa 6
+// 9
+// 5 3 6
+// EXPECT-STDOUT-END

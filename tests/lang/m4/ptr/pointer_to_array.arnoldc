@@ -1,0 +1,31 @@
+// A pointer to an array (M4 decision (c), parse_expr.h): (*p)[i] indexes
+// through it (indexing never auto-dereferences), p.len works through the
+// pointer (members auto-dereference one level) and is the constant N, *p
+// copies the whole array, (*p)[lo:hi] slices it, and a function fills an
+// array through a *[N]T parameter.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [4]i32
+HEY CHRISTMAS TREE p: *[4]i32 YOU SET US UP &a
+DO IT NOW fill(p, 5)
+TALK TO THE HAND "a = ", a[0], " ", a[1], " ", a[2], " ", a[3]
+GET TO THE CHOPPER (*p)[3] HERE IS MY INVITATION 0
+TALK TO THE HAND "p.len = ", p.len, ", (*p).len = ", (*p).len, ", a[3] = ", a[3]
+HEY CHRISTMAS TREE copy: [4]i32 YOU SET US UP *p
+GET TO THE CHOPPER a[0] HERE IS MY INVITATION 100
+TALK TO THE HAND "copy[0] = ", copy[0], ", (*p)[0] = ", (*p)[0]
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP (*p)[1:3]
+TALK TO THE HAND "s.len = ", s.len, ", s[1] = ", s[1]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY fill(dst: *[4]i32, start: i32)
+    TWO WEEKS i FROM 0 UNTIL dst.len
+        GET TO THE CHOPPER (*dst)[i] HERE IS MY INVITATION start GET UP I'M A COP YOU IDIOT(i32, i)
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// a = 5 6 7 8
+// p.len = 4, (*p).len = 4, a[3] = 0
+// copy[0] = 5, (*p)[0] = 100
+// s.len = 2, s[1] = 7
+// EXPECT-STDOUT-END

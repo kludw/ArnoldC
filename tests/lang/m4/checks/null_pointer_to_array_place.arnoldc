@@ -1,0 +1,58 @@
+// A null *[N]T is null-checked under --checked even where the dereference
+// only forms an address: slicing `(*pa)[lo:]`, the implicit [N]T -> []T
+// conversion of `*pa`, `&(*pa)[i]`, place chains through it and an
+// element of an array reached by indexing the pointer (`pa[0][:]`). The
+// panic names the `*` (or the `[`) before anything is computed from the
+// pointer; no `pa->a` on a null pointer reaches the C (clean under UBSan).
+// Each mode runs one case (selected by the argument count).
+// MODE slice: --checked
+// MODE conv: --checked
+// MODE addr: --checked
+// MODE store: --checked
+// MODE chain: --checked
+// MODE param: --checked
+// MODE index: -O2 --checked
+// [conv] ARGS: a
+// [addr] ARGS: a b
+// [store] ARGS: a b c
+// [chain] ARGS: a b c d
+// [param] ARGS: a b c d e
+// [index] ARGS: a b c d e f
+HEY CHRISTMAS TREE pa: *[4]i32
+LISTEN TO ME VERY CAREFULLY first(s: []i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK s[0]
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND "start"
+WHO IS YOUR DADDY AND WHAT DOES HE DO args.len
+MY DADDY IS 1
+    HEY CHRISTMAS TREE s: []i32 YOU SET US UP (*pa)[1:]
+    TALK TO THE HAND "len ", s.len
+MY DADDY IS 2
+    HEY CHRISTMAS TREE t: []i32 YOU SET US UP *pa
+    TALK TO THE HAND "len ", t.len
+MY DADDY IS 3
+    HEY CHRISTMAS TREE q: *i32 YOU SET US UP &(*pa)[2]
+    TALK TO THE HAND "q ", q
+MY DADDY IS 4
+    GET TO THE CHOPPER *(&(*pa)[1]) HERE IS MY INVITATION 5
+MY DADDY IS 5
+    TALK TO THE HAND (*pa)[0:2][1]
+MY DADDY IS 6
+    TALK TO THE HAND first(*pa)
+MY DADDY IS 7
+    HEY CHRISTMAS TREE u: []i32 YOU SET US UP pa[0][:]
+    TALK TO THE HAND "len ", u.len
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: start
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [slice] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:30:48)
+// [conv] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:33:47)
+// [addr] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:36:48)
+// [store] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:39:28)
+// [chain] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:41:23)
+// [param] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:43:28)
+// [index] EXPECT-STDERR-CONTAINS: null_pointer_to_array_place.arnoldc:45:49)

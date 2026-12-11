@@ -1,0 +1,26 @@
+// Slicing a str gives a str (M4 decision (e)) sharing the bytes; every
+// bound form; splitting a sentence into words with slices.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "Get to the choppa"
+HEY CHRISTMAS TREE w: str YOU SET US UP s[4:6]
+TALK TO THE HAND "[", w, "] ", w.len, " ", w.ptr == s.ptr + 4
+TALK TO THE HAND "[", s[:3], "] [", s[11:], "] [", s[:], "]"
+HEY CHRISTMAS TREE i: usize YOU SET US UP 0
+STICK AROUND i < s.len
+    HEY CHRISTMAS TREE j: usize YOU SET US UP i
+    STICK AROUND j < s.len KNOCK KNOCK s[j] != ' '
+        IT'S TURBO TIME j
+    CHILL
+    TALK TO THE HAND "word: ", s[i:j]
+    GET TO THE CHOPPER i HERE IS MY INVITATION j + 1
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// [to] 2 1
+// [Get] [choppa] [Get to the choppa]
+// word: Get
+// word: to
+// word: the
+// word: choppa
+// EXPECT-STDOUT-END

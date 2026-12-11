@@ -1,0 +1,21 @@
+// p[i] on a null pointer: unchecked pointer arithmetic, but the access is
+// still null-checked under --checked, at the `[` (M4 decision (m), brief
+// note 6); unchecked, the fault address is below 4096, so the handler
+// says `null dereference` too.
+// MODE checked: --checked
+// MODE unchecked: --unchecked
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE a: [4]u32
+HEY CHRISTMAS TREE p: *u32
+BECAUSE I'M GOING TO SAY PLEASE args.len > 100
+    GET TO THE CHOPPER p HERE IS MY INVITATION &a[0]
+YOU HAVE NO RESPECT FOR LOGIC
+HEY CHRISTMAS TREE i: i32 YOU SET US UP 2
+TALK TO THE HAND p[i]
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// [checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [checked] EXPECT-STDERR-CONTAINS: null_pointer_index.arnoldc:16:19)
+// [unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

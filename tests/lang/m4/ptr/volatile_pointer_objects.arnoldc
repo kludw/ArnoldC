@@ -1,0 +1,38 @@
+// A `volatile *T` object (local, global or parameter) is a volatile
+// POINTER: the qualifier applies to the variable, not to its pointee, so
+// the C declaration is `T * volatile x` (every store to it stays, even at
+// -O2) and reading it, ++ / -- and compound assignment on it are plain
+// pointer values in C (clean under -Werror: no qualifier is discarded).
+// Compare *volatile T (a pointer to volatile T) in volatile.arnoldc.
+// MODE O0: -O0
+// MODE O2: -O2
+// MODE O2-checked: -O2 --checked
+HEY CHRISTMAS TREE ga: [4]i32 YOU SET US UP {10, 20, 30, 40}
+HEY CHRISTMAS TREE gvp: volatile *i32 YOU SET US UP &ga[1]
+LISTEN TO ME VERY CAREFULLY at(p: volatile *i32, k: isize) GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER p GET UP k
+    I'LL BE BACK *p
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE vp: volatile *i32 YOU SET US UP &ga[0]
+IT'S TURBO TIME vp
+TALK TO THE HAND *vp
+GET TO THE CHOPPER vp GET UP 2
+TALK TO THE HAND *vp, " ", vp - &ga[0]
+HE'LL LIVE vp
+GET TO THE CHOPPER *vp HERE IS MY INVITATION 33
+TALK TO THE HAND at(gvp, 2), " ", at(vp, -1), " ", ga[2]
+GET TO THE CHOPPER gvp HERE IS MY INVITATION @PLAIN ZERO
+TALK TO THE HAND gvp == @PLAIN ZERO
+GET TO THE CHOPPER gvp HERE IS MY INVITATION vp
+IT'S TURBO TIME gvp
+TALK TO THE HAND *gvp
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 20
+// 40 3
+// 40 20 33
+// 1
+// 40
+// EXPECT-STDOUT-END

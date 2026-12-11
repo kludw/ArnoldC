@@ -1,0 +1,46 @@
+// Arrays are values (M4 decision (o), §4.8): assignment copies, passing
+// copies (the callee changes its own copy), returning copies, and a brace
+// literal can be assigned to an existing array, passed to an array
+// parameter and returned (decision (h)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE b: [3]i32 YOU SET US UP a
+GET TO THE CHOPPER b[0] HERE IS MY INVITATION 100
+TALK TO THE HAND "a = ", a[0], " ", a[1], " ", a[2], "; b = ", b[0], " ", b[1], " ", b[2]
+TALK TO THE HAND "sum(a) = ", sum_and_clobber(a), ", a[0] after the call = ", a[0]
+HEY CHRISTMAS TREE c: [3]i32 YOU SET US UP doubled(a)
+TALK TO THE HAND "c = ", c[0], " ", c[1], " ", c[2]
+GET TO THE CHOPPER a HERE IS MY INVITATION {7, 8, 9}
+TALK TO THE HAND "a = ", a[0], " ", a[1], " ", a[2]
+TALK TO THE HAND "sum({4, 5, 6}) = ", sum_and_clobber({4, 5, 6})
+GET TO THE CHOPPER c HERE IS MY INVITATION counting()
+TALK TO THE HAND "c = ", c[0], " ", c[1], " ", c[2]
+TALK TO THE HAND "doubled(a)[2] = ", doubled(a)[2]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sum_and_clobber(v: [3]i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE s: i32 YOU SET US UP v[0] GET UP v[1] GET UP v[2]
+    GET TO THE CHOPPER v[0] HERE IS MY INVITATION -999
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY doubled(v: [3]i32) GIVE THESE PEOPLE AIR [3]i32
+    TWO WEEKS i FROM 0 UNTIL v.len
+        GET TO THE CHOPPER v[i] YOU'RE FIRED 2
+    CHILL
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY counting() GIVE THESE PEOPLE AIR [3]i32
+    I'LL BE BACK {10, 20}
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// a = 1 2 3; b = 100 2 3
+// sum(a) = 6, a[0] after the call = 1
+// c = 2 4 6
+// a = 7 8 9
+// sum({4, 5, 6}) = 15
+// c = 10 20 0
+// doubled(a)[2] = 18
+// EXPECT-STDOUT-END

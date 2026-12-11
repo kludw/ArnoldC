@@ -1,0 +1,55 @@
+// Address-of and dereference of locals and parameters (REWRITE_PLAN §4.8,
+// M4 decision (g)): `&` / SARAH CONNOR and `*` / OPEN YOUR MIND, as an
+// rvalue and as an assignment, compound, ++ / -- target; POINT BLANK as the
+// pointer type alias; &*p == p; a pointer to a pointer; a callee writing
+// through a pointer parameter; repointing through **T.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 10
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP &x
+HEY CHRISTMAS TREE q: POINT BLANK i32 YOU SET US UP SARAH CONNOR x
+TALK TO THE HAND "*p = ", *p, ", OPEN YOUR MIND q = ", OPEN YOUR MIND q
+GET TO THE CHOPPER *p HERE IS MY INVITATION 20
+TALK TO THE HAND "x = ", x
+GET TO THE CHOPPER OPEN YOUR MIND q GET UP 5
+TALK TO THE HAND "x = ", x
+IT'S TURBO TIME *p
+HE'LL LIVE OPEN YOUR MIND q
+HE'LL LIVE OPEN YOUR MIND q
+TALK TO THE HAND "x = ", x
+TALK TO THE HAND "p == q ", p == q, ", &*p == p ", &*p == p
+HEY CHRISTMAS TREE pp: **i32 YOU SET US UP &p
+GET TO THE CHOPPER **pp HERE IS MY INVITATION **pp YOU'RE FIRED 2
+TALK TO THE HAND "x = ", x, ", *pp == p ", *pp == p
+DO IT NOW add(&x, 100)
+TALK TO THE HAND "x = ", x
+DO IT NOW add(p, *p)
+TALK TO THE HAND "x = ", x
+HEY CHRISTMAS TREE y: i32 YOU SET US UP 1
+GET TO THE CHOPPER *pp HERE IS MY INVITATION &y
+GET TO THE CHOPPER *p HERE IS MY INVITATION 7
+TALK TO THE HAND "x = ", x, ", y = ", y
+TALK TO THE HAND "twice(21) = ", twice(21)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY add(target: *i32, n: i32)
+    GET TO THE CHOPPER *target GET UP n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY twice(v: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE pv: *i32 YOU SET US UP &v
+    GET TO THE CHOPPER *pv YOU'RE FIRED 2
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// *p = 10, OPEN YOUR MIND q = 10
+// x = 20
+// x = 25
+// x = 24
+// p == q 1, &*p == p 1
+// x = 48, *pp == p 1
+// x = 148
+// x = 296
+// x = 296, y = 7
+// twice(21) = 42
+// EXPECT-STDOUT-END

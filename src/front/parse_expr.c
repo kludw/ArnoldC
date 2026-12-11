@@ -38,8 +38,9 @@
 #include "util/vec.h"
 
 /* The milestone this parser implements; operator rows above it are E0199
- * (operators.def: prefix `&` and `*` are M4). */
-#define PARSER_MILESTONE 3
+ * (operators.def; M4 implements prefix `&` / SARAH CONNOR and `*` / OPEN
+ * YOUR MIND, so no row is above it today). */
+#define PARSER_MILESTONE 4
 
 /* ---- small helpers ----------------------------------------------------------------- */
 
@@ -69,6 +70,12 @@ const char *p_spelling(TokenKind k) {
     case TK_LPAREN: return "(";
     case TK_RPAREN: return ")";
     case TK_COMMA: return ",";
+    case TK_LBRACKET: return "[";
+    case TK_RBRACKET: return "]";
+    case TK_LBRACE: return "{";
+    case TK_RBRACE: return "}";
+    case TK_DOT: return ".";
+    case TK_COLON: return ":";
     default: break;
     }
     return ki ? ki->phrase : token_kind_name(k);
@@ -104,6 +111,11 @@ bool p_can_start_expr(TokenKind k) {
     case TK_IF_IT_BLEEDS:
     case TK_IM_A_COP_YOU_IDIOT:
     case TK_INTRINSIC:
+    /* M4 */
+    case TK_LBRACE:
+    case TK_AT_PLAIN_ZERO:
+    case TK_PUMPING_IRON:
+    case TK_REMEMBER_IT_FOR_YOU_WHOLESALE:
         return true;
     default:
         return op_prefix(k) != NULL;
@@ -162,6 +174,9 @@ static Expr *expected_expr(Parser *p, const char *ctx, TokenKind ctx_tok) {
         const KeywordInfo *ki = keyword_info(t->kind);
         if (ki->cls == KC_TYPE)
             diag_note(e, d, span_none(), "`%s` is a type (`%s`), not a value", ki->phrase, ki->doc);
+        else if (ki->cls == KC_TYPEOP)
+            diag_note(e, d, span_none(), "`%s` belongs to a type (it stands for `%s`), not a value", ki->phrase,
+                      ki->doc);
         else if (t->kind == TK_WE_CAN_KILL_IT)
             diag_note(e, d, span_none(), "`WE CAN KILL IT` belongs to a ternary: `IF IT BLEEDS c WE CAN KILL IT a "
                                          "BULLSHIT b`");
@@ -463,6 +478,21 @@ static Expr *header_word_error(Parser *p, const char *ctx, TokenKind ctx_tok) {
     return error_expr(p, t->span);
 }
 
+/* The fix-it of a "expected `,` or <closer>" error at `t` after the element
+ * `last`: insert the closer only where the construct visibly ends (end of
+ * line, the next physical line, or a closing bracket of another kind);
+ * insert `,` when `comma_ok` and `t` starts another element (`{1 2}`);
+ * otherwise (`a[1, 0]`) nothing - inserting either would make it worse. */
+static void closer_fixit(Parser *p, Diagnostic *d, const Token *t, const Expr *last, const char *closer,
+                         bool comma_ok) {
+    if (!last || !closer) return;
+    if (p_kind_at_eol(t->kind) || (t->flags & TF_NL_BEFORE) || t->kind == TK_RPAREN || t->kind == TK_RBRACKET ||
+        t->kind == TK_RBRACE)
+        diag_fixit(&p->c->diag, d, p_after(p_outer_span(last)), closer);
+    else if (comma_ok && (p_can_start_expr(t->kind) || t->kind == TK_STRING))
+        diag_fixit(&p->c->diag, d, p_after(p_outer_span(last)), ",");
+}
+
 /* name '(' [expr (',' expr)*] ')' (M3): EXPR_CALL CALL_PAREN. The cursor is
  * at '('; NEWLINE is suppressed inside the arguments by the lexer. */
 static Expr *call_expr(Parser *p, Expr *callee, unsigned *depth) {
@@ -499,7 +529,7 @@ static Expr *call_expr(Parser *p, Expr *callee, unsigned *depth) {
                                             callee->name.name, (unsigned)lc.line, (unsigned)lc.col, p_describe(p, t));
                 diag_primary_label(de, d, "expected `,` or `)`");
                 diag_label(de, d, lp.span, "`(` opened here");
-                diag_fixit(de, d, p_after(p_outer_span(a)), ")");
+                closer_fixit(p, d, t, a, ")", true);
             }
             p->hdr_brackets--;
             return error_expr(p, lp.span);
@@ -513,10 +543,115 @@ static Expr *call_expr(Parser *p, Expr *callee, unsigned *depth) {
     return e;
 }
 
-/* Postfix syntax after an operand: M3 calls of a plain (unparenthesised)
- * function name, at the tightest precedence (`-f(x)` is -(f(x))); E0199 for
- * calling anything else (function values, M5), indexing (M4) and members
- * (M5). */
+/* E0122 for a missing closing bracket `want` of the construct opened by
+ * `open` (an index / slice `[`, a brace literal `{`); `last` is the last
+ * complete part before the cursor (fix-it anchor, may be NULL). Nothing is
+ * consumed. */
+static Expr *missing_closer(Parser *p, const Token *open, const char *want, const char *what, const Expr *last,
+                            const char *fix, bool comma_ok) {
+    DiagEngine *de = &p->c->diag;
+    const Token *t = p_peek_bracket_recover(p);
+    if (!already_reported_tok(t)) {
+        LineCol lc = p_line_col(p, open->span);
+        Diagnostic *d = diag_report(de, DIAG_E0122, at_or_after(p, t), "expected %s in the %s opened at %u:%u, found %s",
+                                    want, what, (unsigned)lc.line, (unsigned)lc.col, p_describe(p, t));
+        diag_primary_label(de, d, "expected %s", want);
+        diag_label(de, d, open->span, "`%s` opened here", p_spelling(open->kind));
+        closer_fixit(p, d, t, last, fix, comma_ok);
+    }
+    return error_expr(p, open->span);
+}
+
+/* M4: '[' expr ']' (EXPR_INDEX) or '[' [expr] ':' [expr] ']' (EXPR_SLICE)
+ * after `base` (the cursor is at '['; NEWLINE is suppressed inside). *depth
+ * holds base's height on entry and the result's on return. */
+static Expr *index_or_slice(Parser *p, Expr *base, unsigned *depth) {
+    Token lb = p_advance(p), rb, colon;
+    Expr *lo = NULL, *hi = NULL, *e;
+    unsigned dl = 0, dh = 0;
+    bool slice = false;
+    memset(&colon, 0, sizeof colon);
+    p->hdr_brackets++;
+    if (p_kind(p) != TK_COLON) {
+        lo = pratt(p, OP_LOWEST_BP, "as the index inside `[`", TK_NONE, &dl);
+        if (lo->kind == EXPR_ERROR) {
+            p->hdr_brackets--;
+            return lo;
+        }
+    }
+    if (p_kind(p) == TK_COLON) {
+        slice = true;
+        colon = p_advance(p);
+        if (p_kind(p) != TK_RBRACKET) {
+            hi = pratt(p, OP_LOWEST_BP, "as the upper bound of the slice", TK_NONE, &dh);
+            if (hi->kind == EXPR_ERROR) {
+                p->hdr_brackets--;
+                return hi;
+            }
+        }
+    }
+    if (p_kind(p) != TK_RBRACKET) {
+        p->hdr_brackets--;
+        return missing_closer(p, &lb, slice ? "`]`" : "`]` or `:`", slice ? "slice" : "index", hi ? hi : lo, "]",
+                              false);
+    }
+    rb = p_advance(p);
+    p->hdr_brackets--;
+    if (slice) {
+        e = ast_new_expr(&p->c->arena, EXPR_SLICE, span_join(p_outer_span(base), rb.span));
+        e->slice.base = base;
+        e->slice.lo = lo;
+        e->slice.hi = hi;
+        e->slice.lbracket = lb.span;
+        e->slice.colon_span = colon.span;
+    } else {
+        e = ast_new_expr(&p->c->arena, EXPR_INDEX, span_join(p_outer_span(base), rb.span));
+        e->index.base = base;
+        e->index.index = lo;
+        e->index.lbracket = lb.span;
+    }
+    *depth = 1 + max2(*depth, max2(dl, dh));
+    return e;
+}
+
+/* M4: '.' name after `base` (EXPR_MEMBER; the cursor is at '.'). The name
+ * is any identifier or soft keyword (sema decides which members exist:
+ * .len / .ptr in M4); a phrase or anything else is E0107. */
+static Expr *member_expr(Parser *p, Expr *base, unsigned *depth) {
+    Token dot = p_advance(p);
+    const Token *t = p_peek(p);
+    DiagEngine *de = &p->c->diag;
+    Expr *e;
+    Token nt;
+    if (t->kind != TK_IDENT && !keyword_is_soft(t->kind)) {
+        if (!already_reported_tok(t)) {
+            Diagnostic *d = diag_report(de, DIAG_E0107, at_or_after(p, t), "expected a member name after `.`, found %s",
+                                        p_describe(p, t));
+            diag_primary_label(de, d, "expected a name here");
+            if (p_is_phrase(t->kind))
+                diag_note(de, d, span_none(), "`%s` is an Arnold phrase; a member name is a single word",
+                          p_phrase(t->kind));
+            else
+                diag_help(de, d, "slices and strings have the members `len` and `ptr`; arrays have `len`");
+        }
+        return error_expr(p, dot.span);
+    }
+    nt = p_advance(p);
+    e = ast_new_expr(&p->c->arena, EXPR_MEMBER, span_join(p_outer_span(base), nt.span));
+    e->member.base = base;
+    e->member.name = p_name_expr(p, &nt)->name;
+    e->member.dot_span = dot.span;
+    (*depth)++;
+    return e;
+}
+
+/* Postfix syntax after an operand, at the tightest precedence (`-f(x)` is
+ * -(f(x)), `*p[i]` is *(p[i])): M3 calls of a plain (unparenthesised)
+ * function name, E0199 for calling anything else (function values, M5);
+ * M4 index `[i]`, slice `[lo:hi]` and member `.name` after any operand.
+ * Shared by expressions and the lvalue grammar (parse_lvalue_expr). The
+ * loop is iterative: a chain `a[0][0]...` only grows the height, bounded by
+ * MAX_EXPR_DEPTH (E0111). */
 static Expr *postfix(Parser *p, Expr *e, unsigned *depth) {
     for (;;) {
         const Token *t = p_peek(p);
@@ -524,19 +659,26 @@ static Expr *postfix(Parser *p, Expr *e, unsigned *depth) {
         case TK_LPAREN:
             if (e->kind == EXPR_NAME && e->parens == 0) {
                 e = call_expr(p, e, depth);
-                if (e->kind == EXPR_ERROR) return e;
-                if (*depth > MAX_EXPR_DEPTH) return too_deep(p, e->span);
-                continue;
+                break;
             }
             return later(p, t->span, "calls of anything but a function name (function values, `(f)(x)`, `f(x)(y)`)",
                          "M5");
         case TK_LBRACKET:
-            return later(p, t->span, "indexing and slicing (`a[i]`)", "M4");
+            e = index_or_slice(p, e, depth);
+            break;
         case TK_DOT:
-            return later(p, t->span, "member access (`s.f`)", "M5");
+            e = member_expr(p, e, depth);
+            break;
+        case TK_LBRACE:
+            /* `Target{...}`: a typed (struct) composite literal */
+            if (e->kind == EXPR_NAME && e->parens == 0)
+                return later(p, t->span, "typed composite literals (`Point{1, 2}`, struct literals)", "M5");
+            return e;
         default:
             return e;
         }
+        if (e->kind == EXPR_ERROR) return e;
+        if (*depth > MAX_EXPR_DEPTH) return too_deep(p, e->span);
     }
 }
 
@@ -649,6 +791,7 @@ static Expr *cast_expr(Parser *p, unsigned *depth) {
     TypeExpr *ty;
     Expr *operand, *e;
     Diagnostic *d;
+    unsigned td = 0;
     if (t->kind != TK_LPAREN) {
         if (!already_reported_tok(t)) {
             d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `I'M A COP YOU IDIOT`, found %s",
@@ -659,7 +802,7 @@ static Expr *cast_expr(Parser *p, unsigned *depth) {
         return error_expr(p, kw.span);
     }
     lp = p_advance(p);
-    ty = parse_type(p);
+    ty = p_parse_type_in_expr(p, &td);
     if (!ty) return error_expr(p, kw.span);
     t = p_peek(p);
     if (t->kind != TK_COMMA) {
@@ -677,7 +820,7 @@ static Expr *cast_expr(Parser *p, unsigned *depth) {
     operand = pratt(p, OP_LOWEST_BP, "in the cast", TK_NONE, depth);
     p->hdr_brackets--;
     if (operand->kind == EXPR_ERROR) return operand;
-    (*depth)++;
+    *depth = 1 + max2(*depth, td);
     t = p_peek(p);
     if (t->kind != TK_RPAREN) {
         t = p_peek_bracket_recover(p);
@@ -711,7 +854,7 @@ static const struct {
 };
 
 /* @min(T) / @max(T) */
-static Expr *intrinsic_expr(Parser *p) {
+static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
     Token it = p_advance(p);
     DiagEngine *de = &p->c->diag;
     const char *name = it.v.s ? it.v.s : "";
@@ -746,8 +889,9 @@ static Expr *intrinsic_expr(Parser *p) {
         return error_expr(p, it.span);
     }
     lp = p_advance(p);
-    ty = parse_type(p);
+    ty = p_parse_type_in_expr(p, depth);
     if (!ty) return error_expr(p, it.span);
+    (*depth)++;
     t = p_peek(p);
     if (t->kind != TK_RPAREN) {
         t = p_peek_bracket_recover(p);
@@ -770,16 +914,143 @@ static Expr *intrinsic_expr(Parser *p) {
     return e;
 }
 
+/* ---- M4 primaries ------------------------------------------------------------------------ */
+
+/* '{' [expr (',' expr)* [',']] '}' (M4): EXPR_BRACE. A trailing comma and
+ * `{}` are allowed; elements are full expressions (brace literals
+ * included: each `{` nests through pratt, so it counts towards
+ * MAX_EXPR_DEPTH like a `(`). NEWLINE is suppressed inside. */
+static Expr *brace_expr(Parser *p, unsigned *depth) {
+    Token lb = p_advance(p), rb;
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_BRACE, lb.span), *last = NULL;
+    unsigned dmax = 0;
+    p->hdr_brackets++;
+    while (p_kind(p) != TK_RBRACE) {
+        unsigned de = 0;
+        Expr *el;
+        if (last && p_kind_at_eol(p_kind(p))) {
+            /* `{1, 2,` and then the next statement: the `}` is missing */
+            p->hdr_brackets--;
+            return missing_closer(p, &lb, "`}`", "brace literal", NULL, NULL, false);
+        }
+        el = pratt(p, OP_LOWEST_BP, "in the brace literal", TK_NONE, &de);
+        if (el->kind == EXPR_ERROR) {
+            p->hdr_brackets--;
+            return el;
+        }
+        vec_push(&p->c->arena, e->brace.elems, el);
+        last = el;
+        dmax = max2(dmax, de);
+        if (p_kind(p) == TK_COMMA) {
+            p_advance(p);
+            continue;
+        }
+        if (p_kind(p) == TK_RBRACE) break;
+        p->hdr_brackets--;
+        if (p_kind(p) == TK_COLON) /* `{x: 1}`: a keyed (struct) literal */
+            return later(p, p_peek(p)->span, "keyed composite literals (`{x: 1, y: 2}`, struct literals)", "M5");
+        return missing_closer(p, &lb, "`,` or `}`", "brace literal", last, "}", true);
+    }
+    rb = p_advance(p);
+    p->hdr_brackets--;
+    e->span = span_join(lb.span, rb.span);
+    e->brace.close_span = rb.span;
+    *depth = 1 + dmax;
+    return e;
+}
+
+/* E0101 "expected `(` after <kw>" for the delimited M4 primaries. */
+static Expr *expected_lparen(Parser *p, const Token *kw, const char *help) {
+    const Token *t = p_peek(p);
+    if (!already_reported_tok(t)) {
+        DiagEngine *de = &p->c->diag;
+        Diagnostic *d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `%s`, found %s",
+                                    p_spelling(kw->kind), p_describe(p, t));
+        diag_primary_label(de, d, "expected `(`");
+        diag_help(de, d, "%s", help);
+    }
+    return error_expr(p, kw->span);
+}
+
+/* PUMPING IRON '(' type ')' (M4): EXPR_SIZEOF, a usize constant. */
+static Expr *sizeof_expr(Parser *p, unsigned *depth) {
+    Token kw = p_advance(p), lp, rp;
+    TypeExpr *ty;
+    Expr *e;
+    if (p_kind(p) != TK_LPAREN) return expected_lparen(p, &kw, "the size of a type is written `PUMPING IRON(T)`");
+    lp = p_advance(p);
+    ty = p_parse_type_in_expr(p, depth);
+    if (!ty) return error_expr(p, kw.span);
+    (*depth)++;
+    if (p_kind(p) != TK_RPAREN) {
+        const Token *t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            DiagEngine *de = &p->c->diag;
+            Diagnostic *d = diag_report(de, DIAG_E0113, at_or_after(p, t),
+                                        "expected `)` after the type argument of `PUMPING IRON`, found %s",
+                                        p_describe(p, t));
+            diag_primary_label(de, d, "expected `)`");
+            diag_label(de, d, lp.span, "`(` opened here");
+        }
+        return error_expr(p, kw.span);
+    }
+    rp = p_advance(p);
+    e = ast_new_expr(&p->c->arena, EXPR_SIZEOF, span_join(kw.span, rp.span));
+    e->sizeof_.type = ty;
+    e->sizeof_.kw_span = kw.span;
+    return e;
+}
+
+/* REMEMBER IT FOR YOU WHOLESALE '(' type [',' expr] ')' (M4): EXPR_ALLOC. */
+static Expr *alloc_expr(Parser *p, unsigned *depth) {
+    Token kw = p_advance(p), lp, rp;
+    TypeExpr *ty;
+    Expr *count = NULL, *e;
+    unsigned dc = 0;
+    if (p_kind(p) != TK_LPAREN)
+        return expected_lparen(p, &kw, "write `REMEMBER IT FOR YOU WHOLESALE(T)` for one T or `REMEMBER IT FOR "
+                                       "YOU WHOLESALE(T, n)` for n of them");
+    lp = p_advance(p);
+    ty = p_parse_type_in_expr(p, depth);
+    if (!ty) return error_expr(p, kw.span);
+    if (p_kind(p) == TK_COMMA) {
+        p_advance(p);
+        p->hdr_brackets++;
+        count = pratt(p, OP_LOWEST_BP, "as the element count", TK_NONE, &dc);
+        p->hdr_brackets--;
+        if (count->kind == EXPR_ERROR) return count;
+    }
+    *depth = 1 + max2(*depth, dc);
+    if (p_kind(p) != TK_RPAREN) {
+        const Token *t = p_peek_bracket_recover(p);
+        if (!already_reported_tok(t)) {
+            DiagEngine *de = &p->c->diag;
+            Diagnostic *d = diag_report(de, DIAG_E0113, at_or_after(p, t),
+                                        count ? "expected `)` to close `REMEMBER IT FOR YOU WHOLESALE`, found %s"
+                                              : "expected `,` or `)` after the type of `REMEMBER IT FOR YOU "
+                                                "WHOLESALE`, found %s",
+                                        p_describe(p, t));
+            diag_primary_label(de, d, count ? "expected `)`" : "expected `,` or `)`");
+            diag_label(de, d, lp.span, "`(` opened here");
+            diag_help(de, d, "`REMEMBER IT FOR YOU WHOLESALE(T)` allocates one T; `REMEMBER IT FOR YOU "
+                             "WHOLESALE(T, n)` allocates n of them as a slice");
+        }
+        return error_expr(p, kw.span);
+    }
+    rp = p_advance(p);
+    e = ast_new_expr(&p->c->arena, EXPR_ALLOC, span_join(kw.span, rp.span));
+    e->alloc.type = ty;
+    e->alloc.count = count;
+    e->alloc.kw_span = kw.span;
+    return e;
+}
+
 static Expr *prefix_expr(Parser *p, const OpInfo *op, unsigned *depth) {
     Token ot = p_advance(p);
     Expr *operand, *e;
-    if (op->milestone > PARSER_MILESTONE) {
-        return later(p, ot.span,
-                     op->un == UN_ADDR   ? "address-of operators (prefix `&`)"
-                     : op->un == UN_DEREF ? "dereference operators (prefix `*`)"
-                                          : arena_printf(&p->c->arena, "prefix `%s` operators", p_spelling(ot.kind)),
+    if (op->milestone > PARSER_MILESTONE)
+        return later(p, ot.span, arena_printf(&p->c->arena, "prefix `%s` operators", p_spelling(ot.kind)),
                      arena_printf(&p->c->arena, "M%u", (unsigned)op->milestone));
-    }
     /* §4.1: unary minus applied directly to an integer literal is part of
      * the literal, before any range check (`-2147483648` is a valid i32);
      * `-5` is a literal, not a symbol operator, so no W0413 */
@@ -810,7 +1081,8 @@ static Expr *prefix_expr(Parser *p, const OpInfo *op, unsigned *depth) {
  * another one, so only invalid lines are affected. */
 static bool accept_infix(TokenKind k) { return op_infix(k) != NULL; }
 static bool accept_operand_start(TokenKind k) {
-    return op_prefix(k) != NULL || k == TK_IF_IT_BLEEDS || k == TK_IM_A_COP_YOU_IDIOT;
+    return op_prefix(k) != NULL || k == TK_IF_IT_BLEEDS || k == TK_IM_A_COP_YOU_IDIOT || k == TK_PUMPING_IRON ||
+           k == TK_REMEMBER_IT_FOR_YOU_WHOLESALE;
 }
 
 /* An operand: literal, name, parentheses, prefix operator, ternary, cast,
@@ -864,7 +1136,24 @@ static Expr *nud(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok,
         return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
     }
     case TK_INTRINSIC: {
-        Expr *e = intrinsic_expr(p);
+        Expr *e = intrinsic_expr(p, depth);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
+    }
+    /* M4 */
+    case TK_AT_PLAIN_ZERO: {
+        Token zt = p_advance(p);
+        return postfix(p, ast_new_expr(&p->c->arena, EXPR_ZERO, zt.span), depth);
+    }
+    case TK_PUMPING_IRON: {
+        Expr *e = sizeof_expr(p, depth);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
+    }
+    case TK_REMEMBER_IT_FOR_YOU_WHOLESALE: {
+        Expr *e = alloc_expr(p, depth);
+        return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
+    }
+    case TK_LBRACE: {
+        Expr *e = brace_expr(p, depth);
         return e->kind == EXPR_ERROR ? e : postfix(p, e, depth);
     }
     default:
@@ -880,10 +1169,14 @@ static Expr *nud(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok,
         diag_primary_label(de, d, "expected a value %s", ctx_text(p, ctx, ctx_tok));
         if (t->kind == TK_YOURE_FIRED)
             diag_note(de, d, span_none(), "phrases do not cross roles: `YOU'RE FIRED` multiplies; dereference is "
-                                          "`OPEN YOUR MIND` (M4)");
+                                          "`OPEN YOUR MIND` (or `*`)");
         else if (t->kind == TK_THEY_WERE_ALL_BAD)
             diag_note(de, d, span_none(), "phrases do not cross roles: `THEY WERE ALL BAD` is bitwise and; "
-                                          "address-of is `SARAH CONNOR` (M4)");
+                                          "address-of is `SARAH CONNOR` (or `&`)");
+        else if (t->kind == TK_ANDAND)
+            diag_note(de, d, span_none(), "`&&` is one token (logical and), not two `&`; an address is a value, not "
+                                          "a place, so it has no address of its own: store it in a pointer "
+                                          "variable first (`p: *i32 YOU SET US UP &x`), then take `&p`");
         return error_expr(p, t->span);
     }
     return expected_expr(p, ctx, ctx_tok);
@@ -961,11 +1254,114 @@ Expr *parse_legacy_slot(Parser *p, const char *context, Span ctx_span) {
     Expr *e;
     if (!p->dialect.new_syntax) return parse_atom(p, context, ctx_span);
     /* operands that are not expressions keep the M1 diagnostics (E0106):
-     * end of line, a string literal outside TALK TO THE HAND, a phrase */
-    if (t->kind == TK_STRING || (!p_can_start_expr(t->kind) && !op_infix(t->kind)))
+     * end of line, a phrase. M4: a string literal is a value (str, *const
+     * u8), so outside --std=t1 it is an expression here too (`I'LL BE BACK
+     * "hi"`); under t1 it stays the 1.x E0106 (parse_atom above). */
+    if (!p_can_start_expr(t->kind) && !op_infix(t->kind) && t->kind != TK_STRING)
         return parse_atom(p, context, ctx_span);
     e = top(p, OP_LOWEST_BP, context);
     if (e->kind == EXPR_ERROR) return NULL;
     if (!p_finish_legacy_literal(p, e)) return NULL;
+    return e;
+}
+
+Expr *p_parse_subexpr(Parser *p, const char *context, unsigned *depth) {
+    return pratt(p, OP_LOWEST_BP, context, TK_NONE, depth);
+}
+
+/* ---- M4: the lvalue grammar ------------------------------------------------------------------ */
+
+static bool is_deref_tok(TokenKind k) { return k == TK_STAR || k == TK_OPEN_YOUR_MIND; }
+static bool accept_deref_phrase(TokenKind k) { return k == TK_OPEN_YOUR_MIND; }
+
+/* E0120: the token at the cursor cannot start an assignable place. */
+static Expr *not_a_place(Parser *p, TokenKind after, Span after_span, const Span *last_deref) {
+    const Token *t = p_peek(p);
+    DiagEngine *de = &p->c->diag;
+    Diagnostic *d;
+    const char *after_text = last_deref ? arena_printf(&p->c->arena, "`%s`", p_span_str(p, *last_deref))
+                                        : arena_printf(&p->c->arena, "`%s`", p_phrase(after));
+    Span at = p_kind_at_eol(t->kind) ? p_after(last_deref ? *last_deref : after_span) : t->span;
+    d = diag_report(de, DIAG_E0120, at, "expected an assignable place after %s, found %s", after_text,
+                    p_describe(p, t));
+    diag_primary_label(de, d, p_kind_at_eol(t->kind) ? "expected a place here" : "not an assignable place");
+    if (t->kind == TK_AMP || t->kind == TK_SARAH_CONNOR)
+        diag_note(de, d, span_none(), "`%s x` is the address of x, a value; to store through a pointer p, write "
+                                      "`*p` (`OPEN YOUR MIND p`)",
+                  p_spelling(t->kind));
+    else if (t->kind == TK_INT || t->kind == TK_FLOAT || t->kind == TK_CHAR || t->kind == TK_STRING ||
+             (tk_is_keyword(t->kind) && keyword_info(t->kind)->cls == KC_ATLIT))
+        diag_note(de, d, span_none(), "a literal is a value, not a place");
+    diag_help(de, d, "a place is a name or a parenthesised expression, with any number of `*` / `OPEN YOUR MIND` "
+                     "in front and `[i]`, `[lo:hi]` or `.name` after it: `x`, `*p`, `a[i]`, `(*pp)[i]`");
+    return error_expr(p, at);
+}
+
+Expr *parse_lvalue_expr(Parser *p, TokenKind after, Span after_span) {
+    const Token *t = p_peek(p);
+    Span *derefs = NULL;
+    Expr *e;
+    unsigned depth = 1;
+    size_t i;
+    p->expr_too_deep = false;
+    if (!p->dialect.new_syntax) {
+        /* --std=t1: the 1.x single-name slot; postfix syntax after it is
+         * E0109 from the caller's end-of-line check */
+        Ident name;
+        Span at = t->span;
+        if (is_deref_tok(t->kind) || t->kind == TK_LPAREN) {
+            p_t1_reject(p, t->span,
+                        t->kind == TK_LPAREN ? "a parenthesised assignment target"
+                                             : "a store through a pointer (`*p` / `OPEN YOUR MIND p`)");
+            return error_expr(p, at);
+        }
+        if (!p_parse_name(p, after, after_span, &name)) return error_expr(p, at);
+        e = ast_new_expr(&p->c->arena, EXPR_NAME, name.span);
+        e->name = name;
+        return e;
+    }
+    /* `OPEN YOUR MIN p` (§7 phrase typos): a run of ALL-CAPS words close to
+     * the dereference phrase is reported and parsed as it (a name followed
+     * by another word is never a valid lvalue anyway) */
+    if (word_token(t) && word_token(p_peek_at(p, 1))) p_phrase_typo_if(p, accept_deref_phrase);
+    /* deref prefixes, collected iteratively (`* * ... * p` 10^4 deep is
+     * E0111, never a deep recursion) */
+    while (is_deref_tok(p_kind(p))) {
+        Token dt = p_advance(p);
+        if (vec_len(derefs) >= MAX_EXPR_DEPTH) return too_deep(p, dt.span);
+        p_symbol_warning(p, &dt, TK_OPEN_YOUR_MIND);
+        vec_push(&p->c->arena, derefs, dt.span);
+    }
+    t = p_peek(p);
+    if (t->kind == TK_IDENT || keyword_is_soft(t->kind)) {
+        Token nt = p_advance(p);
+        e = p_name_expr(p, &nt);
+    } else if (t->kind == TK_LPAREN) {
+        e = paren_expr(p, &depth);
+        if (e->kind == EXPR_ERROR) return e;
+    } else if (already_reported_tok(t)) {
+        return error_expr(p, t->span);
+    } else if (vec_len(derefs) == 0 &&
+               (p_kind_at_eol(t->kind) || (p_is_phrase(t->kind) && !p_can_start_expr(t->kind)))) {
+        /* the M1 / M2 single-name diagnostics (E0107): nothing at all, or a
+         * phrase that keeps its phrase meaning */
+        Ident name;
+        Span at = t->span;
+        (void)p_parse_name(p, after, after_span, &name);
+        return error_expr(p, at);
+    } else {
+        return not_a_place(p, after, after_span, vec_len(derefs) ? &derefs[vec_len(derefs) - 1] : NULL);
+    }
+    e = postfix(p, e, &depth);
+    if (e->kind == EXPR_ERROR) return e;
+    for (i = vec_len(derefs); i-- > 0;) {
+        Expr *u = ast_new_expr(&p->c->arena, EXPR_UNARY, span_join(derefs[i], p_outer_span(e)));
+        u->unary.op = UN_DEREF;
+        u->unary.op_span = derefs[i];
+        u->unary.operand = e;
+        e = u;
+        depth++;
+    }
+    if (depth > MAX_EXPR_DEPTH) return too_deep(p, e->span);
     return e;
 }

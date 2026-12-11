@@ -6,7 +6,7 @@
  *            [--arnoldc PATH] [--cc CC] [--jobs J] [--strict-c] [--keep]
  *            [--max-show M] [--timeout SECS] [--no-untyped-sub]
  *            [--no-stmts] [--no-ctrl] [--no-panics] [--no-calls] [--no-floats]
- *            [--quiet]
+ *            [--assign] [--quiet]
  *
  * N is the number of EXPRESSIONS (print arguments). They are batched K per
  * program (default 500), so N = 100,000 needs 200 programs. Program index i
@@ -200,6 +200,13 @@
  * rounding and saturating conversions (pr_fx, d2f, f2s, f2u); the
  * generator's model (evalf_at, rnd_f32, sat_f2i, fmt_float) is a third
  * implementation.
+ *
+ * M4: ASSIGNMENT ORDER (--assign): instead of expressions, every program is
+ * a sequence of assignments to array / slice / pointer places whose index
+ * expressions, dereferenced pointers and right-hand sides call
+ * side-effecting helpers; see "M4: ASSIGNMENT-ORDER PROGRAMS" below. N then
+ * counts statements (K per program). The other flags are ignored there,
+ * except --no-panics.
  *
  * Plain C11 + POSIX; no dependency on the compiler's sources. No mutable
  * globals: all state lives in Gen / Harness.
@@ -626,6 +633,7 @@ typedef struct Opts {
     bool panics;
     bool calls;
     bool floats;
+    bool assign;   /* M4: assignment-order programs instead (--assign) */
 } Opts;
 
 typedef struct Gen {
@@ -1885,12 +1893,30 @@ static bool untyped_fits(const Node *n, Ty t) {
     }
 }
 
+/* Does the untyped tree n negate a positive literal of magnitude 2^31 or
+ * 2^63? Rendered as `-2147483648` / `GET DOWN 2147483648` the minus folds
+ * into the literal (M2), which then fits int (i64) although the unfolded
+ * magnitude does not, so the no-target default depends on the spelling. */
+static bool untyped_fold_ambiguous(const Node *n) {
+    switch (n->k) {
+    case N_UN:
+        if (n->op == U_NEG && n->a->k == N_LIT && !n->a->neg &&
+            (n->a->mag == UINT64_C(1) << 31 || n->a->mag == UINT64_C(1) << 63))
+            return true;
+        return untyped_fold_ambiguous(n->a);
+    case N_BIN: return untyped_fold_ambiguous(n->a) || untyped_fold_ambiguous(n->b);
+    default: return false;
+    }
+}
+
 /* The type a pending constant tree (or the pair a, b of a comparison of two)
  * takes where no target exists - print arguments, comparisons of constants,
- * conditions: the first of int, i64, u64 that holds every literal. */
+ * conditions: the first of int, i64, u64 that holds every literal (T_COUNT,
+ * never kept, when that depends on how a minus is spelled). */
 static Ty wide_default(const Node *a, const Node *b) {
     static const Ty order[] = {T_I32, T_I64, T_U64};
     unsigned i;
+    if (untyped_fold_ambiguous(a) || (b && untyped_fold_ambiguous(b))) return T_COUNT;
     for (i = 0; i < COUNT_OF(order); i++)
         if (untyped_fits(a, order[i]) && (!b || untyped_fits(b, order[i]))) return order[i];
     return T_COUNT;
@@ -4140,6 +4166,1454 @@ static void rc_program(Gen *g, Buf *b, unsigned index) {
 /* The deliberate division by zero that ends a quarter of the programs (unless
  * --no-panics): `GET TO THE CHOPPER v HERE IS MY INVITATION a / (z - z)`, an
  * assignment, so nothing is printed by the statement itself. */
+/* ======================================================================== */
+/* M4: ASSIGNMENT-ORDER PROGRAMS (--assign)                                 */
+/* ======================================================================== */
+/* REWRITE_PLAN §4.2 / §8 M4 exit, M4 decision (n): an assignment evaluates
+ * its target's ADDRESS first (the base, then each index left to right,
+ * dereferenced pointers read at their position), then the right-hand side,
+ * then stores; a compound assignment loads through the address before the
+ * right-hand side; ++ / -- load and store once; GET YOUR ASS TO MARS
+ * computes the target address before the call's arguments; a legacy chain
+ * computes the address before its first operand.
+ *
+ * Every program works on i32 storage: the global ga: [8]i32, the global
+ * gm: [4][8]i32 (four rows), main's local la: [8]i32; pointers gp (global)
+ * and lp (local) into them, slices gs (global) and ls (local) viewing them,
+ * gpp: **i32 = &gp, gpa: *[8]i32 = &ga, index variables gi, gj (global)
+ * and li (local), and a call counter cnt. Helper functions take a call-site
+ * id K first and record it, AFTER their arguments are evaluated, as
+ * trace = trace * TRACE_MUL + K:
+ *   ix(K, v) i64 -> v            seti(K, v) i64 -> gi = v, v
+ *   tick(K) i64 -> ++cnt % 4     vi(K, v) i32 -> v
+ *   wr(K, a, v) i32 -> ga[a] = v, v      wrm(K, r, c, v) i32 -> gm[r][c] = v, v
+ *   sets(K, r, o) i32 -> gs = gm[r][o:], o
+ *   pga(K, a) *i32 -> &ga[a]     pgm(K, r, c) *i32 -> &gm[r][c]
+ *   setp(K, r, c) *i32 -> gp = &gm[r][c], gp
+ *   sl(K, r, o) []i32 -> gm[r][o:]       say(K, v) i32 -> prints "say K", v
+ * Index expressions (literals 0..3, gi gj li, ix / seti / tick calls,
+ * (a + b) % 4, casts to u8, (value & 3)) always lie in [0, 4); pointers
+ * point at element 0..3 of an array and slices start at element 0..3 with
+ * at least 4 elements, so every generated access is in bounds by
+ * construction. The targets are every place form: ga[i], gm[i][j], la[i],
+ * gs[i], ls[i], *gp, *lp, gp[i], lp[i], (*gpa)[i], **gpp, (*gpp)[i],
+ * *pga(K, i), *pgm(K, i, j), pgm(K, i, j)[k], *setp(K, i, j),
+ * sl(K, i, j)[k], *(gp + i) - with calls that change gi, gp, gs and the
+ * arrays inside their own index expressions and inside the right-hand
+ * side, so evaluating in any other order changes the result. Statement
+ * forms: one-line assignment, compound assignment with every operator
+ * (divisors `(v & 7) | 1`, shift counts `v & 31`), IT'S TURBO TIME /
+ * HE'LL LIVE, GET YOUR ASS TO MARS + DO IT NOW f(...), legacy chains, and
+ * statements repointing gi / gj / li, gp / lp and gs / ls. After every
+ * statement the program prints the trace, a checksum of all storage
+ * (ck(&la)), the index variables and cnt, and at the end the contents of
+ * every array (dump(&la)).
+ * DELIBERATE PANICS (unless --no-panics): a fifth of the programs end with
+ * an assignment whose target index is out of range (ix(K, 8)) and whose
+ * right-hand side is say(K, 1): under the default -O0 (--checked) the
+ * target's bounds check fires when its address is computed, so the program
+ * must print `WHAT THE FUCK DID I DO WRONG: index out of bounds: index 8,
+ * length N (FILE:LINE:COL)` at the target's `[` and never "say".
+ * The C ORACLE is explicitly sequenced: every subexpression is its own
+ * temporary in evaluation order, the address of a target is a pointer
+ * temporary taken before the right-hand side, so it relies on no
+ * unspecified C evaluation order; it shares no code with the compiler or
+ * its runtime (its own panic text, bounds checks and wrapping arithmetic
+ * through uint32_t). The generator's interpreter below (asg_*) is the third
+ * model. */
+
+#define A_NARR 6 /* ga, gm[0..3], la */
+#define A_LEN 8
+#define A_GA 0
+#define A_LA 5
+#define A_PRINT_MARK '\x01'
+
+typedef enum AK {
+    AX_LIT, AX_GI, AX_GJ, AX_LI, AX_IX, AX_SETI, AX_TICK, AX_SUM, AX_U8, AX_MASK,
+    AV_LIT, AV_READ, AV_VI, AV_WR, AV_WRM, AV_SETS, AV_BIN, AV_SAY
+} AK;
+
+typedef enum PK {
+    P_GA, P_GM, P_LA, P_GS, P_LS, P_DGP, P_DLP, P_GPI, P_LPI, P_GPA, P_DDGPP, P_GPPI,
+    P_DPGA, P_DPGM, P_PGMI, P_DSETP, P_SLI, P_DGPADD, P_COUNT
+} PK;
+
+typedef struct AN AN;
+typedef struct APl {
+    PK k;
+    int id;            /* call-site id of the call inside the place */
+    AN *i1, *i2, *i3;  /* operands in evaluation order */
+    bool phrase;       /* OPEN YOUR MIND / GET UP instead of * / + */
+    bool panic;        /* the last index is the deliberate out-of-range one */
+} APl;
+
+struct AN {
+    AK k;
+    int id;
+    int64_t lit;
+    int op;            /* AV_BIN: 0 + 1 - 2 * 3 ^ 4 & 5 | */
+    bool phrase;
+    AN *a, *b, *c;
+    APl *pl;
+};
+
+typedef enum ASK { AS_ASSIGN, AS_COMPOUND, AS_INC, AS_DEC, AS_MARS, AS_CHAIN, AS_SETIDX, AS_SETPTR, AS_SETSLICE } ASK;
+
+#define A_MAX_STEPS 4
+typedef struct AStmt {
+    ASK k;
+    APl *pl;
+    int cop;           /* compound: 0 + 1 - 2 * 3 / 4 % 5 & 6 | 7 ^ 8 << 9 >> */
+    bool phrase;
+    AN *rhs;           /* assign / compound / setidx / mars call */
+    int nsteps;        /* chain: steps[0] is HERE IS MY INVITATION */
+    int sop[A_MAX_STEPS + 1];
+    AN *steps[A_MAX_STEPS + 1];
+    int var;           /* setidx: 0 gi 1 gj 2 li; setptr: 0 gp 1 lp; setslice: 0 gs 1 ls */
+    int form;          /* setptr: 0 &ARR[i] 1 S.ptr 2 pga(K, i); setslice: 0 ARR 1 ARR[i:] 2 ARR[:i + 4] */
+    int arr;           /* 0 ga, 1 gm[row], 2 la (setptr / setslice); S for form 1: 0 gs 1 ls */
+    AN *row, *ix;
+    int id;
+} AStmt;
+
+typedef struct APtr { int arr, off; } APtr;
+typedef struct ASl { int arr, off, len; } ASl;
+
+typedef struct AState {
+    int32_t mem[A_NARR][A_LEN];
+    APtr gp, lp;
+    ASl gs, ls;
+    int64_t gi, gj, li, cnt;
+    uint64_t trace;
+} AState;
+
+typedef struct AG {
+    Rng rng;
+    const Opts *o;
+    const char *path;
+    AState st, init;
+    int nid;
+    AStmt **stmts;
+    int n, cap;
+    Buf out, err;
+    bool panicked;
+    int64_t panic_idx;
+    int panic_len;
+    unsigned panic_line, panic_col;
+    unsigned ntemp;
+    void **blocks;
+    size_t nblocks;
+} AG;
+
+static void *aalloc(AG *g, size_t n) {
+    void *p = xmalloc(n);
+    memset(p, 0, n);
+    g->blocks = xrealloc(g->blocks, (g->nblocks + 1) * sizeof *g->blocks);
+    g->blocks[g->nblocks++] = p;
+    return p;
+}
+
+static void afree(AG *g) {
+    size_t i;
+    for (i = 0; i < g->nblocks; i++) free(g->blocks[i]);
+    free(g->blocks);
+    free(g->stmts);
+    bfree(&g->out);
+    bfree(&g->err);
+}
+
+static AN *an(AG *g, AK k) {
+    AN *n = aalloc(g, sizeof *n);
+    n->k = k;
+    n->phrase = pct(&g->rng, 50);
+    return n;
+}
+
+/* ---- generation ---------------------------------------------------------- */
+
+static AN *agen_val(AG *g, int depth);
+
+static AN *agen_ix(AG *g, int depth) {
+    unsigned r = below(&g->rng, depth > 0 ? 100 : 40);
+    AN *n;
+    if (r < 18) {
+        n = an(g, AX_LIT);
+        n->lit = below(&g->rng, 4);
+    } else if (r < 26) {
+        n = an(g, AX_GI);
+    } else if (r < 32) {
+        n = an(g, AX_GJ);
+    } else if (r < 40) {
+        n = an(g, AX_LI);
+    } else if (r < 54) {
+        n = an(g, AX_IX);
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+    } else if (r < 66) {
+        n = an(g, AX_SETI);
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+    } else if (r < 76) {
+        n = an(g, AX_TICK);
+        n->id = ++g->nid;
+    } else if (r < 86) {
+        n = an(g, AX_SUM);
+        n->a = agen_ix(g, depth - 1);
+        n->b = agen_ix(g, depth - 1);
+    } else if (r < 92) {
+        n = an(g, AX_U8);
+        n->a = agen_ix(g, depth - 1);
+    } else {
+        n = an(g, AX_MASK);
+        n->a = agen_val(g, depth - 1);
+    }
+    return n;
+}
+
+static APl *agen_place(AG *g, int depth, bool for_panic) {
+    APl *p = aalloc(g, sizeof *p);
+    static const PK panic_kinds[] = {P_GA, P_GM, P_LA, P_GS, P_LS, P_GPA, P_SLI};
+    p->k = for_panic ? panic_kinds[below(&g->rng, COUNT_OF(panic_kinds))] : (PK)below(&g->rng, P_COUNT);
+    p->phrase = pct(&g->rng, 50);
+    switch (p->k) {
+    case P_GA: case P_LA: case P_GS: case P_LS: case P_GPI: case P_LPI: case P_GPA: case P_GPPI: case P_DGPADD:
+        p->i1 = agen_ix(g, depth);
+        break;
+    case P_GM:
+        p->i1 = agen_ix(g, depth);
+        p->i2 = agen_ix(g, depth);
+        break;
+    case P_DPGA:
+        p->id = ++g->nid;
+        p->i1 = agen_ix(g, depth);
+        break;
+    case P_DPGM: case P_DSETP:
+        p->id = ++g->nid;
+        p->i1 = agen_ix(g, depth);
+        p->i2 = agen_ix(g, depth);
+        break;
+    case P_PGMI: case P_SLI:
+        p->id = ++g->nid;
+        p->i1 = agen_ix(g, depth);
+        p->i2 = agen_ix(g, depth);
+        p->i3 = agen_ix(g, depth);
+        break;
+    case P_DGP: case P_DLP: case P_DDGPP: case P_COUNT:
+        break;
+    }
+    if (for_panic) {
+        /* the last index becomes ix(K, 8): out of range for every length here */
+        AN *bad = an(g, AX_IX), **last;
+        bad->id = ++g->nid;
+        bad->a = an(g, AX_LIT);
+        bad->a->lit = 8;
+        last = p->k == P_GM ? &p->i2 : p->k == P_SLI ? &p->i3 : &p->i1;
+        *last = bad;
+        p->panic = true;
+    }
+    return p;
+}
+
+static AN *agen_val(AG *g, int depth) {
+    unsigned r = below(&g->rng, depth > 0 ? 100 : 45);
+    AN *n;
+    if (r < 20) {
+        n = an(g, AV_LIT);
+        n->lit = (int64_t)below(&g->rng, 201) - 100;
+    } else if (r < 45) {
+        n = an(g, AV_READ);
+        n->pl = agen_place(g, depth > 0 ? depth - 1 : 0, false);
+    } else if (r < 55) {
+        n = an(g, AV_VI);
+        n->id = ++g->nid;
+        n->a = agen_val(g, depth - 1);
+    } else if (r < 63) {
+        n = an(g, AV_WR);
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+        n->b = agen_val(g, depth - 1);
+    } else if (r < 69) {
+        n = an(g, AV_WRM);
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+        n->b = agen_ix(g, depth - 1);
+        n->c = agen_val(g, depth - 1);
+    } else if (r < 75) {
+        n = an(g, AV_SETS);
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+        n->b = agen_ix(g, depth - 1);
+    } else {
+        n = an(g, AV_BIN);
+        n->op = (int)below(&g->rng, 6);
+        n->a = agen_val(g, depth - 1);
+        n->b = agen_val(g, depth - 1);
+    }
+    return n;
+}
+
+static AN *agen_call(AG *g, int depth) {
+    static const AK kinds[] = {AV_VI, AV_WR, AV_WRM, AV_SETS};
+    AN *n = an(g, kinds[below(&g->rng, COUNT_OF(kinds))]);
+    n->id = ++g->nid;
+    switch (n->k) {
+    case AV_VI: n->a = agen_val(g, depth); break;
+    case AV_WR: n->a = agen_ix(g, depth); n->b = agen_val(g, depth); break;
+    case AV_WRM: n->a = agen_ix(g, depth); n->b = agen_ix(g, depth); n->c = agen_val(g, depth); break;
+    default: n->a = agen_ix(g, depth); n->b = agen_ix(g, depth); break;
+    }
+    return n;
+}
+
+static AStmt *agen_stmt(AG *g) {
+    AStmt *s = aalloc(g, sizeof *s);
+    unsigned r = below(&g->rng, 100);
+    int d = 1 + (int)below(&g->rng, 2);
+    s->phrase = pct(&g->rng, 50);
+    if (r < 24) {
+        s->k = AS_ASSIGN;
+    } else if (r < 50) {
+        s->k = AS_COMPOUND;
+        s->cop = (int)below(&g->rng, 10);
+    } else if (r < 55) {
+        s->k = AS_INC;
+    } else if (r < 60) {
+        s->k = AS_DEC;
+    } else if (r < 74) {
+        s->k = AS_MARS;
+    } else if (r < 82) {
+        s->k = AS_CHAIN;
+    } else if (r < 87) {
+        s->k = AS_SETIDX;
+    } else if (r < 94) {
+        s->k = AS_SETPTR;
+    } else {
+        s->k = AS_SETSLICE;
+    }
+    switch (s->k) {
+    case AS_ASSIGN: case AS_COMPOUND:
+        s->pl = agen_place(g, d, false);
+        s->rhs = agen_val(g, d);
+        break;
+    case AS_INC: case AS_DEC:
+        s->pl = agen_place(g, d, false);
+        break;
+    case AS_MARS:
+        s->pl = agen_place(g, d, false);
+        s->rhs = agen_call(g, d);
+        break;
+    case AS_CHAIN: {
+        int i;
+        s->pl = agen_place(g, d, false);
+        s->nsteps = 1 + (int)below(&g->rng, A_MAX_STEPS);
+        for (i = 0; i <= s->nsteps; i++) {
+            s->sop[i] = (int)below(&g->rng, 3);
+            s->steps[i] = agen_val(g, 1);
+        }
+        break;
+    }
+    case AS_SETIDX:
+        s->var = (int)below(&g->rng, 3);
+        s->rhs = agen_ix(g, d);
+        break;
+    case AS_SETPTR:
+        s->var = (int)below(&g->rng, 2);
+        s->form = (int)below(&g->rng, 3);
+        s->arr = (int)below(&g->rng, s->form == 1 ? 2 : 3);
+        if (s->form == 0 && s->arr == 1) s->row = agen_ix(g, d);
+        if (s->form != 1) s->ix = agen_ix(g, d);
+        if (s->form == 2) s->id = ++g->nid;
+        break;
+    case AS_SETSLICE:
+        s->var = (int)below(&g->rng, 2);
+        s->form = (int)below(&g->rng, 3);
+        s->arr = (int)below(&g->rng, 3);
+        if (s->arr == 1) s->row = agen_ix(g, d);
+        if (s->form != 0) s->ix = agen_ix(g, d);
+        break;
+    }
+    return s;
+}
+
+/* ---- the interpreter (the generator's own model) ------------------------- */
+
+static void atr(AG *g, int id) { g->st.trace = g->st.trace * 31u + (uint64_t)id; }
+
+static int32_t awrap(int op, int32_t a, int32_t b) {
+    uint32_t x = (uint32_t)a, y = (uint32_t)b, r = 0;
+    switch (op) {
+    case 0: r = x + y; break;
+    case 1: r = x - y; break;
+    case 2: r = x * y; break;
+    case 3: r = x ^ y; break;
+    case 4: r = x & y; break;
+    default: r = x | y; break;
+    }
+    return (int32_t)r; /* two's complement, as -fwrapv / every target */
+}
+
+static int64_t aeval_ix(AG *g, const AN *n);
+static int32_t aeval_val(AG *g, const AN *n);
+
+/* An address: storage, element. Sets g->panicked for an out-of-range index
+ * (only the deliberate one can be). */
+typedef struct AAddr { int arr, off; } AAddr;
+
+static bool achk(AG *g, const APl *p, int64_t i, int len) {
+    if (i >= 0 && i < len) return true;
+    if (!p->panic) die("internal: generated index %" PRId64 " out of range %d", i, len);
+    g->panicked = true;
+    g->panic_idx = i;
+    g->panic_len = len;
+    return false;
+}
+
+static AAddr aaddr(AG *g, const APl *p) {
+    AAddr a = {0, 0};
+    int64_t i, j, k;
+    APtr q;
+    ASl s;
+    switch (p->k) {
+    case P_GA: case P_LA: case P_GPA:
+        i = aeval_ix(g, p->i1);
+        if (!achk(g, p, i, A_LEN)) return a;
+        a.arr = p->k == P_LA ? A_LA : A_GA;
+        a.off = (int)i;
+        return a;
+    case P_GM:
+        i = aeval_ix(g, p->i1);
+        j = aeval_ix(g, p->i2);
+        if (!achk(g, p, j, A_LEN)) return a;
+        a.arr = 1 + (int)i;
+        a.off = (int)j;
+        return a;
+    case P_GS: case P_LS:
+        s = p->k == P_GS ? g->st.gs : g->st.ls;
+        i = aeval_ix(g, p->i1);
+        if (!achk(g, p, i, s.len)) return a;
+        a.arr = s.arr;
+        a.off = s.off + (int)i;
+        return a;
+    case P_DGP: case P_DDGPP:
+        a.arr = g->st.gp.arr;
+        a.off = g->st.gp.off;
+        return a;
+    case P_DLP:
+        a.arr = g->st.lp.arr;
+        a.off = g->st.lp.off;
+        return a;
+    case P_GPI: case P_GPPI: case P_DGPADD: case P_LPI:
+        q = p->k == P_LPI ? g->st.lp : g->st.gp;
+        i = aeval_ix(g, p->i1);
+        a.arr = q.arr;
+        a.off = q.off + (int)i;
+        return a;
+    case P_DPGA:
+        i = aeval_ix(g, p->i1);
+        atr(g, p->id);
+        a.arr = A_GA;
+        a.off = (int)i;
+        return a;
+    case P_DPGM: case P_DSETP: case P_PGMI:
+        i = aeval_ix(g, p->i1);
+        j = aeval_ix(g, p->i2);
+        atr(g, p->id);
+        a.arr = 1 + (int)i;
+        a.off = (int)j;
+        if (p->k == P_DSETP) {
+            g->st.gp.arr = a.arr;
+            g->st.gp.off = a.off;
+        }
+        if (p->k == P_PGMI) a.off += (int)aeval_ix(g, p->i3);
+        return a;
+    case P_SLI:
+        i = aeval_ix(g, p->i1);
+        j = aeval_ix(g, p->i2);
+        atr(g, p->id);
+        k = aeval_ix(g, p->i3);
+        if (!achk(g, p, k, A_LEN - (int)j)) return a;
+        a.arr = 1 + (int)i;
+        a.off = (int)j + (int)k;
+        return a;
+    case P_COUNT:
+        break;
+    }
+    return a;
+}
+
+static int32_t *amem(AG *g, AAddr a) {
+    if (a.arr < 0 || a.arr >= A_NARR || a.off < 0 || a.off >= A_LEN) die("internal: address out of storage");
+    return &g->st.mem[a.arr][a.off];
+}
+
+static int64_t aeval_ix(AG *g, const AN *n) {
+    int64_t v;
+    switch (n->k) {
+    case AX_LIT: return n->lit;
+    case AX_GI: return g->st.gi;
+    case AX_GJ: return g->st.gj;
+    case AX_LI: return g->st.li;
+    case AX_IX:
+        v = aeval_ix(g, n->a);
+        atr(g, n->id);
+        return v;
+    case AX_SETI:
+        v = aeval_ix(g, n->a);
+        atr(g, n->id);
+        g->st.gi = v;
+        return v;
+    case AX_TICK:
+        atr(g, n->id);
+        g->st.cnt++;
+        return g->st.cnt % 4;
+    case AX_SUM:
+        v = aeval_ix(g, n->a);
+        return (v + aeval_ix(g, n->b)) % 4;
+    case AX_U8: return aeval_ix(g, n->a);
+    case AX_MASK: return aeval_val(g, n->a) & 3;
+    default: break;
+    }
+    die("internal: not an index expression");
+    return 0;
+}
+
+static int32_t aeval_val(AG *g, const AN *n) {
+    int32_t v, w;
+    int64_t i, j;
+    switch (n->k) {
+    case AV_LIT: return (int32_t)n->lit;
+    case AV_READ: {
+        AAddr a = aaddr(g, n->pl);
+        return *amem(g, a);
+    }
+    case AV_VI:
+        v = aeval_val(g, n->a);
+        atr(g, n->id);
+        return v;
+    case AV_SAY:
+        v = aeval_val(g, n->a);
+        atr(g, n->id);
+        bprintf(&g->out, "say %d\n", n->id);
+        return v;
+    case AV_WR:
+        i = aeval_ix(g, n->a);
+        v = aeval_val(g, n->b);
+        atr(g, n->id);
+        g->st.mem[A_GA][i] = v;
+        return v;
+    case AV_WRM:
+        i = aeval_ix(g, n->a);
+        j = aeval_ix(g, n->b);
+        v = aeval_val(g, n->c);
+        atr(g, n->id);
+        g->st.mem[1 + i][j] = v;
+        return v;
+    case AV_SETS:
+        i = aeval_ix(g, n->a);
+        j = aeval_ix(g, n->b);
+        atr(g, n->id);
+        g->st.gs.arr = 1 + (int)i;
+        g->st.gs.off = (int)j;
+        g->st.gs.len = A_LEN - (int)j;
+        return (int32_t)j;
+    case AV_BIN:
+        v = aeval_val(g, n->a);
+        w = aeval_val(g, n->b);
+        return awrap(n->op, v, w);
+    default: break;
+    }
+    die("internal: not a value expression");
+    return 0;
+}
+
+static int32_t acompound(int cop, int32_t old, int32_t r) {
+    int32_t d;
+    switch (cop) {
+    case 0: return awrap(0, old, r);
+    case 1: return awrap(1, old, r);
+    case 2: return awrap(2, old, r);
+    case 3: d = (r & 7) | 1; return old / d;
+    case 4: d = (r & 7) | 1; return old % d;
+    case 5: return awrap(4, old, r);
+    case 6: return awrap(5, old, r);
+    case 7: return awrap(3, old, r);
+    case 8: return (int32_t)((uint32_t)old << (r & 31));
+    default: return old >= 0 ? old >> (r & 31) : (int32_t)~(~(uint32_t)old >> (r & 31)); /* arithmetic */
+    }
+}
+
+static uint64_t ack(const AState *st) {
+    uint64_t h = 0;
+    int i, r;
+    for (i = 0; i < A_LEN; i++) {
+        h = h * 3u + (uint64_t)(int64_t)st->mem[A_GA][i];
+        for (r = 0; r < 4; r++) h = h * 3u + (uint64_t)(int64_t)st->mem[1 + r][i];
+        h = h * 3u + (uint64_t)(int64_t)st->mem[A_LA][i];
+    }
+    return h;
+}
+
+/* Execute statement s (number idx); appends its print line unless it
+ * panics. */
+static void aexec(AG *g, const AStmt *s, int idx) {
+    AAddr a;
+    int32_t old, v;
+    int i;
+    switch (s->k) {
+    case AS_ASSIGN:
+        a = aaddr(g, s->pl);
+        if (g->panicked) return;
+        v = aeval_val(g, s->rhs);
+        *amem(g, a) = v;
+        break;
+    case AS_COMPOUND:
+        a = aaddr(g, s->pl);
+        old = *amem(g, a);
+        v = aeval_val(g, s->rhs);
+        *amem(g, a) = acompound(s->cop, old, v);
+        break;
+    case AS_INC: case AS_DEC:
+        a = aaddr(g, s->pl);
+        *amem(g, a) = awrap(s->k == AS_INC ? 0 : 1, *amem(g, a), 1);
+        break;
+    case AS_MARS:
+        a = aaddr(g, s->pl);
+        v = aeval_val(g, s->rhs);
+        *amem(g, a) = v;
+        break;
+    case AS_CHAIN:
+        a = aaddr(g, s->pl);
+        v = aeval_val(g, s->steps[0]);
+        for (i = 1; i <= s->nsteps; i++) {
+            int32_t w = aeval_val(g, s->steps[i]);
+            v = awrap(s->sop[i], v, w);
+        }
+        *amem(g, a) = v;
+        break;
+    case AS_SETIDX: {
+        int64_t x = aeval_ix(g, s->rhs);
+        if (s->var == 0) g->st.gi = x;
+        else if (s->var == 1) g->st.gj = x;
+        else g->st.li = x;
+        break;
+    }
+    case AS_SETPTR: {
+        APtr p = {0, 0};
+        if (s->form == 1) {
+            ASl sl = s->arr == 0 ? g->st.gs : g->st.ls;
+            p.arr = sl.arr;
+            p.off = sl.off;
+        } else if (s->form == 2) {
+            p.off = (int)aeval_ix(g, s->ix);
+            atr(g, s->id);
+            p.arr = A_GA;
+        } else {
+            p.arr = s->arr == 0 ? A_GA : s->arr == 2 ? A_LA : 1 + (int)aeval_ix(g, s->row);
+            p.off = (int)aeval_ix(g, s->ix);
+        }
+        if (s->var == 0) g->st.gp = p;
+        else g->st.lp = p;
+        break;
+    }
+    case AS_SETSLICE: {
+        ASl sl;
+        int64_t x = 0;
+        sl.arr = s->arr == 0 ? A_GA : s->arr == 2 ? A_LA : 1 + (int)aeval_ix(g, s->row);
+        if (s->form) x = aeval_ix(g, s->ix);
+        sl.off = s->form == 1 ? (int)x : 0;
+        sl.len = s->form == 0 ? A_LEN : s->form == 1 ? A_LEN - (int)x : (int)x + 4;
+        if (s->var == 0) g->st.gs = sl;
+        else g->st.ls = sl;
+        break;
+    }
+    }
+    bprintf(&g->out, "s%d %" PRIu64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 "\n", idx,
+            g->st.trace, s64(ack(&g->st)), g->st.gi, g->st.gj, g->st.li, g->st.cnt);
+}
+
+/* ---- rendering: ArnoldC --------------------------------------------------- */
+
+static void ra_ix(Buf *b, const AN *n);
+static void ra_val(Buf *b, const AN *n);
+
+static void ra_place(Buf *b, const APl *p) {
+    const char *deref = p->phrase ? "OPEN YOUR MIND " : "*";
+    const char *mark = p->panic ? "\x01" : "";
+    switch (p->k) {
+    case P_GA: case P_LA: case P_GS: case P_LS:
+        bprintf(b, "%s%s[", p->k == P_GA ? "ga" : p->k == P_LA ? "la" : p->k == P_GS ? "gs" : "ls", mark);
+        ra_ix(b, p->i1);
+        bputc(b, ']');
+        return;
+    case P_GM:
+        bputs(b, "gm[");
+        ra_ix(b, p->i1);
+        bprintf(b, "]%s[", mark);
+        ra_ix(b, p->i2);
+        bputc(b, ']');
+        return;
+    case P_DGP: bprintf(b, "%sgp", deref); return;
+    case P_DLP: bprintf(b, "%slp", deref); return;
+    case P_GPI: case P_LPI:
+        bputs(b, p->k == P_GPI ? "gp[" : "lp[");
+        ra_ix(b, p->i1);
+        bputc(b, ']');
+        return;
+    case P_GPA:
+        bprintf(b, "(%sgpa)%s[", deref, mark);
+        ra_ix(b, p->i1);
+        bputc(b, ']');
+        return;
+    case P_DDGPP: bprintf(b, "%s%sgpp", deref, deref); return;
+    case P_GPPI:
+        bprintf(b, "(%sgpp)[", deref);
+        ra_ix(b, p->i1);
+        bputc(b, ']');
+        return;
+    case P_DPGA:
+        bprintf(b, "%spga(%d, ", deref, p->id);
+        ra_ix(b, p->i1);
+        bputc(b, ')');
+        return;
+    case P_DPGM: case P_DSETP: case P_PGMI:
+        bprintf(b, "%s%s(%d, ", p->k == P_PGMI ? "" : deref, p->k == P_DSETP ? "setp" : "pgm", p->id);
+        ra_ix(b, p->i1);
+        bputs(b, ", ");
+        ra_ix(b, p->i2);
+        bputc(b, ')');
+        if (p->k == P_PGMI) {
+            bputc(b, '[');
+            ra_ix(b, p->i3);
+            bputc(b, ']');
+        }
+        return;
+    case P_SLI:
+        bprintf(b, "sl(%d, ", p->id);
+        ra_ix(b, p->i1);
+        bputs(b, ", ");
+        ra_ix(b, p->i2);
+        bprintf(b, ")%s[", mark);
+        ra_ix(b, p->i3);
+        bputc(b, ']');
+        return;
+    case P_DGPADD:
+        bprintf(b, "%s(gp %s ", deref, p->phrase ? "GET UP" : "+");
+        ra_ix(b, p->i1);
+        bputc(b, ')');
+        return;
+    case P_COUNT: break;
+    }
+}
+
+static void ra_ix(Buf *b, const AN *n) {
+    switch (n->k) {
+    case AX_LIT: bprintf(b, "%" PRId64, n->lit); return;
+    case AX_GI: bputs(b, "gi"); return;
+    case AX_GJ: bputs(b, "gj"); return;
+    case AX_LI: bputs(b, "li"); return;
+    case AX_IX: case AX_SETI:
+        bprintf(b, "%s(%d, ", n->k == AX_IX ? "ix" : "seti", n->id);
+        ra_ix(b, n->a);
+        bputc(b, ')');
+        return;
+    case AX_TICK: bprintf(b, "tick(%d)", n->id); return;
+    case AX_SUM:
+        bputs(b, "((");
+        ra_ix(b, n->a);
+        bputs(b, n->phrase ? " GET UP " : " + ");
+        ra_ix(b, n->b);
+        bputs(b, n->phrase ? ") I LET HIM GO 4)" : ") % 4)");
+        return;
+    case AX_U8:
+        bputs(b, "I'M A COP YOU IDIOT(u8, ");
+        ra_ix(b, n->a);
+        bputc(b, ')');
+        return;
+    case AX_MASK:
+        /* the cast keeps an all-literal operand from being an untyped
+         * constant that would take the type of a u8 next to it (E0310) */
+        bputs(b, "(I'M A COP YOU IDIOT(i32, ");
+        ra_val(b, n->a);
+        bputs(b, n->phrase ? ") THEY WERE ALL BAD 3)" : ") & 3)");
+        return;
+    default: break;
+    }
+}
+
+static void ra_val(Buf *b, const AN *n) {
+    static const char *const sym[] = {"+", "-", "*", "^", "&", "|"};
+    static const char *const phr[] = {"GET UP", "GET DOWN", "YOU'RE FIRED", "ONLY THEIR MOTHER CAN TELL THEM APART",
+                                      "THEY WERE ALL BAD", "COOL PARTY"};
+    switch (n->k) {
+    case AV_LIT: bprintf(b, "%" PRId64, n->lit); return;
+    case AV_READ: ra_place(b, n->pl); return;
+    case AV_VI: case AV_SAY:
+        bprintf(b, "%s(%d, ", n->k == AV_VI ? "vi" : "say", n->id);
+        ra_val(b, n->a);
+        bputc(b, ')');
+        return;
+    case AV_WR:
+        bprintf(b, "wr(%d, ", n->id);
+        ra_ix(b, n->a);
+        bputs(b, ", ");
+        ra_val(b, n->b);
+        bputc(b, ')');
+        return;
+    case AV_WRM:
+        bprintf(b, "wrm(%d, ", n->id);
+        ra_ix(b, n->a);
+        bputs(b, ", ");
+        ra_ix(b, n->b);
+        bputs(b, ", ");
+        ra_val(b, n->c);
+        bputc(b, ')');
+        return;
+    case AV_SETS:
+        bprintf(b, "sets(%d, ", n->id);
+        ra_ix(b, n->a);
+        bputs(b, ", ");
+        ra_ix(b, n->b);
+        bputc(b, ')');
+        return;
+    case AV_BIN:
+        bputc(b, '(');
+        ra_val(b, n->a);
+        bprintf(b, " %s ", n->phrase ? phr[n->op] : sym[n->op]);
+        ra_val(b, n->b);
+        bputc(b, ')');
+        return;
+    default: break;
+    }
+}
+
+static const char *const A_COP_SYM[] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"};
+static const char *const A_COP_PHR[] = {"GET UP", "GET DOWN", "YOU'RE FIRED", "HE HAD TO SPLIT", "I LET HIM GO",
+                                        "THEY WERE ALL BAD", "COOL PARTY", "ONLY THEIR MOTHER CAN TELL THEM APART",
+                                        "WHAT A HOTHEAD", "EVERYBODY CHILL"};
+static const char *const A_ARR[] = {"ga", "gm", "la"};
+
+/* Append one rendered source line (a statement line may hold the panic
+ * mark, which becomes the recorded column); returns its line number. */
+static unsigned ra_line(AG *g, Buf *out, unsigned *lineno, const Buf *line) {
+    const char *m = line->d ? memchr(line->d, A_PRINT_MARK, line->n) : NULL;
+    ++*lineno;
+    if (m) {
+        g->panic_line = *lineno;
+        g->panic_col = (unsigned)(m - line->d) + 1;
+        bput(out, line->d, (size_t)(m - line->d));
+        bput(out, m + 1, line->n - (size_t)(m - line->d) - 1);
+    } else {
+        bput(out, line->d ? line->d : "", line->n);
+    }
+    bputc(out, '\n');
+    return *lineno;
+}
+
+static void ra_stmt_lines(AG *g, Buf *out, unsigned *lineno, const AStmt *s, int idx) {
+    Buf l = {0};
+    int i;
+    switch (s->k) {
+    case AS_ASSIGN: case AS_COMPOUND:
+        bputs(&l, "GET TO THE CHOPPER ");
+        ra_place(&l, s->pl);
+        if (s->k == AS_ASSIGN) {
+            bputs(&l, " HERE IS MY INVITATION ");
+            ra_val(&l, s->rhs);
+        } else {
+            bprintf(&l, " %s ", s->phrase ? A_COP_PHR[s->cop] : A_COP_SYM[s->cop]);
+            if (s->cop == 3 || s->cop == 4) {
+                bputc(&l, '(');
+                ra_val(&l, s->rhs);
+                bputs(&l, s->phrase ? " THEY WERE ALL BAD 7) COOL PARTY 1" : " & 7) | 1");
+            } else if (s->cop == 8 || s->cop == 9) {
+                bputc(&l, '(');
+                ra_val(&l, s->rhs);
+                bputs(&l, s->phrase ? " THEY WERE ALL BAD 31)" : " & 31)");
+            } else {
+                ra_val(&l, s->rhs);
+            }
+        }
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_INC: case AS_DEC:
+        bputs(&l, s->k == AS_INC ? "IT'S TURBO TIME " : "HE'LL LIVE ");
+        ra_place(&l, s->pl);
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_MARS:
+        bputs(&l, "GET YOUR ASS TO MARS ");
+        ra_place(&l, s->pl);
+        ra_line(g, out, lineno, &l);
+        l.n = 0;
+        bputs(&l, "DO IT NOW ");
+        ra_val(&l, s->rhs);
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_CHAIN:
+        bputs(&l, "GET TO THE CHOPPER ");
+        ra_place(&l, s->pl);
+        ra_line(g, out, lineno, &l);
+        for (i = 0; i <= s->nsteps; i++) {
+            static const char *const sp[] = {"GET UP ", "GET DOWN ", "YOU'RE FIRED "};
+            l.n = 0;
+            bputs(&l, i == 0 ? "HERE IS MY INVITATION " : sp[s->sop[i]]);
+            ra_val(&l, s->steps[i]);
+            ra_line(g, out, lineno, &l);
+        }
+        l.n = 0;
+        bputs(&l, "ENOUGH TALK");
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_SETIDX:
+        bprintf(&l, "GET TO THE CHOPPER %s HERE IS MY INVITATION ", s->var == 0 ? "gi" : s->var == 1 ? "gj" : "li");
+        ra_ix(&l, s->rhs);
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_SETPTR:
+        bprintf(&l, "GET TO THE CHOPPER %s HERE IS MY INVITATION ", s->var == 0 ? "gp" : "lp");
+        if (s->form == 1) {
+            bprintf(&l, "%s.ptr", s->arr == 0 ? "gs" : "ls");
+        } else if (s->form == 2) {
+            bprintf(&l, "pga(%d, ", s->id);
+            ra_ix(&l, s->ix);
+            bputc(&l, ')');
+        } else {
+            bprintf(&l, "%s%s", s->phrase ? "SARAH CONNOR " : "&", A_ARR[s->arr]);
+            if (s->arr == 1) {
+                bputc(&l, '[');
+                ra_ix(&l, s->row);
+                bputc(&l, ']');
+            }
+            bputc(&l, '[');
+            ra_ix(&l, s->ix);
+            bputc(&l, ']');
+        }
+        ra_line(g, out, lineno, &l);
+        break;
+    case AS_SETSLICE:
+        bprintf(&l, "GET TO THE CHOPPER %s HERE IS MY INVITATION %s", s->var == 0 ? "gs" : "ls", A_ARR[s->arr]);
+        if (s->arr == 1) {
+            bputc(&l, '[');
+            ra_ix(&l, s->row);
+            bputc(&l, ']');
+        }
+        if (s->form == 1) {
+            bputc(&l, '[');
+            ra_ix(&l, s->ix);
+            bputs(&l, ":]");
+        } else if (s->form == 2) {
+            bputs(&l, "[:");
+            ra_ix(&l, s->ix);
+            bputs(&l, s->phrase ? " GET UP 4]" : " + 4]");
+        }
+        ra_line(g, out, lineno, &l);
+        break;
+    }
+    if (idx >= 0) {
+        l.n = 0;
+        bprintf(&l, "TALK TO THE HAND \"s%d \", trace, \" \", ck(&la), \" \", gi, \" \", gj, \" \", li, \" \", cnt", idx);
+        ra_line(g, out, lineno, &l);
+    }
+    bfree(&l);
+}
+
+static const char ASSIGN_HELPERS_ARNOLDC[] =
+    "LISTEN TO ME VERY CAREFULLY rec(k: i64)\n"
+    "    GET TO THE CHOPPER trace HERE IS MY INVITATION trace YOU'RE FIRED TRACE_MUL GET UP I'M A COP YOU IDIOT(u64, k)\n"
+    "HASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY ix(k: i64, v: i64) GIVE THESE PEOPLE AIR i64\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY seti(k: i64, v: i64) GIVE THESE PEOPLE AIR i64\n"
+    "    DO IT NOW rec(k)\n    GET TO THE CHOPPER gi HERE IS MY INVITATION v\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY tick(k: i64) GIVE THESE PEOPLE AIR i64\n"
+    "    DO IT NOW rec(k)\n    IT'S TURBO TIME cnt\n    I'LL BE BACK cnt I LET HIM GO 4\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY vi(k: i64, v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY say(k: i64, v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n    TALK TO THE HAND \"say \", k\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY wr(k: i64, a: i64, v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n    GET TO THE CHOPPER ga[a] HERE IS MY INVITATION v\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY wrm(k: i64, r: i64, c: i64, v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n    GET TO THE CHOPPER gm[r][c] HERE IS MY INVITATION v\n    I'LL BE BACK v\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY sets(k: i64, r: i64, o: i64) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n    GET TO THE CHOPPER gs HERE IS MY INVITATION gm[r][o:]\n"
+    "    I'LL BE BACK I'M A COP YOU IDIOT(i32, o)\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY pga(k: i64, a: i64) GIVE THESE PEOPLE AIR *i32\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK &ga[a]\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY pgm(k: i64, r: i64, c: i64) GIVE THESE PEOPLE AIR *i32\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK SARAH CONNOR gm[r][c]\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY setp(k: i64, r: i64, c: i64) GIVE THESE PEOPLE AIR *i32\n"
+    "    DO IT NOW rec(k)\n    GET TO THE CHOPPER gp HERE IS MY INVITATION &gm[r][c]\n    I'LL BE BACK gp\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY sl(k: i64, r: i64, o: i64) GIVE THESE PEOPLE AIR []i32\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK gm[r][o:]\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY row(name: str, r: []i32)\n"
+    "    WHISPER TO THE HAND name\n"
+    "    TWO WEEKS i FROM 0 UNTIL r.len\n"
+    "        WHISPER TO THE HAND \" \", r[i]\n"
+    "    CHILL\n"
+    "    TALK TO THE HAND \"\"\n"
+    "HASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY dump(pla: *[8]i32)\n"
+    "    DO IT NOW row(\"ga\", ga)\n"
+    "    DO IT NOW row(\"gm0\", gm[0])\n"
+    "    DO IT NOW row(\"gm1\", gm[1])\n"
+    "    DO IT NOW row(\"gm2\", gm[2])\n"
+    "    DO IT NOW row(\"gm3\", gm[3])\n"
+    "    DO IT NOW row(\"la\", *pla)\n"
+    "HASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY ck(pla: *[8]i32) GIVE THESE PEOPLE AIR i64\n"
+    "    HEY CHRISTMAS TREE h: i64\n"
+    "    TWO WEEKS i FROM 0 UNTIL 8\n"
+    "        GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP ga[i]\n"
+    "        TWO WEEKS r FROM 0 UNTIL gm.len\n"
+    "            GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP gm[r][i]\n"
+    "        CHILL\n"
+    "        GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP (*pla)[i]\n"
+    "    CHILL\n"
+    "    I'LL BE BACK h\n"
+    "HASTA LA VISTA, BABY\n";
+
+static void ra_arr_init(Buf *b, const int32_t *v) {
+    int i;
+    bputc(b, '{');
+    for (i = 0; i < A_LEN; i++) bprintf(b, "%s%d", i ? ", " : "", v[i]);
+    bputc(b, '}');
+}
+
+static void ra_assign_program(AG *g, Buf *b, unsigned index) {
+    unsigned lineno = 0;
+    int i, r;
+    Buf l = {0};
+#define LINE(...)                        \
+    do {                                 \
+        l.n = 0;                         \
+        bprintf(&l, __VA_ARGS__);        \
+        ra_line(g, b, &lineno, &l);      \
+    } while (0)
+    LINE("// gen_expr --assign program %u (seed %" PRIu64 "): assignment evaluation order, see tests/gen/gen_expr.c", index,
+         g->o->seed);
+    LINE("ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31");
+    LINE("HEY CHRISTMAS TREE trace: u64");
+    LINE("HEY CHRISTMAS TREE cnt: i64");
+    LINE("HEY CHRISTMAS TREE gi: i64 YOU SET US UP %" PRId64, g->init.gi);
+    LINE("HEY CHRISTMAS TREE gj: i64 YOU SET US UP %" PRId64, g->init.gj);
+    l.n = 0;
+    bputs(&l, "HEY CHRISTMAS TREE ga: [8]i32 YOU SET US UP ");
+    ra_arr_init(&l, g->init.mem[A_GA]);
+    ra_line(g, b, &lineno, &l);
+    l.n = 0;
+    bputs(&l, "HEY CHRISTMAS TREE gm: [4][8]i32 YOU SET US UP {");
+    for (r = 0; r < 4; r++) {
+        if (r) bputs(&l, ", ");
+        ra_arr_init(&l, g->init.mem[1 + r]);
+    }
+    bputc(&l, '}');
+    ra_line(g, b, &lineno, &l);
+    LINE("HEY CHRISTMAS TREE gs: []i32 YOU SET US UP ga");
+    LINE("HEY CHRISTMAS TREE gp: *i32 YOU SET US UP &ga[3]");
+    LINE("HEY CHRISTMAS TREE gpp: **i32 YOU SET US UP &gp");
+    LINE("HEY CHRISTMAS TREE gpa: *[8]i32 YOU SET US UP &ga");
+    LINE("%s", "");
+    LINE("IT'S SHOWTIME");
+    l.n = 0;
+    bputs(&l, "HEY CHRISTMAS TREE la: [8]i32 YOU SET US UP ");
+    ra_arr_init(&l, g->init.mem[A_LA]);
+    ra_line(g, b, &lineno, &l);
+    LINE("HEY CHRISTMAS TREE ls: []i32 YOU SET US UP la");
+    LINE("HEY CHRISTMAS TREE lp: *i32 YOU SET US UP &la[1]");
+    LINE("HEY CHRISTMAS TREE li: i64 YOU SET US UP %" PRId64, g->init.li);
+    for (i = 0; i < g->n; i++) ra_stmt_lines(g, b, &lineno, g->stmts[i], i == g->n - 1 && g->panicked ? -1 : i);
+    if (!g->panicked) LINE("DO IT NOW dump(&la)");
+    LINE("YOU HAVE BEEN TERMINATED");
+    LINE("%s", "");
+#undef LINE
+    bputs(b, ASSIGN_HELPERS_ARNOLDC);
+    bfree(&l);
+}
+
+/* ---- rendering: the C oracle ---------------------------------------------- */
+
+static const char ASSIGN_ORACLE_PRELUDE[] =
+    "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <inttypes.h>\n"
+    "typedef struct { int32_t *ptr; size_t len; } sl_t;\n"
+    "static uint64_t trace;\nstatic int64_t cnt;\n"
+    "static int32_t ga[8];\nstatic int32_t gm[4][8];\nstatic int64_t gi, gj;\n"
+    "static sl_t gs = {ga, 8};\nstatic int32_t *gp = &ga[3];\nstatic int32_t **gpp = &gp;\n"
+    "static int32_t (*gpa)[8] = &ga;\n"
+    "static const char *src_path;\n"
+    "static void chk(int64_t i, size_t len, unsigned line, unsigned col) {\n"
+    "    if (i < 0 || (uint64_t)i >= (uint64_t)len) {\n"
+    "        fflush(stdout);\n"
+    "        fprintf(stderr, \"WHAT THE FUCK DID I DO WRONG: index out of bounds: index %\" PRId64 \", length %zu (%s:%u:%u)\\n\",\n"
+    "                i, len, src_path, line, col);\n"
+    "        exit(1);\n"
+    "    }\n"
+    "}\n"
+    "static void rec(int64_t k) { trace = trace * 31u + (uint64_t)k; }\n"
+    "static int64_t ix(int64_t k, int64_t v) { rec(k); return v; }\n"
+    "static int64_t seti(int64_t k, int64_t v) { rec(k); gi = v; return v; }\n"
+    "static int64_t tick(int64_t k) { rec(k); cnt++; return cnt % 4; }\n"
+    "static int32_t vi(int64_t k, int32_t v) { rec(k); return v; }\n"
+    "static int32_t say(int64_t k, int32_t v) { rec(k); printf(\"say %\" PRId64 \"\\n\", k); return v; }\n"
+    "static int32_t wr(int64_t k, int64_t a, int32_t v) { rec(k); chk(a, 8, 0, 0); ga[a] = v; return v; }\n"
+    "static int32_t wrm(int64_t k, int64_t r, int64_t c, int32_t v) { rec(k); chk(r, 4, 0, 0); chk(c, 8, 0, 0); gm[r][c] = v; return v; }\n"
+    "static int32_t sets(int64_t k, int64_t r, int64_t o) { rec(k); chk(r, 4, 0, 0); chk(o, 8, 0, 0); gs.ptr = &gm[r][o]; gs.len = (size_t)(8 - o); return (int32_t)o; }\n"
+    "static int32_t *pga(int64_t k, int64_t a) { rec(k); chk(a, 8, 0, 0); return &ga[a]; }\n"
+    "static int32_t *pgm(int64_t k, int64_t r, int64_t c) { rec(k); chk(r, 4, 0, 0); chk(c, 8, 0, 0); return &gm[r][c]; }\n"
+    "static int32_t *setp(int64_t k, int64_t r, int64_t c) { rec(k); chk(r, 4, 0, 0); chk(c, 8, 0, 0); gp = &gm[r][c]; return gp; }\n"
+    "static sl_t sl(int64_t k, int64_t r, int64_t o) { sl_t s; rec(k); chk(r, 4, 0, 0); chk(o, 8, 0, 0); s.ptr = &gm[r][o]; s.len = (size_t)(8 - o); return s; }\n"
+    "static int32_t W(int op, int32_t a, int32_t b) {\n"
+    "    uint32_t x = (uint32_t)a, y = (uint32_t)b;\n"
+    "    switch (op) { case 0: return (int32_t)(x + y); case 1: return (int32_t)(x - y); case 2: return (int32_t)(x * y);\n"
+    "    case 3: return (int32_t)(x ^ y); case 4: return (int32_t)(x & y); default: return (int32_t)(x | y); }\n"
+    "}\n"
+    "static int64_t ck(int32_t (*pla)[8]) {\n"
+    "    uint64_t h = 0;\n"
+    "    for (int i = 0; i < 8; i++) {\n"
+    "        h = h * 3u + (uint64_t)(int64_t)ga[i];\n"
+    "        for (int r = 0; r < 4; r++) h = h * 3u + (uint64_t)(int64_t)gm[r][i];\n"
+    "        h = h * 3u + (uint64_t)(int64_t)(*pla)[i];\n"
+    "    }\n"
+    "    return (int64_t)h;\n"
+    "}\n";
+
+static char *rc_tmp(AG *g) {
+    char *s = aalloc(g, 16);
+    snprintf(s, 16, "t%u", ++g->ntemp);
+    return s;
+}
+
+static const char *rc_aix(AG *g, Buf *b, const AN *n);
+static const char *rc_aval(AG *g, Buf *b, const AN *n);
+
+/* The address of place p as an `int32_t *` temporary. */
+static const char *rc_place(AG *g, Buf *b, const APl *p) {
+    const char *t = rc_tmp(g), *i, *j, *k, *base;
+    unsigned line = p->panic ? g->panic_line : 0, col = p->panic ? g->panic_col : 0;
+    switch (p->k) {
+    case P_GA: case P_LA: case P_GPA:
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    chk(%s, 8, %u, %u);\n", i, line, col);
+        bprintf(b, "    int32_t *%s = &%s[%s];\n", t, p->k == P_LA ? "la" : p->k == P_GA ? "ga" : "(*gpa)", i);
+        return t;
+    case P_GM:
+        i = rc_aix(g, b, p->i1);
+        j = rc_aix(g, b, p->i2);
+        bprintf(b, "    chk(%s, 4, 0, 0);\n    chk(%s, 8, %u, %u);\n", i, j, line, col);
+        bprintf(b, "    int32_t *%s = &gm[%s][%s];\n", t, i, j);
+        return t;
+    case P_GS: case P_LS:
+        base = rc_tmp(g);
+        bprintf(b, "    sl_t %s = %s;\n", base, p->k == P_GS ? "gs" : "ls");
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    chk(%s, %s.len, %u, %u);\n", i, base, line, col);
+        bprintf(b, "    int32_t *%s = %s.ptr + %s;\n", t, base, i);
+        return t;
+    case P_DGP: bprintf(b, "    int32_t *%s = gp;\n", t); return t;
+    case P_DLP: bprintf(b, "    int32_t *%s = lp;\n", t); return t;
+    case P_DDGPP: bprintf(b, "    int32_t *%s = *gpp;\n", t); return t;
+    case P_GPI: case P_LPI: case P_GPPI: case P_DGPADD:
+        base = rc_tmp(g);
+        bprintf(b, "    int32_t *%s = %s;\n", base, p->k == P_LPI ? "lp" : p->k == P_GPPI ? "*gpp" : "gp");
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    int32_t *%s = %s + %s;\n", t, base, i);
+        return t;
+    case P_DPGA:
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    int32_t *%s = pga(%d, %s);\n", t, p->id, i);
+        return t;
+    case P_DPGM: case P_DSETP: case P_PGMI:
+        i = rc_aix(g, b, p->i1);
+        j = rc_aix(g, b, p->i2);
+        if (p->k != P_PGMI) {
+            bprintf(b, "    int32_t *%s = %s(%d, %s, %s);\n", t, p->k == P_DSETP ? "setp" : "pgm", p->id, i, j);
+            return t;
+        }
+        base = rc_tmp(g);
+        bprintf(b, "    int32_t *%s = pgm(%d, %s, %s);\n", base, p->id, i, j);
+        k = rc_aix(g, b, p->i3);
+        bprintf(b, "    int32_t *%s = %s + %s;\n", t, base, k);
+        return t;
+    case P_SLI:
+        i = rc_aix(g, b, p->i1);
+        j = rc_aix(g, b, p->i2);
+        base = rc_tmp(g);
+        bprintf(b, "    sl_t %s = sl(%d, %s, %s);\n", base, p->id, i, j);
+        k = rc_aix(g, b, p->i3);
+        bprintf(b, "    chk(%s, %s.len, %u, %u);\n", k, base, line, col);
+        bprintf(b, "    int32_t *%s = %s.ptr + %s;\n", t, base, k);
+        return t;
+    case P_COUNT: break;
+    }
+    return t;
+}
+
+static const char *rc_aix(AG *g, Buf *b, const AN *n) {
+    const char *t = rc_tmp(g), *x, *y;
+    switch (n->k) {
+    case AX_LIT: bprintf(b, "    int64_t %s = %" PRId64 ";\n", t, n->lit); break;
+    case AX_GI: bprintf(b, "    int64_t %s = gi;\n", t); break;
+    case AX_GJ: bprintf(b, "    int64_t %s = gj;\n", t); break;
+    case AX_LI: bprintf(b, "    int64_t %s = li;\n", t); break;
+    case AX_IX: case AX_SETI:
+        x = rc_aix(g, b, n->a);
+        bprintf(b, "    int64_t %s = %s(%d, %s);\n", t, n->k == AX_IX ? "ix" : "seti", n->id, x);
+        break;
+    case AX_TICK: bprintf(b, "    int64_t %s = tick(%d);\n", t, n->id); break;
+    case AX_SUM:
+        x = rc_aix(g, b, n->a);
+        y = rc_aix(g, b, n->b);
+        bprintf(b, "    int64_t %s = (%s + %s) %% 4;\n", t, x, y);
+        break;
+    case AX_U8:
+        x = rc_aix(g, b, n->a);
+        bprintf(b, "    int64_t %s = (uint8_t)%s;\n", t, x);
+        break;
+    case AX_MASK:
+        x = rc_aval(g, b, n->a);
+        bprintf(b, "    int64_t %s = %s & 3;\n", t, x);
+        break;
+    default: die("internal: rc_aix");
+    }
+    return t;
+}
+
+static const char *rc_aval(AG *g, Buf *b, const AN *n) {
+    const char *t, *x, *y, *z;
+    switch (n->k) {
+    case AV_LIT:
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = %" PRId64 ";\n", t, n->lit);
+        return t;
+    case AV_READ:
+        x = rc_place(g, b, n->pl);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = *%s;\n", t, x);
+        return t;
+    case AV_VI: case AV_SAY:
+        x = rc_aval(g, b, n->a);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = %s(%d, %s);\n", t, n->k == AV_VI ? "vi" : "say", n->id, x);
+        return t;
+    case AV_WR:
+        x = rc_aix(g, b, n->a);
+        y = rc_aval(g, b, n->b);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = wr(%d, %s, %s);\n", t, n->id, x, y);
+        return t;
+    case AV_WRM:
+        x = rc_aix(g, b, n->a);
+        y = rc_aix(g, b, n->b);
+        z = rc_aval(g, b, n->c);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = wrm(%d, %s, %s, %s);\n", t, n->id, x, y, z);
+        return t;
+    case AV_SETS:
+        x = rc_aix(g, b, n->a);
+        y = rc_aix(g, b, n->b);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = sets(%d, %s, %s);\n", t, n->id, x, y);
+        return t;
+    case AV_BIN:
+        x = rc_aval(g, b, n->a);
+        y = rc_aval(g, b, n->b);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = W(%d, %s, %s);\n", t, n->op, x, y);
+        return t;
+    default: die("internal: rc_aval");
+    }
+    return NULL;
+}
+
+static void rc_astmt(AG *g, Buf *b, const AStmt *s, int idx) {
+    const char *a, *v, *x;
+    int i;
+    bprintf(b, "    /* s%d */\n", idx < 0 ? g->n - 1 : idx);
+    switch (s->k) {
+    case AS_ASSIGN: case AS_MARS:
+        a = rc_place(g, b, s->pl);
+        v = rc_aval(g, b, s->rhs);
+        bprintf(b, "    *%s = %s;\n", a, v);
+        break;
+    case AS_COMPOUND:
+        a = rc_place(g, b, s->pl);
+        x = rc_tmp(g);
+        bprintf(b, "    int32_t %s = *%s;\n", x, a);
+        v = rc_aval(g, b, s->rhs);
+        switch (s->cop) {
+        case 0: case 1: case 2: bprintf(b, "    *%s = W(%d, %s, %s);\n", a, s->cop, x, v); break;
+        case 3: bprintf(b, "    *%s = %s / ((%s & 7) | 1);\n", a, x, v); break;
+        case 4: bprintf(b, "    *%s = %s %% ((%s & 7) | 1);\n", a, x, v); break;
+        case 5: bprintf(b, "    *%s = W(4, %s, %s);\n", a, x, v); break;
+        case 6: bprintf(b, "    *%s = W(5, %s, %s);\n", a, x, v); break;
+        case 7: bprintf(b, "    *%s = W(3, %s, %s);\n", a, x, v); break;
+        case 8: bprintf(b, "    *%s = (int32_t)((uint32_t)%s << (%s & 31));\n", a, x, v); break;
+        default: bprintf(b, "    *%s = %s >> (%s & 31);\n", a, x, v); break;
+        }
+        break;
+    case AS_INC: case AS_DEC:
+        a = rc_place(g, b, s->pl);
+        bprintf(b, "    *%s = W(%d, *%s, 1);\n", a, s->k == AS_INC ? 0 : 1, a);
+        break;
+    case AS_CHAIN:
+        a = rc_place(g, b, s->pl);
+        x = rc_tmp(g);
+        v = rc_aval(g, b, s->steps[0]);
+        bprintf(b, "    int32_t %s = %s;\n", x, v);
+        for (i = 1; i <= s->nsteps; i++) {
+            v = rc_aval(g, b, s->steps[i]);
+            bprintf(b, "    %s = W(%d, %s, %s);\n", x, s->sop[i], x, v);
+        }
+        bprintf(b, "    *%s = %s;\n", a, x);
+        break;
+    case AS_SETIDX:
+        v = rc_aix(g, b, s->rhs);
+        bprintf(b, "    %s = %s;\n", s->var == 0 ? "gi" : s->var == 1 ? "gj" : "li", v);
+        break;
+    case AS_SETPTR: {
+        const char *dst = s->var == 0 ? "gp" : "lp";
+        if (s->form == 1) {
+            bprintf(b, "    %s = %s.ptr;\n", dst, s->arr == 0 ? "gs" : "ls");
+        } else if (s->form == 2) {
+            v = rc_aix(g, b, s->ix);
+            bprintf(b, "    %s = pga(%d, %s);\n", dst, s->id, v);
+        } else {
+            const char *row = s->arr == 1 ? rc_aix(g, b, s->row) : NULL;
+            v = rc_aix(g, b, s->ix);
+            if (row) bprintf(b, "    %s = &gm[%s][%s];\n", dst, row, v);
+            else bprintf(b, "    %s = &%s[%s];\n", dst, s->arr == 0 ? "ga" : "la", v);
+        }
+        break;
+    }
+    case AS_SETSLICE: {
+        const char *dst = s->var == 0 ? "gs" : "ls", *row = s->arr == 1 ? rc_aix(g, b, s->row) : NULL;
+        char arrname[64];
+        if (row) snprintf(arrname, sizeof arrname, "gm[%s]", row);
+        else snprintf(arrname, sizeof arrname, "%s", s->arr == 0 ? "ga" : "la");
+        if (s->form == 0) {
+            bprintf(b, "    %s.ptr = %s; %s.len = 8;\n", dst, arrname, dst);
+        } else {
+            v = rc_aix(g, b, s->ix);
+            if (s->form == 1) bprintf(b, "    %s.ptr = %s + %s; %s.len = (size_t)(8 - %s);\n", dst, arrname, v, dst, v);
+            else bprintf(b, "    %s.ptr = %s; %s.len = (size_t)(%s + 4);\n", dst, arrname, dst, v);
+        }
+        break;
+    }
+    }
+    if (idx >= 0)
+        bprintf(b, "    printf(\"s%d %%\" PRIu64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \"\\n\", "
+                   "trace, ck(&la), gi, gj, li, cnt);\n", idx);
+}
+
+static void rc_assign_program(AG *g, Buf *b, unsigned index) {
+    int i, r, k;
+    bprintf(b, "/* C oracle of gen_expr --assign program %u (seed %" PRIu64 "): explicitly sequenced */\n", index,
+            g->o->seed);
+    bputs(b, ASSIGN_ORACLE_PRELUDE);
+    bputs(b, "int main(void) {\n");
+    bputs(b, "    src_path = \"");
+    for (k = 0; g->path[k]; k++) {
+        if (g->path[k] == '"' || g->path[k] == '\\') bputc(b, '\\');
+        bputc(b, g->path[k]);
+    }
+    bputs(b, "\";\n");
+    for (i = 0; i < A_LEN; i++) {
+        bprintf(b, "    ga[%d] = %d;\n", i, g->init.mem[A_GA][i]);
+        for (r = 0; r < 4; r++) bprintf(b, "    gm[%d][%d] = %d;\n", r, i, g->init.mem[1 + r][i]);
+    }
+    bprintf(b, "    gi = %" PRId64 "; gj = %" PRId64 ";\n", g->init.gi, g->init.gj);
+    bputs(b, "    int32_t la[8] = {");
+    for (i = 0; i < A_LEN; i++) bprintf(b, "%s%d", i ? ", " : "", g->init.mem[A_LA][i]);
+    bputs(b, "};\n");
+    bprintf(b, "    sl_t ls = {la, 8};\n    int32_t *lp = &la[1];\n    int64_t li = %" PRId64 ";\n", g->init.li);
+    bputs(b, "    (void)ls; (void)lp; (void)li;\n");
+    for (i = 0; i < g->n; i++) rc_astmt(g, b, g->stmts[i], i == g->n - 1 && g->panicked ? -1 : i);
+    if (!g->panicked) {
+        bputs(b, "    {\n        static const char *const nm[] = {\"ga\", \"gm0\", \"gm1\", \"gm2\", \"gm3\", \"la\"};\n");
+        bputs(b, "        int32_t *rows[6] = {ga, gm[0], gm[1], gm[2], gm[3], la};\n");
+        bputs(b, "        for (int a = 0; a < 6; a++) {\n            printf(\"%s\", nm[a]);\n");
+        bputs(b, "            for (int i = 0; i < 8; i++) printf(\" %\" PRId32, rows[a][i]);\n");
+        bputs(b, "            printf(\"\\n\");\n        }\n    }\n");
+    }
+    bputs(b, "    return 0;\n}\n");
+}
+
+/* Generate --assign program `index`; returns the number of statements. */
+static unsigned generate_assign(const Opts *o, unsigned index, const char *path, Buf *arnold, Buf *oracle,
+                                Buf *exp_out, Buf *exp_err, int *exit_code) {
+    AG g;
+    int i, a;
+    unsigned n;
+    memset(&g, 0, sizeof g);
+    g.o = o;
+    g.path = path;
+    g.rng.s = o->seed * 0x9E3779B97F4A7C15ull + index * 0xD1B54A32D192ED03ull + 0x5A5A5A5Au;
+    (void)rng_next(&g.rng);
+    for (a = 0; a < A_NARR; a++)
+        for (i = 0; i < A_LEN; i++) g.init.mem[a][i] = (int32_t)below(&g.rng, 2001) - 1000;
+    g.init.gi = below(&g.rng, 4);
+    g.init.gj = below(&g.rng, 4);
+    g.init.li = below(&g.rng, 4);
+    g.init.gs.arr = A_GA;
+    g.init.gs.len = A_LEN;
+    g.init.gp.arr = A_GA;
+    g.init.gp.off = 3;
+    g.init.ls.arr = A_LA;
+    g.init.ls.len = A_LEN;
+    g.init.lp.arr = A_LA;
+    g.init.lp.off = 1;
+    g.st = g.init;
+    while ((unsigned)g.n < o->per_prog) {
+        AStmt *s = agen_stmt(&g);
+        if (g.n == g.cap) {
+            g.cap = g.cap ? g.cap * 2 : 64;
+            g.stmts = xrealloc(g.stmts, (size_t)g.cap * sizeof *g.stmts);
+        }
+        g.stmts[g.n++] = s;
+        aexec(&g, s, g.n - 1);
+    }
+    if (o->panics && pct(&g.rng, 20)) {
+        AStmt *s = aalloc(&g, sizeof *s);
+        AN *say = an(&g, AV_SAY);
+        s->k = AS_ASSIGN;
+        s->pl = agen_place(&g, 1, true);
+        say->id = ++g.nid;
+        say->a = an(&g, AV_LIT);
+        say->a->lit = 1;
+        s->rhs = say;
+        if (g.n == g.cap) {
+            g.cap = g.cap ? g.cap * 2 : 64;
+            g.stmts = xrealloc(g.stmts, (size_t)g.cap * sizeof *g.stmts);
+        }
+        g.stmts[g.n++] = s;
+        aexec(&g, s, g.n - 1);
+        if (!g.panicked) die("internal: the deliberate out-of-range index did not panic");
+    }
+    if (!g.panicked) {
+        /* the final contents of every array (dump(&la) in the program) */
+        static const char *const names[] = {"ga", "gm0", "gm1", "gm2", "gm3", "la"};
+        for (a = 0; a < A_NARR; a++) {
+            bputs(&g.out, names[a]);
+            for (i = 0; i < A_LEN; i++) bprintf(&g.out, " %d", g.st.mem[a][i]);
+            bputc(&g.out, '\n');
+        }
+    }
+    ra_assign_program(&g, arnold, index);
+    rc_assign_program(&g, oracle, index);
+    bput(exp_out, g.out.d ? g.out.d : "", g.out.n);
+    *exit_code = 0;
+    if (g.panicked) {
+        bprintf(exp_err, "WHAT THE FUCK DID I DO WRONG: index out of bounds: index %" PRId64 ", length %d (%s:%u:%u)\n",
+                g.panic_idx, g.panic_len, path, g.panic_line, g.panic_col);
+        *exit_code = 1;
+    }
+    n = (unsigned)g.n;
+    afree(&g);
+    return n;
+}
+
+/* ------------------------------------------------------------------------ */
+
 static void add_panic(Gen *g) {
     int v = rand_target(g, true), z;
     Ty t;
@@ -4167,6 +5641,7 @@ static unsigned generate(const Opts *o, unsigned index, const char *path, Buf *a
                          Buf *exp_err, int *exit_code) {
     Gen g;
     unsigned n;
+    if (o->assign) return generate_assign(o, index, path, arnold, oracle, exp_out, exp_err, exit_code);
     memset(&g, 0, sizeof g);
     g.o = o;
     g.path = path;
@@ -4572,8 +6047,8 @@ done : {
     Buf r = {0};
     bprintf(&r, "%s %u\n", result == R_PASS ? "PASS" : result == R_GEN ? "GENERATOR" : "FAIL", nexpr);
     if (result != R_PASS) {
-        bprintf(&r, "program %u: %s (reproduce: gen_expr --seed %" PRIu64 " --start %u --count %u --per-prog %u%s%s%s%s%s%s)\n",
-                index, base, h->o.seed, index, h->o.per_prog, h->o.per_prog,
+        bprintf(&r, "program %u: %s (reproduce: gen_expr --seed %" PRIu64 " --start %u --count %u --per-prog %u%s%s%s%s%s%s%s)\n",
+                index, base, h->o.seed, index, h->o.per_prog, h->o.per_prog, h->o.assign ? " --assign" : "",
                 !h->o.untyped_sub ? " --no-untyped-sub" : "", !h->o.panics ? " --no-panics" : "",
                 !h->o.stmts ? " --no-stmts" : "", !h->o.ctrl ? " --no-ctrl" : "", !h->o.calls ? " --no-calls" : "", !h->o.floats ? " --no-floats" : "");
         bput(&r, rep.d ? rep.d : "", rep.n);
@@ -4603,8 +6078,9 @@ static void usage(FILE *f) {
     fputs("usage: gen_expr --seed S --count N --out DIR [--per-prog K] [--start I] [--arnoldc PATH]\n"
           "                [--cc CC] [--jobs J] [--strict-c] [--keep] [--max-show M] [--timeout SECS]\n"
           "                [--no-untyped-sub] [--no-stmts] [--no-ctrl] [--no-panics] [--no-calls]\n"
-          "                [--no-floats] [--quiet]\n"
-          "N counts expressions; without --arnoldc only the generator and its C oracle are checked.\n",
+          "                [--no-floats] [--assign] [--quiet]\n"
+          "N counts expressions (with --assign: assignment statements); without --arnoldc only the\n"
+          "generator and its C oracle are checked.\n",
           f);
 }
 
@@ -4677,6 +6153,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--no-panics")) h.o.panics = false;
         else if (!strcmp(a, "--no-calls")) h.o.calls = false;
         else if (!strcmp(a, "--no-floats")) h.o.floats = false;
+        else if (!strcmp(a, "--assign")) h.o.assign = true;
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(stdout); return 0; }
         else { usage(stderr); die("unknown argument `%s`", a); }
 #undef NEEDV
@@ -4703,8 +6180,9 @@ int main(int argc, char **argv) {
     status = xmalloc(h.nprogs * sizeof *status);
     pids = xmalloc(h.nprogs * sizeof *pids);
     if (!h.quiet)
-        printf("gen-expr: %u programs x %u expressions (seed %" PRIu64 ", %u jobs)%s\n", h.nprogs, h.o.per_prog,
-               h.o.seed, h.jobs, h.arnoldc ? "" : " - generator/oracle self-check only (no --arnoldc)");
+        printf("gen-expr: %u programs x %u %s (seed %" PRIu64 ", %u jobs)%s\n", h.nprogs, h.o.per_prog,
+               h.o.assign ? "assignment statements" : "expressions", h.o.seed, h.jobs,
+               h.arnoldc ? "" : " - generator/oracle self-check only (no --arnoldc)");
     fflush(stdout);
     for (next = 0; done < h.nprogs;) {
         while (next < h.nprogs && running < h.jobs) {
@@ -4761,8 +6239,8 @@ int main(int argc, char **argv) {
         bfree(&r);
         free(res);
     }
-    printf("gen-expr: %s: %lu expressions in %u programs (seed %" PRIu64 "): %u passed, %u failed%s, %ld s\n",
-           (nfail || ngen) ? "FAIL" : "PASS", total_expr, h.nprogs, h.o.seed, npass, nfail + ngen,
+    printf("gen-expr: %s: %lu %s in %u programs (seed %" PRIu64 "): %u passed, %u failed%s, %ld s\n",
+           (nfail || ngen) ? "FAIL" : "PASS", total_expr, h.o.assign ? "assignment statements" : "expressions", h.nprogs, h.o.seed, npass, nfail + ngen,
            ngen ? " (including generator/oracle disagreements)" : "", (long)(time(NULL) - t0));
     if (!h.arnoldc) printf("gen-expr: no --arnoldc given: checked the generator against its C oracle only\n");
     return (nfail || ngen) ? 1 : 0;

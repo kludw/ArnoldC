@@ -29,9 +29,12 @@ static const char USAGE[] =
     "\n"
     "options:\n"
     "  -o FILE                  output path (default: FILE without .arnoldc, or FILE.out)\n"
-    "  --emit=tokens|ast|lir|c  print an intermediate form (to stdout or -o) and stop\n"
+    "  --emit=tokens|ast|lir|c  print an intermediate form (to stdout, or to -o FILE;\n"
+    "                           -o - is stdout) and stop\n"
     "  --keep-c                 keep the generated C next to the output as OUT.c\n"
     "  -O0 | -O1 | -O2          optimisation level passed to the C compiler (default -O0)\n"
+    "  --checked | --unchecked  run-time bounds, slice and null checks (default: checked at\n"
+    "                           -O0, unchecked at -O1 / -O2; division by zero is always checked)\n"
     "  -g                       debug information (#line maps back to .arnoldc)\n"
     "  --cc=PATH                C compiler to use (default: $CC, then cc, clang, gcc)\n"
     "  --std=t1|t2              t1: legacy-strict dialect; t2: default\n"
@@ -232,8 +235,10 @@ static void parse_args(Cli *cli, int argc, char **argv) {
                 o->error_limit = (unsigned)n;
         } else if (a[1] == 'W' && a[2] != '\0') {
             vec_push(cli->arena, cli->wflags, a + 2);
-        } else if (strcmp(a, "-c") == 0 || strcmp(a, "--main") == 0 || strcmp(a, "--checked") == 0 ||
-                   strcmp(a, "--unchecked") == 0) {
+        } else if (strcmp(a, "--checked") == 0 || strcmp(a, "--unchecked") == 0) {
+            /* M4 (§2 checks policy): the last one wins, whatever the -O level */
+            o->checks = a[2] == 'c' ? CHECKS_ON : CHECKS_OFF;
+        } else if (strcmp(a, "-c") == 0 || strcmp(a, "--main") == 0) {
             /* Planned (§2 CLI) but not in this milestone: E0199, not "unknown". */
             vec_push(cli->arena, cli->unsupported, a);
         } else if (option_is(a, "--emit-header")) {

@@ -50,6 +50,14 @@
  *                    (E0316), converted (E0310 / E0302), distinct (E0415),
  *                    each case body its own scope
  *   I WON'T BE BACK  code: integer or bool, converted to i32
+ *
+ * M4 (sema.h "M4 TYPING RULES"): declarations of `const` / `volatile`
+ * objects and of pointer, array, slice and str types (brace literals and
+ * @PLAIN ZERO as initialisers), assignment / compound / ++ / -- targets of
+ * the lvalue grammar (writable places: E0324 / E0325, pointer += n),
+ * printing pointers (W0409) and str values (E0337 for arrays and slices),
+ * YOU'VE JUST BEEN ERASED (E0338), and W0509 for returning a local's
+ * address.
  */
 #include <string.h>
 
@@ -213,7 +221,8 @@ static bool t1_check(Sema *s, const Stmt *st) {
     case STMT_CONTINUE:
     case STMT_SWITCH:
     case STMT_EXIT:
-        what = "this statement"; /* M3 forms: the parser reports E0109 first */
+    case STMT_FREE: /* M4 */
+        what = "this statement"; /* M3 / M4 forms: the parser reports E0109 first */
         break;
     }
     if (!what) return true;
@@ -223,13 +232,26 @@ static bool t1_check(Sema *s, const Stmt *st) {
 
 /* ---- statements ------------------------------------------------------------------------- */
 
+/* M4: ICE TO SEE YOU constants stay scalar (E0199). */
+static bool const_type_ok(Sema *s, const VarDecl *v, const Type *T, Span at) {
+    Diagnostic *dg;
+    if (!T || type_is_poison(T) || sema_value_t(T)) return true;
+    dg = diag_report(&s->c->diag, DIAG_E0199, at, "constants of type `%s` are not supported yet", type_name(T));
+    diag_primary_label(&s->c->diag, dg, "`ICE TO SEE YOU` holds a bool, an integer or a float");
+    diag_help(&s->c->diag, dg, "use a variable: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
+              v->name.name ? v->name.name : "x", type_name(T));
+    return false;
+}
+
 static void check_decl(Sema *s, Stmt *st) {
     VarDecl *v = &st->decl;
     const Type *T = NULL;
     bool bad_type = false;
     if (v->type) {
-        T = sema_value_type(s, v->type, v->is_const ? "a constant" : "a variable");
+        /* M4: a variable may be `const T` / `volatile T`; a constant not */
+        T = v->is_const ? sema_value_type(s, v->type, "a constant") : sema_object_type(s, v->type, "a variable");
         bad_type = type_is_poison(T);
+        if (v->is_const && !bad_type && !const_type_ok(s, v, T, v->type->span)) bad_type = true;
         if (bad_type) T = NULL;
     }
     if (v->is_const) {
@@ -239,35 +261,36 @@ static void check_decl(Sema *s, Stmt *st) {
         t.kind = TGT_INIT;
         t.type = T;
         t.span = v->type ? v->type->span : v->name.span;
-        if (v->init && !bad_type) T = sema_const_expr(s, &v->init, T ? &t : NULL);
+        if (v->init && !bad_type) {
+            T = sema_const_expr(s, &v->init, T ? &t : NULL);
+            if (!v->type && !const_type_ok(s, v, T, v->init->span)) T = NULL;
+        }
         if (!T || bad_type) T = s->t_poison;
         v->sym = declare_value(s, SYM_CONST, &v->name, st, T);
         return;
     }
     /* The initialiser cannot see the name being declared. */
     if (v->init) {
-        sema_expr(s, v->init);
         if (T) {
             Target t;
             memset(&t, 0, sizeof t);
             t.kind = TGT_INIT;
-            t.type = T;
+            t.type = type_unqual(T); /* initialising a `const` object is no assignment */
             t.span = v->type ? v->type->span : v->name.span;
-            sema_coerce(s, &v->init, &t);
+            sema_expr_to(s, &v->init, &t); /* M4: a brace literal for an array */
         } else if (!bad_type) {
-            const Type *it = v->init->type;
-            if (it && it->kind == TY_UNTYPED_STR) {
-                Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0302, v->init->span,
-                                             "mismatched types: a variable cannot hold a string literal");
-                diag_primary_label(&s->c->diag, dg, "this is a string literal");
-                diag_help(&s->c->diag, dg, "string literals can only be printed until `str` arrives (M4)");
-                T = s->t_poison;
-            } else {
-                /* inference: untyped constants and @-literals infer `int`
-                 * (M3: untyped floats `f64`) */
-                sema_default(s, &v->init, false);
-                T = v->init->type ? v->init->type : s->t_poison;
-            }
+            /* inference: untyped constants and @-literals infer `int` (M3:
+             * untyped floats `f64`; M4: string literals `str`, @PLAIN ZERO
+             * and brace literals E0332) */
+            sema_expr(s, v->init);
+            sema_default(s, &v->init, false);
+            T = v->init->type ? v->init->type : s->t_poison;
+        } else {
+            Expr *saved = s->brace_ok;
+            s->brace_ok = v->init; /* the type had the error */
+            sema_expr(s, v->init);
+            s->brace_ok = saved;
+            if (!v->init->type) v->init->type = s->t_poison;
         }
         sema_fold(s, v->init);
     } else if (!T && !bad_type) {
@@ -289,6 +312,36 @@ static const char *legacy_class_name(Sema *s) {
     return arena_printf(&s->c->arena, "%.*s", (int)(dot - base), base);
 }
 
+/* M4 W0509: `I'LL BE BACK &x` (or &x[i], or the local array x as a slice)
+ * for a local or parameter x of this function: the object dies at the
+ * return. Only this direct form (no escape analysis). */
+static void warn_return_local(Sema *s, const Expr *v) {
+    const Expr *e = v, *obj;
+    const Symbol *sym;
+    Diagnostic *dg;
+    if (!v || !v->type || type_is_poison(v->type)) return;
+    for (;;) { /* pointer conversions keep the address */
+        if (e->kind == EXPR_CONV && type_is_ptr(e->type) && e->conv.operand && type_is_ptr(e->conv.operand->type))
+            e = e->conv.operand;
+        else if (e->kind == EXPR_CAST && type_is_ptr(e->type) && e->cast.operand && type_is_ptr(e->cast.operand->type))
+            e = e->cast.operand;
+        else break;
+    }
+    if (e->kind == EXPR_UNARY && e->unary.op == UN_ADDR) obj = e->unary.operand;
+    else if (e->kind == EXPR_CONV && type_is_slice(e->type) && e->conv.operand && type_is_array(e->conv.operand->type))
+        obj = e->conv.operand;
+    else if (e->kind == EXPR_SLICE && e->slice.base && type_is_array(e->slice.base->type)) obj = e->slice.base;
+    else return;
+    sym = sema_place_root(obj);
+    if (!sym || (sym->kind != SYM_VAR && sym->kind != SYM_PARAM) || sym->owner != s->fn) return;
+    dg = diag_report(&s->c->diag, DIAG_W0509, v->span, "returning the address of %s `%s`",
+                     sym->kind == SYM_PARAM ? "parameter" : "local variable", sym->name);
+    diag_primary_label(&s->c->diag, dg, "`%s` no longer exists when the function has returned", sym->name);
+    diag_note(&s->c->diag, dg, sym->decl_span, "`%s` declared here", sym->name);
+    diag_help(&s->c->diag, dg, "return the value itself, allocate it with `REMEMBER IT FOR YOU WHOLESALE`, or let the "
+                               "caller pass a pointer in");
+}
+
 static void check_return(Sema *s, Stmt *st) {
     const FuncDecl *f = &s->fn->func;
     const FuncSig *sig = f->sig;
@@ -296,7 +349,6 @@ static void check_return(Sema *s, Stmt *st) {
     bool returns_value = !type_is_void(rt);
     Diagnostic *dg;
     if (st->ret.value) {
-        sema_expr(s, st->ret.value);
         if (returns_value) {
             Target t;
             memset(&t, 0, sizeof t);
@@ -304,11 +356,18 @@ static void check_return(Sema *s, Stmt *st) {
             t.type = rt;
             t.span = f->ret_type ? f->ret_type->span : f->returns_span;
             t.fname = sema_func_name(s->fn);
-            sema_coerce(s, &st->ret.value, &t);
+            sema_expr_to(s, &st->ret.value, &t); /* M4: a brace literal for an array result */
         } else {
-            sema_default(s, &st->ret.value, false);
+            Expr *saved = s->brace_ok;
+            s->brace_ok = st->ret.value; /* E0503 below is the one error */
+            sema_expr(s, st->ret.value);
+            s->brace_ok = saved;
+            if (!st->ret.value->type || st->ret.value->type->kind == TY_UNTYPED_ZERO)
+                st->ret.value->type = s->t_poison;
+            else sema_default(s, &st->ret.value, false);
         }
         sema_fold(s, st->ret.value);
+        if (returns_value) warn_return_local(s, st->ret.value);
     }
     if (s->d.t1 && s->fn->kind == DECL_MAIN && !st->ret.value) {
         /* ReturnNode asked the symbol table for the current method, which in
@@ -353,7 +412,7 @@ static void check_exit(Sema *s, Stmt *st) {
     if (!*pc) return;
     t = sema_expr(s, *pc);
     if (type_is_poison(t)) return;
-    if (sema_pending_t(t) && t->kind != TY_UNTYPED_FLOAT) {
+    if ((sema_pending_t(t) && t->kind != TY_UNTYPED_FLOAT) || t->kind == TY_UNTYPED_ZERO) {
         Target tg;
         memset(&tg, 0, sizeof tg);
         tg.kind = TGT_INIT;
@@ -402,6 +461,25 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
     vt = sema_expr(s, st->assign.value);
     if (!binop_compound_ok(op)) return; /* E0115, reported by the parser */
     if (!T || type_is_poison(T) || type_is_poison(vt)) return;
+    if (type_is_ptr(T)) {
+        /* M4 (S41): p += n / p -= n move by n elements; n keeps its integer
+         * type (an untyped constant is an isize) */
+        if ((op == BIN_ADD || op == BIN_SUB) && !type_is_void_ptr(T) &&
+            (type_is_integer(vt) || vt->kind == TY_UNTYPED_INT)) {
+            if (vt->kind == TY_UNTYPED_INT)
+                sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, s->t_isize, span_none(), NULL, NULL, NULL});
+            return;
+        }
+        dg = diag_report(&s->c->diag, DIAG_E0303, st->assign.op_span, "`%s` is not defined for `%s` and %s",
+                         assign_op_text(s, st), type_name(T), sema_tdesc(s, vt));
+        diag_label(&s->c->diag, dg, target->span, "this is `%s`", type_name(T));
+        diag_label(&s->c->diag, dg, st->assign.value->span, "this is %s", sema_tdesc(s, vt));
+        if (type_is_void_ptr(T))
+            diag_help(&s->c->diag, dg, "`*void` has no element size; cast it to `*u8` to move by bytes");
+        else
+            diag_help(&s->c->diag, dg, "a pointer moves by an integer number of elements with `GET UP` / `GET DOWN`");
+        return;
+    }
     if (!conv_binary(s->tt, op, T, vt, &ty, &err, &bad_rhs)) {
         Expr *bad = bad_rhs ? st->assign.value : target;
         const Type *bt = bad_rhs ? vt : T;
@@ -475,8 +553,15 @@ static void check_assign(Sema *s, Stmt *st) {
                 sym = NULL;
             }
         } else {
-            sema_expr(s, target); /* lvalues beyond names arrive in M4 (parser) */
+            /* M4: any place of the lvalue grammar (*p, a[i], (expr)[i] ...) */
+            sema_expr(s, target);
+            sema_fold(s, target);
+            t.type = target->type ? target->type : s->t_poison;
+            t.span = target->span;
+            t.sym = sema_place_root(target);
         }
+        /* M4 (S28): a writable place (E0324 / E0325); the value is still checked */
+        if (!type_is_poison(t.type) && !sema_check_writable(s, target, "assign to")) t.type = s->t_poison;
     }
     switch (st->assign.form) {
     case ASSIGN_CHAIN:
@@ -485,8 +570,7 @@ static void check_assign(Sema *s, Stmt *st) {
         break;
     case ASSIGN_ONE_LINE:
         if (!st->assign.value) break;
-        sema_expr(s, st->assign.value);
-        sema_coerce(s, &st->assign.value, &t);
+        sema_expr_to(s, &st->assign.value, &t); /* M4: a brace literal into an array */
         break;
     case ASSIGN_COMPOUND:
         if (!st->assign.value) break;
@@ -494,11 +578,17 @@ static void check_assign(Sema *s, Stmt *st) {
         break;
     case ASSIGN_INC:
     case ASSIGN_DEC:
-        if (sym && !type_is_poison(t.type) && !type_is_integer(t.type) && !type_is_float(t.type)) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0303, target->span, "`%s` needs a numeric variable; `%s` is `%s`",
-                                         sema_span_text(s, st->assign.op_span), sym->name, type_name(t.type));
+        /* M4: also a pointer to a non-void type (one element) */
+        if (target && !type_is_poison(t.type) && !type_is_integer(t.type) && !type_is_float(t.type) &&
+            !(type_is_ptr(t.type) && !type_is_void_ptr(t.type))) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0303, target->span,
+                                         "`%s` needs a numeric variable or a pointer; `%s` is `%s`",
+                                         sema_span_text(s, st->assign.op_span),
+                                         sym ? sym->name : sema_span_text(s, target->span), type_name(t.type));
             diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(t.type));
-            diag_note(&s->c->diag, dg, sym->decl_span, "`%s` declared here", sym->name);
+            if (t.sym) diag_note(&s->c->diag, dg, t.sym->decl_span, "`%s` declared here", t.sym->name);
+            if (type_is_void_ptr(t.type))
+                diag_help(&s->c->diag, dg, "`*void` has no element size; cast it to `*u8` to move by bytes");
         }
         break;
     }
@@ -511,11 +601,14 @@ static void check_assign(Sema *s, Stmt *st) {
                                st->assign.op, t.type, st->assign.value);
 }
 
+/* S8 / S24 / S39: a string literal, a scalar, a pointer (hex; W0409 for
+ * bytes) or a str (its bytes); arrays and slices are E0337. */
 static void check_print(Sema *s, Stmt *st) {
     size_t i;
     for (i = 0; i < vec_len(st->print.args); i++) {
         Expr **pa = &st->print.args[i];
         const Type *t;
+        Diagnostic *dg;
         if (!*pa) continue;
         if ((*pa)->kind == EXPR_STRING) {
             (*pa)->type = s->t_ustr;
@@ -523,13 +616,69 @@ static void check_print(Sema *s, Stmt *st) {
         }
         t = sema_expr(s, *pa);
         if (t && t->kind == TY_UNTYPED_STR) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0303, (*pa)->span, "cannot print this expression");
+            dg = diag_report(&s->c->diag, DIAG_E0303, (*pa)->span, "cannot print this expression");
             diag_primary_label(&s->c->diag, dg, "this is a string literal");
             continue;
         }
-        sema_default(s, pa, true);
+        sema_default(s, pa, true); /* M4: @PLAIN ZERO is E0332 there */
+        t = (*pa)->type;
+        if (type_is_array(t) || type_is_slice(t)) {
+            const Type *el = t->elem;
+            dg = diag_report(&s->c->diag, DIAG_E0337, (*pa)->span, "cannot print a value of type `%s`", type_name(t));
+            diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(t));
+            diag_note(&s->c->diag, dg, span_none(), "arrays and slices have no automatic formatting");
+            if (type_is_slice(t) && el && el->kind == TY_U8)
+                diag_help(&s->c->diag, dg, "print the bytes as text: `I'M A COP YOU IDIOT(str, %s)`",
+                          sema_span_text(s, (*pa)->span));
+            else if (type_is_array(t) && el && el->kind == TY_U8)
+                diag_help(&s->c->diag, dg, "print the bytes as text: `I'M A COP YOU IDIOT(str, %s[:])`",
+                          sema_span_text(s, (*pa)->span));
+            else
+                diag_help(&s->c->diag, dg, "print the elements in a loop: `TWO WEEKS i FROM 0 UNTIL %s.len`",
+                          sema_span_text(s, (*pa)->span));
+            (*pa)->type = s->t_poison;
+            continue;
+        }
+        if (type_is_ptr(t) && type_unqual(t->elem)->kind == TY_U8) {
+            dg = diag_report(&s->c->diag, DIAG_W0409, (*pa)->span, "printing `%s` prints its address, not text",
+                             type_name(t));
+            diag_primary_label(&s->c->diag, dg, "printed as a hex address");
+            if (type_quals(t->elem) & TQ_CONST)
+                diag_help(&s->c->diag, dg, "to print n bytes as text, make a `str`: `I'M A COP YOU IDIOT(str, "
+                                           "I'M A COP YOU IDIOT(*u8, %s)[0:n])`",
+                          sema_span_text(s, (*pa)->span));
+            else
+                diag_help(&s->c->diag, dg, "to print n bytes as text, make a `str`: `I'M A COP YOU IDIOT(str, %s[0:n])`",
+                          sema_span_text(s, (*pa)->span));
+            diag_help(&s->c->diag, dg, "to print the address, cast it: `I'M A COP YOU IDIOT(*void, %s)`",
+                      sema_span_text(s, (*pa)->span));
+        }
         sema_fold(s, *pa);
     }
+}
+
+/* YOU'VE JUST BEEN ERASED lv (S38): a writable place of pointer or slice
+ * type (E0338, E0324 / E0325). */
+static void check_free(Sema *s, Stmt *st) {
+    Expr *t = st->free_.target;
+    const Type *tt;
+    Diagnostic *dg;
+    if (!t) return;
+    tt = sema_expr(s, t);
+    sema_fold(s, t);
+    if (type_is_poison(tt)) return;
+    if (!type_is_ptr(tt) && !type_is_slice(tt)) {
+        dg = diag_report(&s->c->diag, DIAG_E0338, t->span, "`YOU'VE JUST BEEN ERASED` needs a pointer or a slice, not %s",
+                         sema_tdesc(s, tt));
+        diag_primary_label(&s->c->diag, dg, "this is %s", sema_tdesc(s, tt));
+        if (type_is_str(tt))
+            diag_help(&s->c->diag, dg, "a `str` does not own its bytes (string literals are static)");
+        else if (type_is_array(tt))
+            diag_help(&s->c->diag, dg, "an array lives in its variable; only memory from `REMEMBER IT FOR YOU "
+                                       "WHOLESALE` is freed");
+        return;
+    }
+    (void)sema_check_writable(s, t, "free"); /* it is reset to @PLAIN ZERO */
 }
 
 /* An if and its else-if arms, iteratively: each arm is the single
@@ -898,6 +1047,9 @@ static void check_stmt(Sema *s, Stmt *st) {
         break;
     case STMT_EXIT:
         check_exit(s, st);
+        break;
+    case STMT_FREE: /* M4 */
+        check_free(s, st);
         break;
     }
 }

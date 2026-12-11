@@ -1,0 +1,8 @@
+// --std=t1 rejects every M4-only construct with E0109 ("not part of ArnoldC
+// 1.x", M4 decision (a)): main's `args` parameter line.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args
+TALK TO THE HAND "x"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @5

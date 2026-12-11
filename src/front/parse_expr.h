@@ -29,7 +29,8 @@
  *                        opcode satisfies binop_compound_ok
  *                        (+ - * / % & | ^ << >>)
  *               badop := an infix comparison or logical operator
- *               `*p`, `a[i]`, `s.f` as targets: E0199 (M4/M5)
+ *               (M4: any lvalue of the LVALUE GRAMMAR below; `*p * 2` is
+ *               `*p *= 2`)
  *               The parser decides with ONE token of lookahead after the
  *               lvalue (LL(1), §4.4): EOL -> chain mode; HERE IS MY
  *               INVITATION -> one-line; an infix operator -> compound or
@@ -45,8 +46,8 @@
  *               unparenthesised binary or ternary expression (the warning
  *               shows the effective grouping `acc OP (operand)`); the
  *               HERE IS MY INVITATION operand never warns.
- *   lvalue   := name                                     (M2; deref prefixes
- *                                                         and postfix in M4)
+ *   lvalue   := name                                     (M2; M4: the LVALUE
+ *                                                         GRAMMAR below)
  *   incdec   := (IT'S TURBO TIME | HE'LL LIVE) lvalue EOL  ASSIGN_INC / _DEC
  *   print    := (TALK TO THE HAND | WHISPER TO THE HAND
  *               | DILLON! YOU SON OF A BITCH) parg (',' parg)* EOL
@@ -84,7 +85,8 @@
  *   unary    := prefix-op unary | primary
  *               prefix-op := GET DOWN | '-' | NOT TO BE | '!' |
  *                            TONIGHT HELL FREEZES OVER | '~'
- *                            ('&' '*' prefix: E0199 until M4)
+ *                            (M4: '&' / SARAH CONNOR, '*' / OPEN
+ *                            YOUR MIND)
  *               A prefix '-' / GET DOWN applied DIRECTLY to an
  *               unparenthesised INT token folds into the literal
  *               (int_lit.negative): `-2147483648` is one literal, `-(5)`
@@ -96,7 +98,7 @@
  *                                                 unknown name, E0199 for
  *                                                 later intrinsics)
  *             | anything else: E0112 "expected an expression"
- *               (calls `f(a)`, indexing, members: E0199 until M3/M4)
+ *               (calls `f(a)` M3; indexing, slicing, members M4)
  *   type     := IDENT | KC_TYPE phrase            (parse_type.c; E0114)
  *               An alias phrase yields TypeExpr{name = its keywords.def
  *               doc ("i64"), alias = the token}.
@@ -332,6 +334,159 @@
  *     and switch block; the skipped block's openers and closers (CHILL, DO
  *     IT AGAIN, STOP WHINING) are matched, so parsing resumes after it.
  * ======================================================================
+ *
+ * M4 GRAMMAR ("POINT BLANK"; P1). Extends the M2 / M3 grammars above. Under
+ * --std=t1 every M4-only form is E0109 once per construct (decision (a);
+ * the M4 phrases are SINCE_T2, the symbols `&` `*` `[` `{` `.` in these
+ * roles are new syntax). Later forms stay E0199: function types `fn(...)`
+ * (M5), record literals `T{...}` and record types (M5), c_* types (M6),
+ * calls of anything but a function name (M5), for-in (M7).
+ *
+ * TYPES (parse_type.c; ITERATIVE: a loop collects the constructor prefixes,
+ * parses the base, then links the chain, so `[2][2]...[2]i32` or
+ * `**...*i32` 10^4 deep parse without recursion; ast.h "M4 shapes")
+ *   type     := qualrun? ctor
+ *   qualrun  := ( IDENT `const` | IDENT `volatile` | EVERYTHING FREEZES )+
+ *               -> one TYPEX_QUAL (quals OR-ed); a word repeated in one
+ *               run is E0101; `const` / `volatile` are compared exactly
+ *               (lowercase) and ONLY at the start of a type, so variables
+ *               named const / volatile work everywhere else
+ *   ctor     := ( '*' | POINT BLANK ) type                     TYPEX_PTR
+ *             | '[' ']' type                                   TYPEX_SLICE
+ *             | '[' expr ']' type                              TYPEX_ARRAY
+ *             | PHASED PLASMA RIFLE IN THE expr WATT RANGE type TYPEX_ARRAY
+ *             | base
+ *   base     := IDENT | KC_TYPE phrase | THERE IS NO BATHROOM  (M2 / M3;
+ *               `str` is now a valid name: TYPEX_NAME "str")
+ *   The size is a full expression (parse_expr: its depth counts towards
+ *   MAX_EXPR_DEPTH); newlines inside `[ ]` are suppressed by the lexer,
+ *   the PHASED ... WATT RANGE form must stay on one line. A missing `]` /
+ *   WATT RANGE is E0122; a qualifier run or constructor not followed by a
+ *   type is E0114. `*` in type position is always the pointer
+ *   constructor. Where a type appears is unchanged (`: T`, GIVE THESE
+ *   PEOPLE AIR T, casts, @min / @max) plus PUMPING IRON(T) and REMEMBER IT
+ *   FOR YOU WHOLESALE(T, ...); sema restricts qualifiers and void.
+ *
+ * EXPRESSIONS
+ *   unary    += ( SARAH CONNOR | '&' ) unary         EXPR_UNARY UN_ADDR
+ *             | ( OPEN YOUR MIND | '*' ) unary       EXPR_UNARY UN_DEREF
+ *               In operand position `&` / `*` are prefix (operators.def
+ *               rows); after an operand they are infix (bitwise and,
+ *               multiply). The phrases are prefix-only: `a SARAH CONNOR
+ *               b` / `a OPEN YOUR MIND b` are E0403. W0413 (-Wsymbols) for
+ *               the symbols. A prefix `*` / `&` applied to an INT or
+ *               FLOAT literal does NOT fold (only `-` does).
+ *   primary  += @PLAIN ZERO                                EXPR_ZERO
+ *             | PUMPING IRON '(' type ')'                  EXPR_SIZEOF
+ *             | REMEMBER IT FOR YOU WHOLESALE '(' type [',' expr] ')'
+ *                                                          EXPR_ALLOC
+ *             | '{' [expr (',' expr)* [',']] '}'           EXPR_BRACE
+ *               (a trailing comma and `{}` are allowed; elements are full
+ *               expressions, brace literals included; each `{` counts
+ *               towards MAX_EXPR_DEPTH like a `(`; a missing `}` is E0122
+ *               with a label at the `{`; NEWLINE is suppressed inside)
+ *   postfix  := primary ( '(' args ')'        call (M3: callee a plain name)
+ *                       | '[' expr ']'        EXPR_INDEX
+ *                       | '[' [expr] ':' [expr] ']'   EXPR_SLICE (`[:]`,
+ *                                             `[lo:]`, `[:hi]`, `[lo:hi]`)
+ *                       | '.' name            EXPR_MEMBER (name: any
+ *                                             identifier or soft keyword; a
+ *                                             phrase there is E0107)
+ *                       )*
+ *               after ANY primary: names, parenthesised expressions,
+ *               casts, literals (`"abc"[1]` parses; sema types it). Postfix
+ *               binds at PREC_POSTFIX, tighter than every prefix operator:
+ *               `*p[i]` is *(p[i]), `SARAH CONNOR a[i]` is &(a[i]),
+ *               `-a.len` is -(a.len); write `(*p)[i]` to index through a
+ *               pointer to an array (indexing never auto-derefs; members
+ *               do, sema). Missing `]` E0122. In a TWO WEEKS header `[`
+ *               and `{` count like `(` (hdr_brackets).
+ *
+ * LVALUE GRAMMAR (decision (n); §4.4 "deref prefixes plus postfix only",
+ * so a following operator is never swallowed). Used by GET TO THE
+ * CHOPPER, IT'S TURBO TIME, HE'LL LIVE, the ONE MORE REP tail, GET YOUR
+ * ASS TO MARS and YOU'VE JUST BEEN ERASED:
+ *   lvalue   := deref* lvbase lvpost*
+ *   deref    := OPEN YOUR MIND | '*'                       -> EXPR_UNARY UN_DEREF
+ *   lvbase   := name                  (the M1 single-name slot: soft
+ *                                     keywords and any identifier; a
+ *                                     multi-word phrase keeps its phrase
+ *                                     meaning, so `GET TO THE CHOPPER OPEN
+ *                                     YOUR MIND p` is a dereference)
+ *             | '(' expr ')'          (a full expression: `(p + 1)[0]`,
+ *                                     `(*pp)[i]`; Expr.parens++)
+ *   lvpost   := '[' index-or-slice ']' | '.' name | '(' args ')' (call only
+ *               directly after a plain name, as in expressions)
+ *   Anything else where an lvalue must start is E0120 (`GET TO THE CHOPPER
+ *   5 ...`, `GET TO THE CHOPPER &x ...`). Placeness is sema's (E0324:
+ *   `GET TO THE CHOPPER f(x) ...`, slices, members; E0325 read-only).
+ *   The form after the lvalue is still decided by ONE token (M2): EOL ->
+ *   chain mode, HERE IS MY INVITATION -> one-line, an infix operator ->
+ *   compound (or E0115), anything else E0101. So `GET TO THE CHOPPER *p *
+ *   2` is `*p *= 2` and `GET TO THE CHOPPER a[i] GET UP 1` is `a[i] += 1`.
+ *
+ * STATEMENTS
+ *   free     := YOU'VE JUST BEEN ERASED lvalue EOL          STMT_FREE
+ *   mars     := GET YOUR ASS TO MARS lvalue EOL DO IT NOW ... (M1 shape,
+ *               the target generalised)
+ *   main     := IT'S SHOWTIME EOL hdr* stmt* YOU HAVE BEEN TERMINATED EOL
+ *               hdr := GIVE THESE PEOPLE AIR [type] EOL           (M3)
+ *                    | I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE
+ *                      name [':' type] EOL                       (M4: one
+ *                      Param in FuncDecl.params; sema requires `[]str`,
+ *                      E0339, an untyped one included)
+ *               at most one of each, in either order, directly after IT'S
+ *               SHOWTIME (a second one, or one after a statement: E0101)
+ *
+ * M4 PARSER NOTES (P1; tests/unit/test_parse_m4.c)
+ *   - The postfix loop and the lvalue grammar share one implementation of
+ *     index / slice / member parsing (parse_expr.c), so both accept exactly
+ *     the same postfix forms.
+ *   - `{` is a primary only; a brace literal is never a statement. A
+ *     trailing comma is allowed (`{1, 2,}`), `{}` is empty, `{,}` is E0112
+ *     (an element is missing). A missing `}` is E0122 with a label at the
+ *     `{` and a fix-it inserting `}` after the last element; `{1,` followed
+ *     by the next statement is E0122 too (not E0112).
+ *   - Index / slice errors: `a[]` is E0112 (the index is missing; a slice
+ *     needs its `:`), `a[1, 2]` and `a[1` are E0122 "expected `]` or `:`",
+ *     `s[1:2:3]` is E0122 "expected `]`". A member name is any identifier or
+ *     soft keyword (`x.BULLSHIT`); anything else after `.` is E0107. Members
+ *     other than len / ptr parse and are sema's (E0334 / E0199).
+ *   - Assignment-target starts: nothing (end of line) and a phrase that
+ *     cannot start an expression (`GET YOUR ASS TO MARS KNOCK KNOCK`) keep
+ *     the M1 single-name E0107; every other token that cannot start a place
+ *     (literals, `&` / SARAH CONNOR, `-` / GET DOWN, NOT TO BE, `{`, @PLAIN
+ *     ZERO, PUMPING IRON, casts, ternaries; and anything after a deref
+ *     prefix) is E0120, with a note for `&x` and for literals. A run of
+ *     ALL-CAPS words close to OPEN YOUR MIND at the start is recovered as
+ *     the phrase (E0110). A legacy name that is a phrase's first word
+ *     (`GET TO THE CHOPPER OPEN`) stays a name.
+ *   - Messages and fix-its that name the target (E0101 after the target,
+ *     E0115's fix-it, W0411, the chain's "expected HERE IS MY INVITATION",
+ *     MARS's "expected DO IT NOW") quote its source text (`a[0]`, `*p`).
+ *   - @PLAIN ZERO is a legacy atom in the default dialect (`DO IT NOW f
+ *     @PLAIN ZERO`), like the M2 character and M3 float literals; brackets
+ *     and members never are (E0106, with a hint to the parenthesised call).
+ *   - --std=t1: every M4 form is one E0109 and parsing goes on (parse_atom
+ *     for `&` `*` SARAH CONNOR OPEN YOUR MIND `{` @PLAIN ZERO PUMPING IRON
+ *     REMEMBER IT FOR YOU WHOLESALE, the end-of-line check for `[` `.` after
+ *     an operand or target, the statement YOU'VE JUST BEEN ERASED, a target
+ *     starting with `*` / OPEN YOUR MIND / `(`, and main's argument line).
+ *     Types never reach the parser under t1 (a `: T` is already E0109).
+ *   - Depth: every `(` `[` `{` and prefix operator counts towards
+ *     MAX_EXPR_DEPTH (E0111), and long deref chains (`* * * ... p`, 10^4)
+ *     never recurse once per `*` beyond that limit: E0111 is the outcome
+ *     past MAX_EXPR_DEPTH, never a C stack overflow. Postfix chains
+ *     (`a[0][0]...`, `.len.len...`) and lvalue deref prefixes are loops
+ *     bounded by the same height. An array size inside a type that is
+ *     inside an expression (a cast, PUMPING IRON, REMEMBER IT FOR YOU
+ *     WHOLESALE, @min) adds its height to the enclosing expression's, so
+ *     sema and lowering stay within the bound; type chains themselves are
+ *     loops with no bound.
+ *   - A prefix `-` folds into a directly following INT / FLOAT literal
+ *     before postfix syntax (M2 rule), so `-5[0]` is (-5)[0]; `-a[0]` is
+ *     -(a[0]).
+ * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H
 #define ARNOLDC_FRONT_PARSE_EXPR_H
@@ -356,7 +511,14 @@ Expr *parse_expr_bp(struct Parser *p, unsigned min_bp, const char *context);
  * rules); otherwise parse_expr, and a result that is a lone EXPR_INT gets
  * int_lit.legacy = true. parse_expr.c. */
 Expr *parse_legacy_slot(struct Parser *p, const char *context, Span ctx_span);
-/* A type (parse_type.c). Returns NULL after reporting E0114. */
+/* A type (parse_type.c). Returns NULL after reporting E0114. M4: the whole
+ * constructor grammar above, iteratively (E0122 / E0101 / E0114). */
 TypeExpr *parse_type(struct Parser *p);
+/* M4: an lvalue per the LVALUE GRAMMAR above, starting at the current
+ * token; `after` is the statement phrase before it (for E0120 / E0107
+ * messages). Returns an EXPR_ERROR after reporting (never NULL).
+ * parse_expr.c (P1; parse.c's static M2 parse_lvalue then delegates to it
+ * for every target slot listed above). */
+Expr *parse_lvalue_expr(struct Parser *p, TokenKind after, Span after_span);
 
 #endif

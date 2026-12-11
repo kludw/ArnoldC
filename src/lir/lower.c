@@ -34,6 +34,14 @@
  * hand-built AST without sig keeps the M1 rule), globals (LProgram.globals,
  * constant initialisers; reads LE_GLOBAL, writes LS_SET_GLOBAL), local
  * constants lower to nothing (every use is folded, sema S17), float prints.
+ * M4 additions (lir.h "M4 LOWERING CONTRACT"): every target is a place
+ * (lower_place): its address is computed - with its checks - BEFORE the
+ * right-hand side, MARS call arguments or free, and kept in a temp when
+ * something in between may write memory; compound assignment and ++ / --
+ * load once and store once (pointer places step by elements); YOU'VE JUST
+ * BEEN ERASED loads, frees and stores @PLAIN ZERO; prints of pointers and
+ * str values; LVar / LGlobal / LFunc carry sema types (sty) and the
+ * declared qualifiers; globals take constant initialiser trees (S36).
  */
 #include <string.h>
 
@@ -56,6 +64,8 @@ LType ltype_of(const struct Type *t) {
     case TY_USIZE: return LT_USIZE;
     case TY_F32: return LT_F32; /* M3 */
     case TY_F64: return LT_F64;
+    case TY_PTR: return LT_PTR; /* M4 (qualified types share their kind) */
+    case TY_ARRAY: case TY_SLICE: case TY_STR: return LT_AGG;
     default: return LT_VOID;
     }
 }
@@ -113,8 +123,12 @@ LTarget lower_target(Lowerer *L, const Expr *name) {
 }
 
 LExpr *lower_target_load(Lowerer *L, LTarget t) {
-    if (t.id == UINT32_MAX) return lir_int(arena(L), t.type, 0);
-    if (t.global) return lir_global(arena(L), L->prog, t.id);
+    if (t.id == UINT32_MAX) return lir_int(arena(L), t.type == LT_PTR || t.type == LT_AGG ? LT_I32 : t.type, 0);
+    if (t.global) {
+        LExpr *g = lir_global(arena(L), L->prog, t.id);
+        g->sty = L->prog->globals[t.id].sty; /* M4 */
+        return g;
+    }
     return lir_local(arena(L), L->fn, t.id);
 }
 
@@ -145,6 +159,7 @@ static void lower_decl(Lowerer *L, const Stmt *s) {
      * variable on every iteration (JVM: SIPUSH/ISTORE each time), and the
      * no-initialiser form means zero. */
     if (s->decl.init) v = lower_expr(L, s->decl.init);
+    else if (t == LT_PTR || t == LT_AGG) v = lower_zero_of(L, sym->type); /* M4 */
     else if (ltype_is_float(t)) v = lir_float(arena(L), t, 0.0);
     else v = lir_int(arena(L), t, 0);
     set_local_id(L, (LLocalId)sym->index, v, s->span);
@@ -167,10 +182,26 @@ static bool compound_op_ok(BinOp op) {
 static void lower_compound(Lowerer *L, const Stmt *s) {
     Arena *a = arena(L);
     BinOp op = s->assign.op;
-    LTarget tg = lower_target(L, s->assign.target);
-    LType t = tg.type;
+    LPlace pl;
+    LType t;
     LExpr *old, *rhs, *v;
-    if (tg.id == UINT32_MAX) return;
+    /* M4: the target's address once (with its checks), before the
+     * right-hand side */
+    if (!lower_place(L, s->assign.target, true, &pl)) return;
+    t = ltype_of(pl.type);
+    if (!pl.type) t = pl.kind == LPLACE_MEM ? LT_VOID : lower_sym_ltype(s->assign.target->sym);
+    if (pl.kind == LPLACE_MEM) lower_place_pin(L, &pl);
+    if (t == LT_PTR) {
+        /* pointer += n / -= n / ++ / --: elements (S41; n not converted) */
+        if (op != BIN_ADD && op != BIN_SUB) {
+            lower_ice(L, s->span, "compound assignment on a pointer other than += / -= (sema guarantee S41)");
+            return;
+        }
+        old = lower_spill(L, lower_place_load(L, &pl));
+        rhs = s->assign.value ? lower_expr(L, s->assign.value) : lir_int(a, LT_ISIZE, 1);
+        lower_place_store(L, &pl, lir_ptr_add(a, old, rhs, op == BIN_SUB), s->span);
+        return;
+    }
     if (!compound_op_ok(op) || (s->assign.form != ASSIGN_COMPOUND && op != BIN_ADD && op != BIN_SUB) ||
         (s->assign.form == ASSIGN_COMPOUND) != (s->assign.value != NULL)) {
         lower_ice(L, s->span, "malformed compound assignment (sema guarantee S5)");
@@ -184,7 +215,7 @@ static void lower_compound(Lowerer *L, const Stmt *s) {
         lower_ice(L, s->span, "bitwise or shift compound assignment on a float (sema guarantee S19)");
         return;
     }
-    old = lower_spill(L, lower_target_load(L, tg));
+    old = lower_spill(L, lower_place_load(L, &pl));
     if (s->assign.value) {
         rhs = lower_expr(L, s->assign.value);
         if (op != BIN_SHL && op != BIN_SHR) rhs = coerce(L, t, rhs);
@@ -194,28 +225,34 @@ static void lower_compound(Lowerer *L, const Stmt *s) {
     v = lir_binary_at(a, op, t, old, rhs, s->assign.op_span);
     /* integer / and % alone in their own LS_SET_TEMP (they may panic) */
     if ((op == BIN_DIV || op == BIN_MOD) && ltype_is_int(t)) v = lower_spill(L, v);
-    lower_target_store(L, tg, v, s->span);
+    lower_place_store(L, &pl, v, s->span);
 }
 
 static void lower_assign(Lowerer *L, const Stmt *s) {
     switch (s->assign.form) {
     case ASSIGN_CHAIN: {
-        LTarget tg = lower_target(L, s->assign.target);
+        LPlace pl;
         LTempId t;
-        if (tg.id == UINT32_MAX) return;
-        t = lower_chain(L, s->assign.value, tg.type);
+        LType lt;
+        /* M4: the target's address (with its checks) before the chain */
+        if (!lower_place(L, s->assign.target, true, &pl)) return;
+        lower_place_pin(L, &pl);
+        lt = pl.type ? ltype_of(pl.type) : lower_sym_ltype(s->assign.target->sym);
+        t = lower_chain_sty(L, s->assign.value, lt, (lt == LT_PTR || lt == LT_AGG) ? pl.type : NULL);
         if (!t) return;
-        lower_target_store(L, tg, lir_temp(arena(L), L->fn, t), s->span);
+        lower_place_store(L, &pl, lir_temp(arena(L), L->fn, t), s->span);
         return;
     }
     case ASSIGN_ONE_LINE: {
-        LTarget tg;
+        LPlace pl;
         LExpr *v;
         if (!s->assign.value) break;
-        /* the address first (§4.2; trivial for a name), then the value */
-        tg = lower_target(L, s->assign.target);
+        /* the address first (§4.2, S29: base, indexes, checks), then the
+         * value, then the store */
+        if (!lower_place(L, s->assign.target, true, &pl)) return;
+        if (lower_needs_stmts(s->assign.value)) lower_place_pin(L, &pl);
         v = lower_expr(L, s->assign.value);
-        lower_target_store(L, tg, v, s->span);
+        lower_place_store(L, &pl, v, s->span);
         return;
     }
     case ASSIGN_COMPOUND:
@@ -240,11 +277,26 @@ static void lower_print(Lowerer *L, const Stmt *s) {
     vals = lower_arg_list(L, s->print.args, n);
     for (i = 0; i < n; i++) {
         const Expr *arg = s->print.args[i];
-        if (!vals[i]) {
+        if (!vals[i] || (vals[i]->kind == LE_STRLIT && vals[i]->type == LT_AGG && type_is_str(vals[i]->sty))) {
+            /* a string literal (M4: also one typed str) */
             ls = lir_stmt(a, L->fn, LS_PRINT_STR, s->span);
             ls->print_str.bytes = arg->str_lit.bytes;
             ls->print_str.len = arg->str_lit.len;
             ls->print_str.stream = stream;
+        } else if (vals[i]->type == LT_PTR) {
+            /* M4: "0x" + lowercase hex (S39) */
+            ls = lir_stmt(a, L->fn, LS_PRINT_PTR, s->span);
+            ls->print_ptr.value = vals[i];
+            ls->print_ptr.stream = stream;
+        } else if (vals[i]->type == LT_AGG) {
+            /* M4: a str value prints its bytes, NULs included (S39) */
+            if (!type_is_str(vals[i]->sty)) {
+                lower_ice(L, arg->span, "printing an array or slice (sema guarantee S39)");
+                continue;
+            }
+            ls = lir_stmt(a, L->fn, LS_PRINT_BYTES, s->span);
+            ls->print_bytes.value = vals[i];
+            ls->print_bytes.stream = stream;
         } else if (ltype_is_float(vals[i]->type)) {
             /* M3: shortest round-trip (§4.11) */
             ls = lir_stmt(a, L->fn, LS_PRINT_FLOAT, s->span);
@@ -325,7 +377,7 @@ static void lower_if(Lowerer *L, const Stmt *s) {
 static void lower_call_stmt(Lowerer *L, const Stmt *s) {
     Arena *a = arena(L);
     const Expr *call = s->call.call;
-    LTarget tg;
+    LPlace tg;
     LExpr *v = NULL;
     bool ok = true;
     memset(&tg, 0, sizeof tg);
@@ -333,11 +385,12 @@ static void lower_call_stmt(Lowerer *L, const Stmt *s) {
         lower_ice(L, s->span, "call statement without a call");
         return;
     }
-    /* GET YOUR ASS TO MARS: the target's address is computed before the
-     * call's arguments (§4.2; trivial for the names of M3) */
+    /* GET YOUR ASS TO MARS: the target's address is computed (with its
+     * checks) before the call's arguments (§4.2, S29), and kept in a temp
+     * across the call */
     if (s->call.target) {
-        tg = lower_target(L, s->call.target);
-        if (tg.id == UINT32_MAX) return;
+        if (!lower_place(L, s->call.target, true, &tg)) return;
+        lower_place_pin(L, &tg);
     }
     if (call->kind == EXPR_READ_INT) {
         /* the panic for bad input names the I WANT TO ASK YOU ... phrase */
@@ -357,7 +410,26 @@ static void lower_call_stmt(Lowerer *L, const Stmt *s) {
         return;
     }
     /* the result converts to the target's type (S13: conv_implicit holds) */
-    if (s->call.target) lower_target_store(L, tg, v, s->span);
+    if (s->call.target) lower_place_store(L, &tg, v, s->span);
+}
+
+/* YOU'VE JUST BEEN ERASED lv (S38): the place's address, its value, free
+ * the pointer (a slice: its buffer), then store @PLAIN ZERO. */
+static void lower_free(Lowerer *L, const Stmt *s) {
+    LPlace pl;
+    LExpr *v;
+    LStmt *ls;
+    if (!s->free_.target || !lower_place(L, s->free_.target, true, &pl)) return;
+    if (!type_is_ptr(pl.type) && !type_is_slice(pl.type)) {
+        lower_ice(L, s->span, "free of a non-pointer (sema guarantee S38)");
+        return;
+    }
+    lower_place_pin(L, &pl); /* used twice: the load before the free, the store after */
+    v = lower_place_load(L, &pl);
+    if (type_is_slice(pl.type)) v = lir_field(arena(L), lower_stable(L, v), LFIELD_PTR, type_ptr(L->c, pl.type->elem));
+    ls = lir_stmt(arena(L), L->fn, LS_FREE, s->span);
+    ls->free_.ptr = v;
+    lower_place_store(L, &pl, lower_zero_of(L, pl.type), s->span);
 }
 
 static void lower_return(Lowerer *L, const Stmt *s) {
@@ -430,7 +502,7 @@ static void set_temp_id(Lowerer *L, Span span, LTempId t, LExpr *v) {
 static LExpr *once(Lowerer *L, Span span, LExpr *v) {
     LTempId t;
     if (v->kind == LE_INT || v->kind == LE_FLOAT || v->kind == LE_TEMP) return v;
-    t = lir_new_temp(arena(L), L->fn, v->type);
+    t = lir_new_temp_sty(arena(L), L->fn, v->type, v->sty);
     set_temp_id(L, span, t, v);
     return lir_temp(arena(L), L->fn, t);
 }
@@ -718,6 +790,7 @@ void lower_stmt(Lowerer *L, const Stmt *s) {
     case STMT_CONTINUE: lower_jump_stmt(L, s); return;
     case STMT_SWITCH: lower_switch(L, s); return;
     case STMT_EXIT: lower_exit(L, s); return;
+    case STMT_FREE: lower_free(L, s); return; /* M4 */
     }
 }
 
@@ -755,6 +828,7 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     f->name = is_main ? NULL : fd->name.name;
     f->is_main = is_main;
     f->ret = func_ret(L, fd, is_main);
+    if ((f->ret == LT_PTR || f->ret == LT_AGG) && fd->sig) f->ret_sty = type_unqual(fd->sig->ret); /* M4 */
     f->span = fd->open_span;
     if (fd->sig && fd->sig->nparams != vec_len(fd->params))
         lower_ice(L, fd->open_span, "signature does not match the parameters (sema guarantee S14)");
@@ -766,7 +840,12 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
         }
         if (sym->type && ltype_of(sym->type) == LT_VOID)
             lower_ice(L, sym->decl_span, "local without a concrete scalar type (sema guarantee S6)");
-        lir_add_local(a, f, sym->name, lower_sym_ltype(sym), sym->decl_span, sym->kind == SYM_PARAM);
+        {
+            LLocalId id = lir_add_local(a, f, sym->name, lower_sym_ltype(sym), sym->decl_span, sym->kind == SYM_PARAM);
+            /* M4: the sema type (unqualified) and the declared qualifiers */
+            f->locals[id].sty = sym->type ? type_unqual(sym->type) : NULL;
+            f->locals[id].quals = (uint8_t)type_quals(sym->type);
+        }
     }
     f->nparams = vec_len(fd->params);
     if (vec_len(f->locals) < f->nparams) {
@@ -780,6 +859,7 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
 static LExpr *fall_off_value(Lowerer *L, const FuncDecl *fd, const LFunc *f) {
     Arena *a = &L->c->arena;
     if (f->ret == LT_VOID) return NULL;
+    if (f->ret == LT_PTR || f->ret == LT_AGG) return lir_zero(a, f->ret, f->ret_sty); /* M4: dead code (E0501) */
     /* main with GIVE THESE PEOPLE AIR i32: exit status 0 (§4.6) */
     if (f->is_main) return lir_int(a, f->ret, 0);
     /* the legacy ICONST_1/IRETURN quirk (W0502 is sema's) */
@@ -822,10 +902,16 @@ static void declare_globals(Lowerer *L) {
         g.span = d->span;
         g.is_const = v->is_const;
         g.type = sym && sym->type ? ltype_of(sym->type) : LT_VOID;
+        g.sty = sym && sym->type ? type_unqual(sym->type) : NULL; /* M4 */
+        g.quals = sym ? (uint8_t)type_quals(sym->type) : 0;
         if (d->kind != DECL_VAR || !sym || sym->index != i || (sym->kind != SYM_GLOBAL && sym->kind != SYM_CONST) ||
             g.type == LT_VOID) {
             lower_ice(L, d->span, "global without a resolved symbol and type (sema guarantee S18)");
             g.type = LT_I32;
+            g.sty = NULL;
+        } else if (v->init && (g.type == LT_PTR || g.type == LT_AGG)) {
+            /* M4: a constant tree (S36) */
+            g.init = lower_global_init(L, v->init, g.sty);
         } else if (v->init) {
             if (!v->init->cv.known || !v->init->type || ltype_of(v->init->type) != g.type)
                 lower_ice(L, v->init->span, "global initialiser is not a folded constant of its type (sema S17/S18)");
@@ -845,6 +931,7 @@ LProgram *lower_program(Compiler *c, const AstModule *m) {
     memset(&L, 0, sizeof L);
     L.c = c;
     L.m = m;
+    L.checked = compiler_checks_enabled(c); /* M4: read by lower_checks.c only */
     L.fn = NULL;
     L.decl = NULL;
     L.stmt_span = span_none();

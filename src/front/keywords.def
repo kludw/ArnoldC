@@ -70,11 +70,11 @@
  *     rest of the line as the comment text (Token.v.s) so comment text is
  *     never tokenised. Where the parser needs it re-split (a legacy atom
  *     list), it calls lexer_rescan_from() to lex the rest of the line.
- *   - M4+ phrases (SARAH CONNOR, OPEN YOUR MIND, I'M A CYBERNETIC ORGANISM,
- *     THERE IS NO BATHROOM, SEE YOU AT THE PARTY, ...) are deliberately NOT
- *     added yet: their symbol spellings (`&x`, `*p`) give E0199 from the
- *     parser instead, and parse_type.c matches the later type phrases word
- *     by word on identifiers.
+ *   - Phrases of later milestones (I'M A CYBERNETIC ORGANISM, SEE YOU AT
+ *     THE PARTY, ...) are deliberately NOT added before their milestone.
+ *     THERE IS NO BATHROOM (void) is not a phrase at all: parse_type.c
+ *     matches it word by word on identifiers (M3). The M4 phrases are
+ *     audited below.
  *
  * M3 PHRASES ("TWO WEEKS": functions, floats, control flow). Every M3
  * phrase was checked against every legacy and M2 phrase for trie prefix
@@ -122,6 +122,60 @@
  *     unclosed bracket when they start a line (lexer.c starts_logical_line),
  *     exactly like the legacy statement phrases. ONE MORE REP (KC_CLAUSE,
  *     mid-line) and THE ICE AGE (KC_TYPE) do not.
+ *
+ * M4 PHRASES ("POINT BLANK": pointers, arrays, slices, strings, heap). Every
+ * M4 phrase was checked against every legacy, M2 and M3 phrase for trie
+ * prefix conflicts, against the later planned phrases of §5.2, and against
+ * legacy identifier slots:
+ *   - New first words only: POINT, EVERYTHING (EVERYBODY CHILL starts with
+ *     EVERYBODY, a different word), PHASED, WATT, SARAH, OPEN, PUMPING,
+ *     REMEMBER, YOU'VE (an apostrophe word: YOU'RE / YOU are different
+ *     words) and @PLAIN. So nothing that lexed before changes unless the
+ *     WHOLE new phrase is on one line, and no M4 phrase is a prefix of an
+ *     existing phrase or has one as a prefix.
+ *   - Later phrases sharing words: M7's REMEMBER WHEN I SAID I'D KILL YOU
+ *     LAST shares only REMEMBER with REMEMBER IT FOR YOU WHOLESALE (they
+ *     split at the second word, IT vs WHEN: longest match unambiguous). M6's
+ *     I'M A FRIEND OF SARAH CONNOR starts with I'M, and the trie is only
+ *     entered at a phrase's FIRST word, so SARAH CONNOR inside it is never
+ *     the address-of token (and I'M A FRIEND splits from I'M A COP YOU IDIOT
+ *     at FRIEND vs COP). PHASED PLASMA RIFLE IN THE contains the contextual
+ *     word IN; it is one phrase token, so a TWO WEEKS header never sees that
+ *     IN as an identifier (and `TWO WEEKS x IN xs` cannot start with PHASED).
+ *   - The array type alias is TWO phrase tokens around the size expression:
+ *     PHASED PLASMA RIFLE IN THE <expr> WATT RANGE <type>. The size is an
+ *     ordinary expression (parse_expr), which stops in front of WATT RANGE
+ *     because that token is not an operator.
+ *   - Legacy identifier slots: every M4 phrase has at least two words, so
+ *     there is no new soft keyword. In a single-name slot (`HEY CHRISTMAS
+ *     TREE OPEN`) a lone word never forms a phrase. In a legacy atom list
+ *     (`DO IT NOW f OPEN YOUR MIND`) the phrase is re-split into identifiers
+ *     with W0001, like every SINCE_T2 phrase; YOU'VE is not an identifier, so
+ *     `DO IT NOW f YOU'VE JUST BEEN ERASED` is E0011 exactly as the apostrophe
+ *     word was an error in 1.x. @PLAIN ZERO is an @-literal (KC_ATLIT, not
+ *     re-split; in 1.x `@PLAIN` was already an error). None of the words is
+ *     in gen_legacy's upper_names list, and no line of tests/legacy (jar
+ *     goldens included) contains an M4 phrase.
+ *   - Line starts: YOU'VE JUST BEEN ERASED is KC_STMT, so it ends unclosed
+ *     brackets when it starts a line, like every statement phrase. The
+ *     KC_TYPEOP, KC_UNOP, KC_EXPR and KC_ATLIT phrases do not.
+ *   - Roles (§4.4: phrases never cross roles): SARAH CONNOR is prefix
+ *     address-of ONLY (`&` is also infix bitwise and, THEY WERE ALL BAD),
+ *     OPEN YOUR MIND is prefix dereference ONLY (`*` is also infix multiply,
+ *     YOU'RE FIRED, and the pointer type constructor, POINT BLANK). Their
+ *     operators.def rows are prefix rows; `a SARAH CONNOR b` is E0403.
+ *     POINT BLANK, EVERYTHING FREEZES, PHASED PLASMA RIFLE IN THE / WATT
+ *     RANGE are KC_TYPEOP: valid only in type position (parse_type.c), an
+ *     E0112 "is a type constructor, not a value" anywhere else.
+ *   - KC_TYPEOP doc strings are NOT type names (unlike KC_TYPE): they name
+ *     the symbol form the phrase stands for (`*`, `const`, `[`, `]`).
+ *
+ * TYPE-POSITION WORDS const AND volatile (§4.1) ARE NOT PHRASES EITHER: the
+ * lexer returns them as TK_IDENT, and parse_type.c alone compares the
+ * spelling (exact, lowercase) at the START of a type (`const T`, `*const T`,
+ * `*volatile u32`, `const volatile T`). A variable named `const` therefore
+ * works everywhere outside a type. EVERYTHING FREEZES is the phrase form of
+ * `const`; `volatile` has no phrase.
  *
  * CONTEXTUAL WORDS (§4.1) ARE NOT HERE. FROM, UNTIL, BY and IN are NOT
  * phrases and NOT reserved: the lexer always returns them as TK_IDENT, so a
@@ -244,3 +298,25 @@ X(ICE_TO_SEE_YOU,            "ICE TO SEE YOU",                   KC_STMT,    SIN
 
 /* ---- M3 type aliases ---------------------------------------------------------- */
 X(THE_ICE_AGE,               "THE ICE AGE",                      KC_TYPE,    SINCE_T2, CONF_V, "f64")
+
+/* ======================== M4 "POINT BLANK" =================================== */
+
+/* ---- M4 type constructors and qualifiers (KC_TYPEOP; parse_type.c) ---------- */
+X(POINT_BLANK,               "POINT BLANK",                      KC_TYPEOP,  SINCE_T2, CONF_I, "*")
+X(EVERYTHING_FREEZES,        "EVERYTHING FREEZES",               KC_TYPEOP,  SINCE_T2, CONF_V, "const")
+X(PHASED_PLASMA_RIFLE_IN_THE, "PHASED PLASMA RIFLE IN THE",      KC_TYPEOP,  SINCE_T2, CONF_V, "[ (array type: PHASED PLASMA RIFLE IN THE N WATT RANGE T is [N]T)")
+X(WATT_RANGE,                "WATT RANGE",                       KC_TYPEOP,  SINCE_T2, CONF_V, "] (closes PHASED PLASMA RIFLE IN THE N)")
+
+/* ---- M4 prefix operators (operators.def rows UN_ADDR / UN_DEREF) ------------ */
+X(SARAH_CONNOR,              "SARAH CONNOR",                     KC_UNOP,    SINCE_T2, CONF_V, "& (address-of, prefix only)")
+X(OPEN_YOUR_MIND,            "OPEN YOUR MIND",                   KC_UNOP,    SINCE_T2, CONF_P, "* (dereference, prefix only; also an lvalue)")
+
+/* ---- M4 delimited expressions ------------------------------------------------- */
+X(PUMPING_IRON,              "PUMPING IRON",                     KC_EXPR,    SINCE_T2, CONF_I, "sizeof: PUMPING IRON(T) is a usize constant")
+X(REMEMBER_IT_FOR_YOU_WHOLESALE, "REMEMBER IT FOR YOU WHOLESALE", KC_EXPR,   SINCE_T2, CONF_P, "zeroed heap allocation: (T) gives *T, (T, n) gives []T; out of memory panics")
+
+/* ---- M4 statements -------------------------------------------------------------- */
+X(YOUVE_JUST_BEEN_ERASED,    "YOU'VE JUST BEEN ERASED",          KC_STMT,    SINCE_T2, CONF_V, "free: YOU'VE JUST BEEN ERASED lv frees a pointer or a slice's buffer, then sets lv to @PLAIN ZERO")
+
+/* ---- M4 @-literal ----------------------------------------------------------------- */
+X(AT_PLAIN_ZERO,             "@PLAIN ZERO",                      KC_ATLIT,   SINCE_T2, CONF_P, "the zero value of the target type: null pointer, empty slice / str, all-zero array")

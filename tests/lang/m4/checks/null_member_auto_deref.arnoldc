@@ -1,0 +1,24 @@
+// A member read through a null *[]T auto-dereferences (a load of the
+// slice), so it is null-checked under --checked at the `.` (M4 decision
+// (c), brief note 6); p.len on a *[N]T is the constant N and reads nothing,
+// so it never faults.
+// MODE checked: --checked
+// MODE unchecked: --unchecked
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE s: []i32
+HEY CHRISTMAS TREE ps: *[]i32
+HEY CHRISTMAS TREE pa: *[7]i32
+BECAUSE I'M GOING TO SAY PLEASE args.len > 100
+    GET TO THE CHOPPER ps HERE IS MY INVITATION &s
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "pa.len ", pa.len
+HEY CHRISTMAS TREE n: usize YOU SET US UP ps.len
+TALK TO THE HAND "ps.len ", n
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: pa.len 7
+// EXPECT-EXIT 1
+// [checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [checked] EXPECT-STDERR-CONTAINS: null_member_auto_deref.arnoldc:17:45)
+// [unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

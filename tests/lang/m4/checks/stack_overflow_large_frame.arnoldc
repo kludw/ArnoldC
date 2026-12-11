@@ -1,0 +1,16 @@
+// A local array larger than the whole stack overflows it in a single frame.
+// The fault is then far below the stack's guard area (gcc does not probe
+// the stack page by page as Apple clang does), but the runtime's handler
+// still reports a stack overflow: on Linux it checks the stack pointer of
+// the faulting thread, which is past the limit. Exit status 1. The whole
+// frame is reserved on entry to the function. (Assumes the usual 8 MB stack limit, like the m1 stack overflow
+// tests.)
+// NO-SANITIZE: relies on the runtime's SIGSEGV handler
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE a: [100000000]u8
+GET TO THE CHOPPER a[args.len] HERE IS MY INVITATION 1
+TALK TO THE HAND a[1]
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: stack overflow

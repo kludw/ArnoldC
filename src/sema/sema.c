@@ -4,7 +4,9 @@
  *                              E0203 / E0204 / W0504; M3: signatures,
  *                              globals and constants into the module scope
  *   1b. globals (resolve.c)    M3: constants in dependency order, then
- *                              global initialisers
+ *                              global initialisers; M4: global types first
+ *                              where declared (two nodes per global)
+ *   1c. signatures (resolve.c) M4: every FuncSig, after the constants
  *   2. bodies (check_stmt.c)   per function in decl order
  *   3. flow (flow.c)           implicit `return 1` + W0502, M3: E0501 and
  *                              W0507, per function right after its body (so
@@ -42,6 +44,11 @@ bool sema_check(Compiler *c, AstModule *m) {
     s.t_ufloat = type_scalar(s.tt, TY_UNTYPED_FLOAT);
     s.t_void = type_scalar(s.tt, TY_VOID);
     s.t_f64 = type_scalar(s.tt, TY_F64);
+    s.t_usize = type_scalar(s.tt, TY_USIZE);
+    s.t_isize = type_scalar(s.tt, TY_ISIZE);
+    s.t_u8 = type_scalar(s.tt, TY_U8);
+    s.t_str = type_str(c);
+    s.t_uzero = type_scalar(s.tt, TY_UNTYPED_ZERO);
     s.t1_guard = s.d.t1 && c->diag.error_count == 0;
     map_init(&s.funcs, &c->arena);
     s.module_scope = scope_new(&c->arena, SCOPE_MODULE, NULL, 0);
@@ -51,6 +58,7 @@ bool sema_check(Compiler *c, AstModule *m) {
 
     sema_collect(&s);
     if (!sema_stop(&s)) sema_check_globals(&s);
+    sema_build_sigs(&s); /* M4: after the constants (`a: [N]i32` parameters) */
     for (i = 0; i < vec_len(m->decls) && !sema_stop(&s); i++) {
         sema_check_func(&s, m->decls[i]);
         sema_flow_func(&s, m->decls[i]);

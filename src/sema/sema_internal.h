@@ -64,6 +64,42 @@
  *   - Already-known nodes are not refolded (sema_fold skips a node whose
  *     cv.known is set, except leaves), so a pending root folded at
  *     materialisation keeps its exact / once-rounded value.
+ *
+ * M4 ADDITIONS ("POINT BLANK"; rules: sema.h "M4", S26-S41)
+ *   check_decl.c   type expressions (iterative over the TypeExpr chain:
+ *                  qualifiers E0340, void E0307, array sizes as constant
+ *                  expressions E0316 / E0321 / E0330) and the constant-tree
+ *                  check of non-scalar global initialisers (S36)
+ *   check_expr.c   address-of / dereference, index, slice, member, brace
+ *                  literals, @PLAIN ZERO, PUMPING IRON, REMEMBER IT FOR YOU
+ *                  WHOLESALE, pointer operators, string-literal and @PLAIN
+ *                  ZERO materialisation (S27), places (Expr.place, S28)
+ *   check_stmt.c   writable targets (E0324 / E0325) for assignments, MARS
+ *                  and YOU'VE JUST BEEN ERASED, printing (S39), W0509
+ *   resolve.c      top-level declarations in dependency order over TWO
+ *                  nodes per global (its type, then its initialiser), so
+ *                  `p: *void YOU SET US UP &q` / `q: *void YOU SET US UP &p`
+ *                  is no cycle; signatures are built AFTER the globals
+ *                  (parameter types may use constants: `a: [N]i32`)
+ *   - BRACE LITERALS have no type of their own: sema_expr reports E0332 for
+ *     an EXPR_BRACE unless it is Sema.brace_ok, the root expression of a
+ *     context with a target (typed initialiser, assignment right-hand
+ *     side, argument, return value); that context's sema_coerce then types
+ *     it against the target (an array type, else E0332), elements as
+ *     TGT_ELEM targets (nested braces recursively).
+ *   - @PLAIN ZERO and string literals synthesise TY_UNTYPED_ZERO /
+ *     TY_UNTYPED_STR and are MATERIALISED at their target (sema_coerce,
+ *     operands of == != / ternary branches, casts): the EXPR_ZERO /
+ *     EXPR_STRING node simply gets the target type (through ternaries).
+ *     No target: a string literal defaults to str (sema_default), @PLAIN
+ *     ZERO is E0332.
+ *   - CONST CONTEXTS and places: a name of a variable or global is E0316
+ *     in a const context, except where only its ADDRESS or TYPE is used:
+ *     the operand of & (through array indexes), the base of a member (.len
+ *     of an array is a constant and never evaluates its base), and the
+ *     root of a non-scalar global initialiser (an array global converted
+ *     to a slice). Sema.const_place_ok carries that permission exactly one
+ *     node down; sema_const_tree then accepts only the S36 shapes.
  */
 #ifndef ARNOLDC_SEMA_SEMA_INTERNAL_H
 #define ARNOLDC_SEMA_SEMA_INTERNAL_H
@@ -118,7 +154,28 @@ typedef struct Sema {
     uint32_t switch_depth;  /* switches enclosing it (E0508 help) */
     uint32_t next_loop_id;  /* LoopInfo.loop_id counter of the current function */
     Map labels;             /* current function: label StrId -> loop Stmt* (E0211) */
+    /* M4 */
+    const Type *t_usize;
+    const Type *t_isize;
+    const Type *t_u8;
+    const Type *t_str;      /* the TY_STR singleton */
+    const Type *t_uzero;    /* @PLAIN ZERO (pseudo) */
+    Expr *brace_ok;         /* the one EXPR_BRACE allowed to synthesise without a
+                               target right now (see "M4 ADDITIONS") */
+    bool const_place_ok;    /* const context: the expression being synthesised
+                               may name a variable / global because only its
+                               address or type is used (consumed by sema_expr) */
+    uint32_t effects_seen;  /* calls and allocations checked so far (counted
+                               so `f().len` on an array knows its base has
+                               side effects to keep, as in Go) */
+    bool array_len_ctx;     /* const context of an array length (sema_array_count):
+                               "not a compile-time constant" is E0321 there (lead
+                               decision (b)), E0316 in every other const context */
 } Sema;
+
+/* The code of a "not a compile-time constant" error in the current const
+ * context: E0321 inside an array length, E0316 elsewhere. */
+static inline DiagCode sema_nonconst_code(const Sema *s) { return s->array_len_ctx ? DIAG_E0321 : DIAG_E0316; }
 
 /* Display name of a function in legacy messages: the method name, or
  * "IT'S SHOWTIME" for main. */
@@ -127,6 +184,9 @@ static inline bool sema_stop(const Sema *s) { return diag_should_stop(&s->c->dia
 
 /* resolve.c */
 void sema_collect(Sema *s);
+/* M4: every function's FuncSig (after sema_check_globals: parameter types
+ * may use top-level constants). */
+void sema_build_sigs(Sema *s);
 /* Pass 1b (M3): every top-level constant and global, each after the
  * constants its initialiser mentions (E0213 for a cycle), otherwise in
  * source order. */
@@ -153,7 +213,11 @@ typedef enum TargetKind {
     TGT_RESULT,   /* GET YOUR ASS TO MARS x: the call's result goes into x */
     /* M3 */
     TGT_CASE,     /* MY DADDY IS v: the switch value's type */
-    TGT_BOUND     /* TWO WEEKS i: T FROM a UNTIL b: the loop variable's type */
+    TGT_BOUND,    /* TWO WEEKS i: T FROM a UNTIL b: the loop variable's type */
+    /* M4 */
+    TGT_ELEM      /* an element of a brace literal {e1, e2}: the element type
+                     (an initialiser-like slot: a string literal may fill a
+                     [N]u8 element) */
 } TargetKind;
 
 typedef struct Target {
@@ -179,12 +243,26 @@ void sema_condition(Sema *s, Expr **pe, const char *what);
  * cast operands' fallback) i64 or u64 when a literal does not fit int.
  * M3: an untyped float constant defaults to f64. */
 void sema_default(Sema *s, Expr **pe, bool wide);
-/* Resolve a type expression (E0305); NULL if unknown (TypeExpr.type too). */
+/* ---- check_decl.c (M4: type expressions) ------------------------------------- */
+/* Resolve a type expression (E0305); NULL if unknown or invalid (TypeExpr.type
+ * too). M4: the whole chain (pointers, arrays, slices, qualifiers), walked
+ * iteratively; a qualifier at the top is E0340 here (`what_quals` names
+ * the slot in the message: "a return type"). */
 const Type *sema_type_expr(Sema *s, TypeExpr *te);
+const Type *sema_type_expr_in(Sema *s, TypeExpr *te, const char *what_quals);
 /* M3: the type of a value (variable, parameter, constant, cast target):
  * sema_type_expr plus E0307 for `void` (`what` names the slot, "a
- * variable"). NULL when te is NULL; the poison type after an error. */
+ * variable"). NULL when te is NULL; the poison type after an error. M4: a
+ * top-level qualifier is E0340 (see sema_object_type). */
 const Type *sema_value_type(Sema *s, TypeExpr *te, const char *what);
+/* M4: the declared type of an OBJECT (local variable, global, parameter):
+ * as sema_value_type, but `const T` / `volatile T` at the top are allowed
+ * and kept (the result may be qualified). */
+const Type *sema_object_type(Sema *s, TypeExpr *te, const char *what);
+/* M4: a non-scalar global initialiser (pointer, array, slice, str) after
+ * conversion: is it a constant tree (sema.h S36)? Reports E0316 at the
+ * first node that is not. */
+bool sema_const_tree(Sema *s, Expr *e);
 /* M3: check *pe as a CONSTANT expression (see "M3 ADDITIONS") converted to
  * t->type, or, when t is NULL, given its inferred type (untyped int -> int,
  * untyped float -> f64). Folds it; reports E0316 when it is not constant.
@@ -210,6 +288,25 @@ void sema_check_call_stmt(Sema *s, Stmt *st);
 bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym);
 /* The source text of a span ("?" when unavailable), for messages. */
 const char *sema_span_text(Sema *s, Span sp);
+/* M4: an array length (TypeExpr array.size): a constant expression of any
+ * integer type (untyped: folded exactly at i64, or u64 when a literal needs
+ * it); E0316 not constant, E0321 not an integer or <= 0. true with *out. */
+bool sema_array_count(Sema *s, Expr **pe, uint64_t *out);
+/* M4: "`i32`", "a string literal", "`@PLAIN ZERO`" ... for messages. */
+const char *sema_tdesc(Sema *s, const Type *t);
+/* M4: synthesise *pe for a context with a target (initialiser, assignment
+ * right-hand side, argument, return value): a brace literal is allowed at
+ * the root (Sema.brace_ok); then converts it to t->type. */
+void sema_expr_to(Sema *s, Expr **pe, const Target *t);
+/* M4: is `e` (after sema) an assignable place? Reports E0324 (not a place)
+ * or E0325 (read-only: const object, *const pointee, str bytes, .len /
+ * .ptr) with notes; `what` names the statement ("assign to"). Poison: false,
+ * silently. */
+bool sema_check_writable(Sema *s, const Expr *e, const char *what);
+/* M4: the declared object a place expression designates directly (a name,
+ * through array indexes and members of arrays; NULL through a pointer or a
+ * slice), for notes and W0509. */
+const Symbol *sema_place_root(const Expr *e);
 
 /* ---- consteval.c ---------------------------------------------------------------- */
 

@@ -1,0 +1,21 @@
+// Brace literal errors (M4 decision (h)): more elements than N is E0331
+// (also in a nested row); a brace literal needs a known array target type
+// (E0332): an untyped declaration, a print argument, an operand, a scalar
+// or slice target; a string literal longer than its [N]u8 element is E0333.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE m: [2][2]i32 YOU SET US UP {{1, 2}, {3, 4, 5}}
+HEY CHRISTMAS TREE u YOU SET US UP {1, 2}
+TALK TO THE HAND {1}
+HEY CHRISTMAS TREE x: i32 YOU SET US UP {1}
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP {1, 2}
+HEY CHRISTMAS TREE w: [2][2]u8 YOU SET US UP {"ok", "toolong"}
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0331 @7
+// EXPECT-ERROR E0331 @8
+// EXPECT-ERROR E0332 @9
+// EXPECT-ERROR E0332 @10
+// EXPECT-ERROR E0332 @11
+// EXPECT-ERROR E0332 @12
+// EXPECT-ERROR E0333 @13

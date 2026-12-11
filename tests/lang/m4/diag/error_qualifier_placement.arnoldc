@@ -1,0 +1,25 @@
+// Qualifiers are allowed only at the top of a local, global or parameter
+// type, or directly on a pointee (brief note 1): an array or slice element,
+// a return type, a cast type, a constant and a counting-loop variable are
+// E0340.
+// FLAGS: --error-limit=0
+ICE TO SEE YOU K: const i32 YOU SET US UP 1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3]const i32
+HEY CHRISTMAS TREE s: []volatile u8
+HEY CHRISTMAS TREE x: i32 YOU SET US UP I'M A COP YOU IDIOT(const i32, 5)
+TWO WEEKS i: const i32 FROM 0 UNTIL 3
+CHILL
+HEY CHRISTMAS TREE ok1: const *volatile i32
+HEY CHRISTMAS TREE ok2: *const *const u8
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f(p: const *i32) GIVE THESE PEOPLE AIR const i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0340 @6
+// EXPECT-ERROR E0340 @8
+// EXPECT-ERROR E0340 @9
+// EXPECT-ERROR E0340 @10
+// EXPECT-ERROR E0340 @11
+// EXPECT-ERROR E0340 @17

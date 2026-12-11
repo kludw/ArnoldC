@@ -1,12 +1,14 @@
-// Syntax from later milestones (M4's address-of) is a clean E0199 "not
-// supported yet in this milestone" error, never a crash, and parsing goes on
-// after it; lines 10-11 (float literal, call in an expression) were E0199
-// through M2 and parse cleanly since M3. (At M0 this test used a plain legacy
-// declaration, which M1 supports; at M1 it used M2's same-line initialiser,
-// compound assignment and multi-argument print.)
+// Syntax from later milestones (M5's typed composite literal of a record)
+// is a clean E0199 "not supported yet in this milestone" error, never a
+// crash, and checking goes on after it; lines 12-13 (float literal, call in
+// an expression) were E0199 through M2 and parse cleanly since M3. (At M0
+// this test used a plain legacy declaration, which M1 supports; at M1 it
+// used M2's same-line initialiser, compound assignment and multi-argument
+// print; through M3 line 11 was M4's address-of `&x`, and M4's member access
+// on an int is a definitive E0334 since M4.)
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x YOU SET US UP 5
-TALK TO THE HAND &x
+TALK TO THE HAND Point{x, 1}
 TALK TO THE HAND 2.5
 GET TO THE CHOPPER x HERE IS MY INVITATION m(1) GET UP 1
 TALK TO THE HAND "x", x
@@ -17,4 +19,4 @@ I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a
 GIVE THESE PEOPLE AIR
 I'LL BE BACK a
 HASTA LA VISTA, BABY
-// EXPECT-ERROR E0199 @9
+// EXPECT-ERROR E0199 @11

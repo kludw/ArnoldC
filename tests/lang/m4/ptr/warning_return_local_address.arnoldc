@@ -1,0 +1,48 @@
+// W0509 (M4 decision (g), sema.h): returning the address of a local, of a
+// parameter, of an element of a local array, or a local array converted to
+// a slice warns (the object dies at the return). Returning a pointer
+// parameter, a global's address or a heap pointer does not. The dangling
+// results are never used.
+HEY CHRISTMAS TREE g: i32
+IT'S SHOWTIME
+TALK TO THE HAND *fine(&g) GET UP *global_addr() GET UP *heap()
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY addr_of_local() GIVE THESE PEOPLE AIR *i32
+    HEY CHRISTMAS TREE x: i32
+    I'LL BE BACK &x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY addr_of_param(n: i64) GIVE THESE PEOPLE AIR *i64
+    I'LL BE BACK SARAH CONNOR n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY slice_of_local() GIVE THESE PEOPLE AIR []u8
+    HEY CHRISTMAS TREE buf: [4]u8
+    I'LL BE BACK buf
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY elem_of_local() GIVE THESE PEOPLE AIR *u8
+    HEY CHRISTMAS TREE buf: [4]u8
+    I'LL BE BACK &buf[1]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fine(p: *i32) GIVE THESE PEOPLE AIR *i32
+    I'LL BE BACK p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY global_addr() GIVE THESE PEOPLE AIR *i32
+    I'LL BE BACK &g
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY heap() GIVE THESE PEOPLE AIR *i32
+    HEY CHRISTMAS TREE h: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)
+    GET TO THE CHOPPER *h HERE IS MY INVITATION 5
+    I'LL BE BACK h
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0509 @13
+// EXPECT-WARNING W0509 @17
+// EXPECT-WARNING W0509 @22
+// EXPECT-WARNING W0509 @27
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 5

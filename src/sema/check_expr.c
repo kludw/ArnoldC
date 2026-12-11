@@ -106,8 +106,17 @@ static const char *tdesc(Sema *s, const Type *t) {
     if (t->kind == TY_UNTYPED_INT) return "an untyped integer constant";
     if (t->kind == TY_UNTYPED_BOOL) return "an untyped boolean constant";
     if (t->kind == TY_UNTYPED_FLOAT) return "an untyped floating-point constant";
+    if (t->kind == TY_UNTYPED_ZERO) return "`@PLAIN ZERO`"; /* M4 */
     if (t->kind == TY_VOID) return "nothing (`void`)";
     return arena_printf(&s->c->arena, "`%s`", type_name(t));
+}
+
+const char *sema_tdesc(Sema *s, const Type *t) { return tdesc(s, t); }
+
+/* M4: an untyped string literal / @PLAIN ZERO (materialised, not wrapped). */
+static bool untyped_ref(const Type *t) { return t && (t->kind == TY_UNTYPED_STR || t->kind == TY_UNTYPED_ZERO); }
+static const char *qual_words_of(unsigned q) {
+    return q == (TQ_CONST | TQ_VOLATILE) ? "const volatile" : q == TQ_CONST ? "const" : "volatile";
 }
 
 static const char *range_str(Sema *s, const Type *t) {
@@ -681,9 +690,61 @@ static const Type *pick_default(Sema *s, const Expr *e, bool wide) {
     return pick_default2(s, e, NULL, wide);
 }
 
+/* ---- M4: string literals, @PLAIN ZERO, brace literals ------------------------------------- */
+
+/* E0332: @PLAIN ZERO (or a brace literal) where no target type decides what
+ * it is. */
+static void report_no_target(Sema *s, Expr *e) {
+    Diagnostic *dg;
+    if (e->kind == EXPR_BRACE) {
+        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs a known array type here");
+        diag_primary_label(E(s), dg, "its element type and length come from where it goes");
+        diag_help(E(s), dg, "use it where the type is written: `HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}`, "
+                            "or assign it to an array, pass it to an array parameter or return it");
+    } else {
+        dg = diag_report(E(s), DIAG_E0332, e->span, "`@PLAIN ZERO` needs a known type here");
+        diag_primary_label(E(s), dg, "the zero value of which type?");
+        diag_help(E(s), dg, "give the variable a type (`HEY CHRISTMAS TREE p: *i32 YOU SET US UP @PLAIN ZERO`), or "
+                            "compare it with a pointer");
+    }
+    e->type = s->t_poison;
+}
+
+/* Give an untyped string literal / @PLAIN ZERO (possibly under ternaries
+ * whose branches are all such) the concrete type T (S27: materialised, never
+ * wrapped). A scalar zero is a known constant. */
+static void materialize_ref(Sema *s, Expr *e, const Type *T) {
+    if (!e || !untyped_ref(e->type)) return;
+    e->type = T;
+    switch (e->kind) {
+    case EXPR_ZERO:
+        if (value_t(T)) {
+            e->cv.known = true;
+            e->cv.bits = 0;
+            e->cv.f = 0.0;
+        }
+        return;
+    case EXPR_TERNARY:
+        materialize_ref(s, e->ternary.then_, T);
+        materialize_ref(s, e->ternary.else_, T);
+        return;
+    default:
+        return;
+    }
+}
+
 void sema_default(Sema *s, Expr **pe, bool wide) {
     Expr *e = *pe;
-    if (!e || !pending(e->type)) return;
+    if (!e || !e->type) return;
+    if (e->type->kind == TY_UNTYPED_STR) { /* M4: a string literal is a str */
+        materialize_ref(s, e, s->t_str);
+        return;
+    }
+    if (e->type->kind == TY_UNTYPED_ZERO) { /* M4: no default */
+        report_no_target(s, e);
+        return;
+    }
+    if (!pending(e->type)) return;
     materialize(s, e, pick_default(s, e, wide));
 }
 
@@ -698,8 +759,24 @@ static void wrap_conv(Sema *s, Expr **pe, const Type *to) {
     *pe = c;
 }
 
+/* M4: the reason a pointer conversion needs a cast (a note on E0302). */
+static void note_pointer_mismatch(Sema *s, Diagnostic *dg, const Expr *e, const Type *from, const Type *to) {
+    unsigned qf, qt;
+    if (!type_is_ptr(from) || !type_is_ptr(to)) return;
+    qf = type_quals(from->elem);
+    qt = type_quals(to->elem);
+    if ((qf & ~qt) != 0) {
+        const Symbol *root = e->kind == EXPR_UNARY && e->unary.op == UN_ADDR ? sema_place_root(e->unary.operand) : NULL;
+        diag_note(E(s), dg, span_none(), "`%s` points to %s data; `%s` would let it be %s", type_name(from),
+                  (qf & TQ_CONST) && !(qt & TQ_CONST) ? "read-only" : "volatile", type_name(to),
+                  (qf & TQ_CONST) && !(qt & TQ_CONST) ? "written" : "accessed without `volatile`");
+        if (root && root->type && (type_quals(root->type) & qf))
+            diag_note(E(s), dg, root->decl_span, "`%s` is declared `%s`", root->name, type_name(root->type));
+    }
+}
+
 static void report_e0302(Sema *s, const Expr *e, const Target *t) {
-    const Type *from = e->type, *to = t->type;
+    const Type *from = e->type, *to = type_unqual(t->type);
     Diagnostic *dg;
     const char *ft = tdesc(s, from);
     switch (t->kind) {
@@ -722,6 +799,10 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
         dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot bound a counting loop over `%s`", ft,
                          type_name(to));
         break;
+    case TGT_ELEM:
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot be an element of type `%s`", ft,
+                         type_name(to));
+        break;
     case TGT_RESULT:
         dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to `%s`", ft, type_name(to));
         break;
@@ -734,8 +815,16 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     diag_primary_label(E(s), dg, "this is %s", ft);
     if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
     if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
+    note_pointer_mismatch(s, dg, e, from, to);
     if (from && from->kind == TY_UNTYPED_STR) {
-        diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
+        if (conv_ref_cell(from, to) == CONV_LIT_ARRAY)
+            diag_help(E(s), dg, "a string literal fills a `[N]u8` only as an initialiser; copy it element by element, "
+                                "or use a `str`");
+        else
+            diag_help(E(s), dg, "a string literal is a `str` (or a `*const u8`): its bytes are read-only");
+    } else if (from && from->kind == TY_UNTYPED_INT && type_is_ptr(to)) {
+        diag_help(E(s), dg, "for a null pointer write `@PLAIN ZERO`; for an address `I'M A COP YOU IDIOT(%s, %s)`",
+                  type_name(to), sema_span_text(s, e->span));
     } else if (from && from->kind == TY_UNTYPED_INT && type_is_bool(to)) {
         diag_help(E(s), dg, "write `@NO PROBLEMO` or `@I LIED`, or compare: `%s IT'S NOT A TUMOR 0`",
                   sema_span_text(s, e->span));
@@ -745,6 +834,15 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
         diag_help(E(s), dg, "a bool never converts to a float; cast through an integer: "
                             "`I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
                   type_name(to), sema_span_text(s, e->span));
+    } else if (type_is_ptr(from) && type_is_bool(to)) {
+        diag_help(E(s), dg, "compare with null: `%s IT'S NOT A TUMOR @PLAIN ZERO`", sema_span_text(s, e->span));
+    } else if (type_is_str(from) && type_is_ptr(to)) {
+        diag_help(E(s), dg, "a `str` is not NUL-terminated in general; its bytes are `%s.ptr`",
+                  sema_span_text(s, e->span));
+    } else if (type_is_ptr(to) && type_is_integer(from) && !conv_cast_ok(from, to)) {
+        diag_help(E(s), dg, "integers become pointers only from `usize` / `isize`: `I'M A COP YOU IDIOT(%s, "
+                            "I'M A COP YOU IDIOT(usize, %s))`",
+                  type_name(to), sema_span_text(s, e->span));
     } else if (conv_cast_ok(from, to)) {
         diag_help(E(s), dg, "convert explicitly: `I'M A COP YOU IDIOT(%s, %s)`", type_name(to),
                   sema_span_text(s, e->span));
@@ -753,10 +851,87 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     }
 }
 
+/* M4 'A' ([N]T -> []T): only from an array place that may be written
+ * through the slice (S27): E0335 for a temporary, E0325 for a const (or
+ * volatile) array. */
+static bool array_place_ok(Sema *s, const Expr *e) {
+    Diagnostic *dg;
+    if (!(e->place & PL_PLACE)) {
+        dg = diag_report(E(s), DIAG_E0335, e->span, "cannot make a slice of a temporary array");
+        diag_primary_label(E(s), dg, "this `%s` is not stored in a variable", type_name(e->type));
+        diag_help(E(s), dg, "store it in a variable first, then slice that");
+        return false;
+    }
+    if (e->place & (PL_READONLY | PL_VOLATILE)) {
+        const Symbol *root = sema_place_root(e);
+        dg = diag_report(E(s), DIAG_E0325, e->span, "cannot make a slice of a %s array",
+                         e->place & PL_READONLY ? "read-only" : "volatile");
+        diag_primary_label(E(s), dg, e->place & PL_READONLY ? "a `[]T` would allow writing its elements"
+                                                             : "a `[]T` would access it without `volatile`");
+        if (root) diag_note(E(s), dg, root->decl_span, "`%s` is declared `%s`", root->name, type_name(root->type));
+        diag_help(E(s), dg, "index the array directly, or copy it into a variable that is not qualified");
+        return false;
+    }
+    return true;
+}
+
+/* A brace literal converted to its target type (S34). */
+static void check_brace(Sema *s, Expr *e, const Target *t, const Type *to) {
+    size_t i, n = vec_len(e->brace.elems);
+    Target et;
+    Diagnostic *dg;
+    if (!to || type_is_poison(to)) {
+        e->type = s->t_poison;
+        return;
+    }
+    if (!type_is_array(to)) {
+        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs an array type, not %s", tdesc(s, to));
+        diag_primary_label(E(s), dg, "brace literals build arrays");
+        if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
+        if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
+        if (type_is_slice(to) && n > 0)
+            diag_help(E(s), dg, "fill an array variable (`a: [%zu]%s YOU SET US UP {...}`) and use it as the slice", n,
+                      type_name(to->elem));
+        else if (type_is_slice(to))
+            diag_help(E(s), dg, "an empty slice is `@PLAIN ZERO`");
+        e->type = s->t_poison;
+        return;
+    }
+    if (n > to->count) {
+        dg = diag_report(E(s), DIAG_E0331, e->brace.elems[to->count]->span,
+                         "too many elements for `%s`: %zu given, %llu expected at most", type_name(to), n,
+                         (unsigned long long)to->count);
+        diag_primary_label(E(s), dg, "element %llu is beyond the end", (unsigned long long)to->count + 1u);
+        if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
+        diag_help(E(s), dg, "fewer elements than the length are zero-filled; more are an error");
+        e->type = s->t_poison;
+        return;
+    }
+    memset(&et, 0, sizeof et);
+    et.kind = TGT_ELEM;
+    et.type = to->elem;
+    et.span = span_none();
+    for (i = 0; i < n; i++) sema_expr_to(s, &e->brace.elems[i], &et);
+    e->type = to;
+}
+
+void sema_expr_to(Sema *s, Expr **pe, const Target *t) {
+    Expr *saved = s->brace_ok;
+    if (!*pe) return;
+    s->brace_ok = *pe;
+    sema_expr(s, *pe);
+    s->brace_ok = saved;
+    sema_coerce(s, pe, t);
+}
+
 void sema_coerce(Sema *s, Expr **pe, const Target *t) {
     Expr *e = *pe;
-    const Type *from, *to = t->type;
+    const Type *from, *to = type_unqual(t->type);
     if (!e) return;
+    if (e->kind == EXPR_BRACE && !e->type) { /* M4: allowed by sema_expr_to */
+        check_brace(s, e, t, to);
+        return;
+    }
     from = e->type;
     if (!from || !to || type_is_poison(from) || type_is_poison(to)) return;
     if (from == to) return;
@@ -765,7 +940,41 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
         else report_e0302(s, e, t);
         return;
     }
-    if (value_t(from) && conv_implicit(from, to)) {
+    if (from->kind == TY_UNTYPED_ZERO) { /* M4 'Z' */
+        if (type_is_value(to)) materialize_ref(s, e, to);
+        else report_e0302(s, e, t);
+        return;
+    }
+    if (from->kind == TY_UNTYPED_STR) { /* M4 'L' 'P' 'N' */
+        ConvCell c = conv_ref_cell(from, to);
+        if (c == CONV_LIT_STR || c == CONV_LIT_PTR) {
+            materialize_ref(s, e, to);
+            return;
+        }
+        if (c == CONV_LIT_ARRAY && e->kind == EXPR_STRING && (t->kind == TGT_INIT || t->kind == TGT_ELEM)) {
+            if (e->str_lit.len > to->count) {
+                Diagnostic *dg = diag_report(E(s), DIAG_E0333, e->span,
+                                             "string literal of %zu bytes does not fit in `%s`", e->str_lit.len,
+                                             type_name(to));
+                diag_primary_label(E(s), dg, "%zu bytes", e->str_lit.len);
+                if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this holds %llu",
+                                                       (unsigned long long)to->count);
+                diag_help(E(s), dg, "use `[%zu]u8` (or one more for a trailing NUL), or a `str`", e->str_lit.len);
+                e->type = s->t_poison;
+                return;
+            }
+            materialize_ref(s, e, to);
+            return;
+        }
+        report_e0302(s, e, t);
+        return;
+    }
+    if (conv_implicit(from, to)) {
+        ConvCell c = conv_ref_cell(from, to);
+        if (c == CONV_ARRAY_SLICE && !array_place_ok(s, e)) {
+            e->type = s->t_poison;
+            return;
+        }
         wrap_conv(s, pe, to);
         return;
     }
@@ -777,7 +986,11 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
 static void to_operand(Sema *s, Expr **pe, const Type *to) {
     Expr *e = *pe;
     if (!e || !e->type || !to || type_is_poison(e->type) || type_is_poison(to)) return;
-    if (pending(to)) return; /* still pending */
+    if (pending(to) || untyped_ref(to)) return; /* still pending */
+    if (untyped_ref(e->type)) { /* M4: @PLAIN ZERO next to a pointer, a literal next to a str */
+        materialize_ref(s, e, to);
+        return;
+    }
     if (pending(e->type)) {
         materialize(s, e, to);
         return;
@@ -803,19 +1016,25 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what) {
         wrap_conv(s, pe, s->t_bool);
         return;
     }
-    if (type_is_integer(t)) {
+    if (type_is_integer(t) || type_is_ptr(t)) { /* M4: a pointer is true unless null */
         wrap_conv(s, pe, s->t_bool);
+        return;
+    }
+    if (t->kind == TY_UNTYPED_ZERO) {
+        report_no_target(s, e);
         return;
     }
     {
         Diagnostic *dg = diag_report(E(s), cond ? DIAG_E0306 : DIAG_E0303, e->span,
-                                     cond ? "%s needs a condition of type `bool` or an integer, not %s"
-                                          : "%s needs a `bool` or integer operand, not %s",
+                                     cond ? "%s needs a condition of type `bool`, an integer or a pointer, not %s"
+                                          : "%s needs a `bool`, integer or pointer operand, not %s",
                                      what, tdesc(s, t));
         diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
         if (type_is_float(t) || untyped_float(t))
             diag_help(E(s), dg, "floats are not truth values; compare explicitly: `%s IT'S NOT A TUMOR 0.0`",
                       sema_span_text(s, e->span));
+        else if (type_is_slice(t) || type_is_str(t))
+            diag_help(E(s), dg, "test its length: `%s.len IT'S NOT A TUMOR 0`", sema_span_text(s, e->span));
         e->type = s->t_poison;
     }
 }
@@ -825,42 +1044,6 @@ void sema_condition(Sema *s, Expr **pe, const char *what) {
     sema_expr(s, *pe);
     sema_to_bool(s, pe, true, what);
     sema_fold(s, *pe);
-}
-
-/* ---- types ------------------------------------------------------------------------------------- */
-
-const Type *sema_type_expr(Sema *s, TypeExpr *te) {
-    const Type *t;
-    if (!te) return NULL;
-    t = type_lookup(s->tt, te->name.name);
-    te->type = t;
-    if (!t && te->name.name) {
-        static const char *const names[] = {"i8",  "i16",   "i32", "i64",  "isize", "u8",  "u16",
-                                            "u32", "u64",   "usize", "int", "bool", "f32", "f64"};
-        StrId cands[sizeof names / sizeof names[0]];
-        size_t i;
-        StrId sug;
-        Diagnostic *dg = diag_report(E(s), DIAG_E0305, te->span, "unknown type `%s`", te->name.name);
-        for (i = 0; i < sizeof names / sizeof names[0]; i++) cands[i] = intern_cstr(&s->c->strs, names[i]);
-        sug = suggest_name(te->name.name, cands, sizeof names / sizeof names[0]);
-        diag_primary_label(E(s), dg, "not a type");
-        if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
-        else diag_help(E(s), dg, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32), bool, f32 and f64");
-    }
-    return t;
-}
-
-const Type *sema_value_type(Sema *s, TypeExpr *te, const char *what) {
-    const Type *t;
-    if (!te) return NULL;
-    t = sema_type_expr(s, te);
-    if (!t) return s->t_poison;
-    if (type_is_void(t)) {
-        Diagnostic *dg = diag_report(E(s), DIAG_E0307, te->span, "`void` is not a value type: %s cannot be `void`", what);
-        diag_primary_label(E(s), dg, "only a function's return type can be `void`");
-        return s->t_poison;
-    }
-    return t;
 }
 
 /* ---- names ------------------------------------------------------------------------------------ */
@@ -926,7 +1109,14 @@ Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
         return NULL;
     }
     e->sym = sym;
-    e->type = sym->type ? sym->type : s->t_poison;
+    /* M4 (S26): an expression's type is unqualified; the object's qualifiers
+     * are its place flags (S28) */
+    e->type = sym->type ? type_unqual(sym->type) : s->t_poison;
+    e->place = PL_NONE;
+    if (sym->kind == SYM_VAR || sym->kind == SYM_PARAM || sym->kind == SYM_GLOBAL) {
+        unsigned q = type_quals(sym->type);
+        e->place = (uint8_t)(PL_PLACE | (q & TQ_CONST ? PL_READONLY : 0) | (q & TQ_VOLATILE ? PL_VOLATILE : 0));
+    }
     if (read) {
         sym->used = true;
         if (sym->kind == SYM_VAR && !sema_block_is_open(s, sym->block_id)) sym->read_outside_block = true;
@@ -952,6 +1142,24 @@ static const Type *mix_suggestion(Sema *s, const Type *a, const Type *b) {
     return u;
 }
 
+/* Two pointers to the same type (or one to void) that differ only in their
+ * pointee's qualifiers: `*const T` and `*volatile T` meet at `*const
+ * volatile T` (C11 6.5.8 / 6.5.9 / 6.5.15 composite type), so they compare,
+ * subtract and join in `IF IT BLEEDS`. NULL when that does not apply (conv's
+ * own table already decides every other pair). */
+static const Type *ptr_qual_join(Sema *s, const Type *a, const Type *b) {
+    const Type *ua, *ub, *base;
+    if (!type_is_ptr(a) || !type_is_ptr(b) || !a->elem || !b->elem) return NULL;
+    if (type_quals(a->elem) == type_quals(b->elem)) return NULL;
+    ua = type_unqual(a->elem);
+    ub = type_unqual(b->elem);
+    if (ua == ub) base = ua;
+    else if (type_is_void(ua) && !type_is_void(ub)) base = ua;
+    else if (type_is_void(ub) && !type_is_void(ua)) base = ub;
+    else return NULL;
+    return type_ptr(s->c, type_qualified(s->c, base, type_quals(a->elem) | type_quals(b->elem)));
+}
+
 static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, Expr *l, Expr *r, bool bad_rhs,
                                  const char *ctx) {
     const char *ot = op_text(s, op_span, op);
@@ -962,8 +1170,28 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
         diag_primary_label(E(s), dg, "this is %s", tdesc(s, bad->type));
         if (type_is_bool(bad->type))
             diag_help(E(s), dg, "convert it first: `I'M A COP YOU IDIOT(i32, %s)`", sema_span_text(s, bad->span));
-        else if (bad->type && bad->type->kind == TY_UNTYPED_STR)
-            diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
+        else if (type_is_void_ptr(bad->type) && (op == BIN_ADD || op == BIN_SUB))
+            diag_help(E(s), dg, "`*void` has no element size; cast it first: `I'M A COP YOU IDIOT(*u8, %s)`",
+                      sema_span_text(s, bad->span));
+        else if (type_is_ptr(bad->type))
+            diag_help(E(s), dg, "pointers support `+` / `-` with an integer, `-` of two pointers and comparisons");
+        else if (bad->type && bad->type->kind == TY_UNTYPED_ZERO)
+            diag_help(E(s), dg, "`@PLAIN ZERO` is an operand only of `==` / `!=` next to a pointer");
+        return;
+    }
+    if (err == DIAG_E0336) { /* M4 */
+        const Expr *agg = type_is_aggregate(l->type) || (l->type && l->type->kind == TY_UNTYPED_STR) ? l : r;
+        dg = diag_report(E(s), DIAG_E0336, op_span, "`%s` cannot compare %s", ot, tdesc(s, agg->type));
+        diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
+        diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
+        diag_note(E(s), dg, span_none(), "arrays, slices and `str` have no built-in comparison");
+        diag_help(E(s), dg, "compare their lengths and elements in a loop (byte comparison of strings comes with "
+                            "std/str.eq)");
+        return;
+    }
+    if (err == DIAG_E0332) { /* M4: @PLAIN ZERO on both sides */
+        dg = diag_report(E(s), DIAG_E0332, op_span, "`%s` of two `@PLAIN ZERO`s: neither side has a type", ot);
+        diag_primary_label(E(s), dg, "the zero value of which type?");
         return;
     }
     if (err == DIAG_E0315) {
@@ -996,7 +1224,18 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
                      ctx ? ctx : arena_printf(&s->c->arena, "`%s`", ot), tdesc(s, l->type), tdesc(s, r->type));
     diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
     diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
-    diag_help(E(s), dg, "convert one operand with `I'M A COP YOU IDIOT(T, ...)`");
+    if ((type_is_ptr(l->type) && !type_is_ptr(r->type)) || (type_is_ptr(r->type) && !type_is_ptr(l->type)))
+        diag_help(E(s), dg, "to test for null compare with `@PLAIN ZERO`; to compare addresses as numbers cast the "
+                            "pointer: `I'M A COP YOU IDIOT(usize, p)`");
+    else if (type_is_ptr(l->type) && type_is_ptr(r->type) && l->type->elem && r->type->elem) {
+        /* the suggested cast keeps every qualifier of both pointees */
+        const Type *to = type_ptr(s->c, type_qualified(s->c, type_unqual(l->type->elem),
+                                                       type_quals(l->type->elem) | type_quals(r->type->elem)));
+        diag_help(E(s), dg, "pointers to different types do not mix; cast one: `I'M A COP YOU IDIOT(%s, %s)`",
+                  type_name(to), sema_span_text(s, r->span));
+    }
+    else
+        diag_help(E(s), dg, "convert one operand with `I'M A COP YOU IDIOT(T, ...)`");
 }
 
 /* Default type of a pending operand whose operator's result is concrete
@@ -1033,8 +1272,12 @@ static const Type *check_binary(Sema *s, Expr *e) {
     if (type_is_poison(lt) || type_is_poison(rt)) return s->t_poison;
     if (k == OPC_NONE) return s->t_poison;
     if (!conv_binary(s->tt, op, lt, rt, &ty, &err, &bad_rhs)) {
-        report_operand_error(s, err, e->binary.op_span, op, e->binary.lhs, e->binary.rhs, bad_rhs, NULL);
-        return s->t_poison;
+        /* M4: *const T vs *volatile T meet at *const volatile T */
+        const Type *j = (k == OPC_EQ || k == OPC_REL || op == BIN_SUB) ? ptr_qual_join(s, lt, rt) : NULL;
+        if (!j || !conv_binary(s->tt, op, j, j, &ty, NULL, NULL)) {
+            report_operand_error(s, err, e->binary.op_span, op, e->binary.lhs, e->binary.rhs, bad_rhs, NULL);
+            return s->t_poison;
+        }
     }
     if (k == OPC_LOGICAL) {
         const char *ot = arena_printf(&s->c->arena, "`%s`", op_text(s, e->binary.op_span, op));
@@ -1066,16 +1309,94 @@ static const Type *check_binary(Sema *s, Expr *e) {
     return ty.result;
 }
 
+/* ---- M4: address-of and dereference ----------------------------------------------------- */
+
+/* E0324: `e` has no address / cannot be assigned. `what` is the attempted
+ * operation ("take the address of", "assign to"). */
+static void report_not_place(Sema *s, const Expr *e, const char *what) {
+    Diagnostic *dg;
+    const char *txt = sema_span_text(s, e->span);
+    if (e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_CONST) {
+        dg = diag_report(E(s), DIAG_E0324, e->span, "cannot %s constant `%s`", what, e->sym->name);
+        diag_primary_label(E(s), dg, "an `ICE TO SEE YOU` constant is a value, not an object");
+        diag_note(E(s), dg, e->sym->decl_span, "`%s` declared here", e->sym->name);
+        diag_help(E(s), dg, "declare it with `HEY CHRISTMAS TREE` to give it storage");
+        return;
+    }
+    dg = diag_report(E(s), DIAG_E0324, e->span, "cannot %s `%s`: it is not a place", what, txt);
+    switch (e->kind) {
+    case EXPR_INT: case EXPR_FLOAT: case EXPR_BOOL: case EXPR_ZERO: case EXPR_BRACE:
+        diag_primary_label(E(s), dg, "a literal has no storage");
+        break;
+    case EXPR_STRING:
+        diag_primary_label(E(s), dg, "a string literal is already a `str` / `*const u8`");
+        break;
+    case EXPR_CALL:
+        diag_primary_label(E(s), dg, "a call's result is a temporary");
+        diag_help(E(s), dg, "store it in a variable first");
+        break;
+    case EXPR_SLICE:
+        diag_primary_label(E(s), dg, "a slice expression is a temporary `{ptr, len}` value");
+        break;
+    case EXPR_INDEX:
+        diag_primary_label(E(s), dg, "an element of a temporary array");
+        diag_help(E(s), dg, "store the array in a variable first");
+        break;
+    default:
+        diag_primary_label(E(s), dg, "this value is a temporary");
+        break;
+    }
+}
+
+/* &e (S28): e must be a place; the pointee keeps its qualifiers. */
+static const Type *check_addr(Sema *s, Expr *e) {
+    Expr *o = e->unary.operand;
+    const Type *t;
+    unsigned q;
+    s->const_place_ok = s->const_ctx; /* `&g` in a global initialiser */
+    t = sema_expr(s, o);
+    s->const_place_ok = false;
+    if (type_is_poison(t)) return s->t_poison;
+    if (!(o->place & PL_PLACE)) {
+        report_not_place(s, o, "take the address of");
+        return s->t_poison;
+    }
+    q = (o->place & PL_READONLY ? TQ_CONST : 0u) | (o->place & PL_VOLATILE ? TQ_VOLATILE : 0u);
+    return type_ptr(s->c, type_qualified(s->c, t, q));
+}
+
+/* *p (S28): p a pointer to a non-void type; a place with the pointee's
+ * qualifiers. */
+static const Type *check_deref(Sema *s, Expr *e) {
+    Expr *o = e->unary.operand;
+    const Type *t = sema_expr(s, o);
+    OpTyping ty;
+    DiagCode err = DIAG_E0327;
+    if (type_is_poison(t)) return s->t_poison;
+    if (!conv_unary(s->tt, UN_DEREF, t, &ty, &err)) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0327, o->span, "cannot dereference %s", tdesc(s, t));
+        diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
+        if (type_is_void_ptr(t))
+            diag_help(E(s), dg, "`*void` points to no particular type; cast it first: `I'M A COP YOU IDIOT(*u8, %s)`",
+                      sema_span_text(s, o->span));
+        else if (type_is_array(t) || type_is_slice(t) || type_is_str(t))
+            diag_help(E(s), dg, "index it instead: `%s[0]`", sema_span_text(s, o->span));
+        return s->t_poison;
+    }
+    {
+        unsigned q = type_quals(t->elem);
+        e->place = (uint8_t)(PL_PLACE | (q & TQ_CONST ? PL_READONLY : 0) | (q & TQ_VOLATILE ? PL_VOLATILE : 0));
+    }
+    return ty.result;
+}
+
 static const Type *check_unary(Sema *s, Expr *e) {
     const Type *ot;
     OpTyping ty;
     DiagCode err = DIAG_E0303;
     if (!e->unary.operand) return s->t_poison;
-    if (e->unary.op == UN_ADDR || e->unary.op == UN_DEREF) {
-        /* the parser reports E0199 for these (pointers are M4) */
-        sema_expr(s, e->unary.operand);
-        return s->t_poison;
-    }
+    if (e->unary.op == UN_ADDR) return check_addr(s, e);
+    if (e->unary.op == UN_DEREF) return check_deref(s, e);
     ot = sema_expr(s, e->unary.operand);
     if (type_is_poison(ot)) return s->t_poison;
     if (e->unary.op == UN_NOT) {
@@ -1103,20 +1424,35 @@ static const Type *check_ternary(Sema *s, Expr *e) {
     a = sema_expr(s, e->ternary.then_);
     b = sema_expr(s, e->ternary.else_);
     if (type_is_poison(a) || type_is_poison(b) || type_is_poison(e->ternary.cond->type)) return s->t_poison;
-    if (a->kind == TY_UNTYPED_STR || b->kind == TY_UNTYPED_STR) {
-        Expr *bad = a->kind == TY_UNTYPED_STR ? e->ternary.then_ : e->ternary.else_;
-        Diagnostic *dg = diag_report(E(s), DIAG_E0303, bad->span, "a ternary cannot choose a string literal");
-        diag_primary_label(E(s), dg, "this is a string literal");
-        diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4); use an if/else");
-        return s->t_poison;
+    /* M4: string literals choose as `str` values */
+    if (a->kind == TY_UNTYPED_STR && (b->kind == TY_UNTYPED_STR || type_is_str(b))) {
+        materialize_ref(s, e->ternary.then_, s->t_str);
+        a = s->t_str;
+    }
+    if (b->kind == TY_UNTYPED_STR && type_is_str(a)) {
+        materialize_ref(s, e->ternary.else_, s->t_str);
+        b = s->t_str;
     }
     common = conv_common(s->tt, a, b, &err);
+    if (!common) common = ptr_qual_join(s, a, b); /* M4: *const T / *volatile T */
+    if (!common) {
+        /* M4: an array place and a slice of its element type meet at the
+         * slice (the implicit [N]T -> []T of the array branch, which must
+         * be a place, as in any other conversion: E0335 / E0325) */
+        Expr *arr = NULL;
+        if (type_is_slice(b) && conv_ref_cell(a, b) == CONV_ARRAY_SLICE) arr = e->ternary.then_;
+        else if (type_is_slice(a) && conv_ref_cell(b, a) == CONV_ARRAY_SLICE) arr = e->ternary.else_;
+        if (arr) {
+            if (!array_place_ok(s, arr)) return s->t_poison;
+            common = type_is_slice(a) ? a : b;
+        }
+    }
     if (!common) {
         report_operand_error(s, err, e->ternary.else_span, BIN_NONE, e->ternary.then_, e->ternary.else_, false,
                              "the branches of `IF IT BLEEDS`");
         return s->t_poison;
     }
-    if (pending(common)) return common; /* pending */
+    if (pending(common) || untyped_ref(common)) return common; /* pending (M4: two @PLAIN ZEROs) */
     to_operand(s, &e->ternary.then_, common);
     to_operand(s, &e->ternary.else_, common);
     return common;
@@ -1128,21 +1464,39 @@ static const Type *check_cast(Sema *s, Expr *e) {
     from = sema_expr(s, e->cast.operand);
     if (!to || type_is_poison(to)) return s->t_poison;
     if (type_is_poison(from)) return to;
-    if (!value_t(to) || !conv_cast_ok(from, to)) {
+    if (!type_is_value(to) || !conv_cast_ok(from, to)) {
         Diagnostic *dg = diag_report(E(s), DIAG_E0304, e->span, "invalid cast from %s to `%s`", tdesc(s, from),
                                      type_name(to));
         diag_label(E(s), dg, e->cast.operand->span, "this is %s", tdesc(s, from));
         if (from->kind == TY_UNTYPED_STR)
-            diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
+            diag_help(E(s), dg, "a string literal is a `str` or a `*const u8`; its bytes are read-only");
         else if (type_is_bool(to) && (type_is_float(from) || untyped_float(from)))
             diag_help(E(s), dg, "floats are not truth values; compare: `%s IT'S NOT A TUMOR 0.0`",
                       sema_span_text(s, e->cast.operand->span));
         else if (type_is_float(to) && (type_is_bool(from) || from->kind == TY_UNTYPED_BOOL))
             diag_help(E(s), dg, "cast through an integer: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
                       type_name(to), sema_span_text(s, e->cast.operand->span));
+        else if (type_is_ptr(from) && type_is_bool(to))
+            diag_help(E(s), dg, "compare with null: `%s IT'S NOT A TUMOR @PLAIN ZERO`",
+                      sema_span_text(s, e->cast.operand->span));
+        else if (type_is_ptr(from) && type_is_numeric(to))
+            diag_help(E(s), dg, "a pointer converts only to `usize` / `isize`: `I'M A COP YOU IDIOT(%s, "
+                                "I'M A COP YOU IDIOT(usize, %s))`",
+                      type_name(to), sema_span_text(s, e->cast.operand->span));
+        else if (type_is_ptr(to) && type_is_numeric(from))
+            diag_help(E(s), dg, "only `usize` / `isize` convert to a pointer: `I'M A COP YOU IDIOT(%s, "
+                                "I'M A COP YOU IDIOT(usize, %s))`",
+                      type_name(to), sema_span_text(s, e->cast.operand->span));
+        else if (type_is_str(from) && type_is_slice(to))
+            diag_help(E(s), dg, "a `str`'s bytes are read-only; copy them into a `[]u8`");
+        else if (type_is_slice(from) && type_is_ptr(to))
+            diag_help(E(s), dg, "a slice's pointer is `%s.ptr`", sema_span_text(s, e->cast.operand->span));
         return to;
     }
-    if (untyped_float(from)) {
+    if (untyped_ref(from)) {
+        /* M4: @PLAIN ZERO / a string literal at the cast's type ('Z' 'L' 'P') */
+        materialize_ref(s, e->cast.operand, to);
+    } else if (untyped_float(from)) {
         /* to a float: the constant at that type (one rounding); to an
          * integer: as f64, then saturating (§4.2) */
         materialize(s, e->cast.operand, type_is_float(to) ? to : s->t_f64);
@@ -1153,12 +1507,20 @@ static const Type *check_cast(Sema *s, Expr *e) {
          * exactly as an integer, converted once (`I'M A COP YOU IDIOT(f64,
          * 1 << 70)` is 2^70, `(f64, 1 / 0)` is E0316) */
         materialize(s, e->cast.operand, to);
+    } else if (from->kind == TY_UNTYPED_INT && type_is_ptr(to)) {
+        /* M4 'U': an integer constant becomes an address as a usize (S27) */
+        materialize(s, e->cast.operand, s->t_usize);
     } else if (from->kind == TY_UNTYPED_INT) {
         /* to an integer: the constant is taken as i64 (u64 if it needs it),
          * then converted like any value: I'M A COP YOU IDIOT(u8, 300) is 44 */
         const Type *i64 = type_scalar(s->tt, TY_I64), *u64 = type_scalar(s->tt, TY_U64);
         materialize(s, e->cast.operand, leaves_fit(s, e->cast.operand, i64) ? i64
                                         : leaves_fit(s, e->cast.operand, u64) ? u64 : i64);
+    } else if (conv_ref_cell(from, to) == CONV_ARRAY_SLICE) {
+        /* M4 'A' by cast: the same EXPR_CONV as the implicit conversion
+         * (S27), so the cast itself is an identity */
+        if (!array_place_ok(s, e->cast.operand)) return s->t_poison;
+        wrap_conv(s, &e->cast.operand, to);
     }
     return to;
 }
@@ -1195,10 +1557,337 @@ static const Type *not_an_operand(Sema *s, const Expr *e) {
     return s->t_poison;
 }
 
+/* ---- M4: indexing, slicing, members, heap ------------------------------------------------- */
+
+/* An index, slice bound or allocation count (S30): any concrete integer
+ * type, never converted; an untyped constant becomes i64 (u64 when a
+ * literal needs it). false after an error (reported). */
+static bool index_operand(Sema *s, Expr **pe, const char *what) {
+    const Type *t = sema_expr(s, *pe);
+    Diagnostic *dg;
+    if (type_is_poison(t)) return false;
+    if (t && t->kind == TY_UNTYPED_INT) {
+        materialize(s, *pe, int_tree_type(s, *pe));
+        return !type_is_poison((*pe)->type);
+    }
+    if (type_is_integer(t)) return true;
+    dg = diag_report(E(s), DIAG_E0302, (*pe)->span, "mismatched types: %s must be an integer, not %s", what, tdesc(s, t));
+    diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
+    if (type_is_bool(t) || type_is_float(t) || untyped_float(t) || (t && t->kind == TY_UNTYPED_BOOL))
+        diag_help(E(s), dg, "convert it: `I'M A COP YOU IDIOT(usize, %s)`", sema_span_text(s, (*pe)->span));
+    (*pe)->type = s->t_poison;
+    return false;
+}
+
+/* The value of a known index / bound as an exact integer. */
+static Exact known_value(const Expr *e) { return exact_of_bits(e->type, e->cv.bits); }
+
+/* E0328 for indexing / slicing a type that cannot be. */
+static void report_not_indexable(Sema *s, const Expr *base, Span at, bool slice) {
+    const Type *t = base->type;
+    Diagnostic *dg = diag_report(E(s), DIAG_E0328, at, "cannot %s %s", slice ? "slice" : "index", tdesc(s, t));
+    diag_label(E(s), dg, base->span, "this is %s", tdesc(s, t));
+    if (type_is_void_ptr(t))
+        diag_help(E(s), dg, "`*void` has no element type; cast it first: `I'M A COP YOU IDIOT(*u8, %s)`",
+                  sema_span_text(s, base->span));
+    else
+        diag_help(E(s), dg, "arrays `[N]T`, slices `[]T`, `str` and pointers `*T` can be %s",
+                  slice ? "sliced" : "indexed");
+}
+
+/* a[i] (S30). */
+static const Type *check_index(Sema *s, Expr *e) {
+    Expr *b = e->index.base;
+    const Type *bt;
+    bool ok, lit = false;
+    size_t lit_len = 0;
+    if (!b || !e->index.index) return s->t_poison;
+    s->const_place_ok = s->const_ctx; /* `&g[2]` in a global initialiser */
+    bt = sema_expr(s, b);
+    s->const_place_ok = false;
+    if (bt && bt->kind == TY_UNTYPED_STR) { /* "abc"[1]: its length is known */
+        lit = b->kind == EXPR_STRING;
+        lit_len = lit ? b->str_lit.len : 0;
+        materialize_ref(s, b, s->t_str);
+        bt = s->t_str;
+    }
+    ok = index_operand(s, &e->index.index, "an index");
+    if (type_is_poison(bt) || !ok) return s->t_poison;
+    if (bt->kind == TY_SLICE || bt->kind == TY_STR) {
+        /* a known index that can never be in range: E0329 in every mode
+         * (negative, or past the end of a string literal) */
+        Expr *ix = e->index.index;
+        fold_here(s, ix);
+        if (ix->cv.known) {
+            Exact v = known_value(ix);
+            if (v.neg || (lit && v.mag >= lit_len)) {
+                Diagnostic *dg = diag_report(E(s), DIAG_E0329, ix->span, "index %s is out of range for %s",
+                                             exact_str(&s->c->arena, v), lit ? "this string literal" : tdesc(s, bt));
+                if (v.neg) diag_primary_label(E(s), dg, "an index is never negative");
+                else if (lit_len == 0) diag_primary_label(E(s), dg, "the literal has no bytes");
+                else
+                    diag_primary_label(E(s), dg, "the valid indexes are 0 to %llu",
+                                       (unsigned long long)(lit_len - 1u));
+                if (lit) diag_label(E(s), dg, b->span, "this literal is %llu bytes long", (unsigned long long)lit_len);
+                else diag_label(E(s), dg, b->span, "this is %s", tdesc(s, bt));
+                return s->t_poison;
+            }
+        }
+    }
+    switch (bt->kind) {
+    case TY_ARRAY: {
+        Expr *ix = e->index.index;
+        fold_here(s, ix);
+        if (ix->cv.known) {
+            Exact v = known_value(ix);
+            if (v.neg || v.mag >= bt->count) {
+                Diagnostic *dg = diag_report(E(s), DIAG_E0329, ix->span, "index %s is out of range for `%s`",
+                                             exact_str(&s->c->arena, v), type_name(bt));
+                diag_primary_label(E(s), dg, "the valid indexes are 0 to %llu", (unsigned long long)(bt->count - 1u));
+                diag_label(E(s), dg, b->span, "this is `%s`", type_name(bt));
+                return s->t_poison;
+            }
+            e->index.check = ACHK_NONE;
+        } else {
+            e->index.check = ACHK_BOUNDS;
+        }
+        e->place = b->place; /* an element of an array place is a place like it */
+        return bt->elem;
+    }
+    case TY_SLICE:
+        e->index.check = ACHK_BOUNDS;
+        e->place = PL_PLACE;
+        return bt->elem;
+    case TY_STR:
+        e->index.check = ACHK_BOUNDS;
+        e->place = PL_PLACE | PL_READONLY; /* str bytes are read-only */
+        return s->t_u8;
+    case TY_PTR:
+        if (type_is_void_ptr(bt)) break;
+        e->index.check = ACHK_POINTER;
+        {
+            unsigned q = type_quals(bt->elem);
+            e->place = (uint8_t)(PL_PLACE | (q & TQ_CONST ? PL_READONLY : 0) | (q & TQ_VOLATILE ? PL_VOLATILE : 0));
+        }
+        return type_unqual(bt->elem);
+    default:
+        break;
+    }
+    report_not_indexable(s, b, e->index.lbracket, false);
+    return s->t_poison;
+}
+
+/* a[lo:hi] (S32). */
+static const Type *check_slice(Sema *s, Expr *e) {
+    Expr *b = e->slice.base, *lo, *hi;
+    const Type *bt;
+    bool ok = true, have_lo, have_hi, has_cap = false;
+    uint64_t cap = 0; /* the known length: an array's N, a string literal's bytes */
+    Exact vlo, vhi;
+    if (!b) return s->t_poison;
+    s->const_place_ok = s->const_ctx;
+    bt = sema_expr(s, b);
+    s->const_place_ok = false;
+    if (bt && bt->kind == TY_UNTYPED_STR) {
+        if (b->kind == EXPR_STRING) {
+            has_cap = true;
+            cap = b->str_lit.len;
+        }
+        materialize_ref(s, b, s->t_str);
+        bt = s->t_str;
+    }
+    if (e->slice.lo) ok = index_operand(s, &e->slice.lo, "a slice bound") && ok;
+    if (e->slice.hi) ok = index_operand(s, &e->slice.hi, "a slice bound") && ok;
+    if (type_is_poison(bt) || !ok) return s->t_poison;
+    lo = e->slice.lo;
+    hi = e->slice.hi;
+    if (lo) fold_here(s, lo);
+    if (hi) fold_here(s, hi);
+    e->slice.check = ACHK_BOUNDS;
+    if (type_is_ptr(bt) && !type_is_void_ptr(bt)) {
+        Diagnostic *dg;
+        if (!lo || !hi) {
+            dg = diag_report(E(s), DIAG_E0328, e->slice.colon_span,
+                             "slicing a pointer needs both bounds: `%s[lo:hi]`", sema_span_text(s, b->span));
+            diag_primary_label(E(s), dg, "a pointer has no length to default to");
+            diag_help(E(s), dg, "write the bounds: `%s[0:n]`", sema_span_text(s, b->span));
+            return s->t_poison;
+        }
+        if (type_quals(bt->elem)) {
+            dg = diag_report(E(s), DIAG_E0325, e->slice.lbracket, "cannot slice `%s`: a `[]T` would drop `%s`",
+                             type_name(bt), qual_words_of(type_quals(bt->elem)));
+            diag_label(E(s), dg, b->span, "this is `%s`", type_name(bt));
+            diag_help(E(s), dg, "slice elements are never qualified; cast the pointer first if writing is intended");
+            return s->t_poison;
+        }
+        e->slice.check = ACHK_NONE; /* never checked (§4.8) */
+        return type_slice(s->c, type_unqual(bt->elem));
+    }
+    if (!type_is_array(bt) && !type_is_slice(bt) && !type_is_str(bt)) {
+        report_not_indexable(s, b, e->slice.lbracket, true);
+        return s->t_poison;
+    }
+    if (type_is_array(bt) && !array_place_ok(s, b)) return s->t_poison;
+    if (type_is_array(bt)) {
+        has_cap = true;
+        cap = bt->count;
+    }
+    /* known bounds: E0329 when outside the known length (or negative, or
+     * crossed) */
+    have_lo = !lo || lo->cv.known;
+    have_hi = !hi || hi->cv.known;
+    vlo = lo && lo->cv.known ? known_value(lo) : exact_of_bits(s->t_usize, 0);
+    vhi = hi && hi->cv.known ? known_value(hi) : exact_of_bits(s->t_usize, cap);
+    {
+        const Expr *bad = NULL;
+        const char *what = has_cap && !type_is_array(bt) ? "this string literal"
+                                                         : arena_printf(&s->c->arena, "`%s`", type_name(bt));
+        if (lo && lo->cv.known && vlo.neg) bad = lo;
+        else if (hi && hi->cv.known && vhi.neg) bad = hi;
+        else if (has_cap && lo && lo->cv.known && vlo.mag > cap) bad = lo;
+        else if (has_cap && hi && hi->cv.known && vhi.mag > cap) bad = hi;
+        if (!bad && lo && hi && lo->cv.known && hi->cv.known && exact_cmp(vlo, vhi) > 0) {
+            /* both bounds in range on their own, but crossed */
+            Diagnostic *dg = diag_report(E(s), DIAG_E0329, hi->span, "slice bounds are crossed: lo %s > hi %s",
+                                         exact_str(&s->c->arena, vlo), exact_str(&s->c->arena, vhi));
+            diag_primary_label(E(s), dg, "hi is %s", exact_str(&s->c->arena, vhi));
+            diag_label(E(s), dg, lo->span, "lo is %s", exact_str(&s->c->arena, vlo));
+            diag_note(E(s), dg, span_none(), "a slice `x[lo:hi]` needs lo <= hi");
+            return s->t_poison;
+        }
+        if (bad) {
+            Diagnostic *dg = diag_report(E(s), DIAG_E0329, bad->span, "slice bound %s is out of range for %s",
+                                         exact_str(&s->c->arena, known_value(bad)), what);
+            if (has_cap)
+                diag_primary_label(E(s), dg, "the bounds must satisfy 0 <= lo <= hi <= %llu", (unsigned long long)cap);
+            else
+                diag_primary_label(E(s), dg, "the bounds must satisfy 0 <= lo <= hi <= len");
+            return s->t_poison;
+        }
+    }
+    if (type_is_array(bt)) {
+        if (have_lo && have_hi) e->slice.check = ACHK_NONE;
+        return type_slice(s->c, bt->elem);
+    }
+    return bt; /* []T or str */
+}
+
+/* x.len / x.ptr (S33); members auto-dereference one pointer. */
+static const Type *check_member(Sema *s, Expr *e) {
+    Expr *b = e->member.base;
+    const Type *bt, *vt;
+    const char *name = e->member.name.name;
+    Diagnostic *dg;
+    uint32_t effects;
+    if (!b) return s->t_poison;
+    /* the base of an array's .len is not evaluated unless it calls or
+     * allocates: in a const context its names may be variables (`g.len`
+     * sizes an array) */
+    s->const_place_ok = s->const_ctx;
+    effects = s->effects_seen;
+    bt = sema_expr(s, b);
+    s->const_place_ok = false;
+    if (bt && bt->kind == TY_UNTYPED_STR) {
+        materialize_ref(s, b, s->t_str);
+        bt = s->t_str;
+    }
+    if (type_is_poison(bt) || !name) return s->t_poison;
+    vt = bt;
+    if (type_is_ptr(bt) && type_is_aggregate(type_unqual(bt->elem))) {
+        e->member.auto_deref = true;
+        vt = type_unqual(bt->elem);
+    }
+    if (!type_is_aggregate(vt)) {
+        /* Nothing an M4 program can name has members besides arrays,
+         * slices and str (records arrive in M5, and a scalar, an untyped
+         * constant, @PLAIN ZERO or a pointer to a pointer will never have
+         * any): a definitive E0334, not E0199. */
+        dg = diag_report(E(s), DIAG_E0334, e->member.name.span, "no member `%s` on %s", name, tdesc(s, bt));
+        diag_primary_label(E(s), dg, "%s has no members", tdesc(s, bt));
+        diag_label(E(s), dg, b->span, "this is %s", tdesc(s, bt));
+        if (type_is_ptr(bt) && type_is_ptr(type_unqual(bt->elem)) &&
+            type_is_aggregate(type_unqual(type_unqual(bt->elem)->elem)))
+            diag_help(E(s), dg, "members auto-dereference one pointer only; dereference the other explicitly: "
+                                "`(*%s).%s`", sema_span_text(s, b->span), name);
+        else
+            diag_note(E(s), dg, span_none(), "only arrays (`.len`), slices and `str` (`.len`, `.ptr`) have members, "
+                                             "also through one pointer");
+        return s->t_poison;
+    }
+    if (strcmp(name, "len") == 0) {
+        e->member.which = MEMBER_LEN;
+        /* S31: a constant; the base is not evaluated - unless it contains
+         * a call or an allocation (Go's rule for len): then lowering
+         * evaluates the base for its effects and gives the constant */
+        if (type_is_array(vt) && effects == s->effects_seen) {
+            e->cv.known = true;
+            e->cv.bits = vt->count;
+        }
+        return s->t_usize;
+    }
+    if (strcmp(name, "ptr") == 0 && !type_is_array(vt)) {
+        e->member.which = MEMBER_PTR;
+        if (type_is_str(vt)) return type_ptr(s->c, type_qualified(s->c, s->t_u8, TQ_CONST));
+        return type_ptr(s->c, vt->elem);
+    }
+    dg = diag_report(E(s), DIAG_E0334, e->member.name.span, "no member `%s` on `%s`", name, type_name(vt));
+    diag_primary_label(E(s), dg, "no such member");
+    diag_label(E(s), dg, b->span, "this is %s", tdesc(s, bt));
+    if (type_is_array(vt)) {
+        diag_help(E(s), dg, "an array has `.len`; for its first element's address write `&%s[0]`, for a slice `%s[:]`",
+                  sema_span_text(s, b->span), sema_span_text(s, b->span));
+    } else {
+        StrId cands[2], sug;
+        cands[0] = intern_cstr(&s->c->strs, "len");
+        cands[1] = intern_cstr(&s->c->strs, "ptr");
+        sug = suggest_name(name, cands, 2);
+        if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
+        else diag_help(E(s), dg, "`%s` has `.len` (usize) and `.ptr`", type_name(vt));
+    }
+    return s->t_poison;
+}
+
+/* PUMPING IRON(T) (S31): a usize constant, T's size in the LP64 layout. */
+static const Type *check_sizeof(Sema *s, Expr *e) {
+    const Type *t = sema_value_type(s, e->sizeof_.type, "the type of `PUMPING IRON`");
+    if (!t || type_is_poison(t)) return s->t_poison;
+    e->cv.known = true;
+    e->cv.bits = t->size;
+    return s->t_usize;
+}
+
+/* REMEMBER IT FOR YOU WHOLESALE(T) / (T, n) (S37). */
+static const Type *check_alloc(Sema *s, Expr *e) {
+    const Type *t = sema_value_type(s, e->alloc.type, "an allocated type");
+    bool ok = true;
+    if (s->const_ctx) {
+        Diagnostic *dg = diag_report(E(s), sema_nonconst_code(s), e->alloc.kw_span, "a heap allocation is not a compile-time constant");
+        diag_primary_label(E(s), dg, "this allocates at run time");
+        diag_help(E(s), dg, "initialise the global with `@PLAIN ZERO` and allocate in `IT'S SHOWTIME`");
+        return s->t_poison;
+    }
+    s->effects_seen++;
+    if (e->alloc.count) ok = index_operand(s, &e->alloc.count, "an allocation count");
+    if (!t || type_is_poison(t) || !ok) return s->t_poison;
+    return e->alloc.count ? type_slice(s->c, t) : type_ptr(s->c, t);
+}
+
+/* E0316 for a name that is not a constant in a const context. */
+static void report_nonconst_name(Sema *s, const Expr *e, const Symbol *sym) {
+    Diagnostic *dg = diag_report(E(s), sema_nonconst_code(s), e->span, "`%s` is not a compile-time constant", sym->name);
+    diag_primary_label(E(s), dg, "this is a %s", sym->kind == SYM_GLOBAL ? "global variable"
+                                                 : sym->kind == SYM_PARAM ? "parameter" : "variable");
+    diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
+    diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
+                        "casts and operators");
+}
+
 static const Type *check_call_expr(Sema *s, Expr *e);
 
 const Type *sema_expr(Sema *s, Expr *e) {
     const Type *t = s->t_poison;
+    bool place_ok = s->const_place_ok; /* M4: consumed here (one node deep) */
+    s->const_place_ok = false;
     if (!e) return t;
     switch (e->kind) {
     case EXPR_ERROR:
@@ -1226,13 +1915,8 @@ const Type *sema_expr(Sema *s, Expr *e) {
             if (!type_is_poison(e->type) && sym->var && sym->var->init && sym->var->init->cv.known)
                 e->cv = sym->var->init->cv;
             else e->type = s->t_poison;
-        } else if (sym && s->const_ctx) {
-            Diagnostic *dg = diag_report(E(s), DIAG_E0316, e->span, "`%s` is not a compile-time constant", sym->name);
-            diag_primary_label(E(s), dg, "this is a %s", sym->kind == SYM_GLOBAL ? "global variable"
-                                                         : sym->kind == SYM_PARAM ? "parameter" : "variable");
-            diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
-            diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
-                                "casts and operators");
+        } else if (sym && s->const_ctx && !place_ok) {
+            report_nonconst_name(s, e, sym);
             e->type = s->t_poison;
         }
         return e->type;
@@ -1264,9 +1948,87 @@ const Type *sema_expr(Sema *s, Expr *e) {
     case EXPR_READ_INT:
         t = not_an_operand(s, e);
         break;
+    /* M4 */
+    case EXPR_INDEX:
+        t = check_index(s, e);
+        break;
+    case EXPR_SLICE:
+        t = check_slice(s, e);
+        break;
+    case EXPR_MEMBER:
+        t = check_member(s, e);
+        break;
+    case EXPR_BRACE:
+        if (e == s->brace_ok) {
+            e->type = NULL; /* typed by the context's sema_coerce (check_brace) */
+            return NULL;
+        }
+        report_no_target(s, e);
+        t = s->t_poison;
+        break;
+    case EXPR_ZERO:
+        t = s->t_uzero; /* materialised when it meets its type */
+        break;
+    case EXPR_SIZEOF:
+        t = check_sizeof(s, e);
+        break;
+    case EXPR_ALLOC:
+        t = check_alloc(s, e);
+        break;
     }
     e->type = t;
     return t;
+}
+
+/* ---- M4: places ------------------------------------------------------------------------------ */
+
+const Symbol *sema_place_root(const Expr *e) {
+    while (e) {
+        if (e->kind == EXPR_NAME) {
+            const Symbol *sym = e->sym;
+            return sym && (sym->kind == SYM_VAR || sym->kind == SYM_PARAM || sym->kind == SYM_GLOBAL) ? sym : NULL;
+        }
+        if (e->kind == EXPR_INDEX && e->index.base && type_is_array(e->index.base->type)) {
+            e = e->index.base;
+            continue;
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
+bool sema_check_writable(Sema *s, const Expr *e, const char *what) {
+    Diagnostic *dg;
+    if (!e || !e->type || type_is_poison(e->type)) return false;
+    if (!(e->place & PL_PLACE)) {
+        if (e->kind == EXPR_MEMBER && e->member.which != MEMBER_NONE) {
+            const char *m = e->member.which == MEMBER_LEN ? "len" : "ptr";
+            dg = diag_report(E(s), DIAG_E0325, e->span, "cannot %s `%s`: `.%s` is read-only", what,
+                             sema_span_text(s, e->span), m);
+            diag_primary_label(E(s), dg, "`.len` and `.ptr` describe the value; they are not separate objects");
+            diag_help(E(s), dg, "assign the whole value instead, e.g. a re-slice: `GET TO THE CHOPPER s HERE IS MY "
+                                "INVITATION s[lo:hi]`");
+            return false;
+        }
+        report_not_place(s, e, what);
+        return false;
+    }
+    if (e->place & PL_READONLY) {
+        const Symbol *root = sema_place_root(e);
+        dg = diag_report(E(s), DIAG_E0325, e->span, "cannot %s `%s`: it is read-only", what, sema_span_text(s, e->span));
+        if (root && (type_quals(root->type) & TQ_CONST)) {
+            diag_primary_label(E(s), dg, "part of a `const` object");
+            diag_note(E(s), dg, root->decl_span, "`%s` is declared `%s`", root->name, type_name(root->type));
+            diag_help(E(s), dg, "drop `const` from its declaration if it must change");
+        } else if (e->kind == EXPR_INDEX && e->index.base && type_is_str(e->index.base->type)) {
+            diag_primary_label(E(s), dg, "the bytes of a `str` are read-only");
+            diag_help(E(s), dg, "copy them into a `[]u8` (REMEMBER IT FOR YOU WHOLESALE(u8, n)) and change those");
+        } else {
+            diag_primary_label(E(s), dg, "reached through a pointer to `const`");
+        }
+        return false;
+    }
+    return true;
 }
 
 /* ---- legacy chains ------------------------------------------------------------------------- */
@@ -1275,10 +2037,7 @@ void sema_check_chain(Sema *s, Expr *chain, const Target *acc) {
     const Type *T = acc->type;
     size_t i;
     chain->type = T ? T : s->t_poison;
-    if (chain->chain.init) {
-        sema_expr(s, chain->chain.init);
-        sema_coerce(s, &chain->chain.init, acc);
-    }
+    if (chain->chain.init) sema_expr_to(s, &chain->chain.init, acc);
     for (i = 0; i < vec_len(chain->chain.steps); i++) {
         ChainStep *st = &chain->chain.steps[i];
         OpClass k = binop_class(st->op);
@@ -1290,6 +2049,17 @@ void sema_check_chain(Sema *s, Expr *chain, const Target *acc) {
         if (!st->operand) continue;
         ot = sema_expr(s, st->operand);
         if (!T || type_is_poison(T) || type_is_poison(ot) || k == OPC_NONE) continue;
+        if (!value_t(T)) {
+            /* M4: chains fold numbers; a pointer or aggregate accumulator
+             * takes only its HERE IS MY INVITATION value */
+            if (i == 0) {
+                Diagnostic *dg = diag_report(E(s), DIAG_E0303, st->op_span,
+                                             "a legacy chain step needs a numeric accumulator, not `%s`", type_name(T));
+                diag_label(E(s), dg, acc->span, "the accumulator is `%s`", type_name(T));
+                diag_help(E(s), dg, "write it on one line: `GET TO THE CHOPPER x HERE IS MY INVITATION ...`");
+            }
+            continue;
+        }
         memset(&acc_expr, 0, sizeof acc_expr);
         acc_expr.kind = EXPR_NAME;
         acc_expr.span = acc->span;
@@ -1422,17 +2192,18 @@ static void resplit_fixit(Sema *s, const Expr *call) {
 }
 
 /* The MARS target receives the call's result (type `rt`: i32 for a legacy
- * method or a read, M3: the callee's return type). */
-static void check_result_target(Sema *s, Expr *target, Symbol *tsym, const char *fname, const Type *rt) {
+ * method or a read, M3: the callee's return type). M4: any place (`tsym`
+ * NULL when it is not a plain name). */
+static void check_result_target(Sema *s, Expr *target, const Symbol *tsym, const char *fname, const Type *rt) {
     const Type *T;
     Diagnostic *dg;
-    if (!tsym || !rt || type_is_poison(rt)) return;
-    T = tsym->type;
+    if (!rt || type_is_poison(rt)) return;
+    T = target->type;
     if (!T || type_is_poison(T) || conv_implicit(rt, T)) return;
     dg = diag_report(E(s), DIAG_E0302, target->span, "mismatched types: cannot assign `%s` (the result of %s) to `%s`",
                      type_name(rt), fname, type_name(T));
     diag_primary_label(E(s), dg, "this is `%s`", type_name(T));
-    diag_note(E(s), dg, tsym->decl_span, "`%s` declared here", tsym->name);
+    if (tsym) diag_note(E(s), dg, tsym->decl_span, "`%s` declared here", tsym->name);
     diag_help(E(s), dg, "receive it in a variable of type `%s`, then convert with `I'M A COP YOU IDIOT(%s, ...)`",
               type_name(rt), type_name(T));
 }
@@ -1460,18 +2231,22 @@ static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
     for (i = 0; i < nargs; i++) {
         Expr **pa = &call->call.args[i];
         if (!*pa) continue;
-        sema_expr(s, *pa);
         if (sig && i < sig->nparams) {
             Target t;
             memset(&t, 0, sizeof t);
             t.kind = TGT_ARG;
-            t.type = sig->params[i];
+            t.type = type_unqual(sig->params[i]); /* M4: a `const T` parameter takes a T */
             t.span = span_none();
             t.fname = fn->name;
             t.param = i < vec_len(fn->owner->func.params) ? &fn->owner->func.params[i] : NULL;
-            sema_coerce(s, pa, &t);
+            sema_expr_to(s, pa, &t); /* M4: a brace literal for an array parameter */
         } else {
-            sema_default(s, pa, false);
+            Expr *saved = s->brace_ok;
+            s->brace_ok = *pa; /* unresolved callee or extra argument: no second error */
+            sema_expr(s, *pa);
+            s->brace_ok = saved;
+            if (!(*pa)->type || (*pa)->type->kind == TY_UNTYPED_ZERO) (*pa)->type = s->t_poison;
+            else sema_default(s, pa, false);
         }
         sema_fold(s, *pa);
     }
@@ -1494,12 +2269,13 @@ static const Type *check_call_expr(Sema *s, Expr *e) {
     Symbol *fn;
     Diagnostic *dg;
     if (s->const_ctx) {
-        dg = diag_report(E(s), DIAG_E0316, e->span, "a function call is not a compile-time constant");
+        dg = diag_report(E(s), sema_nonconst_code(s), e->span, "a function call is not a compile-time constant");
         diag_primary_label(E(s), dg, "calls run at run time");
         diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
                             "casts and operators");
         return s->t_poison;
     }
+    s->effects_seen++;
     fn = resolve_callee(s, e);
     check_call_args(s, e, fn);
     if (!fn || !fn->sig || type_is_poison(fn->sig->ret)) return s->t_poison;
@@ -1544,18 +2320,23 @@ void sema_check_call_stmt(Sema *s, Stmt *st) {
 
     if (!target) return; /* read-int without a target reads and discards */
     if (target->kind != EXPR_NAME) {
+        /* M4: any place (its address is computed before the arguments, S29) */
         sema_expr(s, target);
-        return;
+        sema_fold(s, target);
+        tsym = NULL;
+    } else {
+        tsym = sema_resolve_value(s, target, false);
+        if (sema_reject_const_target(s, target, tsym)) return;
     }
-    tsym = sema_resolve_value(s, target, false);
-    if (sema_reject_const_target(s, target, tsym)) return;
+    /* (an unresolved target, poison, still gets E0301 below, as in M1) */
+    if (!sema_check_writable(s, target, "assign the result to") && !type_is_poison(target->type)) return;
     if (fn && fn->sig && type_is_void(fn->sig->ret)) {
+        const char *tn = target->kind == EXPR_NAME && target->name.name ? target->name.name
+                                                                         : sema_span_text(s, target->span);
         Diagnostic *dg = diag_report(E(s), DIAG_E0301, target->span,
-                                     "CANNOT ASSIGN VALUE TO VARIABLE %s, METHOD %s IS A TYPE OF VOID",
-                                     target->name.name ? target->name.name : "?", fn->name);
+                                     "CANNOT ASSIGN VALUE TO VARIABLE %s, METHOD %s IS A TYPE OF VOID", tn, fn->name);
         diag_note(E(s), dg, fn->decl_span, "`%s` has no `GIVE THESE PEOPLE AIR`, so it returns nothing", fn->name);
-        diag_help(E(s), dg, "drop the `GET YOUR ASS TO MARS %s` line, or make `%s` return a value",
-                  target->name.name ? target->name.name : "?", fn->name);
+        diag_help(E(s), dg, "drop the `GET YOUR ASS TO MARS %s` line, or make `%s` return a value", tn, fn->name);
         return;
     }
     if (call && (call->kind == EXPR_READ_INT || fn)) check_result_target(s, target, tsym, fname, rt);
@@ -1599,34 +2380,103 @@ static void blame_nonconst(Sema *s, Expr *e) {
         diag_primary_label(E(s), dg, "the divisor is 0");
         return;
     }
-    dg = diag_report(E(s), DIAG_E0316, e->span, "`%s` is not a compile-time constant", sema_span_text(s, e->span));
+    if (e->kind == EXPR_NAME && e->sym && e->sym->kind != SYM_CONST && e->sym->kind != SYM_FUNC) {
+        report_nonconst_name(s, e, e->sym);
+        return;
+    }
+    dg = diag_report(E(s), sema_nonconst_code(s), e->span, "`%s` is not a compile-time constant", sema_span_text(s, e->span));
     diag_primary_label(E(s), dg, "its value is only known at run time");
 }
 
 const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t) {
     bool saved = s->const_ctx;
+    Expr *saved_brace = s->brace_ok;
     uint32_t errs = s->c->diag.error_count;
-    const Type *ty;
+    const Type *target = t && t->type ? type_unqual(t->type) : NULL;
     Expr *e;
+    bool saved_len = s->array_len_ctx;
     if (!*pe) return s->t_poison;
     s->const_ctx = true;
-    ty = sema_expr(s, *pe);
-    if (ty && ty->kind == TY_UNTYPED_STR) {
-        Diagnostic *dg = diag_report(E(s), DIAG_E0302, (*pe)->span, "mismatched types: a constant cannot hold a string literal");
-        diag_primary_label(E(s), dg, "this is a string literal");
-        diag_help(E(s), dg, "string literals can only be printed until `str` arrives (M4)");
-        (*pe)->type = s->t_poison;
-    } else if (t && t->type) {
-        sema_coerce(s, pe, t);
-    } else {
-        sema_default(s, pe, false);
+    s->array_len_ctx = false;
+    if (!target || !value_t(target)) {
+        /* M4: a global initialiser of a pointer, array, slice or str type, or
+         * without a type: its root may be a brace literal (typed) or name a
+         * global whose address is taken (an array converted to a slice);
+         * sema_const_tree decides */
+        if (target) s->brace_ok = *pe;
+        s->const_place_ok = true;
     }
+    sema_expr(s, *pe);
+    s->brace_ok = saved_brace;
+    s->const_place_ok = false;
+    if (target) sema_coerce(s, pe, t);
+    else sema_default(s, pe, false);
     e = *pe;
     if (s->c->diag.error_count == errs && e->type && !type_is_poison(e->type)) {
         sema_fold_const(s, e);
-        if (s->c->diag.error_count == errs && !e->cv.known) blame_nonconst(s, e);
+        if (s->c->diag.error_count == errs) {
+            if (value_t(e->type)) {
+                if (!e->cv.known) blame_nonconst(s, e);
+            } else {
+                (void)sema_const_tree(s, e); /* S36 */
+            }
+        }
     }
     s->const_ctx = saved;
+    s->array_len_ctx = saved_len;
     if (s->c->diag.error_count != errs || !e->type) return s->t_poison;
     return e->type;
+}
+
+bool sema_array_count(Sema *s, Expr **pe, uint64_t *out) {
+    bool saved = s->const_ctx, saved_len = s->array_len_ctx, ok = false;
+    Expr *saved_brace = s->brace_ok, *e;
+    uint32_t errs = s->c->diag.error_count;
+    const Type *t;
+    s->const_ctx = true;
+    s->array_len_ctx = true;
+    s->brace_ok = NULL;
+    s->const_place_ok = false;
+    t = sema_expr(s, *pe);
+    if (t && t->kind == TY_UNTYPED_INT) {
+        /* folded exactly, at i64 (u64 when a literal needs it) */
+        Target tg;
+        memset(&tg, 0, sizeof tg);
+        tg.kind = TGT_INIT;
+        tg.type = int_tree_type(s, *pe);
+        tg.span = span_none();
+        sema_coerce(s, pe, &tg);
+    }
+    e = *pe;
+    if (s->c->diag.error_count == errs && e->type && !type_is_poison(e->type)) {
+        if (!type_is_integer(e->type)) {
+            Diagnostic *dg = diag_report(E(s), DIAG_E0321, e->span, "an array length must be an integer, not %s",
+                                         tdesc(s, e->type));
+            diag_primary_label(E(s), dg, "this is %s", tdesc(s, e->type));
+        } else {
+            sema_fold_const(s, e);
+            if (s->c->diag.error_count == errs) {
+                if (!e->cv.known) {
+                    blame_nonconst(s, e);
+                } else {
+                    Exact v = exact_of_bits(e->type, e->cv.bits);
+                    if (v.neg || v.mag == 0) {
+                        Diagnostic *dg = diag_report(E(s), DIAG_E0321, e->span,
+                                                     "array length must be at least 1, not %s",
+                                                     exact_str(&s->c->arena, v));
+                        diag_primary_label(E(s), dg, "this is %s", exact_str(&s->c->arena, v));
+                        diag_note(E(s), dg, span_none(), "a zero-length array is not valid C");
+                        diag_help(E(s), dg, "for an empty sequence use a slice `[]T` (`@PLAIN ZERO` is empty)");
+                    } else {
+                        *out = v.mag;
+                        ok = true;
+                    }
+                }
+            }
+        }
+    }
+    s->const_ctx = saved;
+    s->array_len_ctx = saved_len;
+    s->brace_ok = saved_brace;
+    return ok;
 }

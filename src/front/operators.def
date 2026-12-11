@@ -19,7 +19,7 @@
  *            is E0402).
  * BINOP/UNOP the AST opcode (front/ast.h).
  * MILESTONE  the milestone that implements the row; the parser reports
- *            E0199 for rows above the current one (M4: `&x`, `*p`).
+ *            E0199 for rows above its PARSER_MILESTONE (parse_expr.c).
  *
  * Within one opcode the FIRST row is the canonical phrase and the second the
  * symbol alias (binop_phrase / binop_symbol in operators.h rely on it).
@@ -99,10 +99,28 @@ OP_PREFIX(NOT_TO_BE,                           UN_NOT,      2)
 OP_PREFIX(BANG,                                UN_NOT,      2)
 OP_PREFIX(TONIGHT_HELL_FREEZES_OVER,           UN_BITNOT,   2)
 OP_PREFIX(TILDE,                               UN_BITNOT,   2)
-/* M4: the phrases SARAH CONNOR / OPEN YOUR MIND are added to keywords.def
- * then, as the canonical rows before these symbols. */
+/* M4: address-of and dereference, phrase rows first (canonical), then the
+ * symbols. The phrases are prefix-ONLY (`a SARAH CONNOR b` and `p OPEN YOUR
+ * MIND` in infix position are E0403); `&` and `*` also have infix rows
+ * above (bitwise and, multiply) and `*` is the pointer type constructor in
+ * type position (parse_type.c), resolved by position (§4.4). */
+OP_PREFIX(SARAH_CONNOR,                        UN_ADDR,     4)
 OP_PREFIX(AMP,                                 UN_ADDR,     4)
+OP_PREFIX(OPEN_YOUR_MIND,                      UN_DEREF,    4)
 OP_PREFIX(STAR,                                UN_DEREF,    4)
+
+/* ---- postfix (M4; NOT table rows) -------------------------------------------
+ * Postfix syntax binds at PREC_POSTFIX, tighter than every prefix operator,
+ * and is parsed by parse_expr.c's postfix loop after any operand, not through
+ * this table (it has no phrase forms and no associativity choice):
+ *   e(args)        call (M3: e must be a plain function name)
+ *   e[i]           index              -> EXPR_INDEX
+ *   e[lo:hi]       slice (lo / hi optional, the `:` is required)
+ *                                     -> EXPR_SLICE
+ *   e.name         member (.len / .ptr in M4; auto-deref through one
+ *                  pointer level)     -> EXPR_MEMBER
+ * so `*p[i]` is *(p[i]) and `SARAH CONNOR a[i]` is &(a[i]), as in C, and
+ * `-a.len` is -(a.len). Grammar: src/front/parse_expr.h "M4 GRAMMAR". */
 
 #undef OP_INFIX
 #undef OP_PREFIX

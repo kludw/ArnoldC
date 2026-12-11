@@ -8,6 +8,11 @@
  * legacy read-int, panics, the SIGSEGV/SIGBUS handler on an alternate signal
  * stack, ar_alloc, the stdio/errno shims and (M3) ar_fmod_* and ar_exit. It
  * uses libm (fmod / fmodf): the driver links -lm.
+ * M4 (API 4): main's argument slice (ar_args), pointer and byte printing,
+ * the access panics (ar_panic_index / ar_panic_slice), counted allocation
+ * (ar_alloc_s / ar_alloc_u), and a signal handler that tells a null
+ * dereference (fault address below 4096) from a stack overflow (fault
+ * address in or just below the main thread's stack) from any other fault.
  * Every exported symbol starts with ar_.
  *
  * This file is the runtime, not the compiler: the "no mutable globals" rule
@@ -25,6 +30,11 @@
 #ifndef _DARWIN_C_SOURCE
 #  define _DARWIN_C_SOURCE 1
 #endif
+/* glibc: the register names of mcontext_t (`sp`, `gregs`) for the fault
+ * handler's stack-pointer check. */
+#ifndef _DEFAULT_SOURCE
+#  define _DEFAULT_SOURCE 1
+#endif
 
 #include "arnold_rt_api.h"
 
@@ -36,7 +46,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#  include <ucontext.h>
+#  define AR_RT_FAULT_SP 1
+#endif
 
 /* ---- sanitizer detection ----------------------------------------------------- */
 /* Under a sanitizer the runtime leaves SIGSEGV/SIGBUS to the sanitizer's own
@@ -60,6 +75,13 @@
 /* ---- state ---------------------------------------------------------------------- */
 static int ar_argc_;
 static char **ar_argv_;
+static ar_str_slice ar_args_;       /* M4: built once by ar_rt_init */
+#ifndef AR_RT_UNDER_SANITIZER
+static uintptr_t ar_stack_hi_;      /* M4: an address near the top of the main stack */
+static uintptr_t ar_stack_lo_;      /* M4: lowest address still counted as the stack */
+static uintptr_t ar_stack_lim_;     /* M4: the top minus RLIMIT_STACK */
+static uintptr_t ar_stack_mid_;     /* M4: halfway between the top and the limit */
+#endif
 
 /* ---- panics ---------------------------------------------------------------------- */
 static const char *ar_panic_text(int kind) {
@@ -72,9 +94,11 @@ static const char *ar_panic_text(int kind) {
     case AR_PANIC_ASSERT: return "assertion failed";
     case AR_PANIC_OOM: return "out of memory";
     case AR_PANIC_ZERO_STEP: return "TWO WEEKS with a zero step";
-    case AR_PANIC_SIGNAL: return "segmentation fault (null dereference or stack overflow)";
+    case AR_PANIC_SIGNAL: return "segmentation fault";
     case AR_PANIC_MOD_ZERO: return "I LET HIM GO BY ZERO";
     case AR_PANIC_LEGACY_LOAD: return "ArnoldC 1.x could not run this program";
+    case AR_PANIC_SLICE: return "slice bounds out of range";
+    case AR_PANIC_STACK_OVERFLOW: return "stack overflow";
     default: return "runtime error";
     }
 }
@@ -84,20 +108,58 @@ static bool ar_panic_should_abort(void) {
     return e && strcmp(e, "abort") == 0;
 }
 
-void ar_panic(int kind, const char *file, int line, int col, const char *msg) {
-    fflush(stdout);
-    if (kind == AR_PANIC_EXPLICIT && msg)
-        fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s", msg);
-    else if (msg)
-        fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s: %s", ar_panic_text(kind), msg);
-    else
-        fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s", ar_panic_text(kind));
+/* The rest of a panic line: <text> (<file>:<line>[:<col>]), newline, then
+ * exit 1 (ARNOLDC_PANIC=abort: abort()). */
+static AR_NORETURN void ar_panic_finish(const char *text, const char *file, int line, int col) {
+    fprintf(stderr, "%s", text);
     if (file && col > 0) fprintf(stderr, " (%s:%d:%d)", file, line, col);
     else if (file) fprintf(stderr, " (%s:%d)", file, line);
     fputc('\n', stderr);
     fflush(stderr);
     if (ar_panic_should_abort()) abort();
     exit(1);
+}
+
+static AR_NORETURN void ar_panic_text_at(const char *text, const char *file, int line, int col) {
+    fflush(stdout);
+    fputs("WHAT THE FUCK DID I DO WRONG: ", stderr);
+    ar_panic_finish(text, file, line, col);
+}
+
+void ar_panic(int kind, const char *file, int line, int col, const char *msg) {
+    if (kind == AR_PANIC_EXPLICIT && msg) ar_panic_text_at(msg, file, line, col);
+    if (!msg) ar_panic_text_at(ar_panic_text(kind), file, line, col);
+    fflush(stdout);
+    fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s: ", ar_panic_text(kind));
+    ar_panic_finish(msg, file, line, col);
+}
+
+/* M4: a bound as written: signed values (sign flag set) print with their
+ * sign, so index -1 reads "-1", not 18446744073709551615. */
+static void ar_fmt_bound(char *buf, size_t cap, uint64_t v, int is_signed) {
+    if (is_signed) {
+        int64_t s;
+        memcpy(&s, &v, sizeof s);
+        snprintf(buf, cap, "%" PRId64, s);
+    } else {
+        snprintf(buf, cap, "%" PRIu64, v);
+    }
+}
+
+void ar_panic_index(uint64_t i, int i_signed, size_t len, const char *file, int line, int col) {
+    char is[32], text[128];
+    ar_fmt_bound(is, sizeof is, i, i_signed);
+    snprintf(text, sizeof text, "index out of bounds: index %s, length %zu", is, len);
+    ar_panic_text_at(text, file, line, col);
+}
+
+void ar_panic_slice(uint64_t lo, int lo_signed, uint64_t hi, int hi_signed, size_t len, const char *file, int line,
+                    int col) {
+    char ls[32], hs[32], text[160];
+    ar_fmt_bound(ls, sizeof ls, lo, lo_signed);
+    ar_fmt_bound(hs, sizeof hs, hi, hi_signed);
+    snprintf(text, sizeof text, "slice bounds out of range [%s:%s] with length %zu", ls, hs, len);
+    ar_panic_text_at(text, file, line, col);
 }
 
 /* ---- signal handler ----------------------------------------------------------- */
@@ -114,20 +176,74 @@ static void ar_write_all(int fd, const char *s, size_t n) {
     }
 }
 
-static void ar_fault_handler(int sig) {
-    static const char msg[] =
-        "WHAT THE FUCK DID I DO WRONG: segmentation fault (null dereference or stack overflow)\n";
+/* M4: what a fault at `addr` was (arnold_rt_api.h "SIGNALS"): the first
+ * page is never mapped, so an access there is a null dereference (also
+ * p[i] / auto-deref through a null p with a small offset); an address in
+ * the far (low) half of the main thread's stack reservation, or in the
+ * guard area just below it, is a stack overflow (the stack grows down, so
+ * an overflow faults near the limit, never near the top); anything else,
+ * including a run off the TOP of the stack (an unchecked p[0:n] read past
+ * a local buffer), is a plain segmentation fault. */
+static const char *ar_fault_text(uintptr_t addr, uintptr_t sp) {
+    if (addr < 4096u) return "WHAT THE FUCK DID I DO WRONG: null dereference\n";
+    if (ar_stack_hi_ && addr >= ar_stack_lo_ && addr < ar_stack_mid_)
+        return "WHAT THE FUCK DID I DO WRONG: stack overflow\n";
+    /* A frame larger than the slack (a big local array; gcc does not probe
+     * the stack page by page as Apple clang does) faults far below the
+     * guard area: still a stack overflow when the faulting thread's stack
+     * pointer is itself past the limit and the fault lies between it (less
+     * a red zone) and the top. */
+    if (sp && ar_stack_hi_ && sp < ar_stack_lim_ && sp <= addr + 65536u && addr <= ar_stack_hi_)
+        return "WHAT THE FUCK DID I DO WRONG: stack overflow\n";
+    return "WHAT THE FUCK DID I DO WRONG: segmentation fault\n";
+}
+
+/* The stack pointer at the fault, from the signal context (0: unknown). */
+static uintptr_t ar_fault_sp(void *uctx) {
+#if defined(AR_RT_FAULT_SP)
+    const ucontext_t *uc = (const ucontext_t *)uctx;
+    if (!uc) return 0;
+#  if defined(__x86_64__)
+    return (uintptr_t)uc->uc_mcontext.gregs[15]; /* REG_RSP */
+#  else
+    return (uintptr_t)uc->uc_mcontext.sp;
+#  endif
+#else
+    (void)uctx;
+    return 0;
+#endif
+}
+
+static void ar_fault_handler(int sig, siginfo_t *info, void *uctx) {
+    const char *msg = ar_fault_text(info ? (uintptr_t)info->si_addr : (uintptr_t)1 << 20, ar_fault_sp(uctx));
     /* §7: panics, including caught signals, exit 1 after flushing stdout.
      * fflush is not async-signal-safe; it is a deliberate best effort so the
      * program's earlier output is not lost (faults in generated code do not
      * happen inside stdio). */
     fflush(stdout);
-    ar_write_all(2, msg, sizeof msg - 1);
+    ar_write_all(2, msg, strlen(msg));
     if (ar_panic_should_abort()) {
+        /* the default action (a core dump) on return: SA_RESETHAND already
+         * restored it, and the faulting instruction runs again */
         signal(sig, SIG_DFL);
-        abort();
+        return;
     }
     _exit(1);
+}
+
+/* The main thread's stack range, from an address near its top (a local of
+ * ar_rt_init, called first thing by the generated main) and RLIMIT_STACK
+ * (unlimited or unknown: 4 GiB), plus 16 MiB below for the guard area and
+ * the frame that overflowed. */
+static void ar_note_stack(uintptr_t hi) {
+    struct rlimit rl;
+    uintptr_t size = (uintptr_t)1 << 32, slack = (uintptr_t)16 << 20;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < ((rlim_t)1 << 40))
+        size = (uintptr_t)rl.rlim_cur;
+    ar_stack_hi_ = hi;
+    ar_stack_lo_ = hi > size + slack ? hi - size - slack : 0;
+    ar_stack_lim_ = hi > size ? hi - size : 0;
+    ar_stack_mid_ = hi > size / 2u ? hi - size / 2u : 0;
 }
 
 static void ar_install_fault_handler(void) {
@@ -143,22 +259,44 @@ static void ar_install_fault_handler(void) {
     ss.ss_flags = 0;
     if (sigaltstack(&ss, NULL) != 0) return;
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = ar_fault_handler;
+    sa.sa_sigaction = ar_fault_handler;
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_ONSTACK | SA_NODEFER | SA_RESETHAND;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER | SA_RESETHAND;
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
 }
 #endif
 
+/* M4: main's `args: []str` (argv's own bytes, lengths by strlen). */
+static void ar_build_args(int argc, char **argv) {
+    ar_str *a;
+    int i;
+    if (argc <= 0 || !argv) return;
+    a = (ar_str *)calloc((size_t)argc, sizeof *a);
+    if (!a) ar_panic(AR_PANIC_OOM, NULL, 0, 0, (const char *)0);
+    for (i = 0; i < argc; i++) {
+        const char *s = argv[i] ? argv[i] : "";
+        a[i].ptr = (const uint8_t *)s;
+        a[i].len = strlen(s);
+    }
+    ar_args_.ptr = a;
+    ar_args_.len = (size_t)argc;
+}
+
+ar_str_slice ar_args(void) { return ar_args_; }
+
 void ar_rt_init(int argc, char **argv) {
+    volatile char top = 0;
     ar_argc_ = argc;
     ar_argv_ = argv;
     (void)ar_argc_;
     (void)ar_argv_;
+    ar_build_args(argc, argv);
 #ifndef AR_RT_UNDER_SANITIZER
+    ar_note_stack((uintptr_t)&top);
     ar_install_fault_handler();
 #endif
+    (void)top;
 }
 
 /* ---- printing -------------------------------------------------------------------- */
@@ -192,6 +330,26 @@ void ar_write_u64(int stream, uint64_t v) { fprintf(ar_stream(stream), "%" PRIu6
 void ar_write_bool(int stream, bool v) { fputc(v ? '1' : '0', ar_stream(stream)); }
 
 void ar_write_newline(int stream) { fputc('\n', ar_stream(stream)); }
+
+/* M4: "0x" + lowercase hex, no padding; null is "0x0" everywhere (%p differs
+ * between libcs: "(nil)", "0x0", zero-padded). */
+void ar_write_ptr(int stream, const volatile void *p) {
+    char buf[2 + 2 * sizeof(uintptr_t)];
+    uintptr_t v = (uintptr_t)p;
+    size_t n = sizeof buf;
+    do {
+        buf[--n] = "0123456789abcdef"[v & 15u];
+        v >>= 4;
+    } while (v != 0);
+    buf[--n] = 'x';
+    buf[--n] = '0';
+    fwrite(buf + n, 1, sizeof buf - n, ar_stream(stream));
+}
+
+void ar_write_bytes(int stream, const uint8_t *p, size_t len) {
+    FILE *f = ar_stream(stream);
+    if (len && p) fwrite(p, 1, len, f);
+}
 
 /* ---- float printing (M3, §4.11; layout rules in arnold_rt_api.h) ------------------ */
 
@@ -442,13 +600,30 @@ int32_t ar_read_int(const char *file, int line, int col) {
 }
 
 /* ---- heap ------------------------------------------------------------------------- */
+/* Objects stay below PTRDIFF_MAX bytes, so a pointer difference within one
+ * is always representable (isize). */
 void *ar_alloc(size_t count, size_t size, const char *file, int line, int col) {
     void *p;
-    if (size != 0 && count > SIZE_MAX / size) ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
+    if (size != 0 && count > (size_t)PTRDIFF_MAX / size)
+        ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
     if (count == 0 || size == 0) count = size = 1;
     p = calloc(count, size);
     if (!p) ar_panic(AR_PANIC_OOM, file, line, col, (const char *)0);
     return p;
+}
+
+/* M4: REMEMBER IT FOR YOU WHOLESALE(T, n): n == 0 is the empty slice (NULL,
+ * nothing allocated, so nothing to free or leak). */
+void *ar_alloc_u(uint64_t n, size_t size, const char *file, int line, int col) {
+    if (n == 0) return NULL;
+    if (n > (uint64_t)SIZE_MAX || (size != 0 && (size_t)n > (size_t)PTRDIFF_MAX / size))
+        ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
+    return ar_alloc((size_t)n, size, file, line, col);
+}
+
+void *ar_alloc_s(int64_t n, size_t size, const char *file, int line, int col) {
+    if (n < 0) ar_panic(AR_PANIC_OOM, file, line, col, "negative length");
+    return ar_alloc_u((uint64_t)n, size, file, line, col);
 }
 
 void ar_free(void *p) { free(p); }

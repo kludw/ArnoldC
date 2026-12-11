@@ -78,15 +78,56 @@ static void say2(StrBuf *out, const char *a, const char *b) {
     strbuf_puts(out, "!\n");
 }
 
-/* A type: its Arnold alias phrase when written as one, else its name. */
+static void say_expr(StrBuf *out, const Expr *e);
+
+/* A type: its Arnold alias phrase when written as one, else its name. M4:
+ * a constructor chain is a list (ast.h), spoken outside-in with a loop; the
+ * symbol spellings are spoken as their phrases (`*` POINT BLANK, `const`
+ * EVERYTHING FREEZES, `[N]` PHASED PLASMA RIFLE IN THE N WATT RANGE). */
 static void say_type(StrBuf *out, const TypeExpr *t) {
-    if (!t) return;
-    if (t->alias != TK_NONE) say(out, phrase(t->alias));
-    else if (t->name.name) say(out, t->name.name);
+    while (t) {
+        switch (t->kind) {
+        case TYPEX_NAME:
+            if (t->alias != TK_NONE) say(out, phrase(t->alias));
+            else if (t->name.name) say(out, t->name.name);
+            return;
+        case TYPEX_PTR:
+            say(out, phrase(TK_POINT_BLANK));
+            t = t->ptr.pointee;
+            break;
+        case TYPEX_ARRAY:
+            say(out, phrase(TK_PHASED_PLASMA_RIFLE_IN_THE));
+            say_expr(out, t->array.size);
+            say(out, phrase(TK_WATT_RANGE));
+            t = t->array.elem;
+            break;
+        case TYPEX_SLICE:
+            say(out, "slice of");
+            t = t->slice.elem;
+            break;
+        case TYPEX_QUAL:
+            if (t->qual.quals & TQ_CONST) say(out, phrase(TK_EVERYTHING_FREEZES));
+            if (t->qual.quals & TQ_VOLATILE) say(out, "volatile");
+            t = t->qual.base;
+            break;
+        }
+    }
+}
+
+/* An assignment / MARS / free target: `<phrase> name` in one utterance for a
+ * plain name (the 1.x shape), else the phrase, then the lvalue (M4). */
+static void say_target(StrBuf *out, TokenKind kw, const Expr *target) {
+    if (!target || target->kind == EXPR_NAME) {
+        say2(out, phrase(kw), target ? target->name.name : "");
+        return;
+    }
+    say(out, phrase(kw));
+    say_expr(out, target);
 }
 
 /* The spoken form of an operand (never empty for a well-formed AST). */
 static void say_expr(StrBuf *out, const Expr *e) {
+    size_t i;
     if (!e) return;
     switch (e->kind) {
     case EXPR_INT:
@@ -177,6 +218,35 @@ static void say_expr(StrBuf *out, const Expr *e) {
         break;
     case EXPR_ERROR:
         break;
+    /* M4 */
+    case EXPR_INDEX:
+        say_expr(out, e->index.base);
+        say_expr(out, e->index.index);
+        break;
+    case EXPR_SLICE:
+        say_expr(out, e->slice.base);
+        say_expr(out, e->slice.lo);
+        say_expr(out, e->slice.hi);
+        break;
+    case EXPR_MEMBER:
+        say_expr(out, e->member.base);
+        if (e->member.name.name) say(out, e->member.name.name);
+        break;
+    case EXPR_BRACE:
+        for (i = 0; i < vec_len(e->brace.elems); i++) say_expr(out, e->brace.elems[i]);
+        break;
+    case EXPR_ZERO:
+        say(out, phrase(TK_AT_PLAIN_ZERO));
+        break;
+    case EXPR_SIZEOF:
+        say(out, phrase(TK_PUMPING_IRON));
+        say_type(out, e->sizeof_.type);
+        break;
+    case EXPR_ALLOC:
+        say(out, phrase(TK_REMEMBER_IT_FOR_YOU_WHOLESALE));
+        say_type(out, e->alloc.type);
+        say_expr(out, e->alloc.count);
+        break;
     }
 }
 
@@ -211,29 +281,29 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
         }
         break;
     case STMT_ASSIGN: {
-        const char *target = s->assign.target ? s->assign.target->name.name : "";
+        const Expr *target = s->assign.target;
         switch (s->assign.form) {
         case ASSIGN_CHAIN:
-            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            say_target(out, TK_GET_TO_THE_CHOPPER, target);
             say(out, phrase(TK_HERE_IS_MY_INVITATION));
             say_expr(out, s->assign.value);
             say(out, phrase(TK_ENOUGH_TALK));
             break;
         case ASSIGN_ONE_LINE:
-            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            say_target(out, TK_GET_TO_THE_CHOPPER, target);
             say(out, phrase(TK_HERE_IS_MY_INVITATION));
             say_expr(out, s->assign.value);
             break;
         case ASSIGN_COMPOUND:
-            say2(out, phrase(TK_GET_TO_THE_CHOPPER), target);
+            say_target(out, TK_GET_TO_THE_CHOPPER, target);
             if (binop_token(s->assign.op) != TK_NONE) say(out, phrase(binop_token(s->assign.op)));
             say_expr(out, s->assign.value);
             break;
         case ASSIGN_INC:
-            say2(out, phrase(TK_ITS_TURBO_TIME), target);
+            say_target(out, TK_ITS_TURBO_TIME, target);
             break;
         case ASSIGN_DEC:
-            say2(out, phrase(TK_HELL_LIVE), target);
+            say_target(out, TK_HELL_LIVE, target);
             break;
         }
         break;
@@ -330,8 +400,11 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
         say(out, phrase(TK_I_WONT_BE_BACK));
         if (s->exit_.code) say_expr(out, s->exit_.code);
         break;
+    case STMT_FREE: /* M4 */
+        say_target(out, TK_YOUVE_JUST_BEEN_ERASED, s->free_.target);
+        break;
     case STMT_CALL:
-        if (s->call.target) say2(out, phrase(TK_GET_YOUR_ASS_TO_MARS), s->call.target->name.name);
+        if (s->call.target) say_target(out, TK_GET_YOUR_ASS_TO_MARS, s->call.target);
         say_expr(out, s->call.call);
         break;
     case STMT_RETURN:

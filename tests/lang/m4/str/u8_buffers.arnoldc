@@ -1,0 +1,34 @@
+// Text in byte buffers (M4 decisions (f), (k)): a string literal
+// initialises [N]u8 (bytes copied, NUL-padded; N equal to the length leaves
+// no NUL), []u8 converts to str only by cast ('E'), the str then views the
+// buffer, and a number is formatted into a buffer from the end.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE buf: [8]u8 YOU SET US UP "abc"
+TALK TO THE HAND buf[2], " ", buf[3], " ", buf[7]
+HEY CHRISTMAS TREE exact: [3]u8 YOU SET US UP "xyz"
+TALK TO THE HAND I'M A COP YOU IDIOT(str, exact[:])
+GET TO THE CHOPPER buf[3] HERE IS MY INVITATION 'd'
+GET TO THE CHOPPER buf[4] HERE IS MY INVITATION '!'
+HEY CHRISTMAS TREE text: str YOU SET US UP I'M A COP YOU IDIOT(str, buf[0:5])
+TALK TO THE HAND text, " ", text.len
+HEY CHRISTMAS TREE bytes: []u8 YOU SET US UP buf
+GET TO THE CHOPPER bytes[0] HERE IS MY INVITATION 'A'
+TALK TO THE HAND "text now ", text
+HEY CHRISTMAS TREE digits: [20]u8
+HEY CHRISTMAS TREE n: u64 YOU SET US UP 1984
+HEY CHRISTMAS TREE at: usize YOU SET US UP digits.len
+STICK AROUND n > 0 CONSIDER THAT A DIVORCE at == digits.len
+    HE'LL LIVE at
+    GET TO THE CHOPPER digits[at] HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, n % 10) + '0'
+    GET TO THE CHOPPER n HE HAD TO SPLIT 10
+CHILL
+TALK TO THE HAND "year ", I'M A COP YOU IDIOT(str, digits[at:])
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 99 0 0
+// xyz
+// abcd! 5
+// text now Abcd!
+// year 1984
+// EXPECT-STDOUT-END

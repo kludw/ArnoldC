@@ -1,0 +1,14 @@
+// A count whose size in bytes overflows panics before calloc is called (M4
+// decision (i)): "out of memory: allocation size overflows", in every mode.
+// MODE checked: -O0
+// MODE unchecked: -O1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: u64 YOU SET US UP @max(u64) / 4
+TALK TO THE HAND "before"
+HEY CHRISTMAS TREE s: []i64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i64, n)
+TALK TO THE HAND "never ", s.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: out of memory: allocation size overflows (
+// EXPECT-STDERR-CONTAINS: alloc_size_overflow_panic.arnoldc:8:43)

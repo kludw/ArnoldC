@@ -1,0 +1,40 @@
+// The sieve of Eratosthenes on a fixed global array (§8 M4 exit): a
+// global [LIMIT]bool, zero (false) at start, crossed off through a pointer
+// to it; the primes below 100 are printed and those below LIMIT counted.
+ICE TO SEE YOU LIMIT: usize YOU SET US UP 10000
+HEY CHRISTMAS TREE composite: [LIMIT]bool
+
+IT'S SHOWTIME
+DO IT NOW sieve(&composite)
+WHISPER TO THE HAND "primes below 100:"
+TWO WEEKS n: usize FROM 2 UNTIL 100
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
+        WHISPER TO THE HAND " ", n
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND ""
+HEY CHRISTMAS TREE count: i32
+TWO WEEKS n: usize FROM 2 UNTIL composite.len
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
+        IT'S TURBO TIME count
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND count, " primes below ", LIMIT, ", the table is ", PUMPING IRON([LIMIT]bool), " bytes"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sieve(table: *[LIMIT]bool)
+    HEY CHRISTMAS TREE p: usize YOU SET US UP 2
+    STICK AROUND p * p < table.len
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE (*table)[p]
+            TWO WEEKS m FROM p * p UNTIL table.len BY p
+                GET TO THE CHOPPER (*table)[m] HERE IS MY INVITATION @NO PROBLEMO
+            CHILL
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME p
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// primes below 100: 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97
+// 1229 primes below 10000, the table is 10000 bytes
+// EXPECT-STDOUT-END

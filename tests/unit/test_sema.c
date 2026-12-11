@@ -33,6 +33,22 @@
  * labels and jumps (E0211 E0212 E0508), switch (E0415 E0416 E0417 E0316),
  * I WON'T BE BACK; check_guarantees() also verifies sema.h S1'/S2' and
  * S13-S25 on every program that passes.
+ *
+ * M4: type expressions (pointers, arrays, slices, str, qualifiers, the
+ * Arnold aliases; E0321 E0316 E0330 E0340 E0307 E0305; array sizes from
+ * constants, PUMPING IRON and .len; 10^4-deep chains), declarations and
+ * inference (const / volatile objects E0325, @PLAIN ZERO of every type,
+ * brace literals E0331 E0332, string literals to str / *const u8 / [N]u8
+ * E0333, constants stay scalar E0199), places (& * index slice member:
+ * E0324 E0325 E0327 E0328 E0329 E0334 E0335 E0199, check annotations,
+ * auto-deref, rvalue arrays), pointer operators and comparisons (E0303
+ * E0313 E0336 E0332), truthiness, casts (every reference cell, E0304
+ * E0310), the heap (E0338), functions with array / slice / pointer / str
+ * parameters and results, W0509, main's args (E0339), MARS places,
+ * globals with constant trees (E0316) and the two-node dependency order
+ * (E0213), printing (W0409 E0337), --std=t1 (E0109) and diagnostic
+ * positions; check_guarantees() verifies S26-S41 on every program that
+ * passes.
  */
 #include <float.h>
 #include <stdint.h>
@@ -171,6 +187,7 @@ typedef struct GCtx {
     bool ok;
     /* M3 */
     const Type *i32;
+    Compiler *c;           /* M4: type constructors (hash-consed lookups) */
     const Stmt *loops[64]; /* enclosing loops of the statement being checked */
     size_t nloops;
     uint32_t ids[256];     /* loop ids seen in the current function */
@@ -190,7 +207,36 @@ static bool in_locals(const Decl *fn, const Symbol *sym) {
 
 static bool concrete_t(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
 /* S1': a value type (M3: floats too) */
-static bool value_t(const Type *t) { return concrete_t(t) || type_is_float(t); }
+static bool scalar_t(const Type *t) { return concrete_t(t) || type_is_float(t); }
+/* S26: an expression type: a scalar or (M4) a pointer, array, slice or str,
+ * never qualified, never pseudo */
+static bool value_t(const Type *t) {
+    return t && type_quals(t) == 0 &&
+           (scalar_t(t) || type_is_ptr(t) || type_is_array(t) || type_is_slice(t) || type_is_str(t));
+}
+/* S26: an object's declared type (Symbol.type): may be qualified at the top */
+static bool object_t(const Type *t) { return value_t(type_unqual(t)); }
+static unsigned place_quals(unsigned place) {
+    return (place & PL_READONLY ? TQ_CONST : 0u) | (place & PL_VOLATILE ? TQ_VOLATILE : 0u);
+}
+static unsigned quals_place(unsigned q) {
+    return (q & TQ_CONST ? PL_READONLY : 0u) | (q & TQ_VOLATILE ? PL_VOLATILE : 0u);
+}
+static bool writable(const Expr *e) { return (e->place & PL_PLACE) && !(e->place & PL_READONLY); }
+static void s_expr(GCtx *g, const Expr *e);
+/* M4 S30 / S32: an index or bound: a concrete integer type */
+static void s_index_operand(GCtx *g, const Expr *ix) {
+    if (!ix) return;
+    if (!type_is_integer(ix->type)) g_fail(g, "S30 index type", ix);
+    s_expr(g, ix);
+}
+/* M4 S27: an EXPR_STRING outside print arguments */
+static bool string_type_ok(const Expr *e) {
+    const Type *t = e->type;
+    if (type_is_str(t)) return true;
+    if (type_is_ptr(t) && type_unqual(t->elem)->kind == TY_U8 && type_quals(t->elem) == TQ_CONST) return true;
+    return type_is_array(t) && t->elem->kind == TY_U8 && t->count >= e->str_lit.len;
+}
 
 /* Every value expression: S1' (value type), S2' (constants known), S3 /
  * S19 (operand shapes), S10 (no identity conversion), S13 (calls). */
@@ -212,9 +258,12 @@ static void s_expr(GCtx *g, const Expr *e) {
         return;
     }
     if (!value_t(e->type)) {
-        g_fail(g, "S1' value type", e);
+        g_fail(g, "S1'/S26 value type", e);
         return;
     }
+    if (!(e->kind == EXPR_NAME || e->kind == EXPR_INDEX || (e->kind == EXPR_UNARY && e->unary.op == UN_DEREF)) &&
+        e->place != PL_NONE)
+        g_fail(g, "S28 place only for names, derefs and indexes", e);
     switch (e->kind) {
     case EXPR_INT:
     case EXPR_BOOL:
@@ -237,7 +286,19 @@ static void s_expr(GCtx *g, const Expr *e) {
         break;
     case EXPR_CONV:
         if (!e->conv.operand || e->conv.operand->type == e->type) g_fail(g, "S10 identity conversion", e);
-        else if (!conv_cast_ok(e->conv.operand->type, e->type)) g_fail(g, "conversion allowed", e);
+        else if (type_is_ptr(e->conv.operand->type) || type_is_aggregate(e->conv.operand->type) ||
+                 type_is_ptr(e->type) || type_is_aggregate(e->type)) {
+            /* M4 S27: 'Q' 'V' 'O' 'A', or pointer -> bool */
+            ConvCell c = conv_ref_cell(e->conv.operand->type, e->type);
+            if (type_is_bool(e->type) && type_is_ptr(e->conv.operand->type)) {
+                /* a truth test */
+            } else if (c != CONV_PTR_QUAL && c != CONV_PTR_TO_VOID && c != CONV_PTR_FROM_VOID &&
+                       c != CONV_ARRAY_SLICE) {
+                g_fail(g, "S27 reference conversion cell", e);
+            } else if (c == CONV_ARRAY_SLICE && !writable(e->conv.operand)) {
+                g_fail(g, "S27 'A' operand is a writable place", e);
+            }
+        } else if (!conv_cast_ok(e->conv.operand->type, e->type)) g_fail(g, "conversion allowed", e);
         else if ((type_is_bool(e->type) && type_is_float(e->conv.operand->type)) ||
                  (type_is_float(e->type) && type_is_bool(e->conv.operand->type)))
             g_fail(g, "S19 bool <-> float", e);
@@ -250,6 +311,21 @@ static void s_expr(GCtx *g, const Expr *e) {
         break;
     case EXPR_UNARY:
         s_expr(g, e->unary.operand);
+        if (e->unary.op == UN_ADDR) { /* M4 S28 */
+            const Expr *o = e->unary.operand;
+            if (!(o->place & PL_PLACE)) g_fail(g, "S28 & of a place", e);
+            else if (!type_is_ptr(e->type) || type_unqual(e->type->elem) != o->type ||
+                     type_quals(e->type->elem) != place_quals(o->place))
+                g_fail(g, "S28 & type", e);
+            break;
+        }
+        if (e->unary.op == UN_DEREF) {
+            const Type *pt = e->unary.operand->type;
+            if (!type_is_ptr(pt) || type_is_void_ptr(pt) || e->type != type_unqual(pt->elem))
+                g_fail(g, "S28 * type", e);
+            else if (e->place != (PL_PLACE | quals_place(type_quals(pt->elem)))) g_fail(g, "S28 * place", e);
+            break;
+        }
         if (e->cv.known) break; /* a folded pending root (S2') */
         if (e->unary.op == UN_NOT ? !(type_is_bool(e->type) && type_is_bool(e->unary.operand->type))
             : e->unary.op == UN_NEG ? !((type_is_integer(e->type) || type_is_float(e->type)) &&
@@ -262,6 +338,23 @@ static void s_expr(GCtx *g, const Expr *e) {
         const Type *l = e->binary.lhs->type, *r = e->binary.rhs->type;
         s_expr(g, e->binary.lhs);
         s_expr(g, e->binary.rhs);
+        if (type_is_ptr(l) || type_is_ptr(r) || type_is_aggregate(l) || type_is_aggregate(r)) {
+            /* M4 S41 */
+            if (type_is_aggregate(l) || type_is_aggregate(r)) g_fail(g, "S41 aggregate operand", e);
+            else if (k == OPC_EQ || k == OPC_REL) {
+                if (l != r || !type_is_bool(e->type)) g_fail(g, "S41 pointer comparison", e);
+            } else if (e->binary.op == BIN_SUB && type_is_ptr(l) && type_is_ptr(r)) {
+                if (l != r || type_is_void_ptr(l) || e->type->kind != TY_ISIZE) g_fail(g, "S41 pointer difference", e);
+            } else if (e->binary.op == BIN_ADD || e->binary.op == BIN_SUB) {
+                const Type *p = type_is_ptr(l) ? l : r, *n = type_is_ptr(l) ? r : l;
+                if ((type_is_ptr(l) && type_is_ptr(r)) || type_is_void_ptr(p) || !type_is_integer(n) ||
+                    e->type != p || (e->binary.op == BIN_SUB && !type_is_ptr(l)))
+                    g_fail(g, "S41 pointer arithmetic", e);
+            } else {
+                g_fail(g, "S41 operator on a pointer", e);
+            }
+            break;
+        }
         if (type_is_float(l) &&
             !(k == OPC_ARITH || k == OPC_REL || k == OPC_EQ))
             g_fail(g, "S19 float operator", e);
@@ -283,9 +376,101 @@ static void s_expr(GCtx *g, const Expr *e) {
             g_fail(g, "S3 ternary", e);
         break;
     case EXPR_NAME:
-        if (e->sym && e->sym->type != e->type) g_fail(g, "name type", e);
+        if (e->sym && type_unqual(e->sym->type) != e->type) g_fail(g, "name type", e);
         if (e->sym && e->sym->kind == SYM_CONST && !e->cv.known) g_fail(g, "S2' constant use known", e);
+        if (e->sym && e->sym->kind == SYM_CONST && e->place != PL_NONE) g_fail(g, "S28 constant is no place", e);
+        if (e->sym && e->sym->kind != SYM_CONST && e->place != (PL_PLACE | quals_place(type_quals(e->sym->type))))
+            g_fail(g, "S28 name place", e);
         break;
+    /* ---- M4 ---- */
+    case EXPR_STRING:
+        if (!string_type_ok(e)) g_fail(g, "S27 string literal type", e);
+        break;
+    case EXPR_ZERO:
+        if (scalar_t(e->type) && (!e->cv.known || e->cv.bits != 0)) g_fail(g, "S35 scalar zero known", e);
+        break;
+    case EXPR_SIZEOF:
+        if (e->type->kind != TY_USIZE || !e->cv.known || !e->sizeof_.type || !e->sizeof_.type->type ||
+            e->cv.bits != e->sizeof_.type->type->size)
+            g_fail(g, "S31 sizeof", e);
+        break;
+    case EXPR_INDEX: {
+        const Type *bt = e->index.base->type;
+        const Expr *ix = e->index.index;
+        s_expr(g, e->index.base);
+        s_index_operand(g, ix);
+        if (type_is_array(bt)) {
+            bool known_in = ix->cv.known && !(type_is_signed(ix->type) && (ix->cv.bits >> 63)) && ix->cv.bits < bt->count;
+            if (e->type != bt->elem || e->place != e->index.base->place) g_fail(g, "S30 array index", e);
+            if (ix->cv.known && !known_in) g_fail(g, "S30 known index in range", e);
+            if (e->index.check != (known_in ? ACHK_NONE : ACHK_BOUNDS)) g_fail(g, "S30 array check", e);
+        } else if (type_is_slice(bt)) {
+            if (e->type != bt->elem || e->place != PL_PLACE || e->index.check != ACHK_BOUNDS) g_fail(g, "S30 slice index", e);
+        } else if (type_is_str(bt)) {
+            if (e->type->kind != TY_U8 || e->place != (PL_PLACE | PL_READONLY) || e->index.check != ACHK_BOUNDS)
+                g_fail(g, "S30 str index", e);
+        } else if (type_is_ptr(bt) && !type_is_void_ptr(bt)) {
+            if (e->type != type_unqual(bt->elem) || e->place != (PL_PLACE | quals_place(type_quals(bt->elem))) ||
+                e->index.check != ACHK_POINTER)
+                g_fail(g, "S30 pointer index", e);
+        } else {
+            g_fail(g, "S30 index base", e);
+        }
+        break;
+    }
+    case EXPR_SLICE: {
+        const Type *bt = e->slice.base->type;
+        s_expr(g, e->slice.base);
+        s_index_operand(g, e->slice.lo);
+        s_index_operand(g, e->slice.hi);
+        if (type_is_ptr(bt)) {
+            if (type_is_void_ptr(bt) || !e->slice.lo || !e->slice.hi || e->type != type_slice(g->c, bt->elem) ||
+                e->slice.check != ACHK_NONE)
+                g_fail(g, "S32 pointer slice", e);
+        } else if (type_is_array(bt)) {
+            if (!writable(e->slice.base) || e->type != type_slice(g->c, bt->elem)) g_fail(g, "S32 array slice", e);
+        } else if (type_is_slice(bt) || type_is_str(bt)) {
+            if (e->type != bt || e->slice.check != ACHK_BOUNDS) g_fail(g, "S32 slice / str slice", e);
+        } else {
+            g_fail(g, "S32 slice base", e);
+        }
+        break;
+    }
+    case EXPR_MEMBER: {
+        const Type *bt = e->member.base->type, *vt = bt;
+        if (e->member.auto_deref != type_is_ptr(bt)) g_fail(g, "S33 auto_deref", e);
+        if (type_is_ptr(bt)) vt = type_unqual(bt->elem);
+        if (e->member.which == MEMBER_LEN) {
+            if (e->type->kind != TY_USIZE) g_fail(g, "S33 len type", e);
+            /* an array's .len is the constant N, or (a base with a call or
+             * an allocation, evaluated for its effects) not folded */
+            if (type_is_array(vt) ? e->cv.known && e->cv.bits != vt->count : !(type_is_slice(vt) || type_is_str(vt)))
+                g_fail(g, "S31/S33 len", e);
+        } else if (e->member.which == MEMBER_PTR) {
+            if (type_is_slice(vt) ? e->type != type_ptr(g->c, vt->elem)
+                : !type_is_str(vt) || e->type != type_from_spelling(g->c, "*const u8"))
+                g_fail(g, "S33 ptr", e);
+        } else {
+            g_fail(g, "S33 which", e);
+        }
+        if (!e->cv.known) s_expr(g, e->member.base);
+        break;
+    }
+    case EXPR_BRACE:
+        if (!type_is_array(e->type) || vec_len(e->brace.elems) > e->type->count) g_fail(g, "S34 brace type", e);
+        else
+            for (i = 0; i < vec_len(e->brace.elems); i++) {
+                if (e->brace.elems[i]->type != e->type->elem) g_fail(g, "S34 element type", e->brace.elems[i]);
+                s_expr(g, e->brace.elems[i]);
+            }
+        break;
+    case EXPR_ALLOC: {
+        const Type *t = e->alloc.type ? e->alloc.type->type : NULL;
+        if (!t || type_quals(t) || !value_t(t)) g_fail(g, "S37 alloc type", e);
+        else if (e->alloc.count ? e->type != type_slice(g->c, t) : e->type != type_ptr(g->c, t)) g_fail(g, "S37 result", e);
+        s_index_operand(g, e->alloc.count);
+        break;
+    }
     case EXPR_CALL: {
         const Symbol *f = e->call.callee ? e->call.callee->sym : NULL;
         if (!f || f->kind != SYM_FUNC || !f->sig) {
@@ -296,12 +481,42 @@ static void s_expr(GCtx *g, const Expr *e) {
         if (e->type != f->sig->ret) g_fail(g, "S13 call type", e);
         for (i = 0; i < vec_len(e->call.args) && i < f->sig->nparams; i++) {
             s_expr(g, e->call.args[i]);
-            if (e->call.args[i]->type != f->sig->params[i]) g_fail(g, "S13 argument type", e->call.args[i]);
+            if (e->call.args[i]->type != type_unqual(f->sig->params[i])) g_fail(g, "S13 argument type", e->call.args[i]);
         }
         break;
     }
     default:
         break;
+    }
+}
+
+/* M4 S36: the address of a global (or of an element at a known index). */
+static bool addr_const_shape(const Expr *e) {
+    while (e->kind == EXPR_INDEX && type_is_array(e->index.base->type) && e->index.index->cv.known) e = e->index.base;
+    return e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_GLOBAL;
+}
+
+/* M4 S36: a global initialiser is a constant tree. */
+static bool const_tree_shape(const Expr *e) {
+    size_t i;
+    if (e->cv.known) return true;
+    switch (e->kind) {
+    case EXPR_ZERO: case EXPR_STRING: case EXPR_SIZEOF:
+        return true;
+    case EXPR_BRACE:
+        for (i = 0; i < vec_len(e->brace.elems); i++)
+            if (!const_tree_shape(e->brace.elems[i])) return false;
+        return true;
+    case EXPR_UNARY:
+        return e->unary.op == UN_ADDR && addr_const_shape(e->unary.operand);
+    case EXPR_CONV:
+        if (type_is_ptr(e->type) && type_is_ptr(e->conv.operand->type)) return const_tree_shape(e->conv.operand);
+        return type_is_slice(e->type) && type_is_array(e->conv.operand->type) && addr_const_shape(e->conv.operand);
+    case EXPR_CAST:
+        return ((type_is_ptr(e->type) && type_is_ptr(e->cast.operand->type)) || e->type == e->cast.operand->type) &&
+               const_tree_shape(e->cast.operand);
+    default:
+        return false;
     }
 }
 
@@ -318,12 +533,16 @@ static void s_call_stmt(GCtx *g, const Stmt *st) {
     if (vec_len(c->call.args) != f->sig->nparams) g_fail(g, "S13 arity", c);
     for (i = 0; i < vec_len(c->call.args) && i < f->sig->nparams; i++) {
         s_expr(g, c->call.args[i]);
-        if (c->call.args[i]->type != f->sig->params[i]) g_fail(g, "S13 argument type", c->call.args[i]);
+        if (c->call.args[i]->type != type_unqual(f->sig->params[i])) g_fail(g, "S13 argument type", c->call.args[i]);
     }
     if (st->call.target) {
-        const Symbol *t = st->call.target->sym;
-        if (type_is_void(c->type) || !conv_implicit(c->type, st->call.target->type)) g_fail(g, "S13 MARS", c);
-        if (!t || !(t->kind == SYM_VAR || t->kind == SYM_PARAM || t->kind == SYM_GLOBAL)) g_fail(g, "S13 MARS target", c);
+        const Expr *tg = st->call.target;
+        const Symbol *t = tg->sym;
+        if (type_is_void(c->type) || !conv_implicit(c->type, tg->type)) g_fail(g, "S13 MARS", c);
+        if (tg->kind == EXPR_NAME && (!t || !(t->kind == SYM_VAR || t->kind == SYM_PARAM || t->kind == SYM_GLOBAL)))
+            g_fail(g, "S13 MARS target", c);
+        if (!writable(tg)) g_fail(g, "S28 MARS target writable", c);
+        if (tg->kind != EXPR_NAME) s_expr(g, tg);
     }
 }
 
@@ -333,14 +552,15 @@ static void s_stmt(GCtx *g, const Stmt *st) {
     case STMT_DECL:
         if (st->decl.is_const) {
             const Symbol *k = st->decl.sym;
-            if (!k || k->kind != SYM_CONST || k->index != UINT32_MAX || !value_t(k->type)) g_fail(g, "S17 local const", NULL);
+            if (!k || k->kind != SYM_CONST || k->index != UINT32_MAX || !scalar_t(k->type)) g_fail(g, "S17 local const", NULL);
             else if (!st->decl.init || !st->decl.init->cv.known || st->decl.init->type != k->type)
                 g_fail(g, "S17 const init", st->decl.init);
             s_expr(g, st->decl.init);
             break;
         }
-        if (!st->decl.sym || !value_t(st->decl.sym->type)) g_fail(g, "S5/S6 decl type", NULL);
-        else if (st->decl.init && st->decl.init->type != st->decl.sym->type) g_fail(g, "S5 init type", st->decl.init);
+        if (!st->decl.sym || !object_t(st->decl.sym->type)) g_fail(g, "S5/S6 decl type", NULL);
+        else if (st->decl.init && st->decl.init->type != type_unqual(st->decl.sym->type))
+            g_fail(g, "S5 init type", st->decl.init);
         s_expr(g, st->decl.init);
         break;
     case STMT_ASSIGN: {
@@ -348,22 +568,29 @@ static void s_stmt(GCtx *g, const Stmt *st) {
         if (!value_t(t)) g_fail(g, "S1 target type", st->assign.target);
         if (st->assign.target && st->assign.target->sym && st->assign.target->sym->kind == SYM_CONST)
             g_fail(g, "S17 const target", st->assign.target);
+        if (st->assign.target && !writable(st->assign.target)) g_fail(g, "S28 assignment target writable", NULL);
+        if (st->assign.target && st->assign.target->kind != EXPR_NAME) s_expr(g, st->assign.target);
         s_expr(g, st->assign.value);
         if (st->assign.form == ASSIGN_ONE_LINE && st->assign.value->type != t) g_fail(g, "S5 one-line", NULL);
         if (st->assign.form == ASSIGN_COMPOUND &&
-            (binop_class(st->assign.op) == OPC_SHIFT ? !type_is_integer(st->assign.value->type)
-                                                     : st->assign.value->type != t))
+            (binop_class(st->assign.op) == OPC_SHIFT || type_is_ptr(t) ? !type_is_integer(st->assign.value->type)
+                                                                        : st->assign.value->type != t))
             g_fail(g, "S5 compound", NULL);
+        if (st->assign.form == ASSIGN_COMPOUND && type_is_ptr(t) && st->assign.op != BIN_ADD && st->assign.op != BIN_SUB)
+            g_fail(g, "S41 pointer compound", NULL);
         if ((st->assign.form == ASSIGN_INC || st->assign.form == ASSIGN_DEC) && !type_is_integer(t) &&
-            !type_is_float(t))
+            !type_is_float(t) && !(type_is_ptr(t) && !type_is_void_ptr(t)))
             g_fail(g, "S5 inc/dec", NULL);
+        if (st->assign.form != ASSIGN_ONE_LINE && st->assign.form != ASSIGN_CHAIN && type_is_aggregate(t))
+            g_fail(g, "S41 aggregate compound", NULL);
         if (st->assign.form == ASSIGN_CHAIN && st->assign.value->type != t) g_fail(g, "S7 chain type", NULL);
         break;
     }
     case STMT_PRINT:
         for (i = 0; i < vec_len(st->print.args); i++) {
             const Expr *a = st->print.args[i];
-            if (a->kind == EXPR_STRING) continue;
+            if (a->kind == EXPR_STRING && a->type && a->type->kind == TY_UNTYPED_STR) continue;
+            if (type_is_array(a->type) || type_is_slice(a->type)) g_fail(g, "S39 printable", a); /* M4 */
             s_expr(g, a);
         }
         break;
@@ -444,6 +671,11 @@ static void s_stmt(GCtx *g, const Stmt *st) {
         if (st->exit_.code && st->exit_.code->type != g->i32) g_fail(g, "S22 exit code type", st->exit_.code);
         s_expr(g, st->exit_.code);
         break;
+    case STMT_FREE: /* M4 S38 */
+        if (!writable(st->free_.target) || !(type_is_ptr(st->free_.target->type) || type_is_slice(st->free_.target->type)))
+            g_fail(g, "S38 free target", st->free_.target);
+        if (st->free_.target->kind != EXPR_NAME) s_expr(g, st->free_.target);
+        break;
     case STMT_BREAK:
     case STMT_CONTINUE: {
         bool found = false;
@@ -502,6 +734,25 @@ static void g_value(GCtx *g, const Expr *e) {
         break;
     case EXPR_CALL:
         for (i = 0; i < vec_len(e->call.args); i++) g_value(g, e->call.args[i]);
+        break;
+    /* M4 */
+    case EXPR_INDEX:
+        g_value(g, e->index.base);
+        g_value(g, e->index.index);
+        break;
+    case EXPR_SLICE:
+        g_value(g, e->slice.base);
+        g_value(g, e->slice.lo);
+        g_value(g, e->slice.hi);
+        break;
+    case EXPR_MEMBER:
+        g_value(g, e->member.base);
+        break;
+    case EXPR_BRACE:
+        for (i = 0; i < vec_len(e->brace.elems); i++) g_value(g, e->brace.elems[i]);
+        break;
+    case EXPR_ALLOC:
+        g_value(g, e->alloc.count);
         break;
     case EXPR_ERROR:
         g_fail(g, "error node", e);
@@ -563,6 +814,9 @@ static void g_stmt(GCtx *g, const Stmt *st) {
     case STMT_EXIT:
         g_value(g, st->exit_.code);
         break;
+    case STMT_FREE: /* M4 (P2) */
+        g_value(g, st->free_.target);
+        break;
     case STMT_BREAK:
     case STMT_CONTINUE:
         break;
@@ -613,18 +867,22 @@ static void check_guarantees(TestState *ts, Fixture *fx) {
     g.m = fx->m;
     g.ok = true;
     g.i32 = type_scalar(types_get(&fx->c), TY_I32);
+    g.c = &fx->c;
     g.nloops = 0;
     /* S17 / S18: globals and constants */
     for (i = 0; i < vec_len(fx->m->globals); i++) {
         const Decl *gd = fx->m->globals[i];
         const VarDecl *v = &gd->var;
-        if (gd->kind != DECL_VAR || !v->sym || v->sym->index != i || !value_t(v->sym->type)) {
+        if (gd->kind != DECL_VAR || !v->sym || v->sym->index != i || !object_t(v->sym->type)) {
             g_fail(&g, "S18 global sym", NULL);
             continue;
         }
         if (v->sym->kind != (v->is_const ? SYM_CONST : SYM_GLOBAL)) g_fail(&g, "S17/S18 kind", NULL);
-        if (v->is_const && (!v->init || !v->init->cv.known)) g_fail(&g, "S17 const init known", v->init);
-        if (v->init && (!v->init->cv.known || v->init->type != v->sym->type)) g_fail(&g, "S18 init", v->init);
+        if (v->is_const && (!v->init || !v->init->cv.known || !scalar_t(v->sym->type)))
+            g_fail(&g, "S17 const init known", v->init);
+        if (v->init && v->init->type != type_unqual(v->sym->type)) g_fail(&g, "S18 init type", v->init);
+        if (v->init && scalar_t(v->init->type) && !v->init->cv.known) g_fail(&g, "S18 init known", v->init);
+        if (v->init && !const_tree_shape(v->init)) g_fail(&g, "S36 constant tree", v->init);
         g.fn = NULL;
         if (v->init) s_expr(&g, v->init);
     }
@@ -643,6 +901,10 @@ static void check_guarantees(TestState *ts, Fixture *fx) {
                 (f->params[j].type && !f->params[j].type->type))
                 g_fail(&g, "S14 param type", NULL);
         if (d->kind == DECL_MAIN && !(type_is_void(f->sig->ret) || f->sig->ret == g.i32)) g_fail(&g, "S14 main", NULL);
+        if (d->kind == DECL_MAIN &&
+            (f->sig->nparams > 1 ||
+             (f->sig->nparams == 1 && type_unqual(f->sig->params[0]) != type_from_spelling(&fx->c, "[]str"))))
+            g_fail(&g, "S40 main args", NULL);
         if (d->kind == DECL_FUNC && f->sym && f->sym->sig != f->sig) g_fail(&g, "S14 sym sig", NULL);
         if (d->kind == DECL_MAIN) {
             mains++;
@@ -663,7 +925,7 @@ static void check_guarantees(TestState *ts, Fixture *fx) {
         }
         if (vec_len(f->locals) < vec_len(f->params)) g_fail(&g, "locals count", NULL);
         for (j = 0; j < vec_len(f->locals); j++)
-            if (!value_t(f->locals[j]->type)) g_fail(&g, "S6 symbol type", NULL);
+            if (!object_t(f->locals[j]->type)) g_fail(&g, "S6 symbol type", NULL);
         g_block(&g, &f->body);
     }
     if (mains > 1 || (mains == 0 && fx->m->main)) g_fail(&g, "G1 main", NULL);
@@ -1974,9 +2236,9 @@ static void test_m2_decls(TestState *ts) {
                 "HEY CHRISTMAS TREE o: u8 YOU SET US UP -1\n"            /* 8 E0310 */
                 "HEY CHRISTMAS TREE p: bool YOU SET US UP 1\n"           /* 9 E0302 */
                 "HEY CHRISTMAS TREE q: i8 YOU SET US UP 0xFF\n"          /* 10 E0310 */
-                "HEY CHRISTMAS TREE r YOU SET US UP \"s\"\n"             /* 11 E0302 */
+                "HEY CHRISTMAS TREE r YOU SET US UP \"s\"\n"             /* 11 M4: a str (M3: E0302) */
                 "HEY CHRISTMAS TREE s: i32 YOU SET US UP l\n"),          /* 12 (l is poison: silent) */
-           "E0310:2 E0310:3 E0310:4 E0305:5 E0310:6 E0302:7 E0310:8 E0302:9 E0310:10 E0302:11");
+           "E0310:2 E0310:3 E0310:4 E0305:5 E0310:6 E0302:7 E0310:8 E0302:9 E0310:10");
     fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE b: u8 YOU SET US UP 300\nHEY CHRISTMAS TREE l: i3\n"));
     CHECK_STR(ts, msg_of(&fx, DIAG_E0310), "integer constant 300 does not fit in `u8`");
     CHECK_STR(ts, msg_of(&fx, DIAG_E0305), "unknown type `i3`");
@@ -2868,7 +3130,7 @@ static void test_m3_globals(TestState *ts) {
            "ICE TO SEE YOU P YOU SET US UP 1 HE HAD TO SPLIT 0\n"      /* 7 E0316 */
            "ICE TO SEE YOU Q YOU SET US UP f()\n"                       /* 8 E0316 */
            "ICE TO SEE YOU R: void YOU SET US UP 1\n"                   /* 9 E0307 */
-           "ICE TO SEE YOU S YOU SET US UP \"s\"\n"                     /* 10 E0302 */
+           "ICE TO SEE YOU S YOU SET US UP \"s\"\n"                     /* 10 E0199 (M4: a str constant; M3: E0302) */
            "ICE TO SEE YOU T: f32 YOU SET US UP 1e39\n"                 /* 11 E0310 */
            "ICE TO SEE YOU U YOU SET US UP 1 << 200\n"                  /* 12 E0310 (beyond 128 bits) */
            "IT'S SHOWTIME\n"
@@ -2878,7 +3140,7 @@ static void test_m3_globals(TestState *ts) {
            "GET TO THE CHOPPER X GET UP 1\n"                            /* 17 E0210 */
            "YOU HAVE BEEN TERMINATED\n"
            "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32\nI'LL BE BACK 1\nHASTA LA VISTA, BABY\n",
-           "E0310:1 E0310:2 E0316:5 E0316:6 E0316:7 E0316:8 E0307:9 E0302:10 E0310:11 E0310:12 E0210:14 E0210:15 "
+           "E0310:1 E0310:2 E0316:5 E0316:6 E0316:7 E0316:8 E0307:9 E0199:10 E0310:11 E0310:12 E0210:14 E0210:15 "
            "E0210:17");
     /* cycles (E0213), duplicates (E0201), W0205 */
     expect(ts, DEF,
@@ -3249,6 +3511,948 @@ static void test_m3_spans(TestState *ts) {
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: void\n"), DIAG_E0307, "2:23");
 }
 
+/* ---- M4: pointers, arrays, slices, strings, heap (sema.h S26-S41) ------------------------- */
+
+/* The initialiser of main's statement i. */
+static const Expr *init_of(const Fixture *fx, size_t i) {
+    const Stmt *st = main_stmt(fx, i);
+    return st && st->kind == STMT_DECL ? st->decl.init : NULL;
+}
+
+/* Is the declared type of main's statement i spelled `want`, and the
+ * hash-consed type of that spelling? */
+static void check_decl_type(TestState *ts, Fixture *fx, size_t i, const char *want) {
+    const Type *t = decl_type(fx, i);
+    if (!t || strcmp(type_name(t), want) != 0)
+        fprintf(stderr, "statement %zu: type %s, want %s\n", i, t ? type_name(t) : "(none)", want);
+    CHECK_STR(ts, type_name(t), want);
+    CHECK(ts, t && t == type_from_spelling(&fx->c, want));
+}
+
+static void test_m4_types(TestState *ts) {
+    Fixture fx;
+    static const char OK[] = MAIN("HEY CHRISTMAS TREE a: *i32\n"                                       /* 0 */
+                                  "HEY CHRISTMAS TREE b: **const i32\n"                                /* 1 */
+                                  "HEY CHRISTMAS TREE c: *volatile u32\n"                              /* 2 */
+                                  "HEY CHRISTMAS TREE d: *void\n"                                      /* 3 */
+                                  "HEY CHRISTMAS TREE e: *const void\n"                                /* 4 */
+                                  "HEY CHRISTMAS TREE f: [3]i32\n"                                     /* 5 */
+                                  "HEY CHRISTMAS TREE g: [2][3]u8\n"                                   /* 6 */
+                                  "HEY CHRISTMAS TREE h: []i32\n"                                      /* 7 */
+                                  "HEY CHRISTMAS TREE i: []str\n"                                      /* 8 */
+                                  "HEY CHRISTMAS TREE j: str\n"                                        /* 9 */
+                                  "HEY CHRISTMAS TREE k: [3]*i32\n"                                    /* 10 */
+                                  "HEY CHRISTMAS TREE l: POINT BLANK EVERYTHING FREEZES i32\n"         /* 11 */
+                                  "HEY CHRISTMAS TREE m: PHASED PLASMA RIFLE IN THE 4 WATT RANGE u8\n" /* 12 */
+                                  "HEY CHRISTMAS TREE n: const i32\n"                                  /* 13 */
+                                  "HEY CHRISTMAS TREE o: volatile *i32\n"                              /* 14 */
+                                  "HEY CHRISTMAS TREE p: const volatile i64\n"                         /* 15 */
+                                  "ICE TO SEE YOU N YOU SET US UP 2\n"                                 /* 16 */
+                                  "HEY CHRISTMAS TREE q: [N * 2]i32\n"                                 /* 17 */
+                                  "HEY CHRISTMAS TREE r: [PUMPING IRON(i64)]u8\n"                      /* 18 */
+                                  "HEY CHRISTMAS TREE s: [f.len]u8\n"                                  /* 19 */
+                                  "HEY CHRISTMAS TREE t: *[3000000000]u8\n"                            /* 20 */
+                                  "HEY CHRISTMAS TREE u: []*[]str\n"                                   /* 21 */
+                                  "ICE TO SEE YOU W: u8 YOU SET US UP 5\n"                             /* 22 */
+                                  "HEY CHRISTMAS TREE v: [W]i8\n"                                      /* 23 */
+                                  "HEY CHRISTMAS TREE w: *[2]const u8\n");                             /* 24: E0340 below */
+    static const char *const want[] = {"*i32",        "**const i32",     "*volatile u32",      "*void",
+                                       "*const void", "[3]i32",          "[2][3]u8",           "[]i32",
+                                       "[]str",       "str",             "[3]*i32",            "*const i32",
+                                       "[4]u8",       "const i32",       "volatile *i32",      "const volatile i64",
+                                       NULL,          "[4]i32",          "[8]u8",              "[3]u8",
+                                       "*[3000000000]u8", "[]*[]str",    NULL,                 "[5]i8"};
+    size_t i;
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "E0340:26");
+    for (i = 0; i < sizeof want / sizeof want[0]; i++)
+        if (want[i]) check_decl_type(ts, &fx, i, want[i]);
+    {
+        const Stmt *st = main_stmt(&fx, 1);
+        /* every node of the chain is resolved (S26 / S11) */
+        CHECK(ts, st && st->decl.type && st->decl.type->type && st->decl.type->ptr.pointee->type &&
+                      st->decl.type->ptr.pointee->ptr.pointee->type &&
+                      strcmp(type_name(st->decl.type->ptr.pointee->ptr.pointee->type), "const i32") == 0);
+        CHECK(ts, type_from_spelling(&fx.c, "[3]i32")->size == 12 && type_from_spelling(&fx.c, "[2][3]u16")->size == 12);
+        CHECK(ts, type_from_spelling(&fx.c, "[]i32")->size == 16 && type_from_spelling(&fx.c, "str")->size == 16);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE a: [0]i32\n"                           /* 2 E0321 */
+                "HEY CHRISTMAS TREE b: [-1]i32\n"                          /* 3 E0321 */
+                "HEY CHRISTMAS TREE c: [1.5]i32\n"                         /* 4 E0321 */
+                "HEY CHRISTMAS TREE d: [@NO PROBLEMO]i32\n"                /* 5 E0321 */
+                "HEY CHRISTMAS TREE n: i32 YOU SET US UP 3\n"
+                "HEY CHRISTMAS TREE e: [n]i32\n"                           /* 7 E0321 */
+                "HEY CHRISTMAS TREE f: *[70368744177664][4]u8\n"           /* 8 E0330 */
+                "HEY CHRISTMAS TREE g: [3]const i32\n"                     /* 9 E0340 */
+                "HEY CHRISTMAS TREE h: []volatile u8\n"                    /* 10 E0340 */
+                "HEY CHRISTMAS TREE i: [3]void\n"                          /* 11 E0307 */
+                "HEY CHRISTMAS TREE j: []void\n"                           /* 12 E0307 */
+                "HEY CHRISTMAS TREE k: const void\n"                       /* 13 E0307 */
+                "HEY CHRISTMAS TREE l: *wat\n"                             /* 14 E0305 */
+                "ICE TO SEE YOU K: const i32 YOU SET US UP 1\n"            /* 15 E0340 */
+                "ICE TO SEE YOU M: i8 YOU SET US UP -2\n"
+                "HEY CHRISTMAS TREE m: [M]i32\n"                           /* 17 E0321 */
+                "TALK TO THE HAND PUMPING IRON(const i32)\n"               /* 18 E0340 */
+                "TALK TO THE HAND PUMPING IRON(void)\n"                    /* 19 E0307 */
+                "TALK TO THE HAND I'M A COP YOU IDIOT(const i32, 1)\n"     /* 20 E0340 */
+                "TWO WEEKS z: const i32 FROM 0 UNTIL 3\nCHILL\n"           /* 21 E0340 */
+                "HEY CHRISTMAS TREE o: [1 << 200]u8\n"                     /* 23 E0310 */
+                "HEY CHRISTMAS TREE q YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(const i32)\n" /* 24 E0340 */
+                "TALK TO THE HAND @max(const i32)\n"                       /* 25 E0340 */
+                "HEY CHRISTMAS TREE r: [3]i32\n"
+                "HEY CHRISTMAS TREE s: [r]i32\n"),                         /* 27 E0321 */
+           "E0321:2 E0321:3 E0321:4 E0321:5 E0321:7 E0330:8 E0340:9 E0340:10 E0307:11 E0307:12 E0307:13 E0305:14 "
+           "E0340:15 E0321:17 E0340:18 E0307:19 E0340:20 E0340:21 E0310:23 E0340:24 E0340:25 E0321:27");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR const i32\nI'LL BE BACK 1\nHASTA LA VISTA, BABY\n",
+           "E0340:3");
+    /* messages */
+    fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE a: [0]i32\nHEY CHRISTMAS TREE g: [3]const i32\n"));
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0321), "array length must be at least 1, not 0");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0340), "`const` is not allowed on an array's element type");
+    compiler_free(&fx.c);
+
+    /* 10^4-deep type chains: no recursion (ast.h), bounded names */
+    {
+        const size_t depth = 10000;
+        StrBuf sb;
+        size_t k;
+        Compiler tmp;
+        Options o;
+        options_init(&o);
+        compiler_init(&tmp, &o);
+        strbuf_init(&sb, &tmp.arena);
+        strbuf_puts(&sb, "IT'S SHOWTIME\nHEY CHRISTMAS TREE p: ");
+        for (k = 0; k < depth; k++) strbuf_push(&sb, '*');
+        strbuf_puts(&sb, "i32\nHEY CHRISTMAS TREE q: ");
+        for (k = 0; k < depth; k++) strbuf_puts(&sb, "[2]");
+        strbuf_puts(&sb, "u8\nHEY CHRISTMAS TREE r: ");
+        for (k = 0; k < 40; k++) strbuf_puts(&sb, "[2]");
+        strbuf_puts(&sb, "u8\nHEY CHRISTMAS TREE s: ");
+        for (k = 0; k < depth; k++) strbuf_puts(&sb, "[1]");
+        strbuf_puts(&sb, "i32 YOU SET US UP @PLAIN ZERO\nHEY CHRISTMAS TREE t: ");
+        for (k = 0; k < 400; k++) strbuf_puts(&sb, "[1]");
+        strbuf_puts(&sb, "i32 YOU SET US UP ");
+        for (k = 0; k < 400; k++) strbuf_push(&sb, '{');
+        strbuf_push(&sb, '7');
+        for (k = 0; k < 400; k++) strbuf_push(&sb, '}');
+        strbuf_puts(&sb, "\nHEY CHRISTMAS TREE u YOU SET US UP &s\nHEY CHRISTMAS TREE v YOU SET US UP ");
+        for (k = 0; k < 400; k++) strbuf_push(&sb, '*');
+        strbuf_puts(&sb, "u\nYOU HAVE BEEN TERMINATED\n");
+        fx_run(ts, &fx, DEF, strbuf_cstr(&sb));
+        CHECK_STR(ts, codes(&fx), "E0330:3 E0327:8");
+        CHECK(ts, decl_type(&fx, 0) && strlen(type_name(decl_type(&fx, 0))) <= TYPE_NAME_MAX);
+        CHECK(ts, decl_type(&fx, 2) && decl_type(&fx, 2)->size == (UINT64_C(1) << 40));
+        CHECK(ts, decl_type(&fx, 3) && decl_type(&fx, 3)->size == 4 && type_is_array(decl_type(&fx, 3)));
+        CHECK(ts, decl_type(&fx, 4) && type_is_array(decl_type(&fx, 4)));
+        compiler_free(&fx.c);
+        compiler_free(&tmp);
+    }
+}
+
+static void test_m4_values(TestState *ts) {
+    Fixture fx;
+    static const char OK[] = MAIN("HEY CHRISTMAS TREE x: i32 YOU SET US UP 5\n"                       /* 0 */
+                                  "HEY CHRISTMAS TREE p YOU SET US UP &x\n"                           /* 1 */
+                                  "HEY CHRISTMAS TREE s YOU SET US UP \"abc\"\n"                      /* 2 */
+                                  "HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2}\n"               /* 3 */
+                                  "HEY CHRISTMAS TREE b YOU SET US UP a\n"                            /* 4 */
+                                  "HEY CHRISTMAS TREE c: const i32 YOU SET US UP 7\n"                 /* 5 */
+                                  "HEY CHRISTMAS TREE q YOU SET US UP &c\n"                           /* 6 */
+                                  "HEY CHRISTMAS TREE y YOU SET US UP c\n"                            /* 7 */
+                                  "HEY CHRISTMAS TREE z0: i32 YOU SET US UP @PLAIN ZERO\n"            /* 8 */
+                                  "HEY CHRISTMAS TREE z1: bool YOU SET US UP @PLAIN ZERO\n"           /* 9 */
+                                  "HEY CHRISTMAS TREE z2: f64 YOU SET US UP @PLAIN ZERO\n"            /* 10 */
+                                  "HEY CHRISTMAS TREE z3: *i32 YOU SET US UP @PLAIN ZERO\n"           /* 11 */
+                                  "HEY CHRISTMAS TREE z4: []i32 YOU SET US UP @PLAIN ZERO\n"          /* 12 */
+                                  "HEY CHRISTMAS TREE z5: str YOU SET US UP @PLAIN ZERO\n"            /* 13 */
+                                  "HEY CHRISTMAS TREE z6: [2][2]i32 YOU SET US UP @PLAIN ZERO\n"      /* 14 */
+                                  "HEY CHRISTMAS TREE m: [2][3]u8 YOU SET US UP {{1, 2, 3}, {4}}\n"   /* 15 */
+                                  "HEY CHRISTMAS TREE w: [2][4]u8 YOU SET US UP {\"abc\", \"abcd\"}\n" /* 16 */
+                                  "HEY CHRISTMAS TREE n: [3]u8 YOU SET US UP \"abc\"\n"               /* 17 */
+                                  "HEY CHRISTMAS TREE o: [8]u8 YOU SET US UP \"abc\"\n"               /* 18 */
+                                  "HEY CHRISTMAS TREE cp: *const u8 YOU SET US UP \"abc\"\n"          /* 19 */
+                                  "HEY CHRISTMAS TREE e: [2]i32 YOU SET US UP {}\n"                   /* 20 */
+                                  "HEY CHRISTMAS TREE v: volatile i32\n"                              /* 21 */
+                                  "GET TO THE CHOPPER v HERE IS MY INVITATION 1\n"                    /* 22 */
+                                  "HEY CHRISTMAS TREE ss: [2]str YOU SET US UP {\"a\", s}\n"          /* 23 */
+                                  "HEY CHRISTMAS TREE ps: [2]*i32 YOU SET US UP {&x, @PLAIN ZERO}\n"  /* 24 */
+                                  "GET TO THE CHOPPER a HERE IS MY INVITATION {9}\n"                  /* 25 */
+                                  "GET TO THE CHOPPER b HERE IS MY INVITATION a\n"                    /* 26 */
+                                  "HEY CHRISTMAS TREE pv YOU SET US UP &v\n"                          /* 27 */
+                                  "HEY CHRISTMAS TREE ns: [2]u8 YOU SET US UP {'a', 98}\n");          /* 28 */
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        check_guarantees(ts, &fx);
+        check_decl_type(ts, &fx, 1, "*i32");
+        check_decl_type(ts, &fx, 2, "str");
+        check_decl_type(ts, &fx, 4, "[3]i32");
+        check_decl_type(ts, &fx, 5, "const i32");
+        check_decl_type(ts, &fx, 6, "*const i32");
+        check_decl_type(ts, &fx, 7, "i32");
+        check_decl_type(ts, &fx, 27, "*volatile i32");
+        CHECK(ts, init_of(&fx, 2)->kind == EXPR_STRING && type_is_str(init_of(&fx, 2)->type));
+        CHECK(ts, init_of(&fx, 8)->kind == EXPR_ZERO && init_of(&fx, 8)->cv.known && init_of(&fx, 8)->cv.bits == 0);
+        CHECK(ts, init_of(&fx, 11)->kind == EXPR_ZERO && !init_of(&fx, 11)->cv.known &&
+                      type_is_ptr(init_of(&fx, 11)->type));
+        CHECK(ts, init_of(&fx, 14)->kind == EXPR_ZERO && type_is_array(init_of(&fx, 14)->type));
+        CHECK(ts, init_of(&fx, 15)->kind == EXPR_BRACE && init_of(&fx, 15)->brace.elems[1]->kind == EXPR_BRACE &&
+                      strcmp(type_name(init_of(&fx, 15)->brace.elems[1]->type), "[3]u8") == 0);
+        CHECK(ts, strcmp(type_name(init_of(&fx, 16)->brace.elems[0]->type), "[4]u8") == 0);
+        CHECK(ts, strcmp(type_name(init_of(&fx, 17)->type), "[3]u8") == 0);
+        CHECK(ts, strcmp(type_name(init_of(&fx, 19)->type), "*const u8") == 0);
+        CHECK(ts, main_stmt(&fx, 22)->assign.target->place == (PL_PLACE | PL_VOLATILE));
+        CHECK(ts, main_stmt(&fx, 25)->assign.value->kind == EXPR_BRACE &&
+                      main_stmt(&fx, 25)->assign.value->type == decl_type(&fx, 3));
+        CHECK(ts, init_of(&fx, 6)->kind == EXPR_UNARY && init_of(&fx, 6)->unary.operand->place == (PL_PLACE | PL_READONLY));
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE c: const i32 YOU SET US UP 1\n"
+                "GET TO THE CHOPPER c HERE IS MY INVITATION 2\n"                    /* 3 E0325 */
+                "IT'S TURBO TIME c\n"                                               /* 4 E0325 */
+                "GET TO THE CHOPPER c GET UP 1\n"                                   /* 5 E0325 */
+                "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &c\n"                     /* 6 E0302 */
+                "HEY CHRISTMAS TREE z YOU SET US UP @PLAIN ZERO\n"                  /* 7 E0332 */
+                "HEY CHRISTMAS TREE b YOU SET US UP {1, 2}\n"                       /* 8 E0332 */
+                "HEY CHRISTMAS TREE i: i32 YOU SET US UP {1}\n"                     /* 9 E0332 */
+                "HEY CHRISTMAS TREE s: []i32 YOU SET US UP {1}\n"                   /* 10 E0332 */
+                "HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {1, 2, 3}\n"            /* 11 E0331 */
+                "HEY CHRISTMAS TREE d: [2]i32 YOU SET US UP {1, 1.5}\n"             /* 12 E0302 */
+                "HEY CHRISTMAS TREE n: [3]u8 YOU SET US UP \"abcd\"\n"              /* 13 E0333 */
+                "HEY CHRISTMAS TREE m: [3]i8 YOU SET US UP \"ab\"\n"                /* 14 E0302 */
+                "HEY CHRISTMAS TREE u: *u8 YOU SET US UP \"ab\"\n"                  /* 15 E0302 */
+                "HEY CHRISTMAS TREE v: []u8 YOU SET US UP \"ab\"\n"                 /* 16 E0302 */
+                "HEY CHRISTMAS TREE w: [3]u8\n"
+                "GET TO THE CHOPPER w HERE IS MY INVITATION \"ab\"\n"               /* 18 E0302 */
+                "ICE TO SEE YOU K: *i32 YOU SET US UP @PLAIN ZERO\n"                /* 19 E0199 */
+                "ICE TO SEE YOU L YOU SET US UP \"x\"\n"                            /* 20 E0199 */
+                "HEY CHRISTMAS TREE e: [2][2]i32 YOU SET US UP {{1, 2, 3}}\n"       /* 21 E0331 */
+                "HEY CHRISTMAS TREE x: i32 YOU SET US UP 0\n"
+                "HEY CHRISTMAS TREE q: *i32 YOU SET US UP 0\n"                      /* 23 E0302 */
+                "HEY CHRISTMAS TREE r: *i32 YOU SET US UP x\n"                      /* 24 E0302 */
+                "HEY CHRISTMAS TREE f: [2]i32 YOU SET US UP {1, {2}}\n"             /* 25 E0332 */
+                "GET TO THE CHOPPER x GET UP {1}\n"                                 /* 26 E0332 */
+                "HEY CHRISTMAS TREE g: [2]i64\n"
+                "GET TO THE CHOPPER g HERE IS MY INVITATION a\n"),                  /* 28 E0302 */
+           "E0325:3 E0325:4 E0325:5 E0302:6 E0332:7 E0332:8 E0332:9 E0332:10 E0331:11 E0302:12 E0333:13 E0302:14 "
+           "E0302:15 E0302:16 E0302:18 E0199:19 E0199:20 E0331:21 E0302:23 E0302:24 E0332:25 E0332:26 E0302:28");
+    fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE c: const i32 YOU SET US UP 1\nHEY CHRISTMAS TREE p: *i32 YOU SET US UP &c\n"));
+    CHECK(ts, has_note(&fx, DIAG_E0302, "`c` is declared `const i32`"));
+    CHECK(ts, has_note(&fx, DIAG_E0302, "`*const i32` points to read-only data; `*i32` would let it be written"));
+    compiler_free(&fx.c);
+}
+
+static void test_m4_places(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        MAIN("HEY CHRISTMAS TREE a: [4]i32\n"                                                     /* 0 */
+             "HEY CHRISTMAS TREE s: []i32 YOU SET US UP a\n"                                      /* 1 */
+             "HEY CHRISTMAS TREE t: str YOU SET US UP \"hey\"\n"                                  /* 2 */
+             "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[1]\n"                                   /* 3 */
+             "HEY CHRISTMAS TREE i: i32 YOU SET US UP 2\n"                                        /* 4 */
+             "GET TO THE CHOPPER a[i] HERE IS MY INVITATION a[3] GET UP s[i] GET UP p[i]\n"       /* 5 */
+             "GET TO THE CHOPPER *p HERE IS MY INVITATION t[1]\n"                                 /* 6 */
+             "GET TO THE CHOPPER s[i] GET UP 1\n"                                                 /* 7 */
+             "IT'S TURBO TIME p[0]\n"                                                             /* 8 */
+             "HEY CHRISTMAS TREE q: *const u8 YOU SET US UP &t[0]\n"                              /* 9 */
+             "HEY CHRISTMAS TREE r: *i32 YOU SET US UP &*p\n"                                     /* 10 */
+             "HEY CHRISTMAS TREE u YOU SET US UP a[1:3]\n"                                        /* 11 */
+             "HEY CHRISTMAS TREE v YOU SET US UP a[i:]\n"                                         /* 12 */
+             "HEY CHRISTMAS TREE w YOU SET US UP s[:i]\n"                                         /* 13 */
+             "HEY CHRISTMAS TREE x YOU SET US UP t[1:]\n"                                         /* 14 */
+             "HEY CHRISTMAS TREE y YOU SET US UP p[0:i]\n"                                        /* 15 */
+             "HEY CHRISTMAS TREE z YOU SET US UP a.len GET UP s.len GET UP t.len\n"               /* 16 */
+             "HEY CHRISTMAS TREE sp YOU SET US UP s.ptr\n"                                        /* 17 */
+             "HEY CHRISTMAS TREE tp YOU SET US UP t.ptr\n"                                        /* 18 */
+             "HEY CHRISTMAS TREE pa: *[4]i32 YOU SET US UP &a\n"                                  /* 19 */
+             "HEY CHRISTMAS TREE n YOU SET US UP pa.len\n"                                        /* 20 */
+             "HEY CHRISTMAS TREE ps: *[]i32 YOU SET US UP &s\n"                                   /* 21 */
+             "HEY CHRISTMAS TREE m YOU SET US UP ps.len\n"                                        /* 22 */
+             "HEY CHRISTMAS TREE e YOU SET US UP (*pa)[2]\n"                                      /* 23 */
+             "HEY CHRISTMAS TREE b YOU SET US UP \"abc\"[1]\n"                                    /* 24 */
+             "HEY CHRISTMAS TREE k YOU SET US UP a[5000000000 HE HAD TO SPLIT 5000000000]\n"      /* 25 */
+             "HEY CHRISTMAS TREE ap YOU SET US UP a[:]\n"                                         /* 26 */
+             "HEY CHRISTMAS TREE pp: **i32 YOU SET US UP &p\n"                                    /* 27 */
+             "GET TO THE CHOPPER **pp HERE IS MY INVITATION 3\n"                                  /* 28 */
+             "GET TO THE CHOPPER (*pa)[0] HERE IS MY INVITATION 4\n"                              /* 29 */
+             "HEY CHRISTMAS TREE g: [2][3]u8\n"                                                   /* 30 */
+             "GET TO THE CHOPPER g[1][2] HERE IS MY INVITATION 9\n"                               /* 31 */
+             "HEY CHRISTMAS TREE ln YOU SET US UP g[0].len\n");                                   /* 32 */
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Stmt *st = main_stmt(&fx, 5);
+        const Expr *v = st->assign.value;
+        check_guarantees(ts, &fx);
+        CHECK(ts, st->assign.target->kind == EXPR_INDEX && st->assign.target->index.check == ACHK_BOUNDS &&
+                      st->assign.target->place == PL_PLACE);
+        /* a[3] GET UP s[i] GET UP p[i]: ((a[3] + s[i]) + p[i]) */
+        CHECK(ts, v->kind == EXPR_BINARY && v->binary.rhs->index.check == ACHK_POINTER &&
+                      v->binary.lhs->binary.lhs->index.check == ACHK_NONE &&
+                      v->binary.lhs->binary.rhs->index.check == ACHK_BOUNDS);
+        CHECK(ts, main_stmt(&fx, 6)->assign.value->kind == EXPR_CONV); /* u8 -> i32 */
+        check_decl_type(ts, &fx, 11, "[]i32");
+        CHECK(ts, init_of(&fx, 11)->slice.check == ACHK_NONE && init_of(&fx, 12)->slice.check == ACHK_BOUNDS);
+        CHECK(ts, init_of(&fx, 13)->slice.check == ACHK_BOUNDS && init_of(&fx, 15)->slice.check == ACHK_NONE);
+        check_decl_type(ts, &fx, 14, "str");
+        check_decl_type(ts, &fx, 15, "[]i32");
+        check_decl_type(ts, &fx, 16, "usize");
+        check_decl_type(ts, &fx, 17, "*i32");
+        check_decl_type(ts, &fx, 18, "*const u8");
+        check_decl_type(ts, &fx, 20, "usize");
+        CHECK(ts, init_of(&fx, 20)->cv.known && init_of(&fx, 20)->cv.bits == 4 && init_of(&fx, 20)->member.auto_deref);
+        CHECK(ts, !init_of(&fx, 22)->cv.known && init_of(&fx, 22)->member.auto_deref &&
+                      init_of(&fx, 22)->member.which == MEMBER_LEN);
+        check_decl_type(ts, &fx, 23, "i32");
+        check_decl_type(ts, &fx, 24, "u8");
+        CHECK(ts, init_of(&fx, 24)->index.base->type == fx.c.types->str);
+        CHECK(ts, init_of(&fx, 25)->index.index->type->kind == TY_I64 && init_of(&fx, 25)->index.check == ACHK_NONE);
+        CHECK(ts, init_of(&fx, 26)->slice.check == ACHK_NONE);
+        CHECK(ts, init_of(&fx, 9)->unary.operand->place == (PL_PLACE | PL_READONLY));
+        CHECK(ts, init_of(&fx, 32)->cv.known && init_of(&fx, 32)->cv.bits == 3);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE a: [4]i32\n"
+                "HEY CHRISTMAS TREE s: []i32 YOU SET US UP a\n"
+                "HEY CHRISTMAS TREE t: str YOU SET US UP \"hey\"\n"
+                "HEY CHRISTMAS TREE v: *void\n"
+                "HEY CHRISTMAS TREE x: i32\n"
+                "ICE TO SEE YOU K YOU SET US UP 1\n"
+                "TALK TO THE HAND a[4]\n"                              /* 8 E0329 */
+                "TALK TO THE HAND a[-1]\n"                             /* 9 E0329 */
+                "TALK TO THE HAND v[0]\n"                              /* 10 E0328 */
+                "TALK TO THE HAND x[0]\n"                              /* 11 E0328 */
+                "TALK TO THE HAND a[1.5]\n"                            /* 12 E0302 */
+                "TALK TO THE HAND *x\n"                                /* 13 E0327 */
+                "TALK TO THE HAND *v\n"                                /* 14 E0327 */
+                "HEY CHRISTMAS TREE p1 YOU SET US UP &K\n"             /* 15 E0324 */
+                "HEY CHRISTMAS TREE p2 YOU SET US UP &5\n"             /* 16 E0324 */
+                "HEY CHRISTMAS TREE p3 YOU SET US UP &(x GET UP 1)\n"  /* 17 E0324 */
+                "GET TO THE CHOPPER t[0] HERE IS MY INVITATION 1\n"    /* 18 E0325 */
+                "GET TO THE CHOPPER s.len HERE IS MY INVITATION 1\n"   /* 19 E0325 */
+                "HEY CHRISTMAS TREE u YOU SET US UP a[0:5]\n"          /* 20 E0329 */
+                "HEY CHRISTMAS TREE w YOU SET US UP a[3:1]\n"          /* 21 E0329 */
+                "HEY CHRISTMAS TREE y YOU SET US UP v[0:1]\n"          /* 22 E0328 */
+                "HEY CHRISTMAS TREE pp: *i32\n"
+                "HEY CHRISTMAS TREE z YOU SET US UP pp[1:]\n"          /* 24 E0328 */
+                "TALK TO THE HAND a.ptr\n"                             /* 25 E0334 */
+                "TALK TO THE HAND s.size\n"                            /* 26 E0334 */
+                "TALK TO THE HAND x.len\n"                             /* 27 E0334 */
+                "HEY CHRISTMAS TREE ca: const [2]i32\n"
+                "HEY CHRISTMAS TREE cs YOU SET US UP ca[:]\n"          /* 29 E0325 */
+                "GET TO THE CHOPPER ca[0] HERE IS MY INVITATION 1\n"   /* 30 E0325 */
+                "HEY CHRISTMAS TREE cp: *const i32\n"
+                "HEY CHRISTMAS TREE cq YOU SET US UP cp[0:1]\n"        /* 32 E0325 */
+                "GET TO THE CHOPPER *cp HERE IS MY INVITATION 1\n"     /* 33 E0325 */
+                "GET TO THE CHOPPER t.ptr HERE IS MY INVITATION @PLAIN ZERO\n" /* 34 E0325 */
+                "HEY CHRISTMAS TREE ct: []i32 YOU SET US UP ca\n"      /* 35 E0325 */
+                "HEY CHRISTMAS TREE pa: **[2]i32\n"
+                "TALK TO THE HAND pa.len\n"                            /* 37 E0334 */
+                "TALK TO THE HAND a[@NO PROBLEMO]\n"                   /* 38 E0302 */
+                "HEY CHRISTMAS TREE vs: [2]i32\n"
+                "TALK TO THE HAND vs[-1:1]\n"                          /* 40 E0329 */
+                "TALK TO THE HAND s[2:1]\n"),                          /* 41 E0329 */
+           "E0329:8 E0329:9 E0328:10 E0328:11 E0302:12 E0327:13 E0327:14 E0324:15 E0324:16 E0324:17 E0325:18 E0325:19 "
+           "E0329:20 E0329:21 E0328:22 E0328:24 E0334:25 E0334:26 E0334:27 E0325:29 E0325:30 E0325:32 E0325:33 "
+           "E0325:34 E0325:35 E0334:37 E0302:38 E0329:40 E0329:41");
+    /* arrays that are not places: readable, not assignable, not sliceable */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE e YOU SET US UP f()[1]\n"
+           "GET TO THE CHOPPER f()[1] HERE IS MY INVITATION 2\n"       /* 3 E0324 */
+           "HEY CHRISTMAS TREE s YOU SET US UP f()[0:1]\n"             /* 4 E0335 */
+           "HEY CHRISTMAS TREE t: []i32 YOU SET US UP f()\n"           /* 5 E0335 */
+           "HEY CHRISTMAS TREE p YOU SET US UP &f()[0]\n"              /* 6 E0324 */
+           "HEY CHRISTMAS TREE n YOU SET US UP f().len\n"
+           "HEY CHRISTMAS TREE i: i64 YOU SET US UP 1\n"
+           "HEY CHRISTMAS TREE m YOU SET US UP f()[i]\n"
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR [2]i32\n"
+           "I'LL BE BACK {1, 2}\n"
+           "HASTA LA VISTA, BABY\n",
+           "E0324:3 E0335:4 E0335:5 E0324:6");
+    fx_run(ts, &fx, DEF,
+           "IT'S SHOWTIME\nHEY CHRISTMAS TREE e YOU SET US UP f()[1]\nHEY CHRISTMAS TREE n YOU SET US UP f().len\n"
+           "YOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR [2]i32\n"
+           "I'LL BE BACK {1, 2}\nHASTA LA VISTA, BABY\n");
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        check_guarantees(ts, &fx);
+        CHECK(ts, init_of(&fx, 0)->place == PL_NONE && init_of(&fx, 0)->index.check == ACHK_NONE);
+        /* a call base is evaluated (Go's rule for len): not a constant */
+        CHECK(ts, !init_of(&fx, 1)->cv.known && init_of(&fx, 1)->type->kind == TY_USIZE);
+    }
+    compiler_free(&fx.c);
+    fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE a: [4]i32\nTALK TO THE HAND a[4]\n"));
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0329), "index 4 is out of range for `[4]i32`");
+    compiler_free(&fx.c);
+}
+
+static void test_m4_operators(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        MAIN("HEY CHRISTMAS TREE a: [4]i32\n"                                                     /* 0 */
+             "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"                                   /* 1 */
+             "HEY CHRISTMAS TREE q: *i32 YOU SET US UP p GET UP 2\n"                              /* 2 */
+             "HEY CHRISTMAS TREE r YOU SET US UP 1 GET UP p\n"                                    /* 3 */
+             "HEY CHRISTMAS TREE d YOU SET US UP q GET DOWN p\n"                                  /* 4 */
+             "HEY CHRISTMAS TREE n: u8 YOU SET US UP 1\n"                                         /* 5 */
+             "HEY CHRISTMAS TREE e YOU SET US UP p GET DOWN n\n"                                  /* 6 */
+             "HEY CHRISTMAS TREE v: *void YOU SET US UP p\n"                                      /* 7 */
+             "HEY CHRISTMAS TREE b1 YOU SET US UP p YOU ARE NOT YOU YOU ARE ME q\n"               /* 8 */
+             "HEY CHRISTMAS TREE b2 YOU SET US UP p IT'S NOT A TUMOR @PLAIN ZERO\n"               /* 9 */
+             "HEY CHRISTMAS TREE b3 YOU SET US UP @PLAIN ZERO YOU ARE NOT YOU YOU ARE ME p\n"     /* 10 */
+             "HEY CHRISTMAS TREE b4 YOU SET US UP p YOU HIT LIKE A VEGETARIAN q\n"                /* 11 */
+             "HEY CHRISTMAS TREE b5 YOU SET US UP p YOU ARE NOT YOU YOU ARE ME v\n"               /* 12 */
+             "HEY CHRISTMAS TREE b6 YOU SET US UP NOT TO BE p\n"                                  /* 13 */
+             "HEY CHRISTMAS TREE b7 YOU SET US UP p KNOCK KNOCK q\n"                              /* 14 */
+             "BECAUSE I'M GOING TO SAY PLEASE p\nYOU HAVE NO RESPECT FOR LOGIC\n"                 /* 15 */
+             "GET TO THE CHOPPER p GET UP 1\n"                                                    /* 16 */
+             "GET TO THE CHOPPER p GET DOWN n\n"                                                  /* 17 */
+             "IT'S TURBO TIME p\n"                                                                /* 18 */
+             "HE'LL LIVE p\n"                                                                     /* 19 */
+             "HEY CHRISTMAS TREE cq: *const i32 YOU SET US UP p\n"                                /* 20 */
+             "HEY CHRISTMAS TREE b8 YOU SET US UP cq YOU ARE NOT YOU YOU ARE ME p\n"              /* 21 */
+             "HEY CHRISTMAS TREE w: *i32 YOU SET US UP v\n"                                       /* 22 */
+             "HEY CHRISTMAS TREE c: bool YOU SET US UP @NO PROBLEMO\n"                            /* 23 */
+             "HEY CHRISTMAS TREE t YOU SET US UP IF IT BLEEDS c WE CAN KILL IT \"a\" BULLSHIT \"bc\"\n" /* 24 */
+             "HEY CHRISTMAS TREE u YOU SET US UP IF IT BLEEDS c WE CAN KILL IT p BULLSHIT @PLAIN ZERO\n" /* 25 */
+             "HEY CHRISTMAS TREE x: *i32 YOU SET US UP IF IT BLEEDS c WE CAN KILL IT @PLAIN ZERO BULLSHIT @PLAIN ZERO\n"
+             "STICK AROUND p KNOCK KNOCK *p\nCHILL\n"                                             /* 27 */
+             "HEY CHRISTMAS TREE y YOU SET US UP IF IT BLEEDS c WE CAN KILL IT t BULLSHIT \"z\"\n"); /* 28 */
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        check_guarantees(ts, &fx);
+        check_decl_type(ts, &fx, 2, "*i32");
+        CHECK(ts, init_of(&fx, 2)->binary.rhs->type->kind == TY_ISIZE);
+        check_decl_type(ts, &fx, 3, "*i32");
+        check_decl_type(ts, &fx, 4, "isize");
+        CHECK(ts, init_of(&fx, 6)->binary.rhs->type->kind == TY_U8); /* not converted */
+        CHECK(ts, init_of(&fx, 7)->kind == EXPR_CONV);                /* 'V' */
+        CHECK(ts, init_of(&fx, 9)->binary.rhs->kind == EXPR_ZERO && type_is_ptr(init_of(&fx, 9)->binary.rhs->type));
+        CHECK(ts, init_of(&fx, 10)->binary.lhs->kind == EXPR_ZERO);
+        CHECK(ts, init_of(&fx, 12)->binary.lhs->kind == EXPR_CONV && type_is_void_ptr(init_of(&fx, 12)->binary.lhs->type));
+        check_decl_type(ts, &fx, 13, "bool");
+        CHECK(ts, init_of(&fx, 13)->unary.operand->kind == EXPR_CONV); /* pointer -> bool */
+        CHECK(ts, main_stmt(&fx, 15)->if_.cond->kind == EXPR_CONV);
+        CHECK(ts, main_stmt(&fx, 16)->assign.value->type->kind == TY_ISIZE);
+        CHECK(ts, init_of(&fx, 21)->binary.rhs->kind == EXPR_CONV &&
+                      strcmp(type_name(init_of(&fx, 21)->binary.rhs->type), "*const i32") == 0);
+        CHECK(ts, init_of(&fx, 22)->kind == EXPR_CONV); /* 'O' */
+        check_decl_type(ts, &fx, 24, "str");
+        check_decl_type(ts, &fx, 25, "*i32");
+        CHECK(ts, init_of(&fx, 26)->ternary.then_->type == decl_type(&fx, 26));
+        check_decl_type(ts, &fx, 28, "str");
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE a: [2]i32\n"
+                "HEY CHRISTMAS TREE b: [2]i32\n"
+                "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"
+                "HEY CHRISTMAS TREE v: *void\n"
+                "HEY CHRISTMAS TREE x: i32\n"
+                "HEY CHRISTMAS TREE s: []i32 YOU SET US UP a\n"
+                "HEY CHRISTMAS TREE t: str\n"
+                "TALK TO THE HAND v GET UP 1\n"                                        /* 9 E0303 */
+                "TALK TO THE HAND p YOU'RE FIRED 2\n"                                  /* 10 E0303 */
+                "TALK TO THE HAND p YOU ARE NOT YOU YOU ARE ME x\n"                    /* 11 E0313 */
+                "TALK TO THE HAND @PLAIN ZERO YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO\n" /* 12 E0332 */
+                "TALK TO THE HAND @PLAIN ZERO GET UP 1\n"                              /* 13 E0303 */
+                "TALK TO THE HAND a YOU ARE NOT YOU YOU ARE ME b\n"                    /* 14 E0336 */
+                "TALK TO THE HAND s YOU ARE NOT YOU YOU ARE ME s\n"                    /* 15 E0336 */
+                "TALK TO THE HAND t YOU ARE NOT YOU YOU ARE ME \"x\"\n"                /* 16 E0336 */
+                "TALK TO THE HAND GET DOWN p\n"                                        /* 17 E0303 */
+                "TALK TO THE HAND TONIGHT HELL FREEZES OVER p\n"                       /* 18 E0303 */
+                "BECAUSE I'M GOING TO SAY PLEASE a\nYOU HAVE NO RESPECT FOR LOGIC\n"   /* 19 E0306 */
+                "BECAUSE I'M GOING TO SAY PLEASE @PLAIN ZERO\nYOU HAVE NO RESPECT FOR LOGIC\n" /* 21 E0332 */
+                "WHO IS YOUR DADDY AND WHAT DOES HE DO p\nMY DADDY IS 1\nSTOP WHINING\n" /* 23 E0417 */
+                "TWO WEEKS i FROM p UNTIL p\nCHILL\n"                                  /* 26 E0414 */
+                "GET TO THE CHOPPER p YOU'RE FIRED 2\n"                                /* 28 E0303 */
+                "GET TO THE CHOPPER v GET UP 1\n"                                      /* 29 E0303 */
+                "IT'S TURBO TIME v\n"                                                  /* 30 E0303 */
+                "GET TO THE CHOPPER a GET UP 1\n"                                      /* 31 E0303 */
+                "GET TO THE CHOPPER p GET UP 1.5\n"                                    /* 32 E0303 */
+                "TALK TO THE HAND p GET DOWN v\n"                                      /* 33 E0303 */
+                "HEY CHRISTMAS TREE q: *u8\n"
+                "TALK TO THE HAND p GET DOWN q\n"                                      /* 35 E0313 */
+                "TALK TO THE HAND IF IT BLEEDS x WE CAN KILL IT p BULLSHIT s\n"        /* 36 E0313 */
+                "TALK TO THE HAND p KNOCK KNOCK a\n"                                   /* 37 E0303 */
+                "HEY CHRISTMAS TREE y: bool YOU SET US UP p\n"                         /* 38 E0302 */
+                "I WON'T BE BACK p\n"),                                                /* 39 E0302 */
+           "E0303:9 E0303:10 E0313:11 E0332:12 E0303:13 E0336:14 E0336:15 E0336:16 E0303:17 E0303:18 E0306:19 "
+           "E0332:21 E0417:23 E0414:26 E0303:28 E0303:29 E0303:30 E0303:31 E0303:32 E0303:33 E0313:35 E0313:36 "
+           "E0303:37 E0302:38 E0302:39");
+    fx_run(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE a: [2]i32\nTALK TO THE HAND a YOU ARE NOT YOU YOU ARE ME a\n"));
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0336), "`YOU ARE NOT YOU YOU ARE ME` cannot compare `[2]i32`");
+    compiler_free(&fx.c);
+}
+
+static void test_m4_casts(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        MAIN("HEY CHRISTMAS TREE a: [2]i32\n"                                           /* 0 */
+             "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"                         /* 1 */
+             "HEY CHRISTMAS TREE u YOU SET US UP I'M A COP YOU IDIOT(usize, p)\n"       /* 2 */
+             "HEY CHRISTMAS TREE i YOU SET US UP I'M A COP YOU IDIOT(isize, p)\n"       /* 3 */
+             "HEY CHRISTMAS TREE q YOU SET US UP I'M A COP YOU IDIOT(*i32, u)\n"        /* 4 */
+             "HEY CHRISTMAS TREE r YOU SET US UP I'M A COP YOU IDIOT(*u8, 4096)\n"      /* 5 */
+             "HEY CHRISTMAS TREE b YOU SET US UP I'M A COP YOU IDIOT(*u8, p)\n"         /* 6 */
+             "HEY CHRISTMAS TREE cp: *const i32 YOU SET US UP p\n"                      /* 7 */
+             "HEY CHRISTMAS TREE d YOU SET US UP I'M A COP YOU IDIOT(*i32, cp)\n"       /* 8 */
+             "HEY CHRISTMAS TREE s YOU SET US UP I'M A COP YOU IDIOT([]i32, a)\n"       /* 9 */
+             "HEY CHRISTMAS TREE bs: []u8\n"                                            /* 10 */
+             "HEY CHRISTMAS TREE t YOU SET US UP I'M A COP YOU IDIOT(str, bs)\n"        /* 11 */
+             "HEY CHRISTMAS TREE l YOU SET US UP I'M A COP YOU IDIOT(*const u8, \"x\")\n" /* 12 */
+             "HEY CHRISTMAS TREE m YOU SET US UP I'M A COP YOU IDIOT(str, \"x\")\n"     /* 13 */
+             "HEY CHRISTMAS TREE n YOU SET US UP I'M A COP YOU IDIOT(*i32, @PLAIN ZERO)\n" /* 14 */
+             "HEY CHRISTMAS TREE v YOU SET US UP I'M A COP YOU IDIOT(*void, p)\n"       /* 15 */
+             "HEY CHRISTMAS TREE z YOU SET US UP I'M A COP YOU IDIOT(i32, @PLAIN ZERO)\n"); /* 16 */
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        check_guarantees(ts, &fx);
+        check_decl_type(ts, &fx, 2, "usize");
+        check_decl_type(ts, &fx, 4, "*i32");
+        CHECK(ts, init_of(&fx, 5)->cast.operand->type->kind == TY_USIZE);
+        check_decl_type(ts, &fx, 9, "[]i32");
+        CHECK(ts, init_of(&fx, 9)->cast.operand->kind == EXPR_CONV && init_of(&fx, 9)->cast.operand->type == decl_type(&fx, 9));
+        check_decl_type(ts, &fx, 11, "str");
+        CHECK(ts, init_of(&fx, 12)->cast.operand->kind == EXPR_STRING && type_is_ptr(init_of(&fx, 12)->cast.operand->type));
+        CHECK(ts, init_of(&fx, 14)->cast.operand->kind == EXPR_ZERO && type_is_ptr(init_of(&fx, 14)->cast.operand->type));
+    }
+    compiler_free(&fx.c);
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE p: *i32\n"
+                "HEY CHRISTMAS TREE x: i64\n"
+                "HEY CHRISTMAS TREE t: str\n"
+                "TALK TO THE HAND I'M A COP YOU IDIOT(u64, p)\n"                       /* 5 E0304 */
+                "TALK TO THE HAND I'M A COP YOU IDIOT(i32, p)\n"                       /* 6 E0304 */
+                "TALK TO THE HAND I'M A COP YOU IDIOT(bool, p)\n"                      /* 7 E0304 */
+                "HEY CHRISTMAS TREE q YOU SET US UP I'M A COP YOU IDIOT(*i32, x)\n"    /* 8 E0304 */
+                "HEY CHRISTMAS TREE b YOU SET US UP I'M A COP YOU IDIOT([]u8, t)\n"    /* 9 E0304 */
+                "HEY CHRISTMAS TREE c YOU SET US UP I'M A COP YOU IDIOT(*i32, -1)\n"   /* 10 E0310 */
+                "HEY CHRISTMAS TREE d YOU SET US UP I'M A COP YOU IDIOT(*u8, \"x\")\n" /* 11 E0304 */
+                "HEY CHRISTMAS TREE e YOU SET US UP I'M A COP YOU IDIOT([4]u8, \"x\")\n" /* 12 E0304 */
+                "HEY CHRISTMAS TREE s: []i32\n"
+                "HEY CHRISTMAS TREE f YOU SET US UP I'M A COP YOU IDIOT(*i32, s)\n"    /* 14 E0304 */
+                "HEY CHRISTMAS TREE g YOU SET US UP I'M A COP YOU IDIOT(*void, 1.5)\n" /* 15 E0304 */
+                "HEY CHRISTMAS TREE ca: const [2]i32\n"
+                "HEY CHRISTMAS TREE h YOU SET US UP I'M A COP YOU IDIOT([]i32, ca)\n"), /* 17 E0325 */
+           "E0304:5 E0304:6 E0304:7 E0304:8 E0304:9 E0310:10 E0304:11 E0304:12 E0304:14 E0304:15 E0325:17");
+}
+
+static void test_m4_heap(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        MAIN("HEY CHRISTMAS TREE p YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)\n"      /* 0 */
+             "HEY CHRISTMAS TREE n: u16 YOU SET US UP 3\n"                                  /* 1 */
+             "HEY CHRISTMAS TREE s YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, n)\n"   /* 2 */
+             "HEY CHRISTMAS TREE g YOU SET US UP REMEMBER IT FOR YOU WHOLESALE([3]u8, 10)\n" /* 3 */
+             "HEY CHRISTMAS TREE h YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(*void)\n"    /* 4 */
+             "YOU'VE JUST BEEN ERASED p\n"                                                  /* 5 */
+             "YOU'VE JUST BEEN ERASED s\n"                                                  /* 6 */
+             "YOU'VE JUST BEEN ERASED *h\n"                                                 /* 7 */
+             "HEY CHRISTMAS TREE ps: *[]i32 YOU SET US UP &s\n"                             /* 8 */
+             "YOU'VE JUST BEEN ERASED *ps\n"                                                /* 9 */
+             "HEY CHRISTMAS TREE v: *void YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, 0)[0:0].ptr\n" /* 10 */
+             "YOU'VE JUST BEEN ERASED v\n"                                                  /* 11 */
+             "HEY CHRISTMAS TREE k YOU SET US UP PUMPING IRON(str) GET UP PUMPING IRON([3][2]u16)\n"); /* 12 */
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        check_guarantees(ts, &fx);
+        check_decl_type(ts, &fx, 0, "*i32");
+        check_decl_type(ts, &fx, 2, "[]i32");
+        CHECK(ts, init_of(&fx, 2)->alloc.count->type->kind == TY_U16);
+        check_decl_type(ts, &fx, 3, "[][3]u8");
+        CHECK(ts, init_of(&fx, 3)->alloc.count->type->kind == TY_I64);
+        check_decl_type(ts, &fx, 4, "**void");
+        CHECK(ts, init_of(&fx, 12)->binary.lhs->cv.bits == 16 && init_of(&fx, 12)->binary.rhs->cv.bits == 12);
+    }
+    compiler_free(&fx.c);
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE a YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(void)\n"      /* 2 E0307 */
+                "HEY CHRISTMAS TREE b YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, 1.5)\n"  /* 3 E0302 */
+                "HEY CHRISTMAS TREE c YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(const i32)\n" /* 4 E0340 */
+                "HEY CHRISTMAS TREE x: i32\n"
+                "YOU'VE JUST BEEN ERASED x\n"                                                   /* 6 E0338 */
+                "HEY CHRISTMAS TREE t: str\n"
+                "YOU'VE JUST BEEN ERASED t\n"                                                   /* 8 E0338 */
+                "HEY CHRISTMAS TREE ar: [2]i32\n"
+                "YOU'VE JUST BEEN ERASED ar\n"                                                  /* 10 E0338 */
+                "HEY CHRISTMAS TREE cp: const *i32\n"
+                "YOU'VE JUST BEEN ERASED cp\n"                                                  /* 12 E0325 */
+                "HEY CHRISTMAS TREE p: *i32\n"
+                "YOU'VE JUST BEEN ERASED (p GET UP 1)\n"                                        /* 14 E0324 */
+                "HEY CHRISTMAS TREE s: []i32\n"
+                "YOU'VE JUST BEEN ERASED s[0:1]\n"),                                            /* 16 E0324 */
+           "E0307:2 E0302:3 E0340:4 E0338:6 E0338:8 E0338:10 E0325:12 E0324:14 E0324:16");
+    expect(ts, DEF, "HEY CHRISTMAS TREE g: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)\n"
+                    "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+           "E0316:1");
+}
+
+static void test_m4_functions(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "IT'S SHOWTIME\n"
+        "HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}\n"
+        "HEY CHRISTMAS TREE b: [3]i32 YOU SET US UP twice(a)\n"
+        "GET TO THE CHOPPER b HERE IS MY INVITATION a\n"
+        "GET TO THE CHOPPER b HERE IS MY INVITATION {4, 5}\n"
+        "TALK TO THE HAND sum(a), sum(b[1:]), first(&a[0])\n"
+        "DO IT NOW twice({7, 8, 9})\n"
+        "HEY CHRISTMAS TREE s: []i32 YOU SET US UP a\n"
+        "GET YOUR ASS TO MARS a[0]\n"
+        "DO IT NOW sum(s)\n"
+        "TALK TO THE HAND zero()[1], lit()\n"
+        "YOU HAVE BEEN TERMINATED\n"
+        "LISTEN TO ME VERY CAREFULLY twice(x: [3]i32) GIVE THESE PEOPLE AIR [3]i32\n"
+        "TWO WEEKS i FROM 0 UNTIL x.len\n"
+        "GET TO THE CHOPPER x[i] YOU'RE FIRED 2\n"
+        "CHILL\n"
+        "I'LL BE BACK x\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY sum(xs: []i32) GIVE THESE PEOPLE AIR i32\n"
+        "HEY CHRISTMAS TREE t: i32\n"
+        "TWO WEEKS i FROM 0 UNTIL xs.len\n"
+        "GET TO THE CHOPPER t GET UP xs[i]\n"
+        "CHILL\n"
+        "I'LL BE BACK t\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY first(p: const *const i32) GIVE THESE PEOPLE AIR i32\n"
+        "I'LL BE BACK *p\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY zero() GIVE THESE PEOPLE AIR [2]str\n"
+        "I'LL BE BACK @PLAIN ZERO\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY lit() GIVE THESE PEOPLE AIR str\n"
+        "I'LL BE BACK \"lit\"\n"
+        "HASTA LA VISTA, BABY\n"
+        "LISTEN TO ME VERY CAREFULLY sized(m: [N]u8) GIVE THESE PEOPLE AIR usize\n"
+        "I'LL BE BACK m.len\n"
+        "HASTA LA VISTA, BABY\n"
+        "ICE TO SEE YOU N YOU SET US UP 4\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const FuncDecl *f3 = &fx.m->decls[3]->func;
+        check_guarantees(ts, &fx);
+        CHECK(ts, strcmp(type_name(f3->sig->params[0]), "const *const i32") == 0);
+        CHECK(ts, strcmp(type_name(fx.m->decls[6]->func.sig->params[0]), "[4]u8") == 0);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE a: [2]i32\n"
+           "TALK TO THE HAND sum(a)\n"                                        /* 3 E0318 */
+           "DO IT NOW sum({1, 2, 3, 4})\n"                                    /* 4 E0331 */
+           "DO IT NOW sl(f())\n"                                              /* 5 E0335 */
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY sum(x: [3]i32) GIVE THESE PEOPLE AIR i32\n"
+           "GET TO THE CHOPPER x[0] HERE IS MY INVITATION 1\n"
+           "I'LL BE BACK x[0]\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR [3]i32\n"
+           "I'LL BE BACK {1}\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY sl(s: []i32)\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY c(p: const *i32)\n"
+           "GET TO THE CHOPPER p HERE IS MY INVITATION @PLAIN ZERO\n"         /* 17 E0325 */
+           "GET TO THE CHOPPER *p HERE IS MY INVITATION 1\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY v()\n"
+           "I'LL BE BACK {1}\n"                                               /* 21 E0503 */
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY w() GIVE THESE PEOPLE AIR []i32\n"
+           "I'LL BE BACK {1}\n"                                               /* 24 E0332 */
+           "HASTA LA VISTA, BABY\n",
+           "E0318:3 E0331:4 E0335:5 E0325:17 E0503:21 E0332:24");
+
+    /* W0509: returning the address of a local (direct forms only) */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n"
+           "HEY CHRISTMAS TREE g: i32\n"
+           "LISTEN TO ME VERY CAREFULLY f(x: i32) GIVE THESE PEOPLE AIR *i32\n"
+           "HEY CHRISTMAS TREE l: i32\n"
+           "HEY CHRISTMAS TREE a: [2]i32\n"
+           "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &l\n"
+           "BECAUSE I'M GOING TO SAY PLEASE x\n"
+           "I'LL BE BACK &l\n"                                                /* 9 W0509 */
+           "BULLSHIT\n"
+           "I'LL BE BACK &x\n"                                                /* 11 W0509 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "BECAUSE I'M GOING TO SAY PLEASE x\n"
+           "I'LL BE BACK &a[1]\n"                                             /* 14 W0509 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "BECAUSE I'M GOING TO SAY PLEASE x\n"
+           "I'LL BE BACK p\n"
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "BECAUSE I'M GOING TO SAY PLEASE x\n"
+           "I'LL BE BACK &*p\n"
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "I'LL BE BACK &g\n"
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY h() GIVE THESE PEOPLE AIR []i32\n"
+           "HEY CHRISTMAS TREE a: [2]i32\n"
+           "BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO\n"
+           "I'LL BE BACK a\n"                                                 /* 27 W0509 */
+           "YOU HAVE NO RESPECT FOR LOGIC\n"
+           "I'LL BE BACK a[0:1]\n"                                            /* 29 W0509 */
+           "HASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY k() GIVE THESE PEOPLE AIR *void\n"
+           "HEY CHRISTMAS TREE l: i32\n"
+           "I'LL BE BACK &l\n"                                                /* 33 W0509 */
+           "HASTA LA VISTA, BABY\n",
+           "W0509:9 W0509:11 W0509:14 W0509:27 W0509:29 W0509:33");
+    {
+        static const char *off[] = {"no-return-local-address"};
+        fx_run_opts(ts, &fx, DEF,
+                    "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR *i32\n"
+                    "HEY CHRISTMAS TREE l: i32\nI'LL BE BACK &l\nHASTA LA VISTA, BABY\n",
+                    off, 1);
+        CHECK_STR(ts, codes(&fx), "");
+        compiler_free(&fx.c);
+    }
+
+    /* main's arguments (S40), in either order with GIVE THESE PEOPLE AIR */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\n"
+           "GIVE THESE PEOPLE AIR i32\n"
+           "TALK TO THE HAND args[0], args.len\n"
+           "I'LL BE BACK I'M A COP YOU IDIOT(i32, args.len)\n"
+           "YOU HAVE BEEN TERMINATED\n",
+           "");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "GIVE THESE PEOPLE AIR i32\n"
+           "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE argv: []str\n"
+           "I'LL BE BACK I'M A COP YOU IDIOT(i32, argv[0].len)\n"
+           "YOU HAVE BEEN TERMINATED\n",
+           "");
+    expect(ts, DEF, "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []i32\nYOU HAVE BEEN TERMINATED\n",
+           "E0339:2");
+    expect(ts, DEF, "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args\nYOU HAVE BEEN TERMINATED\n",
+           "E0339:2");
+    /* a top-level qualifier is allowed on main's args like on any parameter
+     * (review fix; assigning a const one is E0325) */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: const []str\nYOU HAVE BEEN TERMINATED\n",
+           "");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: const []str\n"
+           "GET TO THE CHOPPER args HERE IS MY INVITATION @PLAIN ZERO\nYOU HAVE BEEN TERMINATED\n",
+           "E0325:3");
+
+    /* MARS targets of the lvalue grammar */
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "HEY CHRISTMAS TREE a: [2]i32\n"
+           "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"
+           "GET YOUR ASS TO MARS a[1]\nDO IT NOW f()\n"
+           "GET YOUR ASS TO MARS *p\nDO IT NOW f()\n"
+           "HEY CHRISTMAS TREE t: str\n"
+           "GET YOUR ASS TO MARS t[0]\nDO IT NOW f()\n"                       /* 9 E0325 */
+           "HEY CHRISTMAS TREE s: []i32\n"
+           "GET YOUR ASS TO MARS s.len\nDO IT NOW f()\n"                      /* 12 E0325 */
+           "GET YOUR ASS TO MARS a[5]\nDO IT NOW f()\n"                       /* 14 E0329 */
+           "GET YOUR ASS TO MARS a\nDO IT NOW f()\n"                          /* 16 E0302 */
+           "GET YOUR ASS TO MARS a[0]\nDO IT NOW v()\n"                       /* 18 E0301 */
+           "GET YOUR ASS TO MARS a[0]\nDO IT NOW\n"
+           "I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY\n"
+           "GET YOUR ASS TO MARS f()\nDO IT NOW f()\n"                        /* 23 E0324 */
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32\nI'LL BE BACK 1\nHASTA LA VISTA, BABY\n"
+           "LISTEN TO ME VERY CAREFULLY v()\nHASTA LA VISTA, BABY\n",
+           "E0325:9 E0325:12 E0329:14 E0302:16 E0301:18 E0324:23");
+}
+
+static void test_m4_globals(TestState *ts) {
+    Fixture fx;
+    static const char OK[] =
+        "HEY CHRISTMAS TREE g: [N]i32 YOU SET US UP {1, 2, 3}\n"                               /* 0 */
+        "ICE TO SEE YOU N YOU SET US UP 3\n"                                                    /* 1 */
+        "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &g[1]\n"                                      /* 2 */
+        "HEY CHRISTMAS TREE s: []i32 YOU SET US UP g\n"                                         /* 3 */
+        "HEY CHRISTMAS TREE t: str YOU SET US UP \"hi\"\n"                                      /* 4 */
+        "HEY CHRISTMAS TREE c: *const u8 YOU SET US UP \"hi\"\n"                                /* 5 */
+        "HEY CHRISTMAS TREE z: []i32 YOU SET US UP @PLAIN ZERO\n"                               /* 6 */
+        "HEY CHRISTMAS TREE q: *void YOU SET US UP &r\n"                                        /* 7 */
+        "HEY CHRISTMAS TREE r: *void YOU SET US UP &q\n"                                        /* 8 */
+        "HEY CHRISTMAS TREE n: usize YOU SET US UP g.len\n"                                     /* 9 */
+        "HEY CHRISTMAS TREE w YOU SET US UP &g\n"                                               /* 10 */
+        "HEY CHRISTMAS TREE m: [2][2]u8 YOU SET US UP {\"ab\", {1}}\n"                          /* 11 */
+        "HEY CHRISTMAS TREE k: usize YOU SET US UP PUMPING IRON([N]i64)\n"                      /* 12 */
+        "HEY CHRISTMAS TREE cg: const [2]i32 YOU SET US UP {1, 2}\n"                            /* 13 */
+        "HEY CHRISTMAS TREE cpp: *const i32 YOU SET US UP &cg[0]\n"                             /* 14 */
+        "HEY CHRISTMAS TREE vp: *const void YOU SET US UP I'M A COP YOU IDIOT(*const i32, &g)\n" /* 15 */
+        "HEY CHRISTMAS TREE ts YOU SET US UP \"lit\"\n"                                         /* 16 */
+        "HEY CHRISTMAS TREE zz: f64 YOU SET US UP @PLAIN ZERO\n"                                /* 17 */
+        "HEY CHRISTMAS TREE vol: volatile u32\n"                                                /* 18 */
+        "HEY CHRISTMAS TREE vptr YOU SET US UP &vol\n"                                          /* 19 */
+        "HEY CHRISTMAS TREE ss: [2]str YOU SET US UP {\"a\", \"b\"}\n"                          /* 20 */
+        "HEY CHRISTMAS TREE pp: [2]*i32 YOU SET US UP {&g[0], &g[2]}\n"                         /* 21 */
+        "ICE TO SEE YOU SZ YOU SET US UP PUMPING IRON(*i32) * g.len\n"                          /* 22 */
+        "IT'S SHOWTIME\n"
+        "TALK TO THE HAND g[0], *p, s.len, t, n, SZ\n"
+        "GET TO THE CHOPPER *vptr HERE IS MY INVITATION 1\n"
+        "YOU HAVE BEEN TERMINATED\n"
+        "LISTEN TO ME VERY CAREFULLY f(a: [N]i32) GIVE THESE PEOPLE AIR [N]i32\n"
+        "I'LL BE BACK a\n"
+        "HASTA LA VISTA, BABY\n";
+    fx_run(ts, &fx, DEF, OK);
+    CHECK_STR(ts, codes(&fx), "");
+    if (fx.sema_ok) {
+        const Decl *const *gs = (const Decl *const *)fx.m->globals;
+        check_guarantees(ts, &fx);
+        CHECK_STR(ts, type_name(gs[0]->var.sym->type), "[3]i32");
+        CHECK_STR(ts, type_name(gs[10]->var.sym->type), "*[3]i32");
+        CHECK_STR(ts, type_name(gs[16]->var.sym->type), "str");
+        CHECK_STR(ts, type_name(gs[19]->var.sym->type), "*volatile u32");
+        CHECK(ts, gs[9]->var.init->cv.known && gs[9]->var.init->cv.bits == 3);
+        CHECK(ts, gs[12]->var.init->cv.known && gs[12]->var.init->cv.bits == 24);
+        CHECK(ts, gs[22]->var.init->cv.known && gs[22]->var.init->cv.bits == 24);
+        CHECK(ts, gs[3]->var.init->kind == EXPR_CONV && gs[3]->var.init->conv.operand->kind == EXPR_NAME);
+    }
+    compiler_free(&fx.c);
+
+    expect(ts, DEF,
+           "HEY CHRISTMAS TREE g: [3]i32\n"
+           "HEY CHRISTMAS TREE i: usize YOU SET US UP 1\n"
+           "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &g[i]\n"                         /* 3 E0316 */
+           "HEY CHRISTMAS TREE h: [3]i32 YOU SET US UP g\n"                           /* 4 E0316 */
+           "HEY CHRISTMAS TREE x: i32 YOU SET US UP g[1]\n"                           /* 5 E0316 */
+           "HEY CHRISTMAS TREE a: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)\n" /* 6 E0316 */
+           "HEY CHRISTMAS TREE w YOU SET US UP @PLAIN ZERO\n"                         /* 7 E0332 */
+           "HEY CHRISTMAS TREE b YOU SET US UP {1}\n"                                 /* 8 E0332 */
+           "HEY CHRISTMAS TREE t: str YOU SET US UP \"x\"\n"
+           "HEY CHRISTMAS TREE ss: str YOU SET US UP t\n"                             /* 10 E0316 */
+           "HEY CHRISTMAS TREE u: usize YOU SET US UP I'M A COP YOU IDIOT(usize, &g)\n" /* 11 E0316 */
+           "HEY CHRISTMAS TREE pz: *i32 YOU SET US UP &g[3]\n"                        /* 12 E0329 */
+           "HEY CHRISTMAS TREE sl: []i32 YOU SET US UP g[0:2]\n"                      /* 13 E0316 */
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+           "E0316:3 E0316:4 E0316:5 E0316:6 E0332:7 E0332:8 E0316:10 E0316:11 E0329:12 E0316:13");
+    /* cycles through types (E0213); a constant is defined by a global's length */
+    expect(ts, DEF,
+           "HEY CHRISTMAS TREE g1: [g2.len]i32\n"
+           "HEY CHRISTMAS TREE g2: [g1.len]i32\n"                                     /* 2 E0213 */
+           "HEY CHRISTMAS TREE ug YOU SET US UP &ug\n"                                /* 3 E0213 */
+           "ICE TO SEE YOU M YOU SET US UP g3.len\n"
+           "HEY CHRISTMAS TREE g3: [M]i32\n"                                          /* 5 E0213 */
+           "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+           "E0213:2 E0213:3 E0213:5");
+    fx_run(ts, &fx, DEF, "HEY CHRISTMAS TREE ug YOU SET US UP &ug\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "`ug` is defined in terms of itself");
+    compiler_free(&fx.c);
+    fx_run(ts, &fx, DEF,
+           "ICE TO SEE YOU M YOU SET US UP g3.len\nHEY CHRISTMAS TREE g3: [M]i32\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+    CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "declarations defined in terms of each other: M -> g3 -> M");
+    compiler_free(&fx.c);
+}
+
+static void test_m4_print(TestState *ts) {
+    expect(ts, DEF,
+           MAIN("HEY CHRISTMAS TREE t: str YOU SET US UP \"x\"\n"
+                "HEY CHRISTMAS TREE a: [2]i32\n"
+                "HEY CHRISTMAS TREE s: []i32 YOU SET US UP a\n"
+                "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]\n"
+                "HEY CHRISTMAS TREE cp: *const u8 YOU SET US UP \"x\"\n"
+                "HEY CHRISTMAS TREE bp: *u8\n"
+                "HEY CHRISTMAS TREE bs: []u8\n"
+                "TALK TO THE HAND t, \" \", p, \" \", t[0], a.len\n"
+                "TALK TO THE HAND cp\n"                                                /* 10 W0409 */
+                "TALK TO THE HAND bp\n"                                                /* 11 W0409 */
+                "TALK TO THE HAND a\n"                                                 /* 12 E0337 */
+                "TALK TO THE HAND s\n"                                                 /* 13 E0337 */
+                "TALK TO THE HAND bs\n"                                                /* 14 E0337 */
+                "TALK TO THE HAND @PLAIN ZERO\n"                                       /* 15 E0332 */
+                "TALK TO THE HAND {1}\n"                                               /* 16 E0332 */
+                "TALK TO THE HAND IF IT BLEEDS @NO PROBLEMO WE CAN KILL IT \"a\" BULLSHIT \"b\"\n"
+                "WHISPER TO THE HAND I'M A COP YOU IDIOT(str, bs), I'M A COP YOU IDIOT(*void, cp)\n"),
+           "W0409:10 W0409:11 E0337:12 E0337:13 E0337:14 E0332:15 E0332:16");
+    {
+        Fixture fx;
+        static const char *off[] = {"no-print-byte-pointer"};
+        fx_run_opts(ts, &fx, DEF, MAIN("HEY CHRISTMAS TREE bp: *u8\nTALK TO THE HAND bp\n"), off, 1);
+        CHECK_STR(ts, codes(&fx), "");
+        if (fx.sema_ok) check_guarantees(ts, &fx);
+        compiler_free(&fx.c);
+    }
+}
+
+/* --std=t1: every M4 form is E0109 (the parser's, decision (a)); the
+ * default dialect accepts the same program. */
+static void test_m4_t1(TestState *ts) {
+    static const char *const progs[] = {
+        MAIN("HEY CHRISTMAS TREE x\nYOU SET US UP 1\nHEY CHRISTMAS TREE p YOU SET US UP &x\n"),
+        MAIN("HEY CHRISTMAS TREE a: [2]i32\n"),
+        MAIN("YOU'VE JUST BEEN ERASED p\n"),
+        MAIN("TALK TO THE HAND @PLAIN ZERO\n"),
+        MAIN("TALK TO THE HAND PUMPING IRON(i32)\n"),
+        "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\nYOU HAVE BEEN TERMINATED\n",
+    };
+    size_t i, j;
+    for (i = 0; i < sizeof progs / sizeof progs[0]; i++) {
+        Compiler c;
+        Options o;
+        const SourceFile *src;
+        bool e0109 = false;
+        options_init(&o);
+        o.plain = true;
+        o.color = COLOR_NEVER;
+        o.std = STD_T1;
+        compiler_init(&c, &o);
+        src = source_add(&c.sources, "t1.arnoldc", progs[i], strlen(progs[i]));
+        (void)parse_module(&c, src);
+        for (j = 0; j < vec_len(c.diag.diags); j++) e0109 = e0109 || c.diag.diags[j]->code == DIAG_E0109;
+        if (!e0109) fprintf(stderr, "no E0109 under --std=t1 for:\n%s", progs[i]);
+        CHECK(ts, e0109);
+        compiler_free(&c);
+    }
+}
+
+static void test_m4_spans(TestState *ts) {
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE a: [4]i32\nTALK TO THE HAND a[2 GET UP 2]\n"), DIAG_E0329, "3:20");
+    expect_pos(ts, MAIN("ICE TO SEE YOU K YOU SET US UP 1\nHEY CHRISTMAS TREE p YOU SET US UP &K\n"), DIAG_E0324, "3:37");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE t: str\nGET TO THE CHOPPER t[0] HERE IS MY INVITATION 1\n"), DIAG_E0325, "3:20");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: i32\nTALK TO THE HAND OPEN YOUR MIND x\n"), DIAG_E0327, "3:33");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: i32\nTALK TO THE HAND x[0]\n"), DIAG_E0328, "3:19");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {1, 2, 3}\n"), DIAG_E0331, "2:51");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE n: [2]u8 YOU SET US UP \"abc\"\n"), DIAG_E0333, "2:43");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE s: []i32\nTALK TO THE HAND s.lne\n"), DIAG_E0334, "3:20");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE s: []i32\nTALK TO THE HAND s YOU ARE NOT YOU YOU ARE ME s\n"), DIAG_E0336,
+               "3:20");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE s: []i32\nTALK TO THE HAND 1, s\n"), DIAG_E0337, "3:21");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: i32\nYOU'VE JUST BEEN ERASED x\n"), DIAG_E0338, "3:25");
+    expect_pos(ts, "IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []i32\nYOU HAVE BEEN TERMINATED\n",
+               DIAG_E0339, "2:58");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE g: [3]const i32\n"), DIAG_E0340, "2:26");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE g: [3 GET DOWN 3]i32\n"), DIAG_E0321, "2:24");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE bp: *u8\nTALK TO THE HAND 1, bp\n"), DIAG_W0409, "3:21");
+    expect_pos(ts, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR *i32\n"
+                   "HEY CHRISTMAS TREE l: i32\nI'LL BE BACK &l\nHASTA LA VISTA, BABY\n",
+               DIAG_W0509, "5:14");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE z YOU SET US UP @PLAIN ZERO\n"), DIAG_E0332, "2:36");
+    expect_pos(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE s: []i32 YOU SET US UP f()\nYOU HAVE BEEN TERMINATED\n"
+                   "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR [2]i32\nI'LL BE BACK {1, 2}\nHASTA LA VISTA, BABY\n",
+               DIAG_E0335, "2:43");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE f: *[70368744177664][4]u8\n"), DIAG_E0330, "2:24");
+}
+
 int main(void) {
     TestState ts = {0, 0};
     test_full_program(&ts);
@@ -3285,6 +4489,17 @@ int main(void) {
     test_m3_switch(&ts);
     test_m3_exit(&ts);
     test_m3_spans(&ts);
+    test_m4_types(&ts);
+    test_m4_values(&ts);
+    test_m4_places(&ts);
+    test_m4_operators(&ts);
+    test_m4_casts(&ts);
+    test_m4_heap(&ts);
+    test_m4_functions(&ts);
+    test_m4_globals(&ts);
+    test_m4_print(&ts);
+    test_m4_t1(&ts);
+    test_m4_spans(&ts);
     printf("test_sema: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;
 }

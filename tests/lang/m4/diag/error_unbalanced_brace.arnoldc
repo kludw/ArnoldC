@@ -1,0 +1,7 @@
+// A brace literal that is never closed is E0122 (NEWLINE is suppressed
+// inside braces, so the error is reported where the file ends or the next
+// token cannot continue the literal).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0122

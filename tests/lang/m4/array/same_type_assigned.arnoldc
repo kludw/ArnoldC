@@ -1,0 +1,35 @@
+// §8 M4 exit: two variables of the same array type assigned to each other
+// (one named C typedef per array type, decision (o)), in both directions,
+// for a nested array type, through a function returning that type, and for
+// a global and a local of the same type.
+HEY CHRISTMAS TREE g: [2][3]u16 YOU SET US UP {{1, 2, 3}, {4, 5, 6}}
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: [4]i64 YOU SET US UP {1, 2, 3, 4}
+HEY CHRISTMAS TREE y: [4]i64
+GET TO THE CHOPPER y HERE IS MY INVITATION x
+GET TO THE CHOPPER x[0] HERE IS MY INVITATION 50
+TALK TO THE HAND "x = ", x[0], " ", x[1], " ", x[2], " ", x[3], "; y = ", y[0], " ", y[1], " ", y[2], " ", y[3]
+GET TO THE CHOPPER x HERE IS MY INVITATION y
+TALK TO THE HAND "x = ", x[0], " ", x[1], " ", x[2], " ", x[3]
+HEY CHRISTMAS TREE m: [2][3]u16
+GET TO THE CHOPPER m HERE IS MY INVITATION g
+GET TO THE CHOPPER g[1] HERE IS MY INVITATION m[0]
+TALK TO THE HAND "g = ", g[0][0], g[0][1], g[0][2], g[1][0], g[1][1], g[1][2], "; m = ", m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2]
+GET TO THE CHOPPER m HERE IS MY INVITATION swap_rows(m)
+TALK TO THE HAND "m = ", m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2]
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY swap_rows(v: [2][3]u16) GIVE THESE PEOPLE AIR [2][3]u16
+    HEY CHRISTMAS TREE t: [3]u16 YOU SET US UP v[0]
+    GET TO THE CHOPPER v[0] HERE IS MY INVITATION v[1]
+    GET TO THE CHOPPER v[1] HERE IS MY INVITATION t
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// x = 50 2 3 4; y = 1 2 3 4
+// x = 1 2 3 4
+// g = 123123; m = 123456
+// m = 456123
+// EXPECT-STDOUT-END

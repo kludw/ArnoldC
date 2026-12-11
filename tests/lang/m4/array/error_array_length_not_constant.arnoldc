@@ -1,0 +1,15 @@
+// An array length that is not a compile-time constant (a variable, a call)
+// is E0321 (lead decision (b): "E0321 for N <= 0 or non-constant"); the same
+// "not a compile-time constant" error is E0316 in every other constant context.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+HEY CHRISTMAS TREE a: [n]i32
+HEY CHRISTMAS TREE b: [len()]i32
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY len() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 2
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0321 @7
+// EXPECT-ERROR E0321 @8

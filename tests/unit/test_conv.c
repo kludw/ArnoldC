@@ -23,6 +23,13 @@
  *      f32 rounding of constants, untyped constants to f32 / f64 (E0310),
  *      every float cell through the front end, and the exact 128-bit
  *      constant arithmetic (I128)
+ *   7. M4 reference conversions: every row of conv.c's reference table
+ *      against conv_ref_cell / conv_implicit / conv_cast_ok, and through
+ *      the front end as an initialiser, an assignment and a cast (each row
+ *      a passing or failing program: E0302 / E0304 / E0325); common types
+ *      of pointers, @PLAIN ZERO and str, truthiness, defaults, pointer
+ *      arithmetic and comparison typing (E0303 E0313 E0332 E0336),
+ *      dereference (E0327), and the LP64 sizes behind PUMPING IRON
  */
 #include <float.h>
 #include <inttypes.h>
@@ -1057,8 +1064,259 @@ static void test_i128(TestState *ts) {
     compiler_free(&c);
 }
 
+/* ---- M4: reference conversions (interface step; P2 extends) ------------------------ */
+
+/* Every row of conv.c's reference table holds for conv_ref_cell, and the
+ * derived predicates agree with the cell (conv.h "M4 REFERENCE
+ * CONVERSIONS"); the structural types are hash-consed. */
+static void test_ref_rows(TestState *ts) {
+    Compiler c;
+    size_t i, n;
+    const ConvRefRow *rows;
+    init_compiler(&c, STD_T2);
+    rows = conv_ref_rules(&n);
+    CHECK(ts, n > 0);
+    for (i = 0; i < n; i++) {
+        const Type *f = type_from_spelling(&c, rows[i].from), *t = type_from_spelling(&c, rows[i].to);
+        ConvCell cell;
+        bool imp, cast;
+        CHECKF(ts, f && t, "row %zu: spellings %s / %s", i, rows[i].from, rows[i].to);
+        if (!f || !t) continue;
+        CHECKF(ts, f == type_from_spelling(&c, rows[i].from), "hash-consing %s", rows[i].from);
+        cell = conv_ref_cell(f, t);
+        CHECKF(ts, (char)cell == rows[i].cell, "%s -> %s: want '%c' got '%c'", rows[i].from, rows[i].to, rows[i].cell,
+               (char)cell);
+        imp = strchr("=QVOZALP", rows[i].cell) != NULL;
+        cast = rows[i].cell != '-' && rows[i].cell != 'N';
+        CHECKF(ts, conv_implicit(f, t) == imp, "implicit %s -> %s", rows[i].from, rows[i].to);
+        CHECKF(ts, conv_cast_ok(f, t) == cast, "cast %s -> %s", rows[i].from, rows[i].to);
+    }
+    compiler_free(&c);
+}
+
+
+/* Every reference row through the front end (conv.h "M4 REFERENCE
+ * CONVERSIONS"): an initialiser and an assignment (implicit cells pass,
+ * others E0302; 'N' only as an initialiser; 'A' only from an array place
+ * that is not read-only: E0325) and a cast (every cell but '-' and 'N'
+ * passes, those E0304). A value of the row's `from` type is a declared
+ * variable, `"abc"`, `@PLAIN ZERO` or the untyped constant 4096. */
+static void test_ref_programs(TestState *ts) {
+    Compiler c;
+    size_t i, n;
+    const ConvRefRow *rows;
+    char buf[1024];
+    init_compiler(&c, STD_T2);
+    rows = conv_ref_rules(&n);
+    for (i = 0; i < n; i++) {
+        const Type *f = type_from_spelling(&c, rows[i].from), *t = type_from_spelling(&c, rows[i].to);
+        char cell = rows[i].cell, decl[128], val[16];
+        bool implicit = strchr("=QVOZALPN", cell) != NULL;
+        bool const_array = cell == 'A' && (type_quals(f) & TQ_CONST);
+        const char *init_want, *assign_want, *cast_want;
+        if (!f || !t) continue; /* test_ref_rows reports it */
+        if (type_is_void(t)) continue; /* `@PLAIN ZERO -> void`: no void object to initialise */
+        if (f->kind == TY_UNTYPED_STR) snprintf(val, sizeof val, "\"abc\"");
+        else if (f->kind == TY_UNTYPED_ZERO) snprintf(val, sizeof val, "@PLAIN ZERO");
+        else if (f->kind == TY_UNTYPED_INT) snprintf(val, sizeof val, "4096");
+        else snprintf(val, sizeof val, "a");
+        if (strcmp(val, "a") == 0) snprintf(decl, sizeof decl, "HEY CHRISTMAS TREE a: %s\n", rows[i].from);
+        else decl[0] = '\0';
+        init_want = const_array ? "E0325" : implicit ? "" : "E0302";
+        assign_want = const_array ? "E0325" : implicit && cell != 'N' ? "" : "E0302";
+        cast_want = const_array ? "E0325" : cell != '-' && cell != 'N' ? "" : "E0304";
+        snprintf(buf, sizeof buf, "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP %s\nYOU HAVE BEEN TERMINATED\n",
+                 decl, rows[i].to, val);
+        expect_prog(ts, buf, init_want);
+        if (!type_quals(t)) {
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s\nGET TO THE CHOPPER b HERE IS MY INVITATION %s\n"
+                     "YOU HAVE BEEN TERMINATED\n",
+                     decl, rows[i].to, val);
+            expect_prog(ts, buf, assign_want);
+        }
+        snprintf(buf, sizeof buf,
+                 "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)\n"
+                 "YOU HAVE BEEN TERMINATED\n",
+                 decl, type_name(type_unqual(t)), type_name(type_unqual(t)), val);
+        expect_prog(ts, buf, cast_want);
+    }
+    compiler_free(&c);
+}
+
+/* M4 common types, truthiness, defaults and operator typing (conv.h "M4
+ * COMMON TYPE" / "M4 OPERATOR TYPING"). */
+static void test_ref_operators(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    const Type *pi, *pci, *pv, *pcv, *pu8, *a3, *si, *st, *zero, *lit, *i32, *u8, *ui, *isz, *bo, *uf;
+    OpTyping ty;
+    DiagCode err;
+    bool bad_rhs;
+    OpClass k;
+    BinOp op;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    pi = type_from_spelling(&c, "*i32");
+    pci = type_from_spelling(&c, "*const i32");
+    pv = type_from_spelling(&c, "*void");
+    pcv = type_from_spelling(&c, "*const void");
+    pu8 = type_from_spelling(&c, "*u8");
+    a3 = type_from_spelling(&c, "[3]i32");
+    si = type_from_spelling(&c, "[]i32");
+    st = type_from_spelling(&c, "str");
+    zero = type_scalar(tt, TY_UNTYPED_ZERO);
+    lit = type_scalar(tt, TY_UNTYPED_STR);
+    i32 = type_scalar(tt, TY_I32);
+    u8 = type_scalar(tt, TY_U8);
+    ui = type_scalar(tt, TY_UNTYPED_INT);
+    isz = type_scalar(tt, TY_ISIZE);
+    bo = type_scalar(tt, TY_BOOL);
+    uf = type_scalar(tt, TY_UNTYPED_FLOAT);
+
+    /* common types */
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, pi, pi, &err) == pi);
+    CHECK(ts, conv_common(tt, pi, pv, &err) == pv && conv_common(tt, pv, pi, &err) == pv);
+    CHECK(ts, conv_common(tt, pi, pci, &err) == pci && conv_common(tt, pci, pi, &err) == pci);
+    CHECK(ts, conv_common(tt, pci, pcv, &err) == pcv);
+    CHECK(ts, conv_common(tt, pi, zero, &err) == pi && conv_common(tt, zero, pi, &err) == pi);
+    CHECK(ts, conv_common(tt, a3, zero, &err) == a3 && conv_common(tt, zero, i32, &err) == i32);
+    CHECK(ts, conv_common(tt, lit, st, &err) == st && conv_common(tt, st, lit, &err) == st);
+    CHECK(ts, conv_common(tt, a3, a3, &err) == a3);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, pi, pu8, &err) == NULL && err == DIAG_E0313);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, pi, i32, &err) == NULL && err == DIAG_E0313);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, a3, si, &err) == NULL && err == DIAG_E0313);
+    /* *const i32 vs *void: *void -> *const i32 is 'O' (*const i32 -> *void
+     * would drop const), so the typed side wins */
+    CHECK(ts, conv_common(tt, pci, pv, &err) == pci && conv_common(tt, pv, pci, &err) == pci);
+
+    /* truthiness and defaults */
+    CHECK(ts, conv_truth_ok(pi) && conv_truth_ok(pv) && conv_truth_ok(pci));
+    CHECK(ts, !conv_truth_ok(a3) && !conv_truth_ok(si) && !conv_truth_ok(st) && !conv_truth_ok(zero) &&
+                  !conv_truth_ok(lit));
+    CHECK(ts, conv_default(tt, lit) == st && conv_default(tt, zero) == zero && conv_default(tt, pi) == pi);
+
+    /* pointer arithmetic: + - with a count (untyped -> isize, typed kept) */
+    CHECK(ts, conv_binary(tt, BIN_ADD, pi, ui, &ty, &err, &bad_rhs) && ty.lhs == pi && ty.rhs == isz && ty.result == pi);
+    CHECK(ts, conv_binary(tt, BIN_ADD, u8, pi, &ty, &err, &bad_rhs) && ty.lhs == u8 && ty.rhs == pi && ty.result == pi);
+    CHECK(ts, conv_binary(tt, BIN_SUB, pi, u8, &ty, &err, &bad_rhs) && ty.rhs == u8 && ty.result == pi);
+    CHECK(ts, conv_binary(tt, BIN_SUB, pi, pi, &ty, &err, &bad_rhs) && ty.lhs == pi && ty.result == isz);
+    CHECK(ts, conv_binary(tt, BIN_SUB, pci, pi, &ty, &err, &bad_rhs) && ty.lhs == pci && ty.rhs == pci && ty.result == isz);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_SUB, ui, pi, &ty, &err, &bad_rhs) && err == DIAG_E0303);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, pv, ui, &ty, &err, &bad_rhs) && err == DIAG_E0303 && !bad_rhs);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, pi, pi, &ty, &err, &bad_rhs) && err == DIAG_E0303 && bad_rhs);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, pi, uf, &ty, &err, &bad_rhs) && err == DIAG_E0303);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, pi, bo, &ty, &err, &bad_rhs) && err == DIAG_E0303);
+    /* every other arithmetic, bitwise and shift operator: E0303 */
+    for (op = (BinOp)(BIN_NONE + 1); op < BIN_COUNT_; op = (BinOp)(op + 1)) {
+        k = binop_class(op);
+        if (k == OPC_NONE) continue;
+        err = DIAG_E0199;
+        if (k == OPC_ARITH || k == OPC_BITWISE || k == OPC_SHIFT) {
+            if (op == BIN_ADD || op == BIN_SUB) continue;
+            CHECKF(ts, !conv_binary(tt, op, pi, i32, &ty, &err, &bad_rhs) && err == DIAG_E0303, "%s on *i32",
+                   binop_name(op));
+        } else if (k == OPC_EQ || k == OPC_REL) {
+            /* comparisons: pointers with a common type, @PLAIN ZERO for == / != only */
+            CHECKF(ts, conv_binary(tt, op, pi, pv, &ty, &err, &bad_rhs) && ty.lhs == pv && ty.rhs == pv && ty.result == bo,
+                   "%s *i32 *void", binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, conv_binary(tt, op, pi, zero, &ty, &err, &bad_rhs) == (k == OPC_EQ), "%s *i32 zero",
+                   binop_name(op));
+            if (k == OPC_EQ) CHECK(ts, ty.lhs == pi && ty.rhs == pi);
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, a3, a3, &ty, &err, &bad_rhs) && err == DIAG_E0336, "%s arrays",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, st, lit, &ty, &err, &bad_rhs) && err == DIAG_E0336, "%s str",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, si, si, &ty, &err, &bad_rhs) && err == DIAG_E0336, "%s slices",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, pi, i32, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s *i32 i32",
+                   binop_name(op));
+        } else if (k == OPC_LOGICAL) {
+            CHECK(ts, conv_binary(tt, op, pi, pv, &ty, &err, &bad_rhs) && ty.lhs == bo && ty.result == bo);
+            err = DIAG_E0199;
+            CHECK(ts, !conv_binary(tt, op, pi, a3, &ty, &err, &bad_rhs) && err == DIAG_E0303 && bad_rhs);
+        }
+    }
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_EQ, zero, zero, &ty, &err, &bad_rhs) && err == DIAG_E0332);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, zero, ui, &ty, &err, &bad_rhs) && err == DIAG_E0303 && !bad_rhs);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_EQ, zero, i32, &ty, &err, &bad_rhs) && err == DIAG_E0303);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_binary(tt, BIN_ADD, a3, ui, &ty, &err, &bad_rhs) && err == DIAG_E0303 && !bad_rhs);
+
+    /* unary: * on object pointers; - ~ on pointers E0303; & is sema's */
+    CHECK(ts, conv_unary(tt, UN_DEREF, pi, &ty, &err) && ty.result == i32 && ty.lhs == pi);
+    CHECK(ts, conv_unary(tt, UN_DEREF, pci, &ty, &err) && ty.result == i32);
+    CHECK(ts, conv_unary(tt, UN_DEREF, type_from_spelling(&c, "**const i32"), &ty, &err) && ty.result == pci);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_DEREF, pv, &ty, &err) && err == DIAG_E0327);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_DEREF, i32, &ty, &err) && err == DIAG_E0327);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_DEREF, a3, &ty, &err) && err == DIAG_E0327);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_NEG, pi, &ty, &err) && err == DIAG_E0303);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_BITNOT, pi, &ty, &err) && err == DIAG_E0303);
+    CHECK(ts, conv_unary(tt, UN_NOT, pi, &ty, &err) && ty.result == bo);
+    err = DIAG_E0199;
+    CHECK(ts, !conv_unary(tt, UN_ADDR, i32, &ty, &err) && err == DIAG_E0303);
+    (void)pcv;
+    compiler_free(&c);
+}
+
+/* M4 sizes (decision (j), LP64 on both targets): PUMPING IRON(T) is
+ * Type.size; through the front end it folds to a usize constant. */
+static void test_ref_sizes(TestState *ts) {
+    static const struct {
+        const char *type;
+        uint64_t size, align;
+    } want[] = {
+        {"bool", 1, 1},          {"i8", 1, 1},          {"u16", 2, 2},          {"i32", 4, 4},
+        {"f32", 4, 4},           {"isize", 8, 8},       {"f64", 8, 8},          {"*i32", 8, 8},
+        {"*void", 8, 8},         {"**const u8", 8, 8},  {"[]i32", 16, 8},       {"str", 16, 8},
+        {"[3]i32", 12, 4},       {"[2][3]u16", 12, 2},  {"[3]u8", 3, 1},        {"[2]str", 32, 8},
+        {"[4]*u8", 32, 8},       {"[3][]u8", 48, 8},    {"[5]bool", 5, 1},      {"[2][2][2]f64", 64, 8},
+    };
+    Compiler c;
+    size_t i;
+    char buf[256];
+    init_compiler(&c, STD_T2);
+    for (i = 0; i < sizeof want / sizeof want[0]; i++) {
+        const Type *t = type_from_spelling(&c, want[i].type);
+        Run r;
+        CHECKF(ts, t && t->size == want[i].size && t->align == want[i].align, "size of %s", want[i].type);
+        snprintf(buf, sizeof buf, "ICE TO SEE YOU K YOU SET US UP PUMPING IRON(%s)\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+                 want[i].type);
+        run_prog(&r, buf);
+        CHECKF(ts, r.ok && r.c.diag.error_count == 0, "PUMPING IRON(%s): %s", want[i].type, r.codes);
+        compiler_free(&r.c);
+    }
+    compiler_free(&c);
+}
+
 int main(void) {
     TestState ts = {0, 0};
+    test_ref_rows(&ts);
+    test_ref_programs(&ts);
+    test_ref_operators(&ts);
+    test_ref_sizes(&ts);
     test_types(&ts);
     test_matrix(&ts);
     test_common(&ts);

@@ -1,0 +1,25 @@
+// Empty slices (M4 decisions (f), (i)): an uninitialised or @PLAIN ZERO
+// slice is empty with a null .ptr, slicing an empty slice with [0:0] and
+// [:] is fine (and checked), and a loop over it runs zero times.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: []i64
+HEY CHRISTMAS TREE z: []i64 YOU SET US UP @PLAIN ZERO
+TALK TO THE HAND "len ", s.len, " ", z.len, ", ptr ", s.ptr, " ", z.ptr == @PLAIN ZERO
+HEY CHRISTMAS TREE t: []i64 YOU SET US UP s[0:0]
+HEY CHRISTMAS TREE u: []i64 YOU SET US UP z[:]
+TALK TO THE HAND "t ", t.len, ", u ", u.len
+HEY CHRISTMAS TREE n: i32
+TWO WEEKS i FROM 0 UNTIL u.len
+    IT'S TURBO TIME n
+CHILL
+TALK TO THE HAND "iterations ", n
+GET TO THE CHOPPER s HERE IS MY INVITATION @PLAIN ZERO
+TALK TO THE HAND "still empty ", s.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// len 0 0, ptr 0x0 1
+// t 0, u 0
+// iterations 0
+// still empty 0
+// EXPECT-STDOUT-END

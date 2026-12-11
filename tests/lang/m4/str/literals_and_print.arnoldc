@@ -1,0 +1,47 @@
+// str (§4.2, M4 decisions (f), (k)): a string literal converts to str (also
+// for an untyped declaration, its default type, and for a str parameter);
+// .len counts bytes (UTF-8 passes through untouched: "äöä" is 6 bytes);
+// escapes and adjacent literals; an uninitialised str is empty; printing a
+// str prints its bytes, with WHISPER TO THE HAND and to stderr too; a str
+// result sliced from a parameter.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "I'll be back"
+TALK TO THE HAND s
+TALK TO THE HAND "len ", s.len
+HEY CHRISTMAS TREE u: str YOU SET US UP "äöä"
+TALK TO THE HAND u, " has ", u.len, " bytes"
+HEY CHRISTMAS TREE inferred YOU SET US UP "Hasta la vista"
+TALK TO THE HAND inferred, " ", inferred.len
+HEY CHRISTMAS TREE esc: str YOU SET US UP "tab\there \"quoted\" \\ \x41"
+TALK TO THE HAND esc, " ", esc.len
+HEY CHRISTMAS TREE cat: str YOU SET US UP "con" "cat"
+TALK TO THE HAND cat, " ", cat.len
+HEY CHRISTMAS TREE empty: str
+TALK TO THE HAND "[", empty, "] ", empty.len
+WHISPER TO THE HAND s
+TALK TO THE HAND "|"
+DILLON! YOU SON OF A BITCH s
+GET TO THE CHOPPER s HERE IS MY INVITATION "reassigned"
+TALK TO THE HAND s
+TALK TO THE HAND greet("Arnold")
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY greet(name: str) GIVE THESE PEOPLE AIR str
+    TALK TO THE HAND "hello ", name
+    I'LL BE BACK name[0:3]
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// I'll be back
+// len 12
+// äöä has 6 bytes
+// Hasta la vista 14
+// tab	here "quoted" \ A 21
+// concat 6
+// [] 0
+// I'll be back|
+// reassigned
+// hello Arnold
+// Arn
+// EXPECT-STDOUT-END
+// EXPECT-STDERR: I'll be back

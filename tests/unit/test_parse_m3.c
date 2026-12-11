@@ -432,16 +432,16 @@ static void test_headers(TestState *ts) {
                   "LISTEN TO ME VERY CAREFULLY n(a) GIVE THESE PEOPLE AIR i64 x\n"  /* 16: E0102 */
                   "HASTA LA VISTA, BABY\n"                                          /* 17 */
                   "IT'S SHOWTIME\n"                                                 /* 18 */
-                  "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\n" /* 19: E0199 */
+                  "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str\n" /* 19: M4 */
                   "GIVE THESE PEOPLE AIR i32\n"                                     /* 20 */
                   "GIVE THESE PEOPLE AIR i32\n"                                     /* 21: E0101 */
                   "YOU HAVE BEEN TERMINATED\n");
     {
         static const WantDiag want[] = {{DIAG_E0101, 2, 1},  {DIAG_E0101, 3, 1},   {DIAG_E0113, 6, 33},
                                         {DIAG_E0107, 8, 31}, {DIAG_E0114, 10, 33}, {DIAG_E0101, 14, 1},
-                                        {DIAG_E0102, 16, 60}, {DIAG_E0199, 19, 1}, {DIAG_E0101, 21, 1}};
-        expect_diags(ts, &fx, want, 9, "header errors");
-        if (ndiags(&fx) == 9) {
+                                        {DIAG_E0102, 16, 60}, {DIAG_E0101, 21, 1}};
+        expect_diags(ts, &fx, want, 8, "header errors");
+        if (ndiags(&fx) == 8) {
             CHECK(ts, strstr(fx.c.diag.diags[0]->msg, "inside its parentheses") != NULL);
             CHECK(ts, strstr(fx.c.diag.diags[1]->msg, "goes on the header line") != NULL);
         }

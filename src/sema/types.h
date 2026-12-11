@@ -52,6 +52,54 @@
  *                    error; every check accepts it silently so one cause
  *                    produces one error (§7 recovery)
  *
+ * M4 KINDS ("POINT BLANK"; constructors below, all hash-consed: two calls
+ * with equal arguments return the SAME Type, so `==` is type equality, and
+ * types are created bottom-up, so Type.id order is a dependency order: an
+ * element / pointee always has a smaller id than its array / slice /
+ * pointer)
+ *   TY_PTR      *T (elem = T: any type except a pseudo type, possibly
+ *               qualified (*const T), possibly void (*void)); size 8,
+ *               align 8. Spelled "*i32", "*const u8", "*void", "**i32".
+ *   TY_ARRAY    [N]T (elem = T, count = N >= 1; T is a value type: not
+ *               void, not qualified (sema E0340), any other kind incl.
+ *               arrays, pointers, slices, str); size N * size(T) (the C
+ *               wrapper `struct { T a[N]; }` adds no padding: size(T) is a
+ *               multiple of align(T)), align(T). Spelled "[3]i32",
+ *               "[2][3]u8".
+ *   TY_SLICE    []T (elem = T as for arrays) = {ptr: *T, len: usize};
+ *               size 16, align 8. Spelled "[]i32".
+ *   TY_STR      str = {ptr: *const u8, len: usize}: ONE singleton (universe
+ *               name "str"); size 16, align 8. Its .ptr is *const u8 and its
+ *               bytes are read-only. elem NULL.
+ *   QUALIFIED   a Type with quals != 0 (TQ_CONST / TQ_VOLATILE, ast.h) is
+ *               the qualified version of `unqual` (same kind, size, align,
+ *               elem, count). Qualified types appear ONLY as the pointee of
+ *               a TY_PTR (*const T) and as the declared type of an object
+ *               (Symbol.type of a `const T` / `volatile T` variable,
+ *               parameter or global; TypeExpr.type). Expr.type is NEVER
+ *               qualified (sema.h S26: reading an object drops its
+ *               qualifiers, as C's lvalue conversion does; the place's
+ *               qualifiers are Expr.place). Spelled "const i32",
+ *               "volatile u32", "const volatile i64".
+ *   TY_UNTYPED_ZERO (pseudo) @PLAIN ZERO before sema gives it its target
+ *               type: converts implicitly to EVERY value type (conv.h 'Z':
+ *               the zero value: null, empty slice / str, all-zero array, 0,
+ *               false, +0.0); has no default (an untyped context is E0332).
+ *   String literals keep TY_UNTYPED_STR until they meet a target (conv.h
+ *   'L' str, 'P' *const u8, 'N' [N]u8 initialiser); untyped they default
+ *   to str (conv_default).
+ *
+ * NAMES of structural types are built at construction from the element's
+ * name and are BOUNDED (TYPE_NAME_MAX bytes): a longer spelling keeps its
+ * start and end around "...", so a 10^4-deep `[2][2]...i32` costs O(1) per
+ * type and messages stay readable. Equality never uses names.
+ *
+ * LAYOUT (LP64, both supported targets): pointers 8/8, slices and str
+ * 16/8, arrays as above; total object size at most TYPE_MAX_OBJECT_SIZE
+ * (E0330 beyond). PUMPING IRON(T) is Type.size; emit_types.c emits a
+ * _Static_assert(sizeof(...) == size) for every array typedef, so the C
+ * compiler checks this table on every build (decision (j)).
+ *
  * TARGETS. Both supported targets (macOS arm64, Linux x86-64) are LP64:
  * isize/usize are 64 bits (TYPE_PTR_BITS). The conversion rules in conv.h
  * nevertheless treat isize/usize as "at least 32, at most 64 bits", so
@@ -63,6 +111,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "front/ast.h" /* TypeQual (TQ_*) */
 #include "util/intern.h"
 #include "util/map.h"
 #include "util/strbuf.h"
@@ -82,9 +131,11 @@ typedef enum TypeKind {
     TY_UNTYPED_BOOL,
     TY_UNTYPED_FLOAT,                           /* M3 */
     TY_UNTYPED_STR,
+    TY_UNTYPED_ZERO,                            /* M4: @PLAIN ZERO */
     TY_POISON,
-    /* later milestones (placeholders: no Type of these kinds exists in M3) */
+    /* structural kinds (M4; not singletons except TY_STR) */
     TY_PTR, TY_ARRAY, TY_SLICE, TY_STR,         /* M4 */
+    /* later milestones (placeholders: no Type of these kinds exists in M4) */
     TY_STRUCT, TY_UNION, TY_ENUM, TY_FN,        /* M5 */
     TY_C_INT,                                   /* M6: c_* primitives (a subkind field will say which) */
     TY_KIND_COUNT_
@@ -96,30 +147,81 @@ typedef enum TypeKind {
 typedef struct Type {
     TypeKind kind;
     StrId name;          /* canonical spelling for messages: "i32", "bool",
-                            "untyped integer constant", ... (interned) */
-    uint32_t size;       /* bytes (bool 1, i8 1, ..., isize 8, f32 4, f64 8); 0 for void
-                            and pseudo types */
+                            "untyped integer constant", ... (interned); M4:
+                            "*const u8", "[3]i32", "[]str", "const i32"
+                            (bounded, see NAMES above) */
+    uint64_t size;       /* bytes (bool 1, i8 1, ..., isize 8, f32 4, f64 8; M4:
+                            pointers 8, slices / str 16, arrays N * size(T));
+                            0 for void and pseudo types. (uint64_t since M4:
+                            arrays may exceed 4 GiB.) */
     uint32_t align;      /* bytes */
     uint32_t id;         /* unique per TypeTable, in creation order (deterministic
-                            ordering, hash-consing keys) */
-    /* M4/M5 structural fields (elem, count, fields, params, ...) go here. */
+                            ordering, hash-consing keys; M4: a dependency order
+                            of structural types) */
+    /* M4 structural fields */
+    uint8_t quals;       /* TQ_* of this type itself (0: unqualified) */
+    const struct Type *unqual; /* the unqualified version (== this type when
+                            quals == 0; every Type has it set) */
+    const struct Type *elem;   /* TY_PTR: the pointee (maybe qualified, maybe
+                            void); TY_ARRAY / TY_SLICE: the element; NULL
+                            otherwise (TY_STR included) */
+    uint64_t count;      /* TY_ARRAY: N >= 1; 0 otherwise */
+    /* M5: fields, params, ... */
 } Type;
 
 typedef struct TypeTable {
     Type scalars[TY_SCALAR_COUNT]; /* indexed by kind */
     Map by_name;         /* StrId -> const Type*: the universe scope of type
                             names (i8 ... usize, int, bool; M3: f32, f64,
-                            void). Type names live in
+                            void; M4: str). Type names live in
                             their own namespace: a variable named `int` (legal
                             in legacy code) never hides the type `int`. */
     uint32_t next_id;
+    /* M4 */
+    Map structural;      /* hash-consing: interned key ("P<id>", "A<n>:<id>",
+                            "S<id>", "Q<quals>:<id>") -> const Type* */
+    const Type *str;     /* the TY_STR singleton */
 } TypeTable;
+
+/* M4 limits. */
+#define TYPE_NAME_MAX 200u                            /* bytes of a structural name */
+#define TYPE_MAX_OBJECT_SIZE ((UINT64_C(1) << 47) - 1) /* E0330 beyond (128 TiB) */
+/* Static storage: all global variables together at most 1 GiB (E0341
+ * beyond). Globals live in .bss / .data, which both targets' default small
+ * code model must reach with 32-bit PC-relative relocations (arm64 ADRP:
+ * +-4 GiB; x86-64: code and data within 2 GiB): a larger global passed
+ * sema and then failed to link. Bigger data belongs on the heap. */
+#define TYPE_MAX_STATIC_SIZE (UINT64_C(1) << 30)
 
 /* The Compiler's table, built on first use in c->arena (types.c). */
 const TypeTable *types_get(struct Compiler *c);
 
 /* The singleton of a scalar or pseudo kind (kind <= TY_POISON). */
 const Type *type_scalar(const TypeTable *tt, TypeKind kind);
+
+/* ---- M4 constructors (hash-consed; c->types is built if needed) ------------- */
+/* *T. pointee: any non-pseudo type (void and qualified types included). */
+const Type *type_ptr(struct Compiler *c, const Type *pointee);
+/* [count]elem. NULL when count == 0 or count * elem->size exceeds
+ * TYPE_MAX_OBJECT_SIZE (the caller reports E0321 / E0330). elem must be an
+ * unqualified, non-void, non-pseudo type (sema checks first: E0340 /
+ * E0307). */
+const Type *type_array(struct Compiler *c, const Type *elem, uint64_t count);
+/* []elem (elem as for type_array). */
+const Type *type_slice(struct Compiler *c, const Type *elem);
+/* The TY_STR singleton. */
+const Type *type_str(struct Compiler *c);
+/* base with `quals` added (quals |= base->quals); quals == 0 returns base
+ * itself; type_qualified(c, t, 0) == t. Never qualifies a pseudo type
+ * (returns it unchanged). */
+const Type *type_qualified(struct Compiler *c, const Type *base, unsigned quals);
+/* M4 (test and tool hook): the type spelled exactly as type_name prints it
+ * ("*const i32", "[3][]str", "const volatile u8", "*void", "[]u8"; the
+ * spellings "int" and the M2 names are accepted too), built through the
+ * constructors above; NULL for anything else. Iterative. Used by
+ * tests/unit/test_conv.c to instantiate the rows of conv.c's reference
+ * table, so test and table share one notation. */
+const Type *type_from_spelling(struct Compiler *c, const char *spelling);
 /* Universe lookup: "i8" ... "usize", "int" (== i32), "bool". NULL if unknown
  * (the caller reports E0305). Alias phrases are mapped to these names by the
  * parser (TypeExpr.name), so this is the only lookup sema needs. */
@@ -138,7 +240,34 @@ static inline bool type_is_numeric(const Type *t) { return type_is_integer(t) ||
 static inline bool type_is_void(const Type *t) { return t && t->kind == TY_VOID; }
 static inline bool type_is_untyped(const Type *t) {
     return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL || t->kind == TY_UNTYPED_FLOAT ||
-                 t->kind == TY_UNTYPED_STR);
+                 t->kind == TY_UNTYPED_STR || t->kind == TY_UNTYPED_ZERO);
+}
+/* ---- M4 queries (all accept NULL and return false / NULL / 0) --------------- */
+static inline const Type *type_unqual(const Type *t) { return t && t->unqual ? t->unqual : t; }
+static inline unsigned type_quals(const Type *t) { return t ? t->quals : 0u; }
+static inline bool type_is_ptr(const Type *t) { return t && t->kind == TY_PTR; }
+static inline bool type_is_array(const Type *t) { return t && t->kind == TY_ARRAY; }
+static inline bool type_is_slice(const Type *t) { return t && t->kind == TY_SLICE; }
+static inline bool type_is_str(const Type *t) { return t && t->kind == TY_STR; }
+/* *void, *const void, ... (the pointee's unqualified type is void). */
+static inline bool type_is_void_ptr(const Type *t) {
+    return type_is_ptr(t) && t->elem && type_unqual(t->elem)->kind == TY_VOID;
+}
+/* Values passed and copied as C structs: [N]T, []T, str. */
+static inline bool type_is_aggregate(const Type *t) {
+    return t && (t->kind == TY_ARRAY || t->kind == TY_SLICE || t->kind == TY_STR);
+}
+/* The pointee of a pointer (maybe qualified), else NULL. */
+static inline const Type *type_pointee(const Type *t) { return type_is_ptr(t) ? t->elem : NULL; }
+/* The element of an array or slice (u8 for str is NOT returned: NULL). */
+static inline const Type *type_elem(const Type *t) {
+    return t && (t->kind == TY_ARRAY || t->kind == TY_SLICE) ? t->elem : NULL;
+}
+/* A concrete value type: not void, not a pseudo type (bool, integers,
+ * floats, pointers, arrays, slices, str; qualified or not). */
+static inline bool type_is_value(const Type *t) {
+    const Type *u = type_unqual(t);
+    return u && u->kind != TY_VOID && (u->kind < TY_UNTYPED_INT || u->kind > TY_POISON);
 }
 static inline bool type_is_poison(const Type *t) { return t && t->kind == TY_POISON; }
 /* bool, a concrete integer type, or an untyped int/bool constant (M2

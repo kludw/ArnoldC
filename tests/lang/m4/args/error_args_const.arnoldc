@@ -1,0 +1,7 @@
+// `args: const []str` makes main's arguments read-only like any `const`
+// parameter (args_qualified.arnoldc); the qualifier itself is accepted.
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: const []str
+GET TO THE CHOPPER args HERE IS MY INVITATION @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0325 @5:20 "cannot assign to `args`: it is read-only"

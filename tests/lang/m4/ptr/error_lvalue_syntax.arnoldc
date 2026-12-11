@@ -1,0 +1,16 @@
+// The lvalue grammar (parse_expr.h "LVALUE GRAMMAR", §4.4: deref prefixes
+// plus postfix only): an assignment target that does not start with `*`,
+// OPEN YOUR MIND, a name or `(` is E0120 - a literal, an address-of, a
+// brace literal.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32
+GET TO THE CHOPPER 5 HERE IS MY INVITATION 1
+GET TO THE CHOPPER &x HERE IS MY INVITATION 1
+IT'S TURBO TIME SARAH CONNOR x
+YOU'VE JUST BEEN ERASED {1}
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0120 @8:20
+// EXPECT-ERROR E0120 @9:20
+// EXPECT-ERROR E0120 @10:17
+// EXPECT-ERROR E0120 @11:25

@@ -1,0 +1,55 @@
+global volatile i32 @flag = (i32 3)     ; 9:1
+global i32 @n                           ; 10:1
+
+func main() void                        ; 11:1
+  local volatile i32 $a                 ; 12:20
+  local *volatile i32 $p                ; 13:20
+  local volatile *i32 $vp               ; 14:20
+  local i32 $y                          ; 15:20
+  local bool $b                         ; 18:20
+  temp %t1 i32
+  temp %t2 i32
+  temp %t3 i32
+  temp %t4 i32
+  temp %t5 i32
+  temp %t6 i32
+  temp %t7 i32
+  temp %t8 i32
+  temp %t9 bool
+  temp %t10 i32
+  temp %t11 bool
+  temp %t12 *i32
+  temp %t13 *i32
+  set $a = (i32 2)                      ; 12:1
+  set $p = (addr $a)                    ; 13:1
+  set $vp = (addr @n)                   ; 14:1
+  set %t1 = @flag                       ; 15:1
+  set %t2 = @flag                       ; 15:1
+  set $y = (add i32 %t1 %t2)            ; 15:1
+  print_int $y                          ; 16:1
+  print_newline                         ; 16:1
+  check null $p                         ; 17:18
+  set %t3 = (load volatile $p)          ; 17:1
+  check null $p                         ; 17:23
+  set %t4 = (load volatile $p)          ; 17:1
+  set %t5 = (sub i32 %t3 %t4)           ; 17:1
+  set %t6 = $a                          ; 17:1
+  set %t7 = $a                          ; 17:1
+  print_int (add i32 %t5 (mul i32 %t6 %t7)) ; 17:1
+  print_newline                         ; 17:1
+  set %t8 = $a                          ; 18:1
+  set %t9 = (eq bool %t8 (i32 3))       ; 18:1
+  branch %t9 L1 L2                      ; 18:1
+  L1:                                   ; 18:1
+  set %t10 = @flag                      ; 18:1
+  set %t9 = (eq bool %t10 (i32 3))      ; 18:1
+  L2:                                   ; 18:1
+  set $b = %t9                          ; 18:1
+  set %t11 = $b                         ; 19:1
+  set %t12 = $vp                        ; 19:1
+  set %t13 = $vp                        ; 19:1
+  print_int %t11                        ; 19:1
+  print_str " "                         ; 19:1
+  print_int (eq bool %t12 %t13)         ; 19:1
+  print_newline                         ; 19:1
+  return                                ; 20:1

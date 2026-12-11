@@ -1,0 +1,14 @@
+// Global variables live in static storage, which the default code model of
+// both targets cannot address beyond a few GiB: a program whose globals
+// total more than 1 GiB is E0341 (once, at the global that crosses the
+// limit), not a link failure reported as an internal compiler error. Up to
+// 1 GiB in total compiles; constants take no storage; the heap has no such
+// limit.
+HEY CHRISTMAS TREE a: [600000000]u8
+HEY CHRISTMAS TREE b: [100000000]i32
+ICE TO SEE YOU k YOU SET US UP 5
+HEY CHRISTMAS TREE c: [2]i32
+HEY CHRISTMAS TREE d: [4300000000]u8
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0341 @11 "global variables too large: `d: [4300000000]u8` brings static storage to 5300000008 bytes"

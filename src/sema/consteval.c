@@ -3,8 +3,10 @@
  *
  * M2 scope: runtime expressions whose operands are all known (literals,
  * @min/@max, casts and conversions of known values). Const contexts
- * (ICE TO SEE YOU, array sizes, case labels) join in M3/M4 and will reuse
- * the exact arithmetic below.
+ * (ICE TO SEE YOU, array sizes, case labels) join in M3/M4 and reuse the
+ * exact arithmetic below. M4: pointer, array, slice and str values are
+ * never folded (no ExprConst); PUMPING IRON and the .len of an array are
+ * usize constants set by sema_expr (S31).
  *
  * Folding computes EXACTLY what the generated code computes (lir.h "width",
  * arnold_rt_api.h helpers): + - * wrap at the operand type; / and % truncate
@@ -1043,6 +1045,30 @@ static void fold(Folder *f, Expr *e) {
     case EXPR_STRING:
     case EXPR_NAME:
     case EXPR_READ_INT:
+        return;
+    /* M4: PUMPING IRON, an array's .len and scalar @PLAIN ZEROs are known
+     * since sema_expr (S31 / S35, kept by the early return above); fold the
+     * operands of everything else (never the base of a known .len) */
+    case EXPR_INDEX:
+        fold(f, e->index.base);
+        fold(f, e->index.index);
+        return;
+    case EXPR_SLICE:
+        fold(f, e->slice.base);
+        fold(f, e->slice.lo);
+        fold(f, e->slice.hi);
+        return;
+    case EXPR_MEMBER:
+        fold(f, e->member.base);
+        return;
+    case EXPR_BRACE:
+        for (i = 0; i < vec_len(e->brace.elems); i++) fold(f, e->brace.elems[i]);
+        return;
+    case EXPR_ALLOC:
+        fold(f, e->alloc.count);
+        return;
+    case EXPR_ZERO:
+    case EXPR_SIZEOF:
         return;
     }
 }

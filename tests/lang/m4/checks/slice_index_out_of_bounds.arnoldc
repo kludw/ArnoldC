@@ -1,0 +1,20 @@
+// Indexing a slice past its length panics under --checked, also for a
+// heap slice and in a function (M4 decision (d)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: []i16 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i16, 4)
+GET TO THE CHOPPER s[3] HERE IS MY INVITATION 7
+TALK TO THE HAND "last ", last(s)
+TALK TO THE HAND "past ", past(s)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY last(v: []i16) GIVE THESE PEOPLE AIR i16
+    I'LL BE BACK v[v.len - 1]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY past(v: []i16) GIVE THESE PEOPLE AIR i16
+    I'LL BE BACK v[v.len]
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: last 7
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 4, length 4 (
+// EXPECT-STDERR-CONTAINS: slice_index_out_of_bounds.arnoldc:15:19)

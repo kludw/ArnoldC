@@ -53,6 +53,9 @@ X(E0116, ERROR,   1, "",                   "incomplete ternary: expected `WE CAN
 X(E0117, ERROR,   1, "",                   "a `TWO WEEKS` header word (FROM, UNTIL, BY, IN) where a value is missing in front of it")
 X(E0118, ERROR,   1, "",                   "statement before the first `MY DADDY IS` / `YOU LACK DISCIPLINE` of a switch")
 X(E0119, ERROR,   1, "",                   "`ICE TO SEE YOU` needs an initialiser (`YOU SET US UP`)")
+/* M4 */
+X(E0120, ERROR,   1, "",                   "expected an assignable place: `*` / OPEN YOUR MIND prefixes, a name or `(place)`, then `[i]`, `[lo:hi]`, `.name` or a call")
+X(E0122, ERROR,   1, "",                   "unbalanced brackets: expected `]`, `}` or `WATT RANGE`")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -97,6 +100,26 @@ X(E0315, ERROR,   1, "",                   "signed and unsigned operands mixed (
 X(E0316, ERROR,   1, "",                   "not a compile-time constant (constant and global initialisers, case labels; an untyped integer division by zero)")
 X(E0318, ERROR,   1, "",                   "argument type does not convert implicitly to the parameter type")
 X(E0319, ERROR,   1, "",                   "returned value does not convert implicitly to the function's return type")
+/* M4. E0320, E0322 and E0323 are reserved for M5 records (§4.7: by-value
+ * cycle, opaque record body, address of a packed field). */
+X(E0321, ERROR,   1, "",                   "array length must be a constant of at least 1 (`[0]T` is not valid C; M5: also an empty record)")
+X(E0324, ERROR,   1, "",                   "not a place: it cannot be assigned or have its address taken (constants, literals, calls, temporaries)")
+X(E0325, ERROR,   1, "",                   "read-only place: assignment, `++`/`--`, free or a non-const pointer through `const` (also `str` bytes and `.len` / `.ptr`)")
+X(E0327, ERROR,   1, "",                   "dereference of a non-pointer or of `*void`")
+X(E0328, ERROR,   1, "",                   "cannot index or slice this type (`p[lo:hi]` on a pointer needs both bounds)")
+X(E0329, ERROR,   1, "",                   "constant index or slice bound out of range for the array")
+X(E0330, ERROR,   1, "",                   "array type too large")
+X(E0331, ERROR,   1, "",                   "too many elements in a brace literal for its array type")
+X(E0332, ERROR,   1, "",                   "the value needs a known target type (`{...}`: an array type; `@PLAIN ZERO`: any type)")
+X(E0333, ERROR,   1, "",                   "string literal longer than the `[N]u8` array it initialises")
+X(E0334, ERROR,   1, "",                   "no such member (arrays, slices and `str` have `.len`; slices and `str` also `.ptr`)")
+X(E0335, ERROR,   1, "",                   "cannot slice an array that is not a place (store it in a variable first)")
+X(E0336, ERROR,   1, "",                   "arrays, slices and `str` cannot be compared with `==` / `<` (compare elements, or std/str.eq later)")
+X(E0337, ERROR,   1, "",                   "this value cannot be printed (arrays and slices have no automatic formatting; cast `[]u8` to `str`)")
+X(E0338, ERROR,   1, "",                   "`YOU'VE JUST BEEN ERASED` needs an assignable pointer or slice place")
+X(E0339, ERROR,   1, "",                   "the arguments of `IT'S SHOWTIME` must be declared `name: []str`")
+X(E0340, ERROR,   1, "",                   "type qualifier not allowed here (only on a declared object's type or on a pointer's pointee)")
+X(E0341, ERROR,   1, "",                   "global variables too large for static storage (1 GiB in total; use the heap)")
 
 /* ---- 04xx operators and expressions -------------------------------------- */
 X(E0402, ERROR,   1, "",                   "comparisons cannot be chained (`a < b < c`)")
@@ -105,6 +128,8 @@ X(E0405, ERROR,   1, "",                   "bitwise operator mixed with a compar
 X(W0406, WARNING, 1, "logical-mix",        "`KNOCK KNOCK` and `CONSIDER THAT A DIVORCE` mixed without parentheses")
 X(W0407, WARNING, 1, "chain-step-mix",     "legacy chain step mixes operators: the step applies to the whole operand")
 X(E0408, ERROR,   1, "",                   "a ternary used as an operand must be parenthesised")
+/* M4 */
+X(W0409, WARNING, 1, "print-byte-pointer", "printing a `*u8` / `*const u8` prints its address in hex, not text (slice it to a `str`)")
 X(E0410, ERROR,   1, "",                   "`TWO WEEKS ... BY 0`: the step of a counting loop is the constant zero")
 X(W0411, WARNING, 1, "compound-precedence","compound assignment right-hand side contains a lower-precedence operator")
 X(W0413, WARNING, 0, "symbols",            "C symbol operator used instead of its Arnold phrase (`arnoldc fmt --arnold`)")
@@ -124,6 +149,8 @@ X(W0506, WARNING, 1, "legacy-load-failure","--std=t1: the 1.x JVM could not run 
 /* M3 */
 X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break or continue")
 X(E0508, ERROR,   1, "",                   "`GET OUT` / `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` outside a loop")
+/* M4 */
+X(W0509, WARNING, 1, "return-local-address","returning the address of a local variable or parameter (it dangles after the return)")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
 X(E0630, ERROR,   1, "",                   "cannot read input file")

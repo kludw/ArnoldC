@@ -1,0 +1,51 @@
+// Slice errors (M4 decisions (c), (e), S32 / S33): .len and .ptr are
+// read-only (E0325), a temporary array cannot be sliced or converted to a
+// slice (E0335), a const array cannot be sliced (E0325), p[:] / p[lo:] on a
+// pointer needs both bounds (E0328), an integer cannot be indexed or sliced
+// (E0328), unknown members are E0334, slices compare with nothing (E0336),
+// cannot be printed (E0337), and []T does not convert to []U, *T or [N]T
+// (E0302).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3]i32
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP a
+HEY CHRISTMAS TREE ca: const [3]i32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP &a[0]
+HEY CHRISTMAS TREE n: i32
+GET TO THE CHOPPER s.len HERE IS MY INVITATION 1
+GET TO THE CHOPPER s.ptr HERE IS MY INVITATION p
+HEY CHRISTMAS TREE t: []i32 YOU SET US UP arr()[0:1]
+HEY CHRISTMAS TREE t2: []i32 YOU SET US UP arr()
+HEY CHRISTMAS TREE t3: []i32 YOU SET US UP ca[0:1]
+HEY CHRISTMAS TREE t4: []i32 YOU SET US UP p[:]
+HEY CHRISTMAS TREE t5: []i32 YOU SET US UP p[1:]
+TALK TO THE HAND n[0]
+TALK TO THE HAND n[0:1]
+TALK TO THE HAND s.size
+TALK TO THE HAND a.ptr
+TALK TO THE HAND s == s
+TALK TO THE HAND s
+HEY CHRISTMAS TREE b: []u8 YOU SET US UP s
+HEY CHRISTMAS TREE c: *i32 YOU SET US UP s
+HEY CHRISTMAS TREE d: [3]i32 YOU SET US UP s
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY arr() GIVE THESE PEOPLE AIR [3]i32
+    I'LL BE BACK {1, 2, 3}
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0325 @15
+// EXPECT-ERROR E0325 @16
+// EXPECT-ERROR E0335 @17
+// EXPECT-ERROR E0335 @18
+// EXPECT-ERROR E0325 @19
+// EXPECT-ERROR E0328 @20
+// EXPECT-ERROR E0328 @21
+// EXPECT-ERROR E0328 @22
+// EXPECT-ERROR E0328 @23
+// EXPECT-ERROR E0334 @24
+// EXPECT-ERROR E0334 @25
+// EXPECT-ERROR E0336 @26
+// EXPECT-ERROR E0337 @27
+// EXPECT-ERROR E0302 @28
+// EXPECT-ERROR E0302 @29
+// EXPECT-ERROR E0302 @30
