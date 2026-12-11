@@ -1,0 +1,39 @@
+// Enum member names may be ANY word (M5 decision (d), keywords.def M5
+// PHRASES): the soft keywords CHILL and BULLSHIT (the M5 exit golden),
+// and the first words of phrases (GET, KNOCK, TALK, STICK, IT'S is not a
+// word, so it cannot be one), both on a member line and after
+// `Enum.`; inside a body they may be named unqualified in a later value.
+// The enum body sits next to legacy code that keeps using CHILL and
+// BULLSHIT as statements and as variable names.
+CRUSH YOUR ENEMIES Vibe
+    CHILL
+    BULLSHIT YOU SET US UP CHILL + 5
+    GET
+    KNOCK YOU SET US UP 40
+    TALK
+    STICK YOU SET US UP BULLSHIT * 10
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE CHILL YOU SET US UP 3
+HEY CHRISTMAS TREE v: Vibe YOU SET US UP Vibe.BULLSHIT
+STICK AROUND CHILL
+    GET TO THE CHOPPER CHILL HERE IS MY INVITATION CHILL - 1
+    BECAUSE I'M GOING TO SAY PLEASE v == Vibe.CHILL
+        TALK TO THE HAND "chill"
+    BULLSHIT
+        TALK TO THE HAND "bullshit"
+        GET TO THE CHOPPER v HERE IS MY INVITATION Vibe.CHILL
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND Vibe.CHILL, " ", Vibe.BULLSHIT, " ", Vibe.GET, " ", Vibe.KNOCK, " ", Vibe.TALK, " ", Vibe.STICK
+TALK TO THE HAND "is GET: ", v IT'S NOT A TUMOR Vibe.GET, " ", Vibe.TALK > Vibe.KNOCK
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// bullshit
+// chill
+// chill
+// 0 5 6 40 41 50
+// is GET: 1 1
+// EXPECT-STDOUT-END

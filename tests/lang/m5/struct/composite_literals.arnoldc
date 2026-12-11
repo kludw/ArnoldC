@@ -1,0 +1,76 @@
+// Composite literals (M5 decision (g)): positional T{e1, e2} in declaration
+// order with the rest zero-filled; named T{y: 1, x: 2} in any order with
+// missing fields zero; an untyped {...} wherever the target is a known
+// record type (initialisers, assignments, arguments, returns, elements),
+// nesting freely with array literals; trailing commas and T{}; union
+// literals; literals as rvalues that are passed, returned, assigned,
+// indexed and member-accessed; elements evaluated left to right in SOURCE
+// order.
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Shape
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE corners: [3]Point
+    HEY CHRISTMAS TREE scale: f64
+    HEY CHRISTMAS TREE closed: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS Number
+    HEY CHRISTMAS TREE i: i32
+    HEY CHRISTMAS TREE u: u32
+SEPARATED AT BIRTH
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: Point YOU SET US UP Point{1, 2}
+HEY CHRISTMAS TREE b: Point YOU SET US UP Point{y: 4, x: 3}
+HEY CHRISTMAS TREE c: Point YOU SET US UP Point{5}
+HEY CHRISTMAS TREE d: Point YOU SET US UP Point{y: 6}
+HEY CHRISTMAS TREE e: Point YOU SET US UP Point{}
+HEY CHRISTMAS TREE f: Point YOU SET US UP {7, 8,}
+HEY CHRISTMAS TREE g: Point YOU SET US UP {y: 9}
+TALK TO THE HAND a.x, a.y, " ", b.x, b.y, " ", c.x, c.y, " ", d.x, d.y, " ", e.x, e.y, " ", f.x, f.y, " ", g.x, g.y
+GET TO THE CHOPPER a HERE IS MY INVITATION {10, 20}
+GET TO THE CHOPPER b HERE IS MY INVITATION Point{y: a.x, x: a.y}
+TALK TO THE HAND "assigned ", a.x, " ", a.y, ", swapped ", b.x, " ", b.y, ", sum ", add({1, 1}, Point{2, 2}).y, ", origin ", origin().x
+HEY CHRISTMAS TREE tri: Shape YOU SET US UP {"tri", {{0, 0}, Point{4, 0}, {y: 3}}, 0.0, @NO PROBLEMO}
+TALK TO THE HAND tri.name, " ", tri.corners[1].x, tri.corners[2].y, " ", tri.closed, " ", tri.scale
+HEY CHRISTMAS TREE sq: Shape YOU SET US UP Shape{name: "square", corners: {{1, 1}, {2, 2}}, scale: 1.5}
+TALK TO THE HAND sq.name, " ", sq.corners[1].x, sq.corners[2].x, sq.corners[2].y, " ", sq.scale, " ", sq.closed
+HEY CHRISTMAS TREE shapes: [2]Shape YOU SET US UP {{"one", {{1, 2}}, 2.0, @NO PROBLEMO}, Shape{name: "two"}}
+TALK TO THE HAND shapes[0].name, shapes[0].corners[0].y, shapes[0].scale, shapes[0].closed, " ", shapes[1].name, shapes[1].scale
+TALK TO THE HAND "literal member ", Point{3, 4}.y, ", literal array field ", Shape{corners: {{}, {5, 6}}}.corners[1].y
+HEY CHRISTMAS TREE n: Number YOU SET US UP Number{-1}
+HEY CHRISTMAS TREE m: Number YOU SET US UP {u: 7}
+TALK TO THE HAND "union ", n.i, " ", n.u, " ", m.i, " ", Number{}.u
+HEY CHRISTMAS TREE order: Point YOU SET US UP Point{y: say("y", 1), x: say("x", 2)}
+TALK TO THE HAND "source order ", order.x, " ", order.y
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY add(p: Point, q: Point) GIVE THESE PEOPLE AIR Point
+    I'LL BE BACK {p.x + q.x, p.y + q.y}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY origin() GIVE THESE PEOPLE AIR Point
+    I'LL BE BACK Point{}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY say(what: str, v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "  ", what
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 12 34 50 06 00 78 09
+// assigned 10 20, swapped 20 10, sum 3, origin 0
+// tri 43 1 0
+// square 200 1.5 0
+// one221 two0
+// literal member 4, literal array field 6
+// union -1 4294967295 7 0
+//   y
+//   x
+// source order 2 1
+// EXPECT-STDOUT-END

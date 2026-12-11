@@ -1,0 +1,39 @@
+// Legacy call statements keep functions and variables in separate
+// namespaces (§4.6, M1 W0205): `DO IT NOW name atoms` and GET YOUR ASS TO
+// MARS still call the FUNCTION named name even when a fn-typed variable of
+// that name is in scope; the parenthesised form `name(...)` calls the
+// variable; a fn-typed variable with no function of its name is callable
+// through the parenthesised form only (decision (j)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE show: fn(i32) void YOU SET US UP loud
+HEY CHRISTMAS TREE r
+DO IT NOW show 1
+DO IT NOW show(2)
+GET YOUR ASS TO MARS r
+DO IT NOW twice 21
+TALK TO THE HAND "mars ", r
+HEY CHRISTMAS TREE cb: fn(i32) void YOU SET US UP show
+DO IT NOW cb(3)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY show
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x
+    TALK TO THE HAND "function show ", x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY loud(x: i32)
+    TALK TO THE HAND "variable show -> loud ", x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY twice
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x
+GIVE THESE PEOPLE AIR
+    I'LL BE BACK x + x
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0205 @8
+// EXPECT-STDOUT-BEGIN
+// function show 1
+// variable show -> loud 2
+// mars 42
+// variable show -> loud 3
+// EXPECT-STDOUT-END

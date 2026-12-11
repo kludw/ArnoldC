@@ -1,0 +1,18 @@
+// An enum member line is `NAME` or `NAME YOU SET US UP const-expr` (E0125
+// for anything else, once per line; parse_expr.h "M5 GRAMMAR"): two names,
+// a number, a declaration, a phrase whose first word is not a name.
+// FLAGS: --error-limit=0
+CRUSH YOUR ENEMIES Mood
+    CALM ANGRY
+    42
+    HEY CHRISTMAS TREE x: i32
+    I'M A COP YOU IDIOT
+    FINE YOU SET US UP 3
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0125 @6
+// EXPECT-ERROR E0125 @7
+// EXPECT-ERROR E0125 @8
+// EXPECT-ERROR E0125 @9

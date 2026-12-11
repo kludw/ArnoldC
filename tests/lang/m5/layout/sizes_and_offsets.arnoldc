@@ -1,0 +1,118 @@
+// PUMPING IRON, @align_of and @offset_of (M5 decision (k)) match C's
+// sizeof, _Alignof and offsetof on LP64 (the expected values below were
+// printed by the equivalent C program, clang and gcc agree): padding
+// between and after fields, @packed (alignment 1, no padding), @align(n)
+// on a record and on fields, both on one record (in either order, with a
+// field @align inside the packed record), unions (largest member rounded
+// to the alignment), nested records, arrays of records, anonymous members
+// (their fields by name, without a dot), str, enums with a base type, fn
+// values and pointers, and @offset_of through a dotted path.
+I'M A CYBERNETIC ORGANISM Padded
+    HEY CHRISTMAS TREE a: i8
+    HEY CHRISTMAS TREE b: i64
+    HEY CHRISTMAS TREE c: i16
+    HEY CHRISTMAS TREE d: i32
+    HEY CHRISTMAS TREE e: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@packed
+I'M A CYBERNETIC ORGANISM Packed
+    HEY CHRISTMAS TREE a: i8
+    HEY CHRISTMAS TREE b: i64
+    HEY CHRISTMAS TREE c: i16
+    HEY CHRISTMAS TREE d: i32
+    HEY CHRISTMAS TREE e: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(32)
+I'M A CYBERNETIC ORGANISM Wide
+    HEY CHRISTMAS TREE a: i8
+    HEY CHRISTMAS TREE b: i16
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Fields
+    HEY CHRISTMAS TREE a: i8
+    @align(16)
+    HEY CHRISTMAS TREE b: i32
+    HEY CHRISTMAS TREE c: i8
+    @align(8)
+    HEY CHRISTMAS TREE d: i8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(4)
+@packed
+I'M A CYBERNETIC ORGANISM Both
+    HEY CHRISTMAS TREE a: i8
+    @align(2)
+    HEY CHRISTMAS TREE b: i32
+    HEY CHRISTMAS TREE c: i8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS U
+    HEY CHRISTMAS TREE a: i8
+    HEY CHRISTMAS TREE b: f64
+    HEY CHRISTMAS TREE c: [13]u8
+SEPARATED AT BIRTH
+
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Inner
+    HEY CHRISTMAS TREE x: i16
+    HEY CHRISTMAS TREE y: f64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Outer
+    HEY CHRISTMAS TREE flag: bool
+    HEY CHRISTMAS TREE inner: Inner
+    HEY CHRISTMAS TREE pair: [2]Inner
+    WE'RE TWINS
+        HEY CHRISTMAS TREE i: i32
+        HEY CHRISTMAS TREE f: f32
+    SEPARATED AT BIRTH
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE mood: Mood
+    HEY CHRISTMAS TREE cb: fn(i32) void
+    HEY CHRISTMAS TREE ptr: *i32
+    I'M A CYBERNETIC ORGANISM
+        HEY CHRISTMAS TREE s: i8
+        HEY CHRISTMAS TREE t: i64
+    LIVING TISSUE OVER A METAL ENDOSKELETON
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+TALK TO THE HAND "Padded ", PUMPING IRON(Padded), " ", @align_of(Padded)
+TALK TO THE HAND "  ", @offset_of(Padded, a), " ", @offset_of(Padded, b), " ", @offset_of(Padded, c), " ", @offset_of(Padded, d), " ", @offset_of(Padded, e)
+TALK TO THE HAND "Packed ", PUMPING IRON(Packed), " ", @align_of(Packed)
+TALK TO THE HAND "  ", @offset_of(Packed, a), " ", @offset_of(Packed, b), " ", @offset_of(Packed, c), " ", @offset_of(Packed, d), " ", @offset_of(Packed, e)
+TALK TO THE HAND "Wide ", PUMPING IRON(Wide), " ", @align_of(Wide)
+TALK TO THE HAND "  ", @offset_of(Wide, a), " ", @offset_of(Wide, b)
+TALK TO THE HAND "Fields ", PUMPING IRON(Fields), " ", @align_of(Fields)
+TALK TO THE HAND "  ", @offset_of(Fields, a), " ", @offset_of(Fields, b), " ", @offset_of(Fields, c), " ", @offset_of(Fields, d)
+TALK TO THE HAND "Both ", PUMPING IRON(Both), " ", @align_of(Both)
+TALK TO THE HAND "  ", @offset_of(Both, a), " ", @offset_of(Both, b), " ", @offset_of(Both, c)
+TALK TO THE HAND "U ", PUMPING IRON(U), " ", @align_of(U)
+TALK TO THE HAND "Inner ", PUMPING IRON(Inner), " ", @align_of(Inner)
+TALK TO THE HAND "Outer ", PUMPING IRON(Outer), " ", @align_of(Outer)
+TALK TO THE HAND "  ", @offset_of(Outer, flag), " ", @offset_of(Outer, inner), " ", @offset_of(Outer, inner.y), " ", @offset_of(Outer, pair), " ", @offset_of(Outer, i), " ", @offset_of(Outer, f), " ", @offset_of(Outer, name), " ", @offset_of(Outer, mood), " ", @offset_of(Outer, cb), " ", @offset_of(Outer, ptr), " ", @offset_of(Outer, s), " ", @offset_of(Outer, t), " ", @offset_of(Outer, pair), " ", @offset_of(Outer, inner.x)
+TALK TO THE HAND "others ", PUMPING IRON(Mood), @align_of(Mood), " ", PUMPING IRON(fn() void), @align_of(fn(Outer) Outer), " ", PUMPING IRON(str), @align_of(str), " ", PUMPING IRON([3]Inner), @align_of([3]Inner), " ", @align_of(bool), @align_of(f32), @align_of(u16), @align_of(*Outer)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// Padded 32 8
+//   0 8 16 20 24
+// Packed 16 1
+//   0 1 9 11 15
+// Wide 32 32
+//   0 2
+// Fields 32 16
+//   0 16 20 24
+// Both 8 4
+//   0 2 6
+// U 16 8
+// Inner 16 8
+// Outer 120 8
+//   0 8 16 24 56 56 64 80 88 96 104 112 24 8
+// others 11 88 168 488 1428
+// EXPECT-STDOUT-END

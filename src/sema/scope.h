@@ -44,6 +44,33 @@
  *                                                E0206. M3: the same lookup for
  *                                                f(a, b) inside expressions.
  *
+ * M5 TYPE NAMES (decision (b)). Records, enums and typedefs are top-level
+ * only and get a SYM_TYPE in the MODULE scope (Scope.names of the module
+ * scope, entered by the collection pass before anything is checked), so
+ * they share ONE top-level namespace with globals and constants (and, for
+ * clashes, with functions): a type named like another type, a function, a
+ * global or a constant is E0214 (note at the first declaration); a type
+ * named after a builtin type (i8 ... usize, int, bool, f32, f64, void, str)
+ * or `fn` is E0220. A local, parameter or loop variable named like a
+ * SYM_TYPE is E0217, so inside a function a name that resolves to a
+ * SYM_TYPE is always the type: `T{...}`, `T.MEMBER` and `PUMPING IRON(T)`
+ * are never ambiguous.
+ *   type position (TYPEX_NAME)   builtin names first (type_lookup: they are
+ *                                reserved), then the module scope's SYM_TYPE
+ *                                (E0305 when neither; a value there is E0305
+ *                                with a note "`x` is a variable")
+ *   operand (EXPR_NAME)          value namespace as before; a SYM_TYPE found
+ *                                there is E0219 (a type is not a value)
+ *                                except as the base of `T.MEMBER` (enum
+ *                                members) and in `T{...}` (brace.type)
+ *   function name as a value     (M5 "functions are values") an EXPR_NAME
+ *                                that finds no value falls back to the
+ *                                FUNCTION namespace: a SYM_FUNC operand is a
+ *                                fn value. Legacy call statements are
+ *                                unchanged (function namespace first; a
+ *                                local of fn type is called with the
+ *                                parenthesised form only).
+ *
  * Symbols are arena-allocated and never freed; Scope maps are keyed by the
  * interned StrId (pointer identity).
  */
@@ -66,9 +93,15 @@ typedef enum SymbolKind {
     SYM_FUNC,   /* LISTEN TO ME VERY CAREFULLY f */
     /* M3 */
     SYM_GLOBAL, /* top-level HEY CHRISTMAS TREE g (module scope) */
-    SYM_CONST   /* ICE TO SEE YOU K, top level (module scope) or local (block
+    SYM_CONST,  /* ICE TO SEE YOU K, top level (module scope) or local (block
                    scope). Never assignable (E0210), never in FuncDecl.locals,
                    never stored at run time: every use is folded (S17) */
+    /* M5 */
+    SYM_TYPE    /* a record (struct / union, opaque included), enum or typedef
+                   name: module scope only. type = the nominal Type (typedef:
+                   its target, transparent); owner = its Decl in
+                   AstModule.types; index = its position there. Never a
+                   value, never in FuncDecl.locals */
 } SymbolKind;
 
 typedef struct Symbol {
@@ -76,7 +109,8 @@ typedef struct Symbol {
     StrId name;
     Span decl_span;      /* the name word at its declaration (for notes:
                             "`x` first declared here") */
-    uint32_t index;      /* VAR/PARAM: position in the owning FuncDecl.locals
+    uint32_t index;      /* M5: TYPE: position of its Decl in AstModule.types.
+                            VAR/PARAM: position in the owning FuncDecl.locals
                             (params 0..nparams-1, then VARs in source order)
                             == LIR LLocalId. FUNC: position of its Decl in
                             AstModule.decls. M3: GLOBAL and top-level CONST:
@@ -96,7 +130,9 @@ typedef struct Symbol {
                             untyped, never void); FUNC: NULL (use sig).
                             M4: a VAR / PARAM / GLOBAL type may be qualified at
                             the top level (`const T`, `volatile T`: sema.h
-                            S26); a CONST type never is */
+                            S26); a CONST type never is. M5: SYM_TYPE: the
+                            declared type (NULL until resolved, poison after
+                            an error such as E0314) */
     bool used;           /* read at least once (unused warnings, M2+) */
     /* Added by sema (M1, additive): */
     uint32_t block_id;   /* VAR/PARAM: the lexical block (function body,

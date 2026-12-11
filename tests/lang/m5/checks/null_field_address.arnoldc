@@ -1,0 +1,78 @@
+// Taking the address of a field through a null pointer (`&p.x`,
+// SARAH CONNOR p.next, `&p.inner`, `&p.s`, `&p.arr`, through *const) is a
+// member access: under --checked it panics `null dereference
+// (file:line:col)` at the `.` before any address is formed (no `p->f` on
+// a null pointer reaches the C: clean under UBSan); under --unchecked the
+// SIGSEGV handler reports the later access. Each mode runs one case
+// (selected by the argument count).
+// MODE addr: --checked
+// MODE sarah: --checked
+// MODE rec: --checked
+// MODE str: --checked
+// MODE arr: -O2 --checked
+// MODE cnst: --checked
+// MODE unchecked: --unchecked
+// [sarah] ARGS: a
+// [rec] ARGS: a b
+// [str] ARGS: a b c
+// [arr] ARGS: a b c d
+// [cnst] ARGS: a b c d e
+// [unchecked] ARGS: a b
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+I'M A CYBERNETIC ORGANISM Inner
+    HEY CHRISTMAS TREE y: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE v: i32
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE next: *Node
+    HEY CHRISTMAS TREE inner: Inner
+    HEY CHRISTMAS TREE s: str
+    HEY CHRISTMAS TREE arr: [4]i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+LISTEN TO ME VERY CAREFULLY setit(q: *i32)
+    GET TO THE CHOPPER *q HERE IS MY INVITATION 7
+HASTA LA VISTA, BABY
+LISTEN TO ME VERY CAREFULLY total(a: *[4]i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK (*a)[0]
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE n: Node
+HEY CHRISTMAS TREE p: *Node YOU SET US UP &n
+BECAUSE I'M GOING TO SAY PLEASE args.len < 100
+    GET TO THE CHOPPER p HERE IS MY INVITATION p.next
+YOU HAVE NO RESPECT FOR LOGIC
+HEY CHRISTMAS TREE c: *const Node YOU SET US UP p
+TALK TO THE HAND "start"
+WHO IS YOUR DADDY AND WHAT DOES HE DO args.len
+MY DADDY IS 1
+    HEY CHRISTMAS TREE q: *i32 YOU SET US UP &p.x
+    TALK TO THE HAND "q null ", q == @PLAIN ZERO
+    DO IT NOW setit(q)
+MY DADDY IS 2
+    HEY CHRISTMAS TREE pp: **Node YOU SET US UP SARAH CONNOR p.next
+    TALK TO THE HAND "pp null ", pp == @PLAIN ZERO
+    TALK TO THE HAND OPEN YOUR MIND pp == @PLAIN ZERO
+MY DADDY IS 3
+    HEY CHRISTMAS TREE pi: *Inner YOU SET US UP &p.inner
+    TALK TO THE HAND pi.y
+MY DADDY IS 4
+    HEY CHRISTMAS TREE ps: *str YOU SET US UP &p.s
+    TALK TO THE HAND ps.len
+MY DADDY IS 5
+    TALK TO THE HAND total(&p.arr)
+MY DADDY IS 6
+    HEY CHRISTMAS TREE cq: *const i32 YOU SET US UP SARAH CONNOR c.x
+    TALK TO THE HAND OPEN YOUR MIND cq
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: start
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference
+// [addr] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:50:48)
+// [sarah] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:54:63)
+// [rec] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:58:51)
+// [str] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:61:49)
+// [arr] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:64:30)
+// [cnst] EXPECT-STDERR-CONTAINS: null_field_address.arnoldc:66:67)

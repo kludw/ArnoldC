@@ -1,0 +1,46 @@
+// Field rules (M5 decision (b), sema.h 1c): a top-level qualifier on a
+// field is E0340 (help: qualify the variable instead); a void field is
+// E0307; two fields with one name are E0215, also when one of them is in
+// an anonymous member (the fields are flattened); a record with no member
+// is E0321. Each cause is reported once.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Qualified
+    HEY CHRISTMAS TREE a: const i32
+    HEY CHRISTMAS TREE b: volatile *u8
+    HEY CHRISTMAS TREE ok: *const u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Hollow
+    HEY CHRISTMAS TREE v: void
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Twice
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+    HEY CHRISTMAS TREE x: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS Flattened
+    HEY CHRISTMAS TREE tag: u8
+    I'M A CYBERNETIC ORGANISM
+        HEY CHRISTMAS TREE lo: u32
+        HEY CHRISTMAS TREE tag: u32
+    LIVING TISSUE OVER A METAL ENDOSKELETON
+SEPARATED AT BIRTH
+
+I'M A CYBERNETIC ORGANISM Empty
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS EmptyUnion
+SEPARATED AT BIRTH
+
+IT'S SHOWTIME
+TALK TO THE HAND "unreachable"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0340 @8
+// EXPECT-ERROR E0340 @9
+// EXPECT-ERROR E0307 @14
+// EXPECT-ERROR E0215 @20
+// EXPECT-ERROR E0215 @27
+// EXPECT-ERROR E0321 @31
+// EXPECT-ERROR E0321 @34

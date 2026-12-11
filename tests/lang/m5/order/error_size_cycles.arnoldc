@@ -1,0 +1,27 @@
+// A record whose array length needs its own size does not contain itself:
+// it is E0213 "defined in terms of itself" with a note naming the field
+// whose length needs the size (not E0320); a composite literal of a record
+// inside the length of an array behind a pointer in that record needs the
+// record's field types, which is E0213 too (never a silently poisoned
+// record and an internal error later). A real by-value cycle stays E0320.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM R
+    HEY CHRISTMAS TREE p: *R
+    HEY CHRISTMAS TREE buf: [PUMPING IRON(R)]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM S
+    HEY CHRISTMAS TREE p: *[S{}.x]u8
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM Q
+    HEY CHRISTMAS TREE q: [2]Q
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r: R
+HEY CHRISTMAS TREE s: S
+TALK TO THE HAND PUMPING IRON(R), PUMPING IRON(S), PUMPING IRON(Q)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0213 @10 "`R` is defined in terms of itself"
+// EXPECT-ERROR E0213 @13 "`S` is defined in terms of itself"
+// EXPECT-ERROR E0320 @16 "record `Q` contains itself by value"

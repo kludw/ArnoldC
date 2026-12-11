@@ -1,0 +1,23 @@
+// Index checks reach array fields and slice fields as in M4 (M5 decision
+// (m)): `index out of bounds: index I, length N` at the `[`; an in-range
+// access through the same fields works.
+// MODE checked: --checked
+// MODE O2-checked: -O2 --checked
+I'M A CYBERNETIC ORGANISM Bag
+    HEY CHRISTMAS TREE fixed: [3]i32
+    HEY CHRISTMAS TREE view: []i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE b: Bag YOU SET US UP {fixed: {1, 2, 3}}
+GET TO THE CHOPPER b.view HERE IS MY INVITATION b.fixed[1:]
+HEY CHRISTMAS TREE i: usize YOU SET US UP args.len + 1
+TALK TO THE HAND "ok ", b.fixed[i], " ", b.view[i - 1], " ", b.view.len
+TALK TO THE HAND b.view[i]
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: ok 3 3 2
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 2, length 2 (
+// EXPECT-STDERR-CONTAINS: field_index_bounds.arnoldc:17:24)

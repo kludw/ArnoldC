@@ -1,0 +1,20 @@
+// AST golden of the M5 exit (§8): `I'M A COP YOU IDIOT(fn(i32) void, x)`.
+// A function type `fn(A) R` is a type like any other, so it is the first
+// argument of a cast; here x is a *void holding a function (casts fn <->
+// *void go through uintptr_t, plan §4.2), and the round trip calls it.
+LISTEN TO ME VERY CAREFULLY show(n: i32) GIVE THESE PEOPLE AIR void
+    TALK TO THE HAND "show ", n
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: *void YOU SET US UP I'M A COP YOU IDIOT(*void, show)
+HEY CHRISTMAS TREE f: fn(i32) void YOU SET US UP I'M A COP YOU IDIOT(fn(i32) void, x)
+DO IT NOW f(42)
+DO IT NOW (I'M A COP YOU IDIOT(fn(i32) void, x))(7)
+TALK TO THE HAND f == show
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// show 42
+// show 7
+// 1
+// EXPECT-STDOUT-END

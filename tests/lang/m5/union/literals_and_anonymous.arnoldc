@@ -1,0 +1,76 @@
+// Union literals and anonymous members (M5 decisions (b), (g)): U{name: e}
+// sets exactly one member, positional U{e} and U{} the first; a C11
+// anonymous union or struct inside a record has its fields accessed
+// directly, nested anonymous members too; a positional record literal
+// gives an anonymous member one nested {...}, a named one names the leaf
+// field directly; the tagged-union pattern (an enum tag + an anonymous
+// union payload) switches on the tag.
+CRUSH YOUR ENEMIES Shape: u8
+    CIRCLE
+    RECT
+    LINE
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Figure
+    HEY CHRISTMAS TREE kind: Shape
+    WE'RE TWINS
+        HEY CHRISTMAS TREE radius: f64
+        I'M A CYBERNETIC ORGANISM
+            HEY CHRISTMAS TREE w: i32
+            HEY CHRISTMAS TREE h: i32
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+        I'M CYBERNETIC ORGANISM
+            HEY CHRISTMAS TREE x0: i16
+            HEY CHRISTMAS TREE y0: i16
+            WE'RE TWINS
+                HEY CHRISTMAS TREE x1: i16
+                HEY CHRISTMAS TREE len: u16
+            SEPARATED AT BIRTH
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+    SEPARATED AT BIRTH
+    HEY CHRISTMAS TREE id: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS Word
+    HEY CHRISTMAS TREE u: u16
+    HEY CHRISTMAS TREE b: [2]u8
+SEPARATED AT BIRTH
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE w1: Word YOU SET US UP Word{0x0102}
+HEY CHRISTMAS TREE w2: Word YOU SET US UP Word{b: {7, 1}}
+HEY CHRISTMAS TREE w3: Word YOU SET US UP {}
+TALK TO THE HAND "words ", w1.b[0], " ", w1.b[1], " ", w2.u, " ", w3.u
+HEY CHRISTMAS TREE figs: [4]Figure YOU SET US UP {
+    {Shape.CIRCLE, {2.0}, 1},
+    Figure{kind: Shape.RECT, w: 3, h: 4, id: 2},
+    {kind: Shape.LINE, x0: 1, y0: 2, len: 10, id: 3},
+    Figure{Shape.RECT, {}, 4},
+}
+GET TO THE CHOPPER figs[3].w HERE IS MY INVITATION 5
+GET TO THE CHOPPER figs[3].h HERE IS MY INVITATION figs[3].w
+TWO WEEKS i FROM 0 UNTIL figs.len
+    DO IT NOW describe(figs[i])
+CHILL
+TALK TO THE HAND "offsets: radius ", @offset_of(Figure, radius), ", w ", @offset_of(Figure, w), ", h ", @offset_of(Figure, h), ", y0 ", @offset_of(Figure, y0), ", len ", @offset_of(Figure, len), ", id ", @offset_of(Figure, id), ", size ", PUMPING IRON(Figure)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY describe(f: Figure)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO f.kind
+    MY DADDY IS Shape.CIRCLE
+        TALK TO THE HAND f.id, ": circle r=", f.radius
+    MY DADDY IS Shape.RECT
+        TALK TO THE HAND f.id, ": rect ", f.w, "x", f.h, " area ", f.w * f.h
+    MY DADDY IS Shape.LINE
+        TALK TO THE HAND f.id, ": line from ", f.x0, ",", f.y0, " length ", f.len, " (x1 reads ", f.x1, ")"
+    STOP WHINING
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// words 2 1 263 0
+// 1: circle r=2
+// 2: rect 3x4 area 12
+// 3: line from 1,2 length 10 (x1 reads 10)
+// 4: rect 5x5 area 25
+// offsets: radius 8, w 8, h 12, y0 10, len 12, id 16, size 24
+// EXPECT-STDOUT-END

@@ -1,0 +1,28 @@
+// A field read through a null pointer is a null dereference (M5 decision
+// (m)): under --checked it panics `null dereference (file:line:col)` at the
+// `.`, after the output so far; under --unchecked the SIGSEGV handler
+// reports it. The pointer is null only at run time (args).
+// MODE checked: --checked
+// MODE unchecked: --unchecked
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE value: i32
+    HEY CHRISTMAS TREE next: *Node
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE n: Node YOU SET US UP Node{value: 1}
+HEY CHRISTMAS TREE p: *Node YOU SET US UP &n
+BECAUSE I'M GOING TO SAY PLEASE args.len < 100
+    GET TO THE CHOPPER p HERE IS MY INVITATION p.next
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "before ", n.value
+TALK TO THE HAND p.value
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before 1
+// EXPECT-EXIT 1
+// [checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [checked] EXPECT-STDERR-CONTAINS: null_field_read.arnoldc:21:19)
+// [unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

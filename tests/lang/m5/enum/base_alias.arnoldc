@@ -1,0 +1,25 @@
+// An enum's base may be written through typedefs (M5 decision (e):
+// aliases are transparent, so `Byte` is `u8` here too): the enum then has
+// that integer base - its size, its range, its auto-increment wrap check.
+IF I'M NOT ME THEN WHO THE HELL AM I Byte: u8
+IF I'M NOT ME THEN WHO THE HELL AM I Octet: Byte
+CRUSH YOUR ENEMIES Level: Octet
+    LOW YOU SET US UP 250
+    MID
+    TOP YOU SET US UP 255
+HEAR THE LAMENTATION OF THEIR WOMEN
+CRUSH YOUR ENEMIES Wide: Wider
+    W YOU SET US UP -5
+HEAR THE LAMENTATION OF THEIR WOMEN
+IF I'M NOT ME THEN WHO THE HELL AM I Wider: i64
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE l: Level YOU SET US UP Level.MID
+TALK TO THE HAND PUMPING IRON(Level), " ", l, " ", Level.TOP, " ", I'M A COP YOU IDIOT(Byte, l) + 1
+TALK TO THE HAND PUMPING IRON(Wide), " ", Wide.W
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1 251 255 252
+// 8 -5
+// EXPECT-STDOUT-END

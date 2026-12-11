@@ -1,0 +1,40 @@
+(module "m5_parses.arnoldc"
+  (struct @11:1 Node (align (int 8))
+    (field @12:5 value (type i64))
+    (field @13:5 next (ptr (type Node))))
+  (struct @17:1 Packet packed
+    (field @18:5 tag (type u8))
+    (anon union @19:5
+      (field @20:9 word (type u32))
+      (field @21:9 bytes (array (int 4) (type u8)))))
+  (struct @25:1 Box
+    (field @27:5 inner (align (int 16)) (type Packet))
+    (field @28:5 apply (type Op)))
+  (enum @31:1 Kind (type u16)
+    (member @32:5 SMALL)
+    (member @33:5 LARGE (int 10)))
+  (typedef @36:1 Op (fn ((type i64) (type i64)) (type i64)))
+  (typedef @37:1 Quad (array (int 4) (type i64)))
+  (global @40:1 ops (align (int 32)) (array (int 2) (type Op)) (brace (name add) (name sub)))
+  (func @42:1 add (params (a (type i64)) (b (type i64))) (returns (type i64)) compact
+    (return @43:5 (binary add (name a) (name b))))
+  (func @46:1 sub (params (a (type i64)) (b (type i64))) (returns (type i64)) compact
+    (return @47:5 (binary sub (name a) (name b))))
+  (func @50:1 pick (params (i (type usize))) (returns (type Op)) compact
+    (return @51:5 (index (name ops) (name i))))
+  (func @54:1 push (params (head (ptr (type Node))) (v (type i64))) (returns (ptr (type Node))) compact
+    (decl @55:5 n (ptr (type Node)) (alloc (type Node)))
+    (assign @56:5 one-line (unary deref (name n)) (brace Node (named value (name v)) (named next (name head))))
+    (return @57:5 (name n)))
+  (main @60:1
+    (decl @62:1 b (align (int 64)) (type Box) (brace Box (brace Packet (int 1) (brace (named word (int 16909060 hex)))) (index (name ops) (int 1))))
+    (decl @63:1 q (type Quad) (brace Quad (int 1) (int 2)))
+    (decl @64:1 list (ptr (type Node)) (call paren (name push) (call paren (name push) (zero) (int 1)) (int 2)))
+    (print @65:1 (call paren (index (name ops) (int 0)) (int 2) (int 3)) (string " ") (call paren (member (name b) apply) (int 9) (int 4)) (string " ") (call paren (call paren (name pick) (int 1)) (int 5) (int 6)) (string " ") (call paren (paren (call paren (name pick) (int 0))) (int 1) (int 1)) (string " ") (index (name q) (int 1)))
+    (print @66:1 (member (member (name b) inner) tag) (string " ") (member (name list) value) (string " ") (member (member (name list) next) value) (string " ") (member (name Kind) LARGE))
+    (print @67:1 (@align_of (type Node)) (string " ") (@offset_of (type Box) inner.tag) (string " ") (sizeof (type Packet)) (string " ") (@offset_of (type Packet) word))
+    (call-stmt @68:1 (target (member (name list) value)) (call paren (member (name b) apply) (int 100) (int 1)))
+    (call-stmt @70:1 (call paren (index (name ops) (int 1)) (int 0) (int 0)))
+    (print @71:1 (member (name list) value))
+    (free @72:1 (member (name list) next))
+    (free @73:1 (name list))))

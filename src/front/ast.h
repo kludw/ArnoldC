@@ -91,13 +91,51 @@
  *   IT'S SHOWTIME / I NEED YOUR CLOTHES ... args: []str  DECL_MAIN with ONE Param (any
  *     (before or after GIVE THESE PEOPLE AIR i32)         name; sema: type must be []str,
  *                                                         E0339)
- * Every TypeExpr chain (ptr.pointee / array.elem / slice.elem / qual.base)
- * is a LIST, not a tree: each node has exactly one child type, so every
- * pass walks it with a loop, never with recursion (`[2][2]...[2]i32` may be
- * 10^4 deep). The only other child is array.size, an Expr whose own depth
- * the parser bounds (MAX_EXPR_DEPTH), so recursing into it is fine. Brace
- * literals nest through EXPR_BRACE elements; the parser counts each `{`
- * towards MAX_EXPR_DEPTH, so passes may recurse into them.
+ * Every TypeExpr chain (ptr.pointee / array.elem / slice.elem / qual.base;
+ * M5: fn.result) is a LIST, not a tree: each node has exactly one chain
+ * child, so every pass walks it with a loop, never with recursion
+ * (`[2][2]...[2]i32` or `fn() fn() ... fn() i32` may be 10^4 deep). The
+ * other children are array.size, an Expr whose own depth the parser bounds
+ * (MAX_EXPR_DEPTH), and (M5) fn.params, whose NESTING the parser bounds the
+ * same way (every `fn(` counts towards MAX_EXPR_DEPTH like a `(`), so
+ * recursing into those is fine. Brace literals nest through EXPR_BRACE
+ * elements; the parser counts each `{` towards MAX_EXPR_DEPTH, so passes may
+ * recurse into them.
+ *
+ * M5 shapes -> node (parser: P1; grammar in parse_expr.h "M5 GRAMMAR"):
+ *   I'M A CYBERNETIC ORGANISM Name / members /
+ *     LIVING TISSUE OVER A METAL ENDOSKELETON            DECL_RECORD record (is_union
+ *                                                         false), in AstModule.types
+ *   WE'RE TWINS Name / members / SEPARATED AT BIRTH      DECL_RECORD record.is_union
+ *   HEY CHRISTMAS TREE name: T   (inside a record body)  FieldDecl (name, type)
+ *   WE'RE TWINS / ... / SEPARATED AT BIRTH  (nameless,
+ *     inside a record body; or a nameless struct)        FieldDecl with anon = the
+ *                                                         nameless RecordDecl
+ *   I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC
+ *     ORGANISM Name (one line; or ... WE'RE TWINS Name)  DECL_RECORD record.opaque
+ *   CRUSH YOUR ENEMIES Name[: base] / NAME [YOU SET US
+ *     UP e] ... / HEAR THE LAMENTATION OF THEIR WOMEN    DECL_ENUM enum_
+ *   IF I'M NOT ME THEN WHO THE HELL AM I Name: T         DECL_TYPEDEF typedef_
+ *   @packed / @align(n) on the line(s) before a record   RecordDecl.attrs
+ *   @align(n) before a field / global / local            FieldDecl.attrs / VarDecl.attrs
+ *   fn(A, B) R                                           TYPEX_FN fn
+ *   Name (a user type in type position)                  TYPEX_NAME (sema resolves it
+ *                                                         in the type namespace)
+ *   T{e1, e2} / T{x: e1, y: e2}                          EXPR_BRACE with brace.type
+ *                                                         (TYPEX_NAME T); names NULL /
+ *                                                         a vec parallel to elems
+ *   {x: e1, y: e2} (untyped, named)                      EXPR_BRACE, type NULL, names
+ *   s.x / p.x (record field)                             EXPR_MEMBER ([sema] MEMBER_FIELD)
+ *   Mood.ANGRY                                           EXPR_MEMBER, base EXPR_NAME Mood
+ *                                                         ([sema] MEMBER_ENUM, base->sym
+ *                                                         a SYM_TYPE)
+ *   f(x) / ops[i](a, b) / s.cb(x) / (pick())(x)          EXPR_CALL CALL_PAREN, callee
+ *                                                         any postfix expression
+ *   f  (a function name used as a value)                 EXPR_NAME ([sema] sym SYM_FUNC)
+ *   @align_of(T) / @offset_of(T, a.b)                    EXPR_INTRINSIC INTR_ALIGN_OF /
+ *                                                         INTR_OFFSET_OF (path)
+ * Record declarations nest only through anonymous members, at most
+ * MAX_ANON_DEPTH (parse_expr.h) levels, so passes may recurse into them.
  *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
@@ -219,10 +257,13 @@ typedef enum TypeExprKind {
     TYPEX_PTR,        /* ptr: `*T` / POINT BLANK T */
     TYPEX_ARRAY,      /* array: `[N]T` / PHASED PLASMA RIFLE IN THE N WATT RANGE T */
     TYPEX_SLICE,      /* slice: `[]T` */
-    TYPEX_QUAL        /* qual: `const T`, `volatile T`, `const volatile T`,
+    TYPEX_QUAL,       /* qual: `const T`, `volatile T`, `const volatile T`,
                          EVERYTHING FREEZES T (the qualifiers apply to `base`;
                          `*const T` is TYPEX_PTR over TYPEX_QUAL) */
-    /* M5: TYPEX_FN (fn(A, B) R) */
+    /* M5 */
+    TYPEX_FN          /* fn: `fn(A, B) R` (the lowercase contextual word `fn`
+                         directly followed by `(`; R mandatory, `void` spelled
+                         out; no parameter names; `...` is E0199 until M6) */
 } TypeExprKind;
 
 struct TypeExpr {
@@ -255,6 +296,13 @@ struct TypeExpr {
                                    parser */
             TypeExpr *base;
         } qual;
+        struct {
+            TypeExpr **params;  /* M5: vec, in order (may be empty: `fn() R`);
+                                   never NULL elements */
+            TypeExpr *result;   /* never NULL (a missing result is E0129 and
+                                   yields no TypeExpr); the CHAIN child */
+            Span params_span;   /* `(` through `)` */
+        } fn;
     };
     Span op_span;       /* M4 constructors: the constructor token(s) (`*` / POINT
                            BLANK; `[` .. `]` / the two array phrases with the
@@ -268,7 +316,14 @@ struct TypeExpr {
     const struct Type *type; /* [sema] the resolved type (M4: hash-consed, so a
                            qualified type keeps its qualifiers here); NULL if
                            the name is unknown (E0305 reported) or the type
-                           is invalid (E0316 / E0321 / E0330 / E0340) */
+                           is invalid (E0316 / E0321 / E0330 / E0340). M5: a
+                           typedef name resolves to its TARGET type (aliases
+                           are transparent); a record / enum name to its
+                           nominal Type */
+    struct Symbol *sym; /* [sema] M5, TYPEX_NAME of a user type: its SYM_TYPE
+                           (record, enum or typedef: messages may print
+                           `Name (aka T)` for a typedef); NULL for builtin
+                           names and other kinds */
 };
 
 /* ---- expressions ---------------------------------------------------------- */
@@ -322,7 +377,16 @@ typedef enum MemberKind {
     MEMBER_NONE = 0,  /* before sema / after an error */
     MEMBER_LEN,       /* .len: [N]T (a compile-time usize constant), []T and
                          str (usize); read-only */
-    MEMBER_PTR        /* .ptr: []T (*T), str (*const u8); read-only */
+    MEMBER_PTR,       /* .ptr: []T (*T), str (*const u8); read-only */
+    /* M5 */
+    MEMBER_FIELD,     /* a record field (struct or union, fields of anonymous
+                         members accessed directly): member.field,
+                         member.offset; a place iff the base is a place (or
+                         is auto-dereferenced); fields named len / ptr of a
+                         record are ordinary fields */
+    MEMBER_ENUM       /* Mood.ANGRY: base is an EXPR_NAME whose sym is the
+                         enum's SYM_TYPE (it is NOT evaluated); a constant
+                         (cv.known, type = the enum); member.enum_index */
 } MemberKind;
 
 /* M4: placeness of an expression ([sema] Expr.place, bit set). */
@@ -333,9 +397,16 @@ typedef enum PlaceFlags {
     PL_READONLY = 1u << 1, /* reached through const: a `const T` variable, a
                               `*const T` dereference, an element of a const
                               array place or of str (never assignable: E0325) */
-    PL_VOLATILE = 1u << 2  /* reached through volatile (every access a separate
+    PL_VOLATILE = 1u << 2, /* reached through volatile (every access a separate
                               load / store; informational for lowering, the
                               emitted C types carry the qualifier) */
+    PL_UNALIGNED = 1u << 3 /* M5: the place lies inside an @packed record (a
+                              field of one, or anything reached from such a
+                              field by member access or array indexing), so
+                              its address may be misaligned: taking it is
+                              E0323 (&x, SARAH CONNOR, 'A' [N]T -> []T,
+                              slicing); lowering reads and writes it without
+                              a typed pointer (lir.h "unaligned") */
 } PlaceFlags;
 
 /* How an integer literal was written (dumps, messages, fmt). */
@@ -351,7 +422,14 @@ typedef enum IntrinsicKind {
     INTR_MIN,       /* @min(T): smallest value of integer type T (a constant of type T);
                        M3: for f32 / f64 the most negative FINITE value (-FLT_MAX /
                        -DBL_MAX), not -inf and not a subnormal */
-    INTR_MAX        /* @max(T): largest value of integer type T; M3: FLT_MAX / DBL_MAX */
+    INTR_MAX,       /* @max(T): largest value of integer type T; M3: FLT_MAX / DBL_MAX */
+    /* M5 (constants of type usize, usable in const contexts like PUMPING
+     * IRON; [sema] cv.known) */
+    INTR_ALIGN_OF,  /* @align_of(T): Type.align (C _Alignof) of a complete value type */
+    INTR_OFFSET_OF  /* @offset_of(T, a.b.c): byte offset (C offsetof) of the field
+                       path intrinsic.path in record type T (each step a field of
+                       the previous step's record type; fields of anonymous
+                       members are named directly) */
 } IntrinsicKind;
 
 /* [sema] compile-time value of an expression. */
@@ -411,7 +489,11 @@ struct Expr {
                           the callee of an EXPR_CALL. M3: also SYM_GLOBAL (a
                           top-level HEY CHRISTMAS TREE: operand or target) and
                           SYM_CONST (an ICE TO SEE YOU: operand only, always
-                          with cv.known). NULL elsewhere. */
+                          with cv.known). M5: SYM_FUNC for a function name used
+                          as a VALUE (type: its fn type; cv unknown; never a
+                          place); SYM_TYPE only for the base of a MEMBER_ENUM
+                          (never evaluated, Expr.type = the enum). NULL
+                          elsewhere. */
     union {
         struct {
             uint64_t magnitude; /* absolute value as written (0..UINT64_MAX) */
@@ -487,8 +569,16 @@ struct Expr {
             IntrinsicKind which;
             StrId name;         /* "min" (without '@') */
             Span name_span;     /* `@min` */
-            TypeExpr *type_arg; /* @min/@max: the type argument */
+            TypeExpr *type_arg; /* @min/@max: the type argument (M5: @align_of /
+                                   @offset_of too) */
             Expr **args;        /* vec: value arguments (none for @min/@max) */
+            /* M5 (P1): INTR_OFFSET_OF only (NULL otherwise) */
+            Ident *path;        /* vec of the field words after the `,`, in order:
+                                   `@offset_of(T, inner.x)` gives {inner, x}
+                                   (each word: an identifier, a soft keyword or
+                                   the first word of a re-split phrase, like a
+                                   member name after `.`); never empty */
+            Span path_span;     /* the first field word through the last */
         } intrinsic;
         struct {
             Expr *operand;      /* converted to Expr.type: integer->integer is
@@ -507,10 +597,12 @@ struct Expr {
         } chain;
         struct {
             CallForm form;
-            Expr *callee;       /* EXPR_NAME (always; M3 too: only a function name can
-                                   be called, `(f)(x)` is E0199 until function values,
-                                   M5); callee->span = name word,
-                                   callee->sym = [sema] SYM_FUNC */
+            Expr *callee;       /* EXPR_NAME (always in M3/M4: only a function name
+                                   could be called); callee->span = name word,
+                                   callee->sym = [sema] SYM_FUNC. M5: CALL_PAREN
+                                   callee may be ANY postfix expression
+                                   (`ops[i](a)`, `s.cb(x)`, `(pick())(x)`, `f(x)(y)`);
+                                   CALL_LEGACY's is still a name */
             Expr **args;        /* vec in source order; may be empty. CALL_LEGACY:
                                    atoms (EXPR_INT / EXPR_NAME / EXPR_BOOL);
                                    CALL_PAREN: any expressions (M2 statement form,
@@ -526,6 +618,12 @@ struct Expr {
             Span args_span;     /* CALL_PAREN: `(` through `)`; CALL_LEGACY: first atom
                                    through last (empty span right after the callee
                                    when there are none) - for fix-its and arity labels */
+            bool indirect;      /* [sema] M5: the callee is evaluated as a function
+                                   VALUE (a local / parameter / global / field /
+                                   element / call result of fn type, or anything
+                                   but an EXPR_NAME resolving to a SYM_FUNC);
+                                   callee->type is then a TY_FN. false: a direct
+                                   call, callee->sym SYM_FUNC (as in M3) */
         } call;
         /* ---- M4 ---- */
         struct {
@@ -550,20 +648,50 @@ struct Expr {
         } slice;
         struct {
             Expr *base;         /* any expression; [sema] [N]T, []T, str, or one
-                                   pointer to one of those (auto-deref) */
-            Ident name;         /* the member word (any identifier; E0334 / E0199
-                                   from sema for anything but len / ptr) */
+                                   pointer to one of those (auto-deref); M5: also
+                                   a record (struct / union) or one pointer to a
+                                   record, or an EXPR_NAME naming an enum type */
+            Ident name;         /* the member word (any identifier or soft
+                                   keyword; M5: the first word of a re-split
+                                   phrase token, keywords.def "Enum bodies") */
             Span dot_span;
             MemberKind which;   /* [sema] */
             bool auto_deref;    /* [sema] base is a pointer, dereferenced first
                                    (null-checked under --checked when the load
                                    happens; `p.len` on *[N]T loads nothing) */
+            /* M5 [sema] */
+            const struct Field *field; /* MEMBER_FIELD: the field (types.h); for a
+                                   field of an anonymous member, the leaf field
+                                   itself (C11 names it directly) */
+            uint64_t offset;    /* MEMBER_FIELD: byte offset of `field` from the
+                                   start of the base record (offsets of the
+                                   anonymous members on the way included) */
+            uint32_t enum_index;/* MEMBER_ENUM: index into the enum's members */
         } member;
         struct {
             Expr **elems;       /* vec, in source order (may be empty: `{}` zeroes
                                    the whole array); an element may itself be
                                    an EXPR_BRACE (nested arrays) */
-            Span close_span;    /* `}` (Expr.span: `{` through `}`) */
+            Span close_span;    /* `}` (Expr.span: `{` through `}`; M5 `T{`: T
+                                   through `}`) */
+            /* M5 */
+            TypeExpr *type;     /* `T{...}`: the type name T (a TYPEX_NAME; [sema]
+                                   a record type or an array type, possibly via a
+                                   typedef: E0346 otherwise); NULL for an untyped
+                                   `{...}` (typed by its target, as in M4) */
+            Ident *names;       /* named form `{x: e, y: f}`: a vec parallel to
+                                   elems (names[i] = the field word before the
+                                   `:`); NULL for the positional form (the parser
+                                   rejects a mix: E0128) */
+            const struct Field **fields; /* [sema] record literals: a vec parallel
+                                   to elems, the field elems[i] initialises.
+                                   Positional: the DIRECT members in declaration
+                                   order (an anonymous member is one element,
+                                   itself an EXPR_BRACE of the anonymous record
+                                   type); named: the field named, which may lie
+                                   inside an anonymous member (C11 designates it
+                                   directly). Fields not listed are zero. NULL for
+                                   array literals */
         } brace;
         struct {
             TypeExpr *type;     /* PUMPING IRON(T); Expr.span: phrase through `)` */
@@ -594,6 +722,20 @@ typedef struct Block {
 
 /* ---- M3: variable / constant declarations (locals, globals, constants) ----- */
 
+/* M5: layout attributes written on the line(s) before a declaration
+ * (§4.7): `@packed` (records only) and `@align(n)` (records, fields,
+ * globals, locals). */
+typedef struct LayoutAttrs {
+    bool packed;          /* @packed */
+    Span packed_span;
+    Expr *align;          /* @align(n): n as written (a constant expression);
+                             NULL when absent */
+    Span align_span;      /* `@align(...)` */
+    uint32_t align_value; /* [sema] n folded (a power of two, 1..4096, at
+                             least the natural alignment where that matters:
+                             E0342); 0 when absent */
+} LayoutAttrs;
+
 typedef struct VarDecl {
     Ident name;
     TypeExpr *type;     /* `: T` (M2); NULL: legacy/inferred (§4.2 inference:
@@ -613,6 +755,9 @@ typedef struct VarDecl {
     struct Symbol *sym; /* [sema] the SYM_VAR (local), SYM_GLOBAL (top-level
                            HEY CHRISTMAS TREE) or SYM_CONST (ICE TO SEE YOU, at
                            any level) this declares */
+    LayoutAttrs attrs;  /* M5: `@align(n)` on the line before a global or local
+                           HEY CHRISTMAS TREE (packed is never set: E0127; on
+                           an ICE TO SEE YOU: E0127) */
 } VarDecl;
 
 /* ---- M3: loops ---------------------------------------------------------------- */
@@ -863,20 +1008,99 @@ typedef struct FuncDecl {
                              a GIVE THESE PEOPLE AIR line, else void. */
 } FuncDecl;
 
+/* ---- M5: record, enum and typedef declarations (top level only) ------------ */
+
+typedef struct FieldDecl FieldDecl;
+
+typedef struct RecordDecl {
+    Ident name;           /* name.name NULL: the nameless record of an anonymous
+                             member (FieldDecl.anon) */
+    bool is_union;        /* WE'RE TWINS */
+    bool opaque;          /* the I'M A FRIEND OF SARAH CONNOR line: no fields,
+                             no closer (an incomplete C struct / union) */
+    TokenKind opener;     /* TK_IM_A_CYBERNETIC_ORGANISM, TK_IM_CYBERNETIC_ORGANISM
+                             or TK_WERE_TWINS */
+    Span open_span;       /* the opener phrase */
+    Span extern_span;     /* opaque: the I'M A FRIEND OF SARAH CONNOR phrase */
+    Span close_span;      /* LIVING TISSUE OVER A METAL ENDOSKELETON / SEPARATED AT
+                             BIRTH (none when opaque or never closed: E0103) */
+    FieldDecl *fields;    /* vec, in source order (empty for opaque; empty for a
+                             body with no member: sema E0321) */
+    LayoutAttrs attrs;    /* @packed / @align(n) lines before it (none for an
+                             anonymous member: E0127) */
+    uint32_t depth;       /* anonymous nesting level (0 for a top-level record) */
+    struct Symbol *sym;   /* [sema] its SYM_TYPE (NULL for an anonymous member) */
+    const struct Type *type; /* [sema] its nominal TY_STRUCT / TY_UNION */
+} RecordDecl;
+
+struct FieldDecl {
+    Ident name;           /* name.name NULL: an anonymous member */
+    TypeExpr *type;       /* `: T` (never NULL for a named field: the parser
+                             reports E0123 and drops the line); NULL for an
+                             anonymous member */
+    RecordDecl *anon;     /* anonymous member: its nameless record (NULL for a
+                             named field) */
+    Span span;            /* the member line (anonymous: the opener line) */
+    Span colon_span;
+    LayoutAttrs attrs;    /* `@align(n)` on the line before the field (never
+                             packed) */
+    const struct Field *field; /* [sema] types.h Field */
+};
+
+typedef struct EnumMember {
+    Ident name;           /* any word, including legacy soft keywords (CHILL,
+                             BULLSHIT) and the first word of re-split phrases */
+    Expr *value;          /* YOU SET US UP const-expr, or NULL (previous + 1; the
+                             first member 0) */
+    Span set_span;        /* the YOU SET US UP phrase (none without a value) */
+    Span span;            /* the member line */
+    uint64_t bits;        /* [sema] the value at the base type (ExprConst.bits
+                             form: sign-extended for a signed base) */
+} EnumMember;
+
+typedef struct EnumDecl {
+    Ident name;
+    TypeExpr *base;       /* `: base` (an integer type), NULL: i32 */
+    Span colon_span;
+    EnumMember *members;  /* vec, in source order (empty: sema E0321) */
+    Span open_span;       /* CRUSH YOUR ENEMIES */
+    Span close_span;      /* HEAR THE LAMENTATION OF THEIR WOMEN (none if never
+                             closed) */
+    struct Symbol *sym;   /* [sema] its SYM_TYPE */
+    const struct Type *type; /* [sema] its nominal TY_ENUM */
+} EnumDecl;
+
+typedef struct TypedefDecl {
+    Ident name;
+    TypeExpr *target;     /* `: T` (required: E0114 otherwise) */
+    Span colon_span;
+    Span kw_span;         /* IF I'M NOT ME THEN WHO THE HELL AM I */
+    struct Symbol *sym;   /* [sema] its SYM_TYPE */
+    const struct Type *type; /* [sema] the TARGET type (aliases are transparent);
+                             NULL after E0314 / an invalid target */
+} TypedefDecl;
+
 typedef enum DeclKind {
     DECL_MAIN,            /* func (IT'S SHOWTIME) */
     DECL_FUNC,            /* func (LISTEN TO ME VERY CAREFULLY) */
-    DECL_VAR              /* var (M3): top-level HEY CHRISTMAS TREE (global) or
+    DECL_VAR,             /* var (M3): top-level HEY CHRISTMAS TREE (global) or
                              ICE TO SEE YOU (constant). Lives in
                              AstModule.globals, NEVER in AstModule.decls. */
+    /* M5: live in AstModule.types, NEVER in decls or globals */
+    DECL_RECORD,          /* record: struct / union, opaque included */
+    DECL_ENUM,            /* enum_ */
+    DECL_TYPEDEF          /* typedef_ */
 } DeclKind;
 
 struct Decl {
     DeclKind kind;
-    Span span;
+    Span span;            /* M5 type declarations: the opener line */
     union {
         FuncDecl func;    /* DECL_MAIN, DECL_FUNC */
         VarDecl var;      /* DECL_VAR */
+        RecordDecl record;   /* DECL_RECORD (M5) */
+        EnumDecl enum_;      /* DECL_ENUM (M5) */
+        TypedefDecl typedef_;/* DECL_TYPEDEF (M5) */
     };
 };
 
@@ -891,6 +1115,11 @@ typedef struct AstModule {
                              by Decl.span.lo. Symbol.index of a SYM_GLOBAL /
                              top-level SYM_CONST is its position here, which is
                              also its LGlobalId (lir.h). */
+    Decl **types;         /* M5: vec, in source order: every DECL_RECORD (opaque
+                             included), DECL_ENUM and DECL_TYPEDEF. Symbol.index
+                             of a SYM_TYPE is its position here. Kept apart
+                             from decls and globals so no function or global
+                             walker sees a type declaration. */
     Decl *main;           /* [sema] the (single) DECL_MAIN, NULL if none (W0504) */
     Decl *legacy_entry;   /* [sema] no DECL_MAIN, but a void DECL_FUNC named `main`:
                              the entry point, called with 0 for each parameter

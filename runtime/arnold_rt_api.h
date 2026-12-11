@@ -87,15 +87,26 @@
 #include <stdbool.h>
 #include <stdarg.h>
 
-#define AR_RT_API_VERSION 4 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
+#define AR_RT_API_VERSION 5 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
                                3 (M3): ar_f2i_<t>_f32/_f64, float compare and bits
                                helpers, ar_fmod_*, float printing, ar_exit;
                                4 (M4): ar_str / ar_str_slice, ar_args, ar_write_ptr,
                                ar_write_bytes, ar_alloc_s / _u, the ar_chk_* checks,
                                ar_panic_index / _slice, AR_PANIC_SLICE /
-                               AR_PANIC_STACK_OVERFLOW, the signal report texts */
+                               AR_PANIC_STACK_OVERFLOW, the signal report texts;
+                               5 (M5): AR_PANIC_NULL_FN and ar_chk_fn; AR_PACKED /
+                               AR_ALIGNED(n) / AR_PACKED_BEGIN / _END are now
+                               used by generated record types (§4.7);
+                               ar_alloc / _s / _u take the alignment */
 
-/* ---- attribute macros ------------------------------------------------------ */
+/* ---- attribute macros ------------------------------------------------------ *
+ * M5: generated record types use AR_PACKED and AR_ALIGNED(n) (`struct
+ * AR_PACKED AR_ALIGNED(16) t___3Rec { ... AR_ALIGNED(8) int32_t f_x; ... }`,
+ * emit.h "M5"). Both are GNU attributes, which -Wpedantic accepts; the
+ * layout rules sema assumes (sema/types.h "M5 LAYOUT CONTRACT") are gcc's
+ * and clang's, the only compilers the driver supports, so the empty
+ * fallback below exists only to keep this header self-contained. Objects
+ * (locals, globals) use C11 `_Alignas(n)` instead. */
 #if defined(__GNUC__) || defined(__clang__)
 #  define AR_PACKED          __attribute__((packed))
 #  define AR_ALIGNED(n)      __attribute__((aligned(n)))
@@ -110,6 +121,19 @@
 #  define AR_NOINLINE
 #  define AR_ALWAYS_INLINE   inline
 #  define AR_UNUSED
+#endif
+/* M5: gcc (8 and later) warns under -Wall when a packed record holds a
+ * member whose type has a raised alignment at an offset that alignment does
+ * not divide (-Wpacked-not-aligned). That layout is exactly what `@packed`
+ * asks for (sema/types.h "M5 LAYOUT CONTRACT", the same in gcc and clang),
+ * so every generated packed record body is bracketed by these. */
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 8
+#  define AR_PACKED_BEGIN    _Pragma("GCC diagnostic push") \
+                             _Pragma("GCC diagnostic ignored \"-Wpacked-not-aligned\"")
+#  define AR_PACKED_END      _Pragma("GCC diagnostic pop")
+#else
+#  define AR_PACKED_BEGIN
+#  define AR_PACKED_END
 #endif
 #define AR_NORETURN _Noreturn
 
@@ -138,6 +162,9 @@ enum {
     /* M4 (API 4) */
     AR_PANIC_SLICE,         /* "slice bounds out of range" (ar_panic_slice) */
     AR_PANIC_STACK_OVERFLOW,/* "stack overflow" (the signal handler) */
+    /* M5 (API 5) */
+    AR_PANIC_NULL_FN,       /* "null function call" (ar_chk_fn: --checked call
+                               through a null function value) */
     AR_PANIC_KIND_COUNT_
 };
 /* M4 (§7) EXACT stderr lines of the access panics, each followed by the
@@ -288,16 +315,20 @@ int32_t ar_read_int(const char *file, int line, int col);
 /* Heap: overflow-checked, zeroed allocation of count * size bytes (a zero
  * size still returns a unique pointer); out of memory panics with
  * AR_PANIC_OOM. ar_free(NULL) is a no-op.
- * M4 (REMEMBER IT FOR YOU WHOLESALE): (T) is ar_alloc(1, sizeof(T), ...);
+ * M4 (REMEMBER IT FOR YOU WHOLESALE): (T) is ar_alloc(1, sizeof(T),
+ * _Alignof(T), ...);
  * (T, n) is ar_alloc_s((int64_t)n, ...) for a signed n and
  * ar_alloc_u((uint64_t)n, ...) for an unsigned one: a negative n panics
  * ("out of memory: negative length"), a count * size beyond SIZE_MAX panics
  * ("out of memory: allocation size overflows"), calloc failure panics; n ==
  * 0 returns a pointer that may be NULL (the empty slice). YOU'VE JUST BEEN
- * ERASED calls ar_free (const volatile pointers are cast by the caller). */
-void *ar_alloc(size_t count, size_t size, const char *file, int line, int col);
-void *ar_alloc_s(int64_t n, size_t size, const char *file, int line, int col);
-void *ar_alloc_u(uint64_t n, size_t size, const char *file, int line, int col);
+ * ERASED calls ar_free (const volatile pointers are cast by the caller).
+ * M5 (API 5): every allocation also takes `align`, _Alignof(T): memory for
+ * an @align(n) record (n above malloc's 16) is aligned to n, as locals and
+ * globals are. */
+void *ar_alloc(size_t count, size_t size, size_t align, const char *file, int line, int col);
+void *ar_alloc_s(int64_t n, size_t size, size_t align, const char *file, int line, int col);
+void *ar_alloc_u(uint64_t n, size_t size, size_t align, const char *file, int line, int col);
 void ar_free(void *p);
 
 /* stdio / errno shims: the generated TU has no libc headers, so `stdout`,
@@ -457,17 +488,32 @@ static inline AR_UNUSED void ar_chk_slice(uint64_t lo, int lo_signed, uint64_t h
 static inline AR_UNUSED void ar_chk_null(const volatile void *p, const char *file, int line, int col) {
     if (!p) ar_panic(AR_PANIC_NULL, file, line, col, (const char *)0);
 }
+/* M5: the --checked test of an indirect call's callee (LCHK_FN). The caller
+ * passes `(f) != 0`, never the function pointer itself: converting a
+ * function pointer to an object pointer is not ISO C (-Wpedantic). Panics
+ *   WHAT THE FUCK DID I DO WRONG: null function call (file:line:col)
+ * (col: the call's `(`). Under --unchecked the call jumps to address 0 and
+ * the signal handler reports "null dereference". */
+static inline AR_UNUSED void ar_chk_fn(int nonnull, const char *file, int line, int col) {
+    if (!nonnull) ar_panic(AR_PANIC_NULL_FN, file, line, col, (const char *)0);
+}
 
-/* M4: copy n bytes from s to d (the same object, or two that do not
- * overlap). emit_c copies values of DEEPLY nested array types (64 levels
- * or more) with it instead of a struct assignment, because C compilers
- * copy and zero-initialise nested structs recursively, once per level, and
- * run out of stack at a few hundred (zeroing) to a few thousand (copying)
- * levels. Compilers turn the loop into memcpy. */
+/* M4: copy n bytes from s to d. emit_c copies values of DEEPLY nested
+ * array types (64 levels or more) with it instead of a struct assignment,
+ * because C compilers copy and zero-initialise nested structs recursively,
+ * once per level, and run out of stack at a few hundred (zeroing) to a few
+ * thousand (copying) levels. Compilers turn the loops into memmove.
+ * M5: d and s may overlap partially (two members of one union, objects
+ * reached through cast pointers): the copy runs backwards when d is above
+ * s, as memmove does. */
 static inline AR_UNUSED void ar_copy_bytes(void *d, const void *s, size_t n) {
     unsigned char *dp = (unsigned char *)d;
     const unsigned char *sp = (const unsigned char *)s;
     if (dp == sp) return;
+    if ((uintptr_t)dp > (uintptr_t)sp) {
+        while (n--) dp[n] = sp[n];
+        return;
+    }
     while (n--) *dp++ = *sp++;
 }
 /* M4: zero n bytes at d (a deeply nested array local, see above, or a
@@ -482,6 +528,10 @@ static inline AR_UNUSED void ar_copy_bytes_v(volatile void *d, const volatile vo
     volatile unsigned char *dp = (volatile unsigned char *)d;
     const volatile unsigned char *sp = (const volatile unsigned char *)s;
     if (dp == sp) return;
+    if ((uintptr_t)dp > (uintptr_t)sp) {
+        while (n--) dp[n] = sp[n];
+        return;
+    }
     while (n--) *dp++ = *sp++;
 }
 static inline AR_UNUSED void ar_zero_bytes_v(volatile void *d, size_t n) {

@@ -430,12 +430,145 @@
  *     in global initialisers) records its type once in
  *     LProgram.sizeof_types for emit_types.c's static assertions.
  */
+/*
+ * M5 LOWERING CONTRACT ("I'M A CYBERNETIC ORGANISM"; input: sema.h S42-S58
+ * in addition to the above; P3 owns lower.c, lower_expr.c, lower_checks.c,
+ * lir_dump.c, emit_c.c, emit_types.c and mangle.c).
+ *   types      ltype_of: TY_STRUCT / TY_UNION -> LT_AGG (sty = the record:
+ *              copied, passed and returned BY VALUE as a C struct, like M4
+ *              arrays); TY_ENUM -> the LType of its BASE (an enum value IS
+ *              its base integer in LIR; sty MAY be the enum type, so emit_c
+ *              can spell its typedef); TY_FN -> LT_FN (a C function pointer,
+ *              sty = the TY_FN type, required).
+ *   enums      a member (MEMBER_ENUM, always cv.known) and every folded enum
+ *              constant -> lir_int(base LType, cv.bits). Casts enum <->
+ *              integer ('K' / 'M') are integer LE_CONVs (dropped when the
+ *              LTypes are equal). emit_c never emits a C `enum`.
+ *   fields     MEMBER_FIELD of a PLACE -> the place's address extended by
+ *              LE_FIELD_ADDR(record address, field, offset): `p.x` with an
+ *              auto-deref is LE_FIELD_ADDR(p) after LCHK_NULL(p) (span: the
+ *              `.`; unlike M4's bare `&*p`, also for `&p.x` / SARAH CONNOR
+ *              p.x: forming `p->x` from a null p is already undefined in
+ *              C, so the address of an auto-deref field is checked like an
+ *              access); `s.x` of a local / global record is
+ *              LE_FIELD_ADDR(LE_ADDR(s)); `a[i].x`, `s.in.x`, `(*pp).x`
+ *              compose with the M4 place forms. A field of a record VALUE
+ *              (a call result, a composite literal, a loaded copy) is
+ *              lir_record_field(value) (LE_FIELD LFIELD_RECORD), never an
+ *              address; an indexed array field of a record value spills the
+ *              record into a temp first (the M4 rvalue-array rule).
+ *              Anonymous members: the Field is the LEAF field and `offset`
+ *              its offset from the start of the record the address points
+ *              to; C11 names the leaf directly (`p->f_x`), so no path is
+ *              needed.
+ *   unaligned  a place inside an @packed record (Expr.place PL_UNALIGNED)
+ *              has a possibly misaligned address. Its LE_FIELD_ADDR has
+ *              `unaligned` set, and so does every LE_LOAD / LS_STORE
+ *              through it. Lowering guarantees such an address is NEVER
+ *              stored in a temp, passed, returned, converted or compared:
+ *              it is consumed only by LE_FIELD_ADDR / LE_ARRAY_ELEMS /
+ *              LE_PTR_ADD chains that end in one LE_LOAD or LS_STORE (or
+ *              an LS_FREE operand load); when an assignment needs the
+ *              address before its right-hand side (order, M4), the ALIGNED
+ *              base pointer and the indices are spilled instead and the
+ *              chain is rebuilt at the store. emit_c prints such a chain as
+ *              a C lvalue path over the aligned base, `(p)->f_a.f_b.a[i]`
+ *              (the compiler then generates the unaligned access itself and
+ *              no address of a packed member is ever formed, so neither
+ *              -Waddress-of-packed-member nor UBSan's alignment check
+ *              fires). emit_c may print aligned chains the same way.
+ *   copies     record assignment, initialisation, argument passing and
+ *              return are LT_AGG values (LS_SET_LOCAL / LS_STORE / LE_LOAD
+ *              of the whole record: C struct assignment, as for M4
+ *              arrays). Comparisons of records never reach LIR (E0336).
+ *   literals   EXPR_BRACE of a record type -> LE_RECORD_LIT: inits in FIELD
+ *              DECLARATION order (zero-filled fields omitted); each value a
+ *              pure LExpr already evaluated left to right in SOURCE order
+ *              (an element that needs statements is computed into a temp at
+ *              its source position, earlier ones spilled first: the M2 order
+ *              rule); an anonymous member's init is a nested LE_RECORD_LIT of
+ *              the anonymous type (emit_c flattens it into designators of
+ *              the leaf fields, `.f_x = ...`, which C11 accepts for fields
+ *              of anonymous members); a union literal has exactly one init.
+ *              A composite literal has no address (E0324); a record literal
+ *              with more than LIR_MAX_ARRAY_LIT inits is built in a temp
+ *              field by field (as M4 arrays). In a global initialiser it is
+ *              a constant tree (S36 extended).
+ *   fn values  a function used as a value (EXPR_NAME of a SYM_FUNC) ->
+ *              lir_func(callee LFunc, sty fn type): constant, allowed in
+ *              global initialisers (dispatch tables). @PLAIN ZERO of a fn
+ *              type -> LE_ZERO (the null function pointer).
+ *   indirect   EXPR_CALL with call.indirect: the callee expression is
+ *   calls      lowered FIRST (§4.2 left to right: callee, then arguments),
+ *              spilled into an LT_FN temp when an argument needs statements
+ *              (or always: P3's choice), then the arguments as for direct
+ *              calls, then under --checked LS_CHECK LCHK_FN (callee value;
+ *              span: the call's `(`), then LS_CALL with callee NULL and
+ *              callee_value set (dst typed by the fn type's result). Under
+ *              --unchecked a null callee jumps to address 0, which the
+ *              runtime's SIGSEGV handler reports as "null dereference".
+ *   fn conv    'F' fn -> *void: LE_CONV LT_FN -> LT_PTR; 'G' *void -> fn:
+ *              LE_CONV LT_PTR -> LT_FN (emit_c: through uintptr_t, never a
+ *              direct C cast between function and object pointers); fn as a
+ *              condition / logical operand: LE_CONV LT_FN -> LT_BOOL (!=
+ *              null); == / != of two LT_FN values: LE_BINARY of LT_BOOL
+ *              (emit_c compares them directly or as uintptr_t).
+ *   heap       REMEMBER IT FOR YOU WHOLESALE(Rec) is the M4 LS_ALLOC (zeroed);
+ *              YOU'VE JUST BEEN ERASED t.next is the M4 free over a field
+ *              place.
+ *   attributes LVar.align / LGlobal.align (from VarDecl.attrs.align_value)
+ *              -> `_Alignas(n)` on the C declaration; record attributes live
+ *              in the Type (rec->packed, rec->align_attr, Field.align_attr)
+ *              and are emitted by emit_types.c (emit.h "M5").
+ *   constants  every folded @align_of / @offset_of records its type ONCE in
+ *              LProgram.layout_types (like sizeof_types), so emit_types.c
+ *              asserts _Alignof / offsetof for it.
+ *   order      unchanged M4 rule for targets (address first, base, derefs
+ *              and indices left to right, checks included); a field place
+ *              adds no evaluation of its own.
+ * DUMP (lir_dump.c): (fieldaddr p .x +8) / (fieldaddr p .x +8 unaligned),
+ *   (field v .x) for a field of a record value, (record T .x=e1 .y=e2),
+ *   (func @f), (load unaligned p), store unaligned p = v, call %t =
+ *   *(e)(args...) for an indirect call, check fn e; fn values print their
+ *   type ("temp %t3 fn(i32) i32").
+ * AS IMPLEMENTED (P3: lower_expr.c "M5" parts, lower.c, lower_checks.c;
+ * dumps and runs in test_lower.c test_m5_*):
+ *   - places: lower_place walks member steps in the same iterative chain as
+ *     dereferences and indexes (field_step); a field of an rvalue record
+ *     that is indexed further copies the record into a temp; a plain field
+ *     read of an rvalue record is (field v .x); auto-deref members are
+ *     null-checked at the `.` when the place is accessed (also when an
+ *     inner step of a longer chain), never for a bare &p.x;
+ *   - unaligned: LPlace.unaligned marks a place inside an @packed record;
+ *     its address chain is exempt from the depth cap (spilling it would
+ *     store a misaligned address), lower_place_pin rebuilds it over a
+ *     spilled base pointer and spilled indexes (pin_chain), and every load
+ *     and store through it carries `unaligned`;
+ *   - record literals: elements flattened in SOURCE order (an anonymous
+ *     member's nested literal expanded into its LEAF fields, so no LExpr or
+ *     temp ever has an anonymous record type), lowered with the
+ *     lower_arg_list spill rule, then sorted into the record's flat field
+ *     order; more than LIR_MAX_ARRAY_LIT elements: `set %t = (zero T)` and
+ *     one store per element in source order;
+ *   - indirect calls: callee lowered first, spilled when an argument needs
+ *     statements, else made stable (lower_stable: the check and the call
+ *     read it in both modes); `check fn` after the arguments, dropped for an
+ *     LE_FUNC callee (`(f)(x)` cannot be null);
+ *   - globals: functions are declared (LFunc) before the globals, so
+ *     initialisers name them (LE_FUNC); constant trees add LE_RECORD_LIT,
+ *     LE_FUNC, identity casts and &g.f / &g[k].f (LE_FIELD_ADDR);
+ *   - @align_of / @offset_of fold like PUMPING IRON and record their type in
+ *     LProgram.layout_types; LVar.align from Symbol.var->attrs (locals),
+ *     LGlobal.align from VarDecl.attrs (globals); lir_add_local zeroes the
+ *     LVar it appends (sty, quals, align: set by the caller).
+ */
 #ifndef ARNOLDC_LIR_LIR_H
 #define ARNOLDC_LIR_LIR_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "front/ast.h"
 #include "front/source.h"
@@ -457,7 +590,9 @@ typedef enum LType {
     LT_U8, LT_U16, LT_U32, LT_U64, LT_USIZE,   /* usize: size_t */
     LT_F32, LT_F64,
     LT_PTR,     /* any pointer (M4: sty = the TY_PTR type) */
-    LT_AGG,     /* M4: [N]T wrapper struct, []T or str (sty = that type) */
+    LT_AGG,     /* M4: [N]T wrapper struct, []T or str (sty = that type);
+                   M5: also a record (struct / union) */
+    LT_FN,      /* M5: a function pointer (sty = the TY_FN type) */
     LT_COUNT_
 } LType;
 
@@ -471,7 +606,7 @@ static inline unsigned ltype_bits(LType t) {
     case LT_BOOL: case LT_I8: case LT_U8: return 8;
     case LT_I16: case LT_U16: return 16;
     case LT_I32: case LT_U32: case LT_F32: return 32;
-    case LT_I64: case LT_U64: case LT_ISIZE: case LT_USIZE: case LT_F64: case LT_PTR: return 64;
+    case LT_I64: case LT_U64: case LT_ISIZE: case LT_USIZE: case LT_F64: case LT_PTR: case LT_FN: return 64;
     case LT_VOID: case LT_AGG: case LT_COUNT_: break;
     }
     return 0;
@@ -482,8 +617,9 @@ const char *ltype_name(LType t);    /* "i32", "isize", ... (lir_dump.c; also the
                                        ar_div_<name> helper suffix) */
 /* The LType of a sema type (types.h): bool, every integer type and (M3)
  * f32 / f64; LT_VOID for void; M4: TY_PTR -> LT_PTR, TY_ARRAY / TY_SLICE /
- * TY_STR -> LT_AGG (top-level qualifiers ignored); anything else (pseudo
- * types: a sema guarantee was broken) is LT_VOID too. lower.c. */
+ * TY_STR -> LT_AGG (top-level qualifiers ignored); M5: TY_STRUCT /
+ * TY_UNION -> LT_AGG, TY_ENUM -> its base's LType, TY_FN -> LT_FN; anything
+ * else (pseudo types: a sema guarantee was broken) is LT_VOID too. lower.c. */
 LType ltype_of(const struct Type *t);
 
 typedef uint32_t LTempId;   /* 1-based within a function; 0 = none */
@@ -530,15 +666,36 @@ typedef enum LExprKind {
                        all-zero array; scalars may use LE_INT / LE_FLOAT) */
     LE_STRLIT,      /* strlit: a string literal as str (LT_AGG, sty str),
                        *const u8 (LT_PTR) or [N]u8 (LT_AGG, NUL-padded) */
-    LE_ARRAY_LIT    /* array_lit: an array value from its elements (LT_AGG,
+    LE_ARRAY_LIT,   /* array_lit: an array value from its elements (LT_AGG,
                        sty [N]T; elems may be fewer than N: the rest are
                        zero) */
+    /* M5 */
+    LE_FIELD_ADDR,  /* field_addr: the address of a record field (LT_PTR, sty
+                       *F with the record pointee's qualifiers) from the
+                       address p of the record (C: &(p)->f_<name>) */
+    LE_RECORD_LIT,  /* record_lit: a record value from (field, value) inits
+                       (LT_AGG, sty the record; missing fields zero) */
+    LE_FUNC         /* func: a function as a value (LT_FN, sty its fn type;
+                       C: its mangled name) */
 } LExprKind;
 
 /* M4: what LE_ADDR takes the address of. */
 typedef enum LAddrBase { LADDR_LOCAL, LADDR_GLOBAL, LADDR_TEMP } LAddrBase;
-/* M4: LE_FIELD selectors. */
-typedef enum LFieldKind { LFIELD_PTR, LFIELD_LEN } LFieldKind;
+/* M4: LE_FIELD selectors. M5: LFIELD_RECORD, a field of a record VALUE
+ * (field.rfield; the result has the field's LType and sty). */
+typedef enum LFieldKind { LFIELD_PTR, LFIELD_LEN, LFIELD_RECORD } LFieldKind;
+
+struct Field; /* sema/types.h */
+
+/* M5: one initialiser of an LE_RECORD_LIT. */
+typedef struct LRecordInit {
+    const struct Field *field; /* a field of the literal's record (a direct
+                                  member; an anonymous member's value is a
+                                  nested LE_RECORD_LIT), or a LEAF field
+                                  inside an anonymous member (named literals);
+                                  emit_c writes `.f_<leaf name> = value` */
+    LExpr *value;              /* pure, of the field's LType / sty */
+} LRecordInit;
 
 struct LExpr {
     LExprKind kind;
@@ -574,11 +731,24 @@ struct LExpr {
                                     i == 0 (a slice's buffer); emit_c then adds
                                     only a nonzero i, since even null + 0 is
                                     undefined in C (UBSan pointer-overflow) */
-        struct { LExpr *p; bool volatile_; } load;
-        struct { LExpr *agg; LFieldKind which; } field;
+        struct { LExpr *p; bool volatile_; bool unaligned; } load; /* M5: unaligned (see
+                                    "unaligned" in the M5 contract) */
+        struct { LExpr *agg; LFieldKind which; const struct Field *rfield; } field; /* M5:
+                                    rfield for LFIELD_RECORD */
         struct { LExpr *ptr; LExpr *len; } make_slice;      /* len: LT_USIZE */
         struct { StrId bytes; size_t len; } strlit;         /* decoded bytes (interned) */
         struct { LExpr **elems; /* vec */ } array_lit;
+        /* M5 */
+        struct {
+            LExpr *p;                  /* LT_PTR to the record (sty *R, maybe
+                                          qualified pointee) */
+            const struct Field *field; /* the LEAF field (anonymous members
+                                          flattened, C11) */
+            uint64_t offset;           /* of the field from the start of *p */
+            bool unaligned;            /* *p is (inside) an @packed record */
+        } field_addr;
+        struct { LRecordInit *inits; /* vec, field declaration order */ } record_lit;
+        struct { const struct LFunc *fn; } func;
     };
 };
 
@@ -655,6 +825,8 @@ typedef enum LStmtKind {
                          hex, "0x0" for null */
     LS_PRINT_BYTES    /* print_bytes: the bytes of a str VALUE (LT_AGG, sty
                          str), embedded NULs included */
+    /* M5: no new statement kinds (indirect calls are LS_CALL with
+     * callee_value, the null-function check is LS_CHECK LCHK_FN) */
 } LStmtKind;
 
 /* M4: LS_CHECK kinds (emit_c calls the matching ar_chk_* helper of
@@ -663,7 +835,9 @@ typedef enum LCheckKind {
     LCHK_INDEX,       /* 0 <= a < c (a: the index, any integer LType; a
                          negative signed index fails), c: LT_USIZE length */
     LCHK_SLICE,       /* 0 <= a <= b <= c (a lo, b hi: any integer LTypes) */
-    LCHK_NULL         /* a != null (a: LT_PTR) */
+    LCHK_NULL,        /* a != null (a: LT_PTR) */
+    LCHK_FN           /* M5: a != null (a: LT_FN, an indirect callee):
+                         ar_chk_fn, panic "null function call" */
 } LCheckKind;
 
 /* LS_PANIC kinds lowering creates: the AR_PANIC_* values of
@@ -692,7 +866,14 @@ typedef struct LStmt {
         struct { LExpr *value; } ret;
         struct { LTempId dst; LExpr *value; } set_temp;
         struct { LLocalId dst; LExpr *value; } set_local;
-        struct { LTempId dst; const LFunc *callee; LExpr **args; /* vec */ } call;
+        struct {
+            LTempId dst;
+            const LFunc *callee;  /* NULL for an indirect call (M5) */
+            LExpr **args;         /* vec */
+            LExpr *callee_value;  /* M5: indirect call: the LT_FN value to call
+                                     (pure; evaluated before args, see the M5
+                                     contract); NULL for a direct call */
+        } call;
         struct { LTempId dst; } read_int;
         LLabelId label;
         struct { LExpr *cond; LLabelId if_true; LLabelId if_false; } branch;
@@ -703,7 +884,7 @@ typedef struct LStmt {
         struct { LExpr *value; LCase *cases; /* vec */ LLabelId default_label; } sw;
         struct { LExpr *code; } exit_;
         /* M4 */
-        struct { LExpr *ptr; LExpr *value; bool volatile_; } store;
+        struct { LExpr *ptr; LExpr *value; bool volatile_; bool unaligned; } store; /* M5: unaligned */
         struct { LCheckKind kind; LExpr *a; LExpr *b; LExpr *c; } check;
         struct { LTempId dst; const struct Type *elem; LExpr *count; /* NULL: one */ } alloc;
         struct { LExpr *ptr; } free_;
@@ -727,6 +908,7 @@ typedef struct LGlobal {
                          contract) */
     Span span;        /* the declaration */
     bool is_const;    /* ICE TO SEE YOU: never referenced by LIR (folded) */
+    uint32_t align;   /* M5: @align(n) (_Alignas(n)); 0: natural */
 } LGlobal;
 
 typedef struct LVar {
@@ -745,6 +927,8 @@ typedef struct LVar {
                          as v_<name> (mangle_local); k > 0: the (k+1)-th
                          (block-scoped redeclaration in a sibling block),
                          emitted as a_l<id>_<name>. Set by lir_add_local. */
+    uint32_t align;   /* M5: @align(n) on the local (_Alignas(n)); 0: natural.
+                         Set after lir_add_local, like sty */
 } LVar;
 
 struct LFunc {
@@ -783,6 +967,11 @@ typedef struct LProgram {
     const struct Type **sizeof_types; /* M4 (P3): vec, the distinct types of every
                                 PUMPING IRON lowering folded, in first-use order;
                                 emit_types.c asserts sizeof == Type.size for each */
+    const struct Type **layout_types; /* M5: vec, the distinct types of every
+                                @align_of / @offset_of lowering folded, in
+                                first-use order (emit_types.c asserts their
+                                _Alignof / offsetof; records also get their
+                                sizeof and every field offset asserted) */
 } LProgram;
 
 /* ---- construction helpers (inline so every phase can build LIR) ---------- */
@@ -849,6 +1038,7 @@ static inline LLabelId lir_new_label(LFunc *f) { return ++f->nlabels; }
 static inline LLocalId lir_add_local(Arena *a, LFunc *f, StrId name, LType t, Span span, bool is_param) {
     LVar v;
     uint32_t *count;
+    memset(&v, 0, sizeof v); /* sty, quals, align: set by the caller */
     if (!f->local_names.arena) map_init(&f->local_names, a);
     count = (uint32_t *)map_get(&f->local_names, name);
     if (!count) {
@@ -994,6 +1184,45 @@ static inline LExpr *lir_array_lit(Arena *a, const struct Type *sty, LExpr **ele
         if (lir_depth_of(elems[i]) > d) d = lir_depth_of(elems[i]);
     e = lir_new_m4(a, LE_ARRAY_LIT, LT_AGG, sty, 1 + d);
     e->array_lit.elems = elems;
+    return e;
+}
+
+/* ---- M5 constructors ------------------------------------------------------ */
+/* &(p)->field; ptr_sty = *F (qualifiers of p's pointee carried); offset of
+ * the (leaf) field from the start of *p. */
+static inline LExpr *lir_field_addr(Arena *a, LExpr *p, const struct Field *field, uint64_t offset,
+                                    const struct Type *ptr_sty, bool unaligned) {
+    LExpr *e = lir_new_m4(a, LE_FIELD_ADDR, LT_PTR, ptr_sty, 1 + lir_depth_of(p));
+    e->field_addr.p = p;
+    e->field_addr.field = field;
+    e->field_addr.offset = offset;
+    e->field_addr.unaligned = unaligned;
+    return e;
+}
+/* (agg).field of a record VALUE; t / sty = the field's LType and type. */
+static inline LExpr *lir_record_field(Arena *a, LExpr *agg, const struct Field *field, LType t,
+                                      const struct Type *sty) {
+    LExpr *e = lir_new_m4(a, LE_FIELD, t, sty, 1 + lir_depth_of(agg));
+    e->field.agg = agg;
+    e->field.which = LFIELD_RECORD;
+    e->field.rfield = field;
+    return e;
+}
+/* A record value of type sty from inits (a vec, field declaration order). */
+static inline LExpr *lir_record_lit(Arena *a, const struct Type *sty, LRecordInit *inits) {
+    uint32_t d = 0;
+    size_t i;
+    LExpr *e;
+    for (i = 0; i < vec_len(inits); i++)
+        if (lir_depth_of(inits[i].value) > d) d = lir_depth_of(inits[i].value);
+    e = lir_new_m4(a, LE_RECORD_LIT, LT_AGG, sty, 1 + d);
+    e->record_lit.inits = inits;
+    return e;
+}
+/* The function fn as a value of fn type fn_sty. */
+static inline LExpr *lir_func(Arena *a, const struct LFunc *fn, const struct Type *fn_sty) {
+    LExpr *e = lir_new_m4(a, LE_FUNC, LT_FN, fn_sty, 1);
+    e->func.fn = fn;
     return e;
 }
 

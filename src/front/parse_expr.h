@@ -1,4 +1,4 @@
-/* parse_expr.h - M2 grammar and the expression/type parser API.
+/* parse_expr.h - M2-M5 grammars and the expression/type parser API.
  * Owner: parser (P2). Private to src/front (parse.c, parse_legacy.c,
  * parse_expr.c, parse_type.c); included by parse_internal.h.
  *
@@ -487,6 +487,268 @@
  *     before postfix syntax (M2 rule), so `-5[0]` is (-5)[0]; `-a[0]` is
  *     -(a[0]).
  * ======================================================================
+ *
+ * M5 GRAMMAR ("I'M A CYBERNETIC ORGANISM"; P1). Extends the M2-M4 grammars
+ * above; ast.h "M5 shapes" gives the nodes. Under --std=t1 every M5-only
+ * form is E0109 once per construct (the M5 phrases are SINCE_T2; `fn(` in a
+ * type, `T{`, a named brace element, a call of anything but a name and an
+ * attribute line are new syntax), and parsing goes on (a skipped record /
+ * enum body is skipped with its closer). Still E0199: every I'M A FRIEND OF
+ * SARAH CONNOR form but the opaque record line (extern functions and
+ * variables, M6), `...` in a fn type (M6), the M6 / M7 intrinsics.
+ *
+ * TOP LEVEL (each declaration starts its own line; the order of top-level
+ * declarations never matters, sema)
+ *   program  := (main | method | global | const | record | opaque | enum
+ *               | typedef)* EOF
+ *   attrs    := attr+                       (each on its own line, directly
+ *   attr     := @packed EOL                  before what it applies to: only
+ *             | @align '(' expr ')' EOL      blank and comment lines may
+ *                                            come between)
+ *               @packed applies to a record (struct or union), @align(n) to
+ *               a record, a record member line, a global HEY CHRISTMAS TREE
+ *               or a local HEY CHRISTMAS TREE (RecordDecl / FieldDecl /
+ *               VarDecl attrs). Anything else after them (a function,
+ *               main, ICE TO SEE YOU, an enum, a typedef, an opaque record,
+ *               an anonymous member, a statement, EOF), @packed before a
+ *               variable or a member line, or the same attribute twice, is
+ *               E0127 (label at the attribute; the declaration itself is
+ *               still parsed). `@align` without `(n)` is E0101.
+ *   record   := sopen name EOL body LIVING TISSUE OVER A METAL ENDOSKELETON EOL
+ *                                                                  (struct)
+ *             | WE'RE TWINS name EOL body SEPARATED AT BIRTH EOL   (union)
+ *               sopen := I'M A CYBERNETIC ORGANISM | I'M CYBERNETIC ORGANISM
+ *               (RecordDecl.opener records which); name: a single-name slot
+ *               (p_parse_name; a missing name is E0107 and the body is
+ *               still parsed, so its closer matches, but nothing is
+ *               stored). The record's BlockFrame expects its own closer: a
+ *               closer of an ENCLOSING record frame ends an anonymous
+ *               member with E0103 (unwinding); any other record or enum
+ *               closer is E0104 (mismatched, fix-it to the right one) and
+ *               ends the body as if it had been the right one; a missing
+ *               one is E0103 at the next top-level opener (IT'S SHOWTIME,
+ *               LISTEN TO ME VERY CAREFULLY, CRUSH YOUR ENEMIES, IF I'M NOT
+ *               ME ..., I'M A FRIEND OF SARAH CONNOR) or EOF.
+ *   body     := (member | anon | fattr member | EOL)*
+ *   member   := HEY CHRISTMAS TREE name ':' type EOL        FieldDecl
+ *               No `: type` is E0123 (fix-it inserting `: i32` would be a
+ *               guess: help only); a same-line YOU SET US UP, or a two-line
+ *               YOU SET US UP line after the member, is E0123 (the
+ *               initialiser is parsed and dropped; a typed member is kept).
+ *   anon     := ( sopen | WE'RE TWINS ) EOL body closer EOL
+ *               a NAMELESS opener inside a body: an anonymous member
+ *               (FieldDecl.anon, RecordDecl.depth + 1); nesting deeper than
+ *               MAX_ANON_DEPTH is E0111. A NAMED opener inside a body is
+ *               E0126 (record declarations are top-level only; drop the
+ *               name for an anonymous member) and is parsed as an anonymous
+ *               member so the closers still match.
+ *   fattr    := @align '(' expr ')' EOL     (before a member line only)
+ *               Any other line in a body (a statement, ICE TO SEE YOU, a
+ *               function closer) is E0124 once per line; a block opener
+ *               there (if, loops, switch) skips its whole block with its
+ *               closer (as the M3 switch does), so the body's own closer
+ *               still matches. A line of ALL-CAPS words close to a phrase
+ *               (`HEY CHRISTMAS TRE x: i32`, a misspelt closer) is E0110 and
+ *               parsed as the phrase. A YOU SET US UP line (a two-line
+ *               initialiser) is E0123, unless the member line before it
+ *               already had an error of its own. SHUT UP / // comments and
+ *               blank lines are allowed anywhere.
+ *   opaque   := I'M A FRIEND OF SARAH CONNOR ( sopen | WE'RE TWINS ) name EOL
+ *               ONE line, no body, no closer (RecordDecl.opaque,
+ *               extern_span): the next line is a new top-level declaration,
+ *               so `... I'M A CYBERNETIC ORGANISM FILE` followed by `HEY
+ *               CHRISTMAS TREE g: *FILE` is an opaque record and a global
+ *               (the M5 exit golden). Anything else after the extern phrase
+ *               is E0199 "extern functions and variables (M6)" and skips the
+ *               line; at statement level it is E0126.
+ *   enum     := CRUSH YOUR ENEMIES name [':' type] EOL emember*
+ *               HEAR THE LAMENTATION OF THEIR WOMEN EOL
+ *   emember  := mname [YOU SET US UP expr] EOL                EnumMember
+ *               mname: a MEMBER WORD (p_member_word): a TK_IDENT, a soft
+ *               keyword (CHILL, BULLSHIT: the exit golden), or the FIRST
+ *               word of any other phrase token (its first word must be an
+ *               identifier: E0125 otherwise, e.g. `I'M ...`), except the
+ *               closer HEAR THE LAMENTATION OF THEIR WOMEN. For a phrase the
+ *               lexer rescans the line right after that first word, so what
+ *               follows must be YOU SET US UP or the end of the line (E0125
+ *               otherwise: `GET UP` is GET, then UP). The value is a full
+ *               expression (sema: a constant). Anything else on a member
+ *               line is E0125 (a member with a broken value or a stray word
+ *               after it is still stored, so later uses find it). A line of
+ *               two or more ALL-CAPS words close to the closer is E0110 and
+ *               recovered as the closer. Blank and comment lines are
+ *               allowed; a record closer is E0104 (recovered as the closer),
+ *               a top-level opener or EOF is E0103.
+ *   typedef  := IF I'M NOT ME THEN WHO THE HELL AM I name ':' type EOL
+ *               (no `: type`: E0114)                       DECL_TYPEDEF
+ *   Inside a function body, a record / union / enum / typedef / opaque
+ *   opener is E0126 once, and its whole body is skipped up to its closer
+ *   (counting nested record openers; never past a function closer or a
+ *   top-level opener), so the function goes on parsing. A record or enum
+ *   closer there is E0104 "does not close any open block". At the top
+ *   level a type declaration also ends the skipping of an unrecognised
+ *   block (they are top-level only), and its misspelt opener is recovered
+ *   (E0110) like IT'S SHOWTIME's.
+ *
+ * TYPES (parse_type.c)
+ *   base     += `fn` '(' [type (',' type)*] ')' type         TYPEX_FN
+ *               `fn` is the lowercase IDENT exactly, at the start of a base
+ *               type, DIRECTLY followed by `(` (otherwise it is an ordinary
+ *               type name, which sema rejects: no user type may be named
+ *               fn, E0220). The result type is MANDATORY: `fn(i32)`
+ *               followed by `,` / `)` / EOL / anything that cannot start a
+ *               type is E0129 with a fix-it inserting ` void`. `...` in the
+ *               list is E0199 (variadics, M6); a parameter name (`fn(x: i32)
+ *               void`) is E0101 with the help "function types have no
+ *               parameter names". Each `fn(` counts towards MAX_EXPR_DEPTH
+ *               like a `(` (parameter lists nest boundedly); the result is
+ *               the chain child, so `fn() fn() ... fn() i32` is a loop.
+ *               Because the result is mandatory, a type is never followed
+ *               by an optional part that could swallow an expression.
+ *             | name                       (M2 already: any IDENT that is
+ *                                          not a builtin is a TYPEX_NAME;
+ *                                          user types resolve in sema)
+ *
+ * EXPRESSIONS
+ *   primary  += name '{' elems '}'          EXPR_BRACE with brace.type =
+ *                                          TYPEX_NAME(name): a composite
+ *                                          literal (`Point{1, 2}`,
+ *                                          `Point{x: 1}`). Legacy code has
+ *                                          no braces, so `name {` is never
+ *                                          anything else; whitespace before
+ *                                          `{` is allowed, a NEWLINE is not.
+ *             | '{' elems '}'              (M4 untyped brace literal)
+ *   elems    := [elem (',' elem)* [',']]
+ *   elem     := expr                       positional
+ *             | fname ':' expr             named (fname: IDENT or soft
+ *                                          keyword directly followed by
+ *                                          `:`); brace.names gets the
+ *                                          Ident. One literal is all
+ *                                          positional or all named: the
+ *                                          first element of the other form
+ *                                          is E0128 (the element is still
+ *                                          parsed and dropped).
+ *   postfix  := primary ( '(' args ')'     EXPR_CALL CALL_PAREN after ANY
+ *                                          primary or postfix (M5: the M3
+ *                                          E0199 for `(f)(x)`, `f(x)(y)`,
+ *                                          `5(x)` is gone: sema types the
+ *                                          callee, E0326)
+ *                       | '[' ... ']' | '.' mname )*  (as M4)
+ *               After `.` the member word follows the enum-member rule:
+ *               IDENT, soft keyword, or the FIRST word of a multi-word
+ *               phrase token (re-split; the other words are pushed back),
+ *               so `Mood.CHILL`, `Mood.BULLSHIT` and `Mood.GET` parse.
+ *   INTRINSIC forms (keywords.def INTRINSIC table; E0009 unknown, E0199
+ *   later milestones):
+ *             | @align_of '(' type ')'                        INTR_ALIGN_OF
+ *             | @offset_of '(' type ',' mname ('.' mname)* ')' INTR_OFFSET_OF
+ *                                          (intrinsic.path: the field words)
+ *             | @packed / @align in an expression: E0127 ("an attribute,
+ *               written on its own line before a declaration")
+ *   cast     := I'M A COP YOU IDIOT '(' type ',' expr ')'  (unchanged; the
+ *               type may be a fn type and the operand a composite literal:
+ *               the exit goldens `I'M A COP YOU IDIOT(fn(i32) void, x)` and
+ *               `I'M A COP YOU IDIOT(T, T{...})`)
+ *
+ * LVALUE GRAMMAR: lvpost '(' args ')' is allowed after ANY lvalue postfix
+ *   (`GET TO THE CHOPPER getp().x HERE IS MY INVITATION 1` assigns through
+ *   the returned pointer; sema decides placeness).
+ *
+ * STATEMENTS
+ *   call     := DO IT NOW name atoms       (legacy atom list: unchanged)
+ *             | DO IT NOW name '(' args ')' EOL  (M1-M4 CALL_PAREN: unchanged,
+ *                                          including its argument errors)
+ *             | DO IT NOW postfix EOL      default dialect: a name followed
+ *                                          by `(`, `[` or `.`, or a `(` -
+ *                                          the whole postfix expression,
+ *                                          which must END in a call (E0101
+ *                                          "`DO IT NOW` needs a call"):
+ *                                          `DO IT NOW ops[i](a, b)`, `DO IT
+ *                                          NOW s.cb(x)`, `DO IT NOW
+ *                                          (pick())(x)`, `DO IT NOW f(1)(2)`;
+ *                                          the same after GET YOUR ASS TO
+ *                                          MARS lv
+ *   decl     := [@align '(' expr ')' EOL] HEY CHRISTMAS TREE ...  (locals,
+ *               VarDecl.attrs; an attribute line before any other
+ *               statement, or @packed before a local, is E0127 and the
+ *               statement after it is parsed normally)
+ *
+ * M5 PARSER NOTES (P1; tests/unit/test_parse_m5.c, AST goldens)
+ *   - Record, enum and typedef declarations go to AstModule.types (never
+ *     decls / globals); a record's Decl.span is its opener line.
+ *   - The dump (ast_dump.c, P1 fixes the exact text), e.g.
+ *       (struct @1:1 Point (field @2:5 x (type i32)) (field ...))
+ *       (union @5:1 U (anon struct @6:5 (field ...)))
+ *       (opaque struct @9:1 FILE)
+ *       (enum @10:1 Mood (type u8) (member CHILL) (member BULLSHIT (int 3)))
+ *       (typedef @14:1 Cb (fn ((type i32)) (type void)))
+ *       attributes as ` packed` / ` (align <expr>)` after the name;
+ *       (brace Point (named x (int 1)) ...) for `T{x: 1}`.
+ *   - Nesting bounds: anonymous members MAX_ANON_DEPTH (E0111 once, the
+ *     deeper body skipped with its closers); every `{`, `(`, `fn(` and `[`
+ *     counts towards MAX_EXPR_DEPTH as in M4. A call's height includes its
+ *     callee's, so `f(1)(2)...` 10^4 long is one E0111 (expressions and
+ *     `DO IT NOW`); fn result chains (`fn() fn() ... i32`) are loops with no
+ *     bound, also inside an expression (PUMPING IRON(fn() ... i32)).
+ *   - `Name{` (decision): a composite literal starts where an
+ *     UNPARENTHESISED name (an identifier or soft keyword, so the postfix
+ *     loop holds an EXPR_NAME with parens == 0) is followed by `{` as its
+ *     next token on the same line - blanks between are fine, a line break
+ *     is not: inside brackets, where the lexer suppresses NEWLINE, a `{`
+ *     carrying TF_NL_BEFORE is not taken (`f(T` / `{1})` is E0113). M4
+ *     already reported every `name {` as an error (E0199), legacy code has
+ *     no braces, and a primary never follows a complete operand, so this
+ *     changes the meaning of no existing program. `(T){1}`, `T[2]{1}` or a
+ *     qualified type are no composite literals (sema only names a type by a
+ *     plain name; arrays through a typedef: `Quad{1, 2}`). The literal is a
+ *     primary of the postfix loop: `T{1}.x`, `T{1}[0]`, `T{1}(2)` continue.
+ *   - Named elements: an identifier or soft keyword DIRECTLY followed by
+ *     `:` at the start of an element (no M4 expression contains `:` outside
+ *     `[ ]`). `{a.b: 1}` / `{1: 2}` (a `:` after anything else) is E0101
+ *     "a named element needs a single field name". The first element
+ *     decides the form; E0128 is reported once per literal, at the first
+ *     element of the other form, and every mismatched element is parsed
+ *     and dropped (brace.names stays parallel to brace.elems). An empty
+ *     `T{}` is positional (names NULL).
+ *   - Member words (`.`, enum member lines, @offset_of paths) use
+ *     p_member_word: a phrase token whose first word is an identifier
+ *     gives that word, and the lexer RESCANS the line right after it
+ *     (lexer_rescan_from), so the rest may form a phrase of its own:
+ *     `Flag.KNOCK KNOCK KNOCK t` is Flag.KNOCK && t, `x.GET UP 1` is x.GET
+ *     followed by the stray name UP (E0102). (When tokens were pushed back
+ *     in front by a phrase-typo rewrite, the remaining words are pushed
+ *     back as identifiers instead.) SHUT UP after `.` is never split (its
+ *     comment text was consumed): E0107.
+ *   - Intrinsics (keywords.def INTRINSIC table): @min / @max / @align_of /
+ *     @offset_of here; @packed / @align in an expression E0127; the M6
+ *     names (va_arg, va_rest, os, arch, debug, export, link, inline,
+ *     noreturn) E0199 naming their milestone; any other name E0009. An
+ *     @offset_of path is `word ('.' word)*` (a missing `,` E0101, a missing
+ *     word E0107, a missing `)` E0113).
+ *   - `DO IT NOW <postfix>`: a callee name followed by `[` or `.` (when
+ *     the callee was not re-split from a phrase), a `(` right after DO IT
+ *     NOW, or anything continuing a parenthesised call `f(...)` with `(`,
+ *     `[` or `.`, is parsed as one postfix expression (p_postfix_stmt).
+ *     The result must be an EXPR_CALL (possibly parenthesised, `DO IT NOW
+ *     (f(1))`): E0101 "`DO IT NOW` needs a call, but `s.cb` is not one"
+ *     otherwise. GET YOUR ASS TO MARS lv / DO IT NOW <postfix> works the
+ *     same. Under --std=t1 these forms are E0109 at the token that starts
+ *     them (`(`, `[`, `.`).
+ *   - Layout attributes: parsed line by line with blank and comment lines
+ *     between (parse.c parse_attr_lines), then checked against the line
+ *     that follows (check_attrs): a rejected attribute is E0127 (label at
+ *     it, a second label at the line that follows) and is dropped, the
+ *     declaration itself is parsed and stored. A repeated attribute is
+ *     E0127 "written twice" (fix-it deleting the second). Before an
+ *     anonymous member both are one E0127. Under --std=t1 each attribute
+ *     line is E0109 and skipped.
+ *   - --std=t1: every record / union / enum / typedef / opaque line is one
+ *     E0109 (at the top level or in a function) and its body is skipped
+ *     with its closer; `{` after a 1.x operand is E0109 (not E0102).
+ *   - The extern phrase before anything but a record opener is E0199 (M6)
+ *     at the top level, E0126 inside a function (like every other type
+ *     declaration there).
+ * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H
 #define ARNOLDC_FRONT_PARSE_EXPR_H
@@ -497,6 +759,13 @@
 #include "front/operators.h"
 
 struct Parser;
+
+/* M5: deepest nesting of anonymous record members (E0111 beyond): the
+ * emitted C spells them inline, and C compilers bound brace nesting
+ * (clang: 256), so a far smaller limit than MAX_BLOCK_DEPTH keeps the
+ * generated code within every compiler's limits. Passes may recurse into
+ * anonymous members. */
+#define MAX_ANON_DEPTH 64
 
 /* A full expression (ternary included) starting at the current token; stops
  * before the first token that cannot continue it (EOL, `,`, `)`, WE CAN KILL

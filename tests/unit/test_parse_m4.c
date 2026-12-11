@@ -419,7 +419,7 @@ static void test_type_errors(TestState *ts) {
                   "HEY CHRISTMAS TREE g: EVERYTHING FREEZES const i32\n"       /* 8: E0101 (decl kept) */
                   "HEY CHRISTMAS TREE h: []\n"                                 /* 9: E0114 after `[]` */
                   "HEY CHRISTMAS TREE i: [:]i32\n"                             /* 10: E0112 */
-                  "HEY CHRISTMAS TREE j: *fn\n"                                /* 11: E0199 M5 */
+                  "HEY CHRISTMAS TREE j: *fn(...) i8\n"                        /* 11: E0199 M6 variadic */
                   "HEY CHRISTMAS TREE k: []c_char\n"                           /* 12: E0199 M6 */
                   "HEY CHRISTMAS TREE l: WATT RANGE i32\n"                     /* 13: E0114 */
                   "HEY CHRISTMAS TREE m: [3]\n"                                /* 14: E0114 */
@@ -432,7 +432,7 @@ static void test_type_errors(TestState *ts) {
         static const WantDiag want[] = {
             {DIAG_E0114, 2, 24}, {DIAG_E0114, 3, 26}, {DIAG_E0122, 4, 26}, {DIAG_E0122, 5, 52},
             {DIAG_E0114, 6, 28}, {DIAG_E0101, 7, 29}, {DIAG_E0101, 8, 42}, {DIAG_E0114, 9, 25},
-            {DIAG_E0112, 10, 24}, {DIAG_E0199, 11, 24}, {DIAG_E0199, 12, 25}, {DIAG_E0114, 13, 23},
+            {DIAG_E0112, 10, 24}, {DIAG_E0199, 11, 27}, {DIAG_E0199, 12, 25}, {DIAG_E0114, 13, 23},
             {DIAG_E0114, 14, 26}, {DIAG_E0112, 15, 32}, {DIAG_E0122, 16, 51}, {DIAG_E0122, 17, 25},
         };
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "type errors");
@@ -658,7 +658,7 @@ static void test_expr_errors(TestState *ts) {
                   "TALK TO THE HAND s[1:2:3]\n"                           /* 7: E0122 */
                   "TALK TO THE HAND x.\n"                                 /* 8: E0107 */
                   "TALK TO THE HAND x.5\n"                                /* 9: E0107 */
-                  "TALK TO THE HAND x.GET UP\n"                           /* 10: E0107 */
+                  "TALK TO THE HAND x.I'M A COP YOU IDIOT\n"              /* 10: E0107 (M5: x.GET UP is x.GET UP) */
                   "TALK TO THE HAND {1, 2\n"                              /* 11: E0122 */
                   "TALK TO THE HAND {1 2}\n"                              /* 12: E0122 */
                   "TALK TO THE HAND {,}\n"                                /* 13: E0112 */
@@ -676,7 +676,7 @@ static void test_expr_errors(TestState *ts) {
                   "TALK TO THE HAND THEY WERE ALL BAD x\n"                /* 25: E0403 */
                   "TALK TO THE HAND &&x\n"                                /* 26: E0403 */
                   "TALK TO THE HAND & IF IT BLEEDS a WE CAN KILL IT b BULLSHIT c\n" /* 27: E0408 */
-                  "TALK TO THE HAND a[0](1)\n"                            /* 28: E0199 */
+                  "TALK TO THE HAND a[0](1) 2\n"                          /* 28: E0102 (M5: a[0](1) calls) */
                   "TALK TO THE HAND 1\n"
                   "YOU HAVE BEEN TERMINATED\n");
     {
@@ -687,7 +687,7 @@ static void test_expr_errors(TestState *ts) {
             {DIAG_E0101, 14, 31}, {DIAG_E0113, 15, 34}, {DIAG_E0114, 16, 31}, {DIAG_E0101, 17, 47},
             {DIAG_E0113, 18, 51}, {DIAG_E0112, 19, 52}, {DIAG_E0113, 20, 53}, {DIAG_E0112, 21, 19},
             {DIAG_E0403, 22, 20}, {DIAG_E0403, 23, 20}, {DIAG_E0403, 24, 18}, {DIAG_E0403, 25, 18},
-            {DIAG_E0403, 26, 18}, {DIAG_E0408, 27, 20}, {DIAG_E0199, 28, 22},
+            {DIAG_E0403, 26, 18}, {DIAG_E0408, 27, 20}, {DIAG_E0102, 28, 26},
         };
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "expression errors");
         CHECK(ts, main_len(&fx) == 28 && main_stmt(&fx, 27)->kind == STMT_PRINT);
@@ -727,7 +727,8 @@ static void test_expr_errors(TestState *ts) {
 
     /* review fixes: the closer fix-it only where the construct visibly
      * ends, `,` between two elements, nothing for `a[1, 0]`; keyed and
-     * typed composite literals are E0199 (M5 struct literals); the `&&x`
+     * typed composite literals were E0199 through M4, since M5 only a mix
+     * of positional and named elements is a parse error (E0128); the `&&x`
      * note does not suggest spellings that are always rejected */
     parse_t2(&fx, "IT'S SHOWTIME\n"
                   "HEY CHRISTMAS TREE a: [2]i32 YOU SET US UP {1 2}\n"     /* 2: E0122 fix-it `,` */
@@ -735,15 +736,15 @@ static void test_expr_errors(TestState *ts) {
                   "TALK TO THE HAND a[1\n"                              /* 4: E0122 fix-it `]` */
                   "TALK TO THE HAND f(1 2)\n"                           /* 5: E0113 fix-it `,` */
                   "TALK TO THE HAND f(1 ] 2)\n"                         /* 6: E0113 fix-it `)` */
-                  "HEY CHRISTMAS TREE b: [2]i32 YOU SET US UP {x: 1}\n"    /* 7: E0199 */
-                  "HEY CHRISTMAS TREE c: [2]i32 YOU SET US UP T{1, 2}\n"   /* 8: E0199 */
+                  "HEY CHRISTMAS TREE b: [2]i32 YOU SET US UP {x: 1, 2}\n" /* 7: E0128 */
+                  "HEY CHRISTMAS TREE c: [2]i32 YOU SET US UP T{1, y: 2}\n" /* 8: E0128 */
                   "TALK TO THE HAND &&x\n"                              /* 9: E0403 */
                   "TALK TO THE HAND 1\n"
                   "YOU HAVE BEEN TERMINATED\n");
     {
         static const WantDiag want[] = {{DIAG_E0122, 2, 47}, {DIAG_E0122, 3, 21}, {DIAG_E0122, 4, 21},
-                                        {DIAG_E0113, 5, 22}, {DIAG_E0113, 6, 22}, {DIAG_E0199, 7, 46},
-                                        {DIAG_E0199, 8, 45}, {DIAG_E0403, 9, 18}};
+                                        {DIAG_E0113, 5, 22}, {DIAG_E0113, 6, 22}, {DIAG_E0128, 7, 51},
+                                        {DIAG_E0128, 8, 49}, {DIAG_E0403, 9, 18}};
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "closer fix-its, keyed literals");
         if (ndiags(&fx) == sizeof want / sizeof want[0]) {
             Diagnostic **dd = fx.c.diag.diags;
@@ -752,8 +753,8 @@ static void test_expr_errors(TestState *ts) {
             CHECK(ts, vec_len(dd[2]->fixits) == 1 && strcmp(dd[2]->fixits[0].replacement, "]") == 0);
             CHECK(ts, vec_len(dd[3]->fixits) == 1 && strcmp(dd[3]->fixits[0].replacement, ",") == 0);
             CHECK(ts, vec_len(dd[4]->fixits) == 1 && strcmp(dd[4]->fixits[0].replacement, ")") == 0);
-            CHECK(ts, diag_mentions(&fx, 5, "keyed composite literals"));
-            CHECK(ts, diag_mentions(&fx, 6, "typed composite literals"));
+            CHECK(ts, diag_mentions(&fx, 5, "positional or named"));
+            CHECK(ts, diag_mentions(&fx, 6, "positional or named"));
             CHECK(ts, diag_mentions(&fx, 7, "pointer variable") && !diag_mentions(&fx, 7, "& &x"));
         }
         CHECK(ts, main_len(&fx) == 9 && main_stmt(&fx, 8)->kind == STMT_PRINT);

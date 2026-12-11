@@ -1,0 +1,9 @@
+(module "exit_enum_chill_bullshit.arnoldc"
+  (enum @4:1 Mood (type u8)
+    (member @5:5 CHILL)
+    (member @6:5 BULLSHIT (int 3))
+    (member @7:5 ANGRY))
+  (main @10:1
+    (decl @11:1 m (type Mood) (member (name Mood) BULLSHIT))
+    (print @12:1 (member (name Mood) CHILL) (string " ") (name m) (string " ") (member (name Mood) ANGRY))
+    (print @13:1 (ternary (binary eq (name m) (member (name Mood) CHILL)) (member (name Mood) CHILL) (member (name Mood) BULLSHIT)))))

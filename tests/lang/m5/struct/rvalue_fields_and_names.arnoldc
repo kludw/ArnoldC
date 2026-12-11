@@ -1,0 +1,41 @@
+// Fields of record values (M5 decision (f)): a call result's or a
+// composite literal's field is a readable rvalue, its array fields can be
+// indexed; I'M A COP YOU IDIOT(T, T{...}) is an identity cast (the M5 AST
+// golden shape); fields named len and ptr are ordinary fields of a record;
+// the film's own words I'M CYBERNETIC ORGANISM (without A) open a struct
+// too; field names that are C keywords or libc names are fine (fields
+// are emitted as f_<name>).
+I'M CYBERNETIC ORGANISM Buffer
+    HEY CHRISTMAS TREE ptr: *u8
+    HEY CHRISTMAS TREE len: usize
+    HEY CHRISTMAS TREE data: [4]u8
+    HEY CHRISTMAS TREE int: i32
+    HEY CHRISTMAS TREE default: i32
+    HEY CHRISTMAS TREE printf: i32
+    HEY CHRISTMAS TREE fn: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: Buffer YOU SET US UP I'M A COP YOU IDIOT(Buffer, Buffer{len: 4, data: {1, 2, 3, 4}})
+GET TO THE CHOPPER b.ptr HERE IS MY INVITATION &b.data[0]
+GET TO THE CHOPPER b.int HERE IS MY INVITATION 1
+GET TO THE CHOPPER b.default HERE IS MY INVITATION 2
+GET TO THE CHOPPER b.printf HERE IS MY INVITATION 3
+GET TO THE CHOPPER b.fn HERE IS MY INVITATION 4
+TALK TO THE HAND "len ", b.len, ", ptr[2] ", b.ptr[2], ", names ", b.int, b.default, b.printf, b.fn
+TALK TO THE HAND "call result: ", make(9).len, " ", make(9).data[3], " ", make(9).data.len
+TALK TO THE HAND "literal: ", Buffer{len: 5}.len, " ", Buffer{data: {0, 0, 7}}.data[2], " ", I'M A COP YOU IDIOT(Buffer, Buffer{fn: 6}).fn
+HEY CHRISTMAS TREE fn: i32 YOU SET US UP make(2).fn
+TALK TO THE HAND "a local named fn: ", fn
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY make(n: u8) GIVE THESE PEOPLE AIR Buffer
+    I'LL BE BACK {len: n, data: {n, n, n, n + 1}, fn: 8}
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// len 4, ptr[2] 3, names 1234
+// call result: 9 10 4
+// literal: 5 7 6
+// a local named fn: 8
+// EXPECT-STDOUT-END

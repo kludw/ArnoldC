@@ -1,0 +1,42 @@
+// A const record variable, or a record reached through *const T, has
+// read-only fields (M5 decision (f)): assignment, compound assignment,
+// ++ / --, GET YOUR ASS TO MARS and freeing a pointer field are E0325, and
+// the address of such a field is a *const F (storing it in a *F is E0302).
+// Reading is fine.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Cell
+    HEY CHRISTMAS TREE n: i32
+    HEY CHRISTMAS TREE next: *Cell
+    HEY CHRISTMAS TREE row: [2]i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE k: const Cell YOU SET US UP Cell{n: 1}
+HEY CHRISTMAS TREE live: Cell
+HEY CHRISTMAS TREE cp: *const Cell YOU SET US UP &live
+GET TO THE CHOPPER k.n HERE IS MY INVITATION 2
+GET TO THE CHOPPER k.n GET UP 2
+IT'S TURBO TIME k.n
+HE'LL LIVE cp.n
+GET TO THE CHOPPER cp.row[1] HERE IS MY INVITATION 3
+GET YOUR ASS TO MARS cp.n
+DO IT NOW seven()
+YOU'VE JUST BEEN ERASED cp.next
+GET TO THE CHOPPER k HERE IS MY INVITATION live
+HEY CHRISTMAS TREE w: *i32 YOU SET US UP &k.n
+HEY CHRISTMAS TREE r: *const i32 YOU SET US UP &cp.n
+TALK TO THE HAND k.n, " ", cp.row[1], " ", *r, " ", cp.next == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY seven() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 7
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0325 @17
+// EXPECT-ERROR E0325 @18
+// EXPECT-ERROR E0325 @19
+// EXPECT-ERROR E0325 @20
+// EXPECT-ERROR E0325 @21
+// EXPECT-ERROR E0325 @22
+// EXPECT-ERROR E0325 @24
+// EXPECT-ERROR E0325 @25
+// EXPECT-ERROR E0302 @26

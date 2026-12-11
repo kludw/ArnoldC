@@ -1,0 +1,51 @@
+// Fields of an @packed record are read, written, compound-assigned,
+// incremented, freed and copied normally (M5 decision (k): lowering
+// reaches them through the aligned base, never through a misaligned typed
+// pointer), including array fields indexed in place, nested records and
+// records reached through a pointer; packed records in an array are
+// back to back. Clean under UBSan's alignment checks.
+@packed
+I'M A CYBERNETIC ORGANISM Sample
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE value: i64
+    HEY CHRISTMAS TREE counts: [3]u32
+    HEY CHRISTMAS TREE at: Point
+    HEY CHRISTMAS TREE heap: *i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: f64
+    HEY CHRISTMAS TREE y: f64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: [3]Sample
+TWO WEEKS i FROM 0 UNTIL s.len
+    GET TO THE CHOPPER s[i].tag HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, i)
+    GET TO THE CHOPPER s[i].value HERE IS MY INVITATION -1000000000000
+    GET TO THE CHOPPER s[i].value GET UP I'M A COP YOU IDIOT(i64, i)
+    GET TO THE CHOPPER s[i].counts[i] HERE IS MY INVITATION 7
+    IT'S TURBO TIME s[i].counts[0]
+    GET TO THE CHOPPER s[i].at.y HERE IS MY INVITATION 0.5
+    GET TO THE CHOPPER s[i].at.x GET UP s[i].at.y * 3.0
+CHILL
+HEY CHRISTMAS TREE p: *Sample YOU SET US UP &s[1]
+GET TO THE CHOPPER p.heap HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(i32)
+GET TO THE CHOPPER *p.heap HERE IS MY INVITATION 99
+HEY CHRISTMAS TREE copy: Sample YOU SET US UP *p
+HE'LL LIVE p.counts[1]
+TWO WEEKS i FROM 0 UNTIL s.len
+    TALK TO THE HAND s[i].tag, " ", s[i].value, " ", s[i].counts[0], s[i].counts[1], s[i].counts[2], " ", s[i].at.x, " ", s[i].at.y
+CHILL
+TALK TO THE HAND "copy ", copy.counts[1], " ", *copy.heap, ", array stride ", I'M A COP YOU IDIOT(usize, &s[2]) - I'M A COP YOU IDIOT(usize, &s[1]), " = ", PUMPING IRON(Sample)
+YOU'VE JUST BEEN ERASED p.heap
+TALK TO THE HAND "freed ", s[1].heap == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0 -1000000000000 800 1.5 0.5
+// 1 -999999999999 160 1.5 0.5
+// 2 -999999999998 107 1.5 0.5
+// copy 7 99, array stride 45 = 45
+// freed 1
+// EXPECT-STDOUT-END

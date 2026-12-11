@@ -16,15 +16,21 @@
 #                   (gen-assign); gen-expr-self checks only the generator
 #                   against its oracle (no ./arnoldc needed)
 #   make gen-assign N=100000 [SEED=s]  M4: N random assignments to array, slice
-#                   and pointer places with side-effecting calls in their
+#                   and pointer places (M5: and record fields, whole records)
+#                   with side-effecting calls in their
 #                   indexes, dereferences and right-hand sides, checked against
 #                   an explicitly sequenced C oracle (gen_expr --assign)
+#   make gen-layout N=500 [SEED=s]  M5: N random record shapes (tests/gen/gen_layout.c):
+#                   PUMPING IRON / @align_of / @offset_of from ./arnoldc against
+#                   C sizeof / _Alignof / offsetof on this host, and on x86-64
+#                   through clang -target static assertions (LAYOUT_X86=clang;
+#                   gen-layout-x86 requires it, gen-layout-self needs no ./arnoldc)
 #   make test-asan-programs  M4 exit: the whole suite (tests/ and examples/)
 #                   with every generated program and its runtime built with
 #                   -fsanitize=$(PROG_SANITIZE) (ARNOLDC_SANITIZE; default
 #                   address); a sanitizer report fails the test
 #   make gen-conv-check  python3 tools/gen_conv_tests.py --check: the committed
-#                   conversion-matrix corpus (tests/lang/m2/conv, m3/conv, m4/conv)
+#                   conversion-matrix corpus (tests/lang/m2/conv ... m5/conv)
 #                   matches the generator and src/sema/conv.c's table
 #   make update-goldens  rewrite every existing .tokens/.ast/.lir golden sidecar
 #                   under tests/ from the current compiler (review the diff!)
@@ -290,6 +296,51 @@ gen-assign-self: $(GEN_EXPR)
 	$(abspath $(GEN_EXPR)) --assign --seed $(SEED) --count $(N) --per-prog $(ASSIGN_PER_PROG) --jobs $(JOBS) \
 	  --out $(GEN_ASSIGN_DIR)-self --cc '$(CC)' $(GEN_EXPR_FLAGS)
 
+# M5: layout parity (§8 M5 exit, decision (k)). tests/gen/gen_layout.c writes
+# N random record shapes (LAYOUT_PER_PROG per program: structs, unions,
+# anonymous members, @packed / @align records and fields, arrays, slices,
+# str, pointers, fn types, enums of every base, aliases, records by value)
+# as an ArnoldC program printing PUMPING IRON / @align_of / @offset_of and as
+# an independent C oracle printing sizeof / _Alignof / offsetof; the
+# generator's own layout model must match the oracle, and ./arnoldc's
+# program (built with -fsanitize=$(GEN_SANITIZE); --strict-c re-checks its C)
+# must print the oracle's values on this host (arm64 here, or x86-64).
+# x86-64 is proved at compile time (an arm64 Mac cannot run x86-64 code):
+# with LAYOUT_X86 (a clang; default: clang when installed) every printed
+# value becomes a _Static_assert in a copy of the oracle's type section,
+# and that file and arnoldc's generated C (its emit_types layout asserts)
+# must compile with `-target x86_64-linux-gnu` and `-target
+# x86_64-apple-macos11` -std=c11 -fsyntax-only -Werror. gen-layout-x86
+# insists on that check (fails without clang); gen-layout-self checks only
+# the generator's model against the oracle (no ./arnoldc needed).
+GEN_LAYOUT := $(BUILD)/tools/gen_layout
+GEN_LAYOUT_DIR := $(BUILD)/gen-layout
+LAYOUT_PER_PROG ?= 50
+LAYOUT_X86 ?= $(shell command -v clang 2>/dev/null)
+
+$(GEN_LAYOUT): tests/gen/gen_layout.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -o $@ tests/gen/gen_layout.c
+
+gen-layout: $(BIN) $(GEN_LAYOUT)
+	rm -rf $(GEN_LAYOUT_DIR)
+	@if [ -z '$(LAYOUT_X86)' ]; then echo "gen-layout: no clang (LAYOUT_X86): skipping the x86-64 static-assert check (make gen-layout-x86 needs one)"; fi
+	$(GEN_ENV) $(abspath $(GEN_LAYOUT)) --seed $(SEED) --count $(N) --per-prog $(LAYOUT_PER_PROG) --jobs $(JOBS) \
+	  --out $(GEN_LAYOUT_DIR) --arnoldc $(ABS_BIN) --cc '$(CC)' --strict-c --x86 '$(LAYOUT_X86)'
+
+gen-layout-x86: $(BIN) $(GEN_LAYOUT)
+	@if [ -z '$(LAYOUT_X86)' ]; then echo "gen-layout-x86: needs clang (set LAYOUT_X86=/path/to/clang)"; exit 1; fi
+	rm -rf $(GEN_LAYOUT_DIR)-x86
+	$(GEN_ENV) $(abspath $(GEN_LAYOUT)) --seed $(SEED) --count $(N) --per-prog $(LAYOUT_PER_PROG) --jobs $(JOBS) \
+	  --out $(GEN_LAYOUT_DIR)-x86 --arnoldc $(ABS_BIN) --cc '$(CC)' --x86 '$(LAYOUT_X86)'
+
+gen-layout-self: $(GEN_LAYOUT)
+	rm -rf $(GEN_LAYOUT_DIR)-self
+	$(abspath $(GEN_LAYOUT)) --seed $(SEED) --count $(N) --per-prog $(LAYOUT_PER_PROG) --jobs $(JOBS) \
+	  --out $(GEN_LAYOUT_DIR)-self --cc '$(CC)' --x86 '$(LAYOUT_X86)'
+
+.PHONY: gen-layout gen-layout-x86 gen-layout-self
+
 # M4 exit: "the whole suite clean under ASan passed through to cc". Every
 # test program (tests/legacy in both dialects, tests/lang, examples) and its
 # runtime are built with -fsanitize=$(PROG_SANITIZE); the runner fails a
@@ -310,4 +361,4 @@ test-asan-programs: $(BIN) $(RUNNER)
 
 .PHONY: gen-expr gen-expr-self update-goldens gen-conv-check gen-assign gen-assign-self test-asan-programs
 
--include $(DEPS) $(GEN_EXPR).d
+-include $(DEPS) $(GEN_EXPR).d $(GEN_LAYOUT).d

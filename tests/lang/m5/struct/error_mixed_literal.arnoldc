@@ -1,0 +1,15 @@
+// A composite literal is either positional or named (E0128, a syntax error
+// at the first element of the other form, which is parsed and dropped),
+// in typed and untyped literals alike.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: Point YOU SET US UP Point{1, y: 2}
+HEY CHRISTMAS TREE b: Point YOU SET US UP {x: 1, 2}
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0128 @11
+// EXPECT-ERROR E0128 @12

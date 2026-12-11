@@ -42,6 +42,11 @@
  * BEEN ERASED loads, frees and stores @PLAIN ZERO; prints of pointers and
  * str values; LVar / LGlobal / LFunc carry sema types (sty) and the
  * declared qualifiers; globals take constant initialiser trees (S36).
+ * M5 additions (lir.h "M5 LOWERING CONTRACT"): every LFunc is declared
+ * before the globals (a global may hold a function value); records, enums
+ * and fn values flow through the M4 paths (records are LT_AGG, enums their
+ * base integer, fn values LT_FN with their sema type); @align(n) on locals
+ * and globals becomes LVar.align / LGlobal.align.
  */
 #include <string.h>
 
@@ -66,6 +71,9 @@ LType ltype_of(const struct Type *t) {
     case TY_F64: return LT_F64;
     case TY_PTR: return LT_PTR; /* M4 (qualified types share their kind) */
     case TY_ARRAY: case TY_SLICE: case TY_STR: return LT_AGG;
+    case TY_STRUCT: case TY_UNION: return LT_AGG;   /* M5: records by value */
+    case TY_ENUM: return ltype_of(t->elem);        /* M5: the base integer */
+    case TY_FN: return LT_FN;                      /* M5: a function pointer */
     default: return LT_VOID;
     }
 }
@@ -159,7 +167,7 @@ static void lower_decl(Lowerer *L, const Stmt *s) {
      * variable on every iteration (JVM: SIPUSH/ISTORE each time), and the
      * no-initialiser form means zero. */
     if (s->decl.init) v = lower_expr(L, s->decl.init);
-    else if (t == LT_PTR || t == LT_AGG) v = lower_zero_of(L, sym->type); /* M4 */
+    else if (t == LT_PTR || t == LT_AGG || t == LT_FN) v = lower_zero_of(L, sym->type); /* M4; M5: null fn */
     else if (ltype_is_float(t)) v = lir_float(arena(L), t, 0.0);
     else v = lir_int(arena(L), t, 0);
     set_local_id(L, (LLocalId)sym->index, v, s->span);
@@ -828,7 +836,8 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     f->name = is_main ? NULL : fd->name.name;
     f->is_main = is_main;
     f->ret = func_ret(L, fd, is_main);
-    if ((f->ret == LT_PTR || f->ret == LT_AGG) && fd->sig) f->ret_sty = type_unqual(fd->sig->ret); /* M4 */
+    if ((f->ret == LT_PTR || f->ret == LT_AGG || f->ret == LT_FN) && fd->sig)
+        f->ret_sty = type_unqual(fd->sig->ret); /* M4; M5: records, fn values */
     f->span = fd->open_span;
     if (fd->sig && fd->sig->nparams != vec_len(fd->params))
         lower_ice(L, fd->open_span, "signature does not match the parameters (sema guarantee S14)");
@@ -845,6 +854,8 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
             /* M4: the sema type (unqualified) and the declared qualifiers */
             f->locals[id].sty = sym->type ? type_unqual(sym->type) : NULL;
             f->locals[id].quals = (uint8_t)type_quals(sym->type);
+            /* M5: @align(n) on a HEY CHRISTMAS TREE local (S55) */
+            f->locals[id].align = sym->kind == SYM_VAR && sym->var ? sym->var->attrs.align_value : 0;
         }
     }
     f->nparams = vec_len(fd->params);
@@ -859,7 +870,8 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
 static LExpr *fall_off_value(Lowerer *L, const FuncDecl *fd, const LFunc *f) {
     Arena *a = &L->c->arena;
     if (f->ret == LT_VOID) return NULL;
-    if (f->ret == LT_PTR || f->ret == LT_AGG) return lir_zero(a, f->ret, f->ret_sty); /* M4: dead code (E0501) */
+    if (f->ret == LT_PTR || f->ret == LT_AGG || f->ret == LT_FN)
+        return lir_zero(a, f->ret, f->ret_sty); /* M4: dead code (E0501) */
     /* main with GIVE THESE PEOPLE AIR i32: exit status 0 (§4.6) */
     if (f->is_main) return lir_int(a, f->ret, 0);
     /* the legacy ICONST_1/IRETURN quirk (W0502 is sema's) */
@@ -904,13 +916,14 @@ static void declare_globals(Lowerer *L) {
         g.type = sym && sym->type ? ltype_of(sym->type) : LT_VOID;
         g.sty = sym && sym->type ? type_unqual(sym->type) : NULL; /* M4 */
         g.quals = sym ? (uint8_t)type_quals(sym->type) : 0;
+        g.align = v->attrs.align_value; /* M5 (S55) */
         if (d->kind != DECL_VAR || !sym || sym->index != i || (sym->kind != SYM_GLOBAL && sym->kind != SYM_CONST) ||
             g.type == LT_VOID) {
             lower_ice(L, d->span, "global without a resolved symbol and type (sema guarantee S18)");
             g.type = LT_I32;
             g.sty = NULL;
-        } else if (v->init && (g.type == LT_PTR || g.type == LT_AGG)) {
-            /* M4: a constant tree (S36) */
+        } else if (v->init && (g.type == LT_PTR || g.type == LT_AGG || g.type == LT_FN)) {
+            /* M4: a constant tree (S36); M5: records, fn values (S54) */
             g.init = lower_global_init(L, v->init, g.sty);
         } else if (v->init) {
             if (!v->init->cv.known || !v->init->type || ltype_of(v->init->type) != g.type)
@@ -939,7 +952,6 @@ LProgram *lower_program(Compiler *c, const AstModule *m) {
     L.prog->src = m->src;
     L.prog->module_path = "";
     L.by_decl = n ? ARENA_NEW_ARRAY(&c->arena, LFunc *, n) : NULL;
-    declare_globals(&L);
     /* Without sema (unit tests of the M0 subset) m->main is unset: the
      * first IT'S SHOWTIME is the main, as sema would decide (G1). */
     for (i = 0; !main_decl && i < n; i++)
@@ -951,6 +963,8 @@ LProgram *lower_program(Compiler *c, const AstModule *m) {
         vec_push(&c->arena, L.prog->funcs, L.by_decl[i]);
         if (d == main_decl) L.prog->main = L.by_decl[i];
     }
+    /* M5: after the functions, whose values a global may hold (S54) */
+    declare_globals(&L);
     for (i = 0; i < n; i++) {
         if (m->decls[i] == m->legacy_entry && L.by_decl[i]) L.prog->legacy_entry = L.by_decl[i];
         if (diag_should_stop(&c->diag)) break;

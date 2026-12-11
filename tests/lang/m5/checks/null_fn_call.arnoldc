@@ -1,0 +1,35 @@
+// A call through the null function (M5 decision (j)): under --checked it
+// panics `null function call (file:line:col)` at the call's `(`, AFTER the
+// callee and the arguments were evaluated (contract decision 9), so both
+// modes print the same output first; under --unchecked the jump to
+// address 0 reaches the SIGSEGV handler, which reports a null dereference.
+// MODE checked: --checked
+// MODE unchecked: --unchecked
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE f: fn(i32) i32
+BECAUSE I'M GOING TO SAY PLEASE args.len > 100
+    GET TO THE CHOPPER f HERE IS MY INVITATION sq
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "before"
+TALK TO THE HAND f(say(3))
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sq(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x * x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY say(x: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "argument ", x
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// before
+// argument 3
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// [checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null function call (
+// [checked] EXPECT-STDERR-CONTAINS: null_fn_call.arnoldc:16:19)
+// [unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

@@ -1,0 +1,9 @@
+// One cause, one error: an undeclared enum named as a type and then as
+// `Mood.A` / `Mood.B` is one E0305; the member accesses are poisoned
+// silently (exit audit).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE e: Mood
+TALK TO THE HAND Mood.A
+HEY CHRISTMAS TREE f: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, Mood.B)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0305 @5 "unknown type `Mood`"

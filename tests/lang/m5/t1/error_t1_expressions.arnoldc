@@ -1,0 +1,14 @@
+// --std=t1: the M5 expression forms are E0109 - a composite literal
+// T{...}, the @align_of / @offset_of intrinsics and a member of a type
+// name (Mood.CALM, a member like M4's: E0109).
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND Point{1, 2}
+TALK TO THE HAND @align_of(i32)
+TALK TO THE HAND @offset_of(Point, x)
+TALK TO THE HAND Mood.CALM
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @6
+// EXPECT-ERROR E0109 @7
+// EXPECT-ERROR E0109 @8
+// EXPECT-ERROR E0109 @9

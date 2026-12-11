@@ -278,6 +278,47 @@ static void test_reserved(TestState *ts) {
     }
 }
 
+/* M5: user record / enum typedef names (mangle_user_type) are injective
+ * over names and module paths, C identifiers, and disjoint from the
+ * generated type names t_A<id> / t_S<id> / t_P<id> / t_F<id> (a capital
+ * letter after "t_"), from every function / global (a_...) and from
+ * mangle_type of any identifier other than ones starting with '_' and a
+ * digit; fields are f_<name> and distinct per name. */
+static void test_user_types(TestState *ts, Arena *a) {
+    static const char *const names[] = {"Point", "A12", "S3", "F9", "P1", "_", "__x", "x_", "my_Mood", "int",
+                                        "t", "a", "9lives", "Node", "node", "A", "F"};
+    static const char *const modules[] = {"", "net/proto-v2", "a", "a/b", "a_b"};
+    Map seen;
+    Interner in;
+    size_t i, j, collisions = 0;
+    interner_init(&in, a);
+    map_init(&seen, a);
+    CHECK_STR(ts, mangle_user_type(a, "", "Point"), "t___5Point");
+    CHECK_STR(ts, mangle_user_type(a, NULL, "Mood"), "t___4Mood");
+    CHECK_STR(ts, mangle_user_type(a, "net/proto-v2", "my_Rec"), "t_3net11proto_x2dv2__7my__Rec");
+    CHECK_STR(ts, mangle_field(a, "next"), "f_next");
+    CHECK_STR(ts, mangle_field(a, "len"), "f_len");
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        for (j = 0; j < sizeof modules / sizeof modules[0]; j++) {
+            const char *t = mangle_user_type(a, modules[j], names[i]);
+            StrId id = intern_cstr(&in, t);
+            const char *key = arena_printf(a, "%s|%s", modules[j], names[i]);
+            const char *prev = (const char *)map_get(&seen, id);
+            const char *pm, *pn;
+            if (prev && strcmp(prev, key) != 0) collisions++;
+            if (!prev) map_put(&seen, id, (void *)(uintptr_t)key);
+            CHECK(ts, is_c_identifier(t));
+            CHECK(ts, strncmp(t, "t_", 2) == 0 && (t[2] == '_' || (t[2] >= '0' && t[2] <= '9')));
+            CHECK(ts, !mangle_parse_global(a, t, &pm, &pn));
+        }
+        /* mangle_type ("t_" + identifier) is never used for user types: it
+         * would meet t_A12 */
+        CHECK(ts, strcmp(mangle_user_type(a, "", names[i]), mangle_field(a, names[i])) != 0);
+    }
+    CHECK(ts, collisions == 0);
+    CHECK(ts, strcmp(mangle_type(a, "A12"), "t_A12") == 0); /* why mangle_type is not used for records */
+}
+
 int main(void) {
     TestState ts = {0, 0};
     Arena a;
@@ -288,6 +329,7 @@ int main(void) {
     test_parse_rejects(&ts, &a);
     test_prefixes(&ts, &a);
     test_reserved(&ts);
+    test_user_types(&ts, &a);
     arena_free(&a);
     printf("test_mangle: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;

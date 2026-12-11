@@ -1,0 +1,68 @@
+// @align(n) needs a constant power of two from 1 to 4096 that is at least
+// the natural alignment of what it applies to (E0342, as C11 _Alignas;
+// inside an @packed record a field may go lower); a non-constant n is
+// E0316. @offset_of(T, path) needs a record T and fields reachable from it,
+// every step but the last a by-value record field (E0343).
+// FLAGS: --error-limit=0
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 8
+
+@align(3)
+I'M A CYBERNETIC ORGANISM Three
+    HEY CHRISTMAS TREE a: i8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(8192)
+I'M A CYBERNETIC ORGANISM Huge
+    HEY CHRISTMAS TREE a: i8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(1)
+I'M A CYBERNETIC ORGANISM Under
+    HEY CHRISTMAS TREE a: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(n)
+I'M A CYBERNETIC ORGANISM Variable
+    HEY CHRISTMAS TREE a: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+    @align(2)
+    HEY CHRISTMAS TREE y: i64
+    @align(0)
+    HEY CHRISTMAS TREE z: i8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@packed
+I'M A CYBERNETIC ORGANISM Loose
+    @align(2)
+    HEY CHRISTMAS TREE y: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Holder
+    HEY CHRISTMAS TREE p: *Point
+    HEY CHRISTMAS TREE q: Point
+    HEY CHRISTMAS TREE arr: [2]Point
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+@align(4)
+HEY CHRISTMAS TREE local: i64
+TALK TO THE HAND @offset_of(i32, x)
+TALK TO THE HAND @offset_of(Point, w)
+TALK TO THE HAND @offset_of(Holder, p.x)
+TALK TO THE HAND @offset_of(Holder, arr.x)
+TALK TO THE HAND @offset_of(Holder, q.x), " ", @offset_of(Loose, y), " ", @align_of(Loose)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0342 @9
+// EXPECT-ERROR E0342 @14
+// EXPECT-ERROR E0342 @19
+// EXPECT-ERROR E0316 @24
+// EXPECT-ERROR E0342 @31
+// EXPECT-ERROR E0342 @33
+// EXPECT-ERROR E0342 @50
+// EXPECT-ERROR E0343 @52
+// EXPECT-ERROR E0343 @53
+// EXPECT-ERROR E0343 @54
+// EXPECT-ERROR E0343 @55

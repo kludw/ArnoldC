@@ -1,0 +1,42 @@
+// fn values compare with == / != (same fn type, or @PLAIN ZERO on either
+// side) and are truth-tested (null is false); @PLAIN ZERO is the null
+// function and a zero-initialised fn variable or field is null; casts fn
+// <-> *void / *const void round-trip (through uintptr_t in C: the plan's
+// dlsym case), and the function comes back callable (decision (j)).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE f: fn(i32) i32
+HEY CHRISTMAS TREE g: fn(i32) i32 YOU SET US UP sq
+TALK TO THE HAND "null ", f == @PLAIN ZERO, " ", @PLAIN ZERO == f, " ", f != g, " ", g == sq, " ", g != cube, " ", sq == sq
+BECAUSE I'M GOING TO SAY PLEASE f CONSIDER THAT A DIVORCE NOT TO BE g
+    TALK TO THE HAND "wrong"
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE g KNOCK KNOCK NOT TO BE f
+    TALK TO THE HAND "g set, f null"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "ternary ", (IF IT BLEEDS f WE CAN KILL IT f BULLSHIT g)(5)
+HEY CHRISTMAS TREE raw: *void YOU SET US UP I'M A COP YOU IDIOT(*void, g)
+HEY CHRISTMAS TREE craw: *const void YOU SET US UP I'M A COP YOU IDIOT(*const void, cube)
+HEY CHRISTMAS TREE back: fn(i32) i32 YOU SET US UP I'M A COP YOU IDIOT(fn(i32) i32, raw)
+HEY CHRISTMAS TREE cback: fn(i32) i32 YOU SET US UP I'M A COP YOU IDIOT(fn(i32) i32, craw)
+TALK TO THE HAND "round trip ", back(4), " ", cback(2), " ", back == sq, " ", raw != @PLAIN ZERO
+HEY CHRISTMAS TREE nothing: *void YOU SET US UP I'M A COP YOU IDIOT(*void, f)
+TALK TO THE HAND "null round trip ", nothing == @PLAIN ZERO, " ", I'M A COP YOU IDIOT(fn(i32) i32, nothing) == @PLAIN ZERO
+HEY CHRISTMAS TREE other: fn(i64) void YOU SET US UP I'M A COP YOU IDIOT(fn(i64) void, I'M A COP YOU IDIOT(*void, g))
+TALK TO THE HAND "deliberate reinterpretation compiles: ", other != @PLAIN ZERO, ", sizes ", PUMPING IRON(fn(i32) i32), " ", @align_of(fn() void)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sq(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x * x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY cube(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x * x * x
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// null 1 1 1 1 1 1
+// g set, f null
+// ternary 25
+// round trip 16 8 1 1
+// null round trip 1 1
+// deliberate reinterpretation compiles: 1, sizes 8 8
+// EXPECT-STDOUT-END

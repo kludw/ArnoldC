@@ -1,0 +1,40 @@
+// PUMPING IRON / @align_of / @offset_of of a record inside the type of one
+// of its own fields (or of a record that refers back to it), behind a
+// pointer, a slice or a fn type, needs only the record's layout: no cycle,
+// whatever the declaration order, also through a typedef.
+I'M A CYBERNETIC ORGANISM T1
+    HEY CHRISTMAS TREE f0: *[PUMPING IRON(T1)]u8
+    HEY CHRISTMAS TREE g: [][@align_of(T1)]u8
+    HEY CHRISTMAS TREE h: fn() [@offset_of(T1, g)]u8
+    HEY CHRISTMAS TREE k: fn([PUMPING IRON(T1)]u8) void
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM A
+    HEY CHRISTMAS TREE p: *[PUMPING IRON(B)]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM B
+    HEY CHRISTMAS TREE q: *[PUMPING IRON(A)]u8
+    HEY CHRISTMAS TREE r: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+IF I'M NOT ME THEN WHO THE HELL AM I P: *[PUMPING IRON(T2)]u8
+I'M A CYBERNETIC ORGANISM T2
+    HEY CHRISTMAS TREE f0: P
+    HEY CHRISTMAS TREE n: [@offset_of(T1, h)]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: T1
+HEY CHRISTMAS TREE a: A
+HEY CHRISTMAS TREE b: B
+HEY CHRISTMAS TREE t2: T2
+HEY CHRISTMAS TREE buf: [PUMPING IRON(T1)]u8
+GET TO THE CHOPPER t.f0 HERE IS MY INVITATION &buf
+TALK TO THE HAND PUMPING IRON(T1), " ", @align_of(T1), " ", @offset_of(T1, h), " ", t.f0.len, " ", t.g.len
+TALK TO THE HAND PUMPING IRON(A), " ", PUMPING IRON(B), " ", a.p == @PLAIN ZERO, " ", b.q == @PLAIN ZERO
+TALK TO THE HAND PUMPING IRON(T2), " ", t2.f0 == @PLAIN ZERO, " ", t2.n.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 40 8 24 40 0
+// 8 16 1 1
+// 32 1 24
+// EXPECT-STDOUT-END

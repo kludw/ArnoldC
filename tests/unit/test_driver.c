@@ -294,6 +294,12 @@ static void test_cc_probe(TestState *ts) {
     }
     CHECK(ts, has_wrapv && has_std && has_lm && has_g && has_o2 && has_redecl);
     CHECK(ts, has_notail); /* unbounded recursion must overflow, not loop */
+    if (cc.family == CC_CLANG) { /* M5: a clang crash leaves no reproducer files */
+        bool has_nocrash = false;
+        for (n = 0; argv[n]; n++)
+            if (strcmp(argv[n], "-fno-crash-diagnostics") == 0) has_nocrash = true;
+        CHECK(ts, has_nocrash);
+    }
     CHECK_STR(ts, argv[0], cc.path);
     CHECK(ts, n >= 3 && strcmp(argv[n - 2], "-o") == 0 && strcmp(argv[n - 1], "./x") == 0);
     /* User-derived paths never look like options or bare program names. */
@@ -507,7 +513,7 @@ static const char RT_PROGRAM[] =
     "    ar_rt_init(argc, argv);\n"
     "    if (argc < 2) return 2;\n"
     "    if (streq(argv[1], \"print\")) {\n"
-    "        int *p = (int *)ar_alloc(10, sizeof(int), __FILE__, __LINE__, 0);\n"
+    "        int *p = (int *)ar_alloc(10, sizeof(int), _Alignof(int), __FILE__, __LINE__, 0);\n"
     "        ar_print_str(\"hello world\", 11); ar_print_newline();\n"
     "        ar_print_i64(INT64_MIN); ar_print_newline();\n"
     "        ar_print_i64(-42); ar_print_newline();\n"
@@ -537,7 +543,7 @@ static const char RT_PROGRAM[] =
     "        return 0;\n"
     "    }\n"
     "    if (streq(argv[1], \"stack\")) return deep(1);\n"
-    "    if (streq(argv[1], \"oom\")) { ar_alloc(SIZE_MAX, 16, \"big.arnoldc\", 5, 0); return 0; }\n"
+    "    if (streq(argv[1], \"oom\")) { ar_alloc(SIZE_MAX, 16, 8, \"big.arnoldc\", 5, 0); return 0; }\n"
     "    if (streq(argv[1], \"panic\")) ar_panic(AR_PANIC_EXPLICIT, \"p.arnoldc\", 9, 0, \"I'll be back\");\n"
     "    return rt_m4(argc, argv);\n"
     "}\n";
@@ -582,17 +588,17 @@ static const char RT_PROGRAM_M4[] =
     "        return 0;\n"
     "    }\n"
     "    if (streq(argv[1], \"alloc\")) {\n"
-    "        int64_t *p = (int64_t *)ar_alloc_s(4, sizeof(int64_t), \"h.arnoldc\", 1, 1);\n"
-    "        int64_t *q = (int64_t *)ar_alloc_u(3, sizeof(int64_t), \"h.arnoldc\", 1, 1);\n"
+    "        int64_t *p = (int64_t *)ar_alloc_s(4, sizeof(int64_t), 8, \"h.arnoldc\", 1, 1);\n"
+    "        int64_t *q = (int64_t *)ar_alloc_u(3, sizeof(int64_t), 8, \"h.arnoldc\", 1, 1);\n"
     "        ar_print_i64(p[3] + q[2]); ar_print_newline();\n"
-    "        ar_print_i64(ar_alloc_s(0, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
-    "        ar_print_i64(ar_alloc_u(0, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
+    "        ar_print_i64(ar_alloc_s(0, 8, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
+    "        ar_print_i64(ar_alloc_u(0, 8, 8, \"h.arnoldc\", 1, 1) == 0); ar_print_newline();\n"
     "        ar_free(p); ar_free(q); ar_free(0);\n"
     "        return 0;\n"
     "    }\n"
-    "    if (streq(argv[1], \"allocneg\")) { ar_alloc_s(-1, 1, \"h.arnoldc\", 7, 3); return 0; }\n"
-    "    if (streq(argv[1], \"allocovf\")) { ar_alloc_u(UINT64_MAX / 2, 4, \"h.arnoldc\", 8, 2); return 0; }\n"
-    "    if (streq(argv[1], \"allocbig\")) { ar_alloc_s(INT64_MAX, 1, \"h.arnoldc\", 9, 1); return 0; }\n"
+    "    if (streq(argv[1], \"allocneg\")) { ar_alloc_s(-1, 1, 1, \"h.arnoldc\", 7, 3); return 0; }\n"
+    "    if (streq(argv[1], \"allocovf\")) { ar_alloc_u(UINT64_MAX / 2, 4, 4, \"h.arnoldc\", 8, 2); return 0; }\n"
+    "    if (streq(argv[1], \"allocbig\")) { ar_alloc_s(INT64_MAX, 1, 1, \"h.arnoldc\", 9, 1); return 0; }\n"
     "    if (streq(argv[1], \"chkok\")) {\n"
     "        ar_chk_index_s(0, 1, \"c.arnoldc\", 1, 1); ar_chk_index_u(2, 3, \"c.arnoldc\", 1, 1);\n"
     "        ar_chk_slice(0, 0, 3, 0, 3, \"c.arnoldc\", 1, 1); ar_chk_slice(3, 0, 3, 0, 3, \"c.arnoldc\", 1, 1);\n"
@@ -796,6 +802,34 @@ static void test_ice(TestState *ts, const char *dir) {
     }
     CHECK(ts, kept_note);
     compiler_free(&c);
+    /* M5: a crash of the C compiler itself is E0639, not an arnoldc ICE */
+    {
+        ProcResult r;
+        memset(&r, 0, sizeof r);
+        r.spawned = true;
+        r.exited = false;
+        r.term_signal = 11;
+        CHECK(ts, cc_crashed(&r));
+        r.exited = true;
+        r.exit_code = 254;
+        r.err = (char *)"clang: error: clang frontend command failed due to signal (use -v to see invocation)\n";
+        CHECK(ts, cc_crashed(&r));
+        r.exit_code = 1;
+        r.err = (char *)"x.c:3:1: internal compiler error: Segmentation fault\n";
+        CHECK(ts, cc_crashed(&r));
+        r.err = (char *)"cc1: out of memory allocating 65536 bytes\n";
+        CHECK(ts, cc_crashed(&r));
+        r.err = (char *)"x.c:1:1: error: unknown type name 'this'\n";
+        CHECK(ts, !cc_crashed(&r));
+        r.err = NULL;
+        CHECK(ts, !cc_crashed(&r));
+        r.exit_code = 0;
+        r.err = (char *)"internal compiler error";
+        CHECK(ts, !cc_crashed(&r)); /* it succeeded */
+        r.spawned = false;
+        r.exited = false;
+        CHECK(ts, !cc_crashed(&r)); /* cannot start: E0699 */
+    }
 }
 
 /* ---- driver_run end to end ------------------------------------------------------------- */
@@ -1020,6 +1054,26 @@ static void test_cli(TestState *ts, const char *dir) {
         }
     }
     CHECK(ts, !path_exists(path_join(a, cli, "ice")));
+
+    /* M5: a cc that crashes like clang on records nested ~10,000 levels deep
+     * by value -> E0639 naming the C compiler's limits, never "a bug in
+     * arnoldc" (E0699); the .c is kept. */
+    icecc = path_join(a, cli, "crashcc.sh");
+    CHECK(ts, write_text(icecc,
+                         "#!/bin/sh\n"
+                         "for a in \"$@\"; do\n"
+                         "  case \"$a\" in --version|-dumpmachine|*arnold_rt*.c) exec cc \"$@\" ;; esac\n"
+                         "done\n"
+                         "echo 'clang: error: unable to execute command: Illegal instruction: 4' >&2\n"
+                         "echo 'clang: error: clang frontend command failed due to signal (use -v to see invocation)' >&2\n"
+                         "exit 254\n"));
+    CHECK(ts, chmod(icecc, 0755) == 0);
+    r = CLI("'%s' --plain --cc=./crashcc.sh hello.arnoldc -o crash", bin);
+    CHECK(ts, r.exited && r.exit_code == 1);
+    CHECK(ts, r.err && strstr(r.err, "error[E0639]") && strstr(r.err, "crashed on the generated code"));
+    CHECK(ts, r.err && !strstr(r.err, "E0699") && !strstr(r.err, "bug in arnoldc"));
+    CHECK(ts, r.err && strstr(r.err, "limit of the C compiler") && strstr(r.err, "the generated C was kept: "));
+    CHECK(ts, !path_exists(path_join(a, cli, "crash")));
 
     /* `run -o NAME` runs ./NAME, never a NAME found in $PATH (or nothing). */
     CHECK(ts, path_mkdir_p(a, path_join(a, cli, "fakebin"), false));

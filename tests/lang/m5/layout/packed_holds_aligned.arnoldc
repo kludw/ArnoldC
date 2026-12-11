@@ -1,0 +1,26 @@
+// A packed record may hold a record with a raised alignment by value: the
+// packed rule wins (alignment 1, the field at offset 1), as in gcc and
+// clang. gcc warns about exactly this layout (-Wpacked-not-aligned, part
+// of -Wall), so the generated C must keep that warning quiet: every test's
+// C is compiled with -Wall -Wextra -Wpedantic -Werror (--strict-c) by both
+// compilers. (Found by tests/gen/gen_layout.c under gcc 14.)
+@align(8)
+I'M A CYBERNETIC ORGANISM Wide
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@packed
+I'M A CYBERNETIC ORGANISM Tight
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE w: Wide
+    @align(16)
+    HEY CHRISTMAS TREE late: u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: Tight
+GET TO THE CHOPPER t.w.x HERE IS MY INVITATION 42
+TALK TO THE HAND PUMPING IRON(Wide), " ", @align_of(Wide), " ", PUMPING IRON(Tight), " ", @align_of(Tight), " ", @offset_of(Tight, w), " ", @offset_of(Tight, late), " ", t.w.x
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 8 8 32 16 1 16 42

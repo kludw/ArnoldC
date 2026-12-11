@@ -1,0 +1,18 @@
+// AST golden of the M5 exit (§8): an enum with members named CHILL and
+// BULLSHIT (the soft keywords of 1.x are member names on a member line and
+// after `.`, also next to the ternary's own BULLSHIT).
+CRUSH YOUR ENEMIES Mood: u8
+    CHILL
+    BULLSHIT YOU SET US UP 3
+    ANGRY
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.BULLSHIT
+TALK TO THE HAND Mood.CHILL, " ", m, " ", Mood.ANGRY
+TALK TO THE HAND IF IT BLEEDS m == Mood.CHILL WE CAN KILL IT Mood.CHILL BULLSHIT Mood.BULLSHIT
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 0 3 4
+// 3
+// EXPECT-STDOUT-END

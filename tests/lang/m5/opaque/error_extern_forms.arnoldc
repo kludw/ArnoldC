@@ -1,0 +1,14 @@
+// The opaque record line is the only I'M A FRIEND OF SARAH CONNOR form in
+// M5 (decision (c)): an extern function or variable is E0199 "not
+// supported yet" (M6), once per line, and the next line parses normally.
+// FLAGS: --error-limit=0
+I'M A FRIEND OF SARAH CONNOR puts(s: *const u8) GIVE THESE PEOPLE AIR i32
+I'M A FRIEND OF SARAH CONNOR HEY CHRISTMAS TREE errno: i32
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+HEY CHRISTMAS TREE h: *Handle
+
+IT'S SHOWTIME
+TALK TO THE HAND h == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0199 @5
+// EXPECT-ERROR E0199 @6

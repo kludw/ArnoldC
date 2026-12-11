@@ -1,0 +1,51 @@
+// Enum uses that are errors (M5 decision (d)): an unknown member is E0334
+// (with a "did you mean" suggestion); integers and enums never convert
+// implicitly, in either direction or between two enums (E0302 / E0318 /
+// E0319); arithmetic is E0303 (help: cast to the base type); a record
+// type name before `.` is a type used as a value (E0219); an enum member
+// used without its enum outside the body is not a name (E0202).
+// FLAGS: --error-limit=0
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+    ANGRY
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Hue
+    RED
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+TALK TO THE HAND Mood.ANGY
+HEY CHRISTMAS TREE m: Mood YOU SET US UP 1
+HEY CHRISTMAS TREE n: u8 YOU SET US UP Mood.CALM
+HEY CHRISTMAS TREE h: Hue YOU SET US UP Mood.CALM
+HEY CHRISTMAS TREE ok: Mood YOU SET US UP Mood.CALM
+GET TO THE CHOPPER ok HERE IS MY INVITATION Hue.RED
+DO IT NOW take(0)
+TALK TO THE HAND ok GET UP Mood.ANGRY
+IT'S TURBO TIME ok
+TALK TO THE HAND Point.x
+TALK TO THE HAND ANGRY
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY take(m: Mood)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY give() GIVE THESE PEOPLE AIR Mood
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0334 @22
+// EXPECT-ERROR E0302 @23
+// EXPECT-ERROR E0302 @24
+// EXPECT-ERROR E0302 @25
+// EXPECT-ERROR E0302 @27
+// EXPECT-ERROR E0318 @28
+// EXPECT-ERROR E0303 @29
+// EXPECT-ERROR E0303 @30
+// EXPECT-ERROR E0219 @31
+// EXPECT-ERROR E0202 @32
+// EXPECT-ERROR E0319 @39

@@ -1,0 +1,47 @@
+// Records nest by value (M5 decision (h)): fields of fields are places,
+// read and written through dotted chains, compound-assigned and
+// incremented; a nested record copies with its parent; arrays of records
+// inside records index then select.
+I'M A CYBERNETIC ORGANISM Vec
+    HEY CHRISTMAS TREE x: i64
+    HEY CHRISTMAS TREE y: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Body
+    HEY CHRISTMAS TREE pos: Vec
+    HEY CHRISTMAS TREE vel: Vec
+    HEY CHRISTMAS TREE trail: [3]Vec
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM World
+    HEY CHRISTMAS TREE bodies: [2]Body
+    HEY CHRISTMAS TREE ticks: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE w: World
+GET TO THE CHOPPER w.bodies[0].vel HERE IS MY INVITATION Vec{1, 2}
+GET TO THE CHOPPER w.bodies[1].vel.x HERE IS MY INVITATION -3
+GET TO THE CHOPPER w.bodies[1].pos.y HERE IS MY INVITATION 100
+TWO WEEKS t FROM 0 UNTIL 3
+    TWO WEEKS i FROM 0 UNTIL w.bodies.len
+        GET TO THE CHOPPER w.bodies[i].trail[t] HERE IS MY INVITATION w.bodies[i].pos
+        GET TO THE CHOPPER w.bodies[i].pos.x GET UP w.bodies[i].vel.x
+        GET TO THE CHOPPER w.bodies[i].pos.y GET UP w.bodies[i].vel.y
+    CHILL
+    IT'S TURBO TIME w.ticks
+CHILL
+HEY CHRISTMAS TREE snapshot: World YOU SET US UP w
+HE'LL LIVE w.bodies[1].pos.y
+TWO WEEKS i FROM 0 UNTIL 2
+    HEY CHRISTMAS TREE b: Body YOU SET US UP snapshot.bodies[i]
+    TALK TO THE HAND "body ", i, " at ", b.pos.x, ",", b.pos.y, " trail ", b.trail[0].x, ",", b.trail[0].y, " ", b.trail[2].x, ",", b.trail[2].y
+CHILL
+TALK TO THE HAND "ticks ", snapshot.ticks, ", live y ", w.bodies[1].pos.y, ", snapshot y ", snapshot.bodies[1].pos.y
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// body 0 at 3,6 trail 0,0 2,4
+// body 1 at -9,100 trail 0,100 -6,100
+// ticks 3, live y 99, snapshot y 100
+// EXPECT-STDOUT-END

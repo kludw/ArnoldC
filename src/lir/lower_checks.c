@@ -9,6 +9,8 @@
  *   index   0 <= i < n     "index out of bounds: index I, length N"
  *   slice   0 <= lo <= hi <= n  "slice bounds out of range [LO:HI] with length N"
  *   null    p != null      "null dereference"
+ *   fn      f != null      "null function call" (M5: the callee of an
+ *                          indirect call, after its arguments)
  * Under --unchecked nothing is appended: an out-of-range access is
  * undefined behaviour as in C, and a null dereference reaches the runtime's
  * SIGSEGV handler, which still reports "null dereference".
@@ -82,4 +84,13 @@ void lower_check_null(Lowerer *L, LExpr *ptr, Span at) {
     if (!L->checked) return;
     s = check(L, LCHK_NULL, at);
     s->check.a = ptr;
+}
+
+void lower_check_fn(Lowerer *L, LExpr *fn, Span at) {
+    LStmt *s;
+    /* a function used as a value is never null */
+    if (fn && fn->kind == LE_FUNC) return;
+    if (!L->checked) return;
+    s = check(L, LCHK_FN, at);
+    s->check.a = fn;
 }

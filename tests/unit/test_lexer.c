@@ -170,8 +170,9 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 81); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more */
-    CHECK(ts, TK_KEYWORD_COUNT == 81);
+    CHECK(ts, n == 90); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
+                           M5 contract: 9 more */
+    CHECK(ts, TK_KEYWORD_COUNT == 90);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -1329,6 +1330,89 @@ static void test_rescan(TestState *ts) {
 }
 
 /* Bracket newline suppression with M2 statement phrases and comments. */
+/* M5 phrases (keywords.def "M5 PHRASES"): whole phrases only (each alone
+ * and followed by a word), partial matches fall back to identifiers, the
+ * opaque record line is TWO phrase tokens and a name, SARAH CONNOR never
+ * forms inside I'M A FRIEND OF SARAH CONNOR, `fn` and the intrinsics are
+ * not phrases, `...` is one token, and the openers / closers / typedef /
+ * extern phrases end an unclosed bracket at a line start. */
+static void test_m5_phrases(TestState *ts) {
+    static const struct {
+        const char *src, *kinds;
+    } cases[] = {
+        {"I'M A CYBERNETIC ORGANISM Point", "IM_A_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
+        {"I'M CYBERNETIC ORGANISM Point", "IM_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
+        {"I'M A CYBERNETIC ORGANISM", "IM_A_CYBERNETIC_ORGANISM NEWLINE EOF"},
+        {"LIVING TISSUE OVER A METAL ENDOSKELETON", "LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON NEWLINE EOF"},
+        {"WE'RE TWINS U", "WERE_TWINS IDENT NEWLINE EOF"},
+        {"SEPARATED AT BIRTH x", "SEPARATED_AT_BIRTH IDENT NEWLINE EOF"},
+        {"CRUSH YOUR ENEMIES Mood: u8", "CRUSH_YOUR_ENEMIES IDENT COLON IDENT NEWLINE EOF"},
+        {"HEAR THE LAMENTATION OF THEIR WOMEN", "HEAR_THE_LAMENTATION_OF_THEIR_WOMEN NEWLINE EOF"},
+        {"IF I'M NOT ME THEN WHO THE HELL AM I Cb: fn(i32) void",
+         "IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I IDENT COLON IDENT LPAREN IDENT RPAREN IDENT NEWLINE EOF"},
+        /* the opaque record line: two phrases and the name */
+        {"I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE",
+         "IM_A_FRIEND_OF_SARAH_CONNOR IM_A_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
+        {"I'M A FRIEND OF SARAH CONNOR WE'RE TWINS H", "IM_A_FRIEND_OF_SARAH_CONNOR WERE_TWINS IDENT NEWLINE EOF"},
+        {"SARAH CONNOR x", "SARAH_CONNOR IDENT NEWLINE EOF"},
+        /* shared first words stay disjoint */
+        {"I'M A COP YOU IDIOT(T, T{1})",
+         "IM_A_COP_YOU_IDIOT LPAREN IDENT COMMA IDENT LBRACE INT RBRACE RPAREN NEWLINE EOF"},
+        {"a I'M AN OBSOLETE DESIGN b I'M OLD NOT OBSOLETE c", "IDENT IM_AN_OBSOLETE_DESIGN IDENT IM_OLD_NOT_OBSOLETE IDENT NEWLINE EOF"},
+        {"IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b", "IF_IT_BLEEDS IDENT WE_CAN_KILL_IT IDENT BULLSHIT IDENT NEWLINE EOF"},
+        /* partial phrases are identifiers (legacy names keep working) */
+        {"LIVING TISSUE SEPARATED AT CRUSH YOUR HEAR THE IF fn ME",
+         "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        /* attributes and the M5 intrinsics are TK_INTRINSIC; `...` one token */
+        {"@packed\n@align(8)\n@align_of(T) @offset_of(T, a.b)",
+         "INTRINSIC NEWLINE INTRINSIC LPAREN INT RPAREN NEWLINE INTRINSIC LPAREN IDENT RPAREN INTRINSIC LPAREN IDENT "
+         "COMMA IDENT DOT IDENT RPAREN NEWLINE EOF"},
+        {"fn(i32, ...) void", "IDENT LPAREN IDENT COMMA ELLIPSIS RPAREN IDENT NEWLINE EOF"},
+        {"Point{x: 1, y: 2}.x", "IDENT LBRACE IDENT COLON INT COMMA IDENT COLON INT RBRACE DOT IDENT NEWLINE EOF"},
+        /* a type-declaration phrase at a line start ends an unclosed bracket */
+        {"f(1\nI'M A CYBERNETIC ORGANISM P", "IDENT LPAREN INT NEWLINE IM_A_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
+        {"{1,\nLIVING TISSUE OVER A METAL ENDOSKELETON", "LBRACE INT COMMA NEWLINE LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON NEWLINE EOF"},
+        {"(a\nCRUSH YOUR ENEMIES E", "LPAREN IDENT NEWLINE CRUSH_YOUR_ENEMIES IDENT NEWLINE EOF"},
+        {"[a\nIF I'M NOT ME THEN WHO THE HELL AM I T: u8", "LBRACKET IDENT NEWLINE IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I IDENT COLON IDENT NEWLINE EOF"},
+        {"(a\nI'M A FRIEND OF SARAH CONNOR WE'RE TWINS H", "LPAREN IDENT NEWLINE IM_A_FRIEND_OF_SARAH_CONNOR WERE_TWINS IDENT NEWLINE EOF"},
+        /* enum member lines: CHILL and BULLSHIT are soft keywords */
+        {"CHILL\nBULLSHIT YOU SET US UP 3\nGET\nKNOCK", "CHILL NEWLINE BULLSHIT YOU_SET_US_UP INT NEWLINE IDENT NEWLINE IDENT NEWLINE EOF"},
+    };
+    Compiler c;
+    size_t i;
+    new_compiler(&c);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) CHECK_STR(ts, lex_kinds(&c, cases[i].src), cases[i].kinds);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    /* word spans of the two-phrase line, for the parser's E0199 / name slot */
+    {
+        Token *v = lex_all(&c, add_src(&c, "I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE"));
+        CHECK(ts, vec_len(v) >= 3 && v[0].nwords == 6 && v[1].nwords == 4 && v[2].kind == TK_IDENT);
+        CHECK(ts, v[1].span.lo == 29 && v[1].span.hi == 54 && v[2].span.lo == 55);
+    }
+    /* a partial apostrophe phrase is E0006 with the M5 phrase suggested */
+    {
+        Token *v = lex_all(&c, add_src(&c, "WE'RE TWIN U"));
+        const Diagnostic *d = find_diag(&c, DIAG_E0006);
+        CHECK(ts, v[0].kind == TK_ERROR && d != NULL);
+        CHECK(ts, d && vec_len(d->fixits) == 1 && strcmp(d->fixits[0].replacement, "WE'RE TWINS") == 0);
+    }
+    compiler_free(&c);
+    /* re-split: the M5 phrases starting with an identifier word re-split
+     * into identifiers (legacy atom lists); I'M / WE'RE are E0011 */
+    new_compiler(&c);
+    {
+        Token *v = lex_all(&c, add_src(&c, "CRUSH YOUR ENEMIES"));
+        size_t n = 0;
+        Token *w = lex_resplit(&c, &v[0], &n);
+        CHECK(ts, n == 3 && w[0].kind == TK_IDENT && w[2].kind == TK_IDENT && strcmp(w[2].v.s, "ENEMIES") == 0);
+        CHECK(ts, !diag_has_errors(&c.diag));
+        v = lex_all(&c, add_src(&c, "WE'RE TWINS"));
+        w = lex_resplit(&c, &v[0], &n);
+        CHECK(ts, n == 2 && w[0].kind == TK_ERROR && w[1].kind == TK_IDENT && find_diag(&c, DIAG_E0011) != NULL);
+    }
+    compiler_free(&c);
+}
+
 static void test_brackets_m2(TestState *ts) {
     Compiler c;
     new_compiler(&c);
@@ -1728,6 +1812,7 @@ int main(int argc, char **argv) {
     test_floats(&ts);
     test_m3_phrases(&ts);
     test_m4_phrases(&ts);
+    test_m5_phrases(&ts);
     test_char_literals(&ts);
     test_intrinsics(&ts);
     test_strings(&ts);

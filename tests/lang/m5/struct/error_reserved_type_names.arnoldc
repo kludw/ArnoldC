@@ -1,0 +1,38 @@
+// A type cannot be declared under a name that type position never reads as
+// a name (E0220, like the builtin type names): the qualifier words `const`
+// and `volatile`, the soft keywords CHILL and BULLSHIT, and the C interop
+// type names reserved for M6 (`c_int`, ...). Members named CHILL and
+// BULLSHIT stay fine. One error each: the uses of a refused name report
+// what the parser sees there.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM CHILL
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES BULLSHIT
+    CHILL
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+WE'RE TWINS const
+    HEY CHRISTMAS TREE y: i32
+SEPARATED AT BIRTH
+
+IF I'M NOT ME THEN WHO THE HELL AM I volatile: i32
+
+I'M A CYBERNETIC ORGANISM c_int
+    HEY CHRISTMAS TREE z: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Fine
+    CHILL
+    BULLSHIT
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+TALK TO THE HAND Fine.BULLSHIT
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0220 @8 "`CHILL` cannot name a type"
+// EXPECT-ERROR E0220 @12 "`BULLSHIT` cannot name a type"
+// EXPECT-ERROR E0220 @16 "`const` cannot name a type"
+// EXPECT-ERROR E0220 @20 "`volatile` cannot name a type"
+// EXPECT-ERROR E0220 @22 "`c_int` cannot name a type"

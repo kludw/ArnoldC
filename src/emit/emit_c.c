@@ -86,10 +86,43 @@
  *              definition), so the order of the globals does not matter.
  *   checks     LS_CHECK -> ar_chk_index_s / _u, ar_chk_slice, ar_chk_null
  *              with the operator's line and column; heap LS_ALLOC ->
- *              ar_alloc / ar_alloc_s / ar_alloc_u, LS_FREE -> ar_free.
+ *              ar_alloc / ar_alloc_s / ar_alloc_u (M5: with _Alignof
+ *              the element type), LS_FREE -> ar_free.
  *   printing   LS_PRINT_PTR ar_write_ptr, LS_PRINT_BYTES ar_write_bytes of a
  *              str copied into a block-local `a_sv`.
  *   main       a main with `args: []str` is called with ar_args().
+ *
+ * M5 (lir.h "M5 LOWERING CONTRACT"; types spelled by emit_types.c):
+ *   fields     a load or store through an address chain containing a field
+ *              is written as ONE C lvalue path, `v_s.f_a.a[i].f_y`,
+ *              `(p)->f_x` (emit_path, iterative), so no address of an
+ *              @packed member is ever formed (-Waddress-of-packed-member,
+ *              UBSan alignment) and a 10^4-step member chain costs no C
+ *              stack; `&s.x` is `(&v_s.f_x)`; a field of a record value is
+ *              `((v).f_x)`. Anonymous members' fields are named directly.
+ *   records    copied, passed and returned as C structs; literals are
+ *              compound literals with designators of the named (leaf)
+ *              fields, `((t___5Point){ .f_x = 1, .f_y = 2 })`, constant ones
+ *              in a global's initialiser bare braces without their zero
+ *              fields; a zero record is `{ .f_<first leaf path> = 0 }` (a
+ *              union's largest member), which no -Wmissing-braces rejects.
+ *              Aggregates nested 64 levels or more BY VALUE (arrays and
+ *              records in any mix, agg_nesting) are zeroed and copied byte
+ *              by byte as M4 deep arrays; a record larger than
+ *              EMIT_INPLACE_MIN_BYTES assigned from @PLAIN ZERO or a
+ *              literal is built in place like M4's large arrays (its
+ *              non-constant values first, then zero bytes, then one store
+ *              per field), so no second copy lives on the stack.
+ *   fn values  a function is its C name; calls through a value are
+ *              `(callee)(args)`; comparisons, truth tests and the null
+ *              check (ar_chk_fn) use `(uint64_t)(uintptr_t)(f)` (gcc's
+ *              -Waddress rejects `f == 0` for a designator); fn <-> *void
+ *              is `((void *)(uintptr_t)(f))` / `((t_F9)(uintptr_t)(p))`:
+ *              ISO C has no direct cast between function and object
+ *              pointers, -Wpedantic accepts the integer route.
+ *   order      prototypes come before the globals when an initialiser names
+ *              a function (dispatch tables), else after them as in M4.
+ *   align      @align(n) objects are declared `_Alignas(n)`.
  */
 #include "emit/emit.h"
 
@@ -124,6 +157,7 @@ const char *ltype_c_name(LType t) {
     case LT_F64: return "double";
     case LT_PTR: return "void *";
     case LT_AGG: break; /* M4: no single C name; emit_c_type(sty) (emit.h) */
+    case LT_FN: break;  /* M5: no single C name; emit_c_type(sty) (emit.h) */
     case LT_COUNT_: break;
     }
     return "void";
@@ -140,6 +174,8 @@ typedef struct Emitter {
     Map ctypes;           /* const Type* -> its C spelling (emit_c_type) */
     StrBuf *strtab;       /* file-scope byte arrays of long string literals */
     unsigned nstr;        /* a_s<k> counter */
+    /* M5 */
+    Map nesting;          /* const Type* -> 1 + agg_nesting (memo) */
 } Emitter;
 
 static void ice(Emitter *E, Span span, const char *what) {
@@ -168,7 +204,7 @@ static const char *sty_c(Emitter *E, const Type *t) {
 /* The C type of a value of LType t (sty: its sema type, needed for LT_PTR
  * and LT_AGG). */
 static const char *val_c(Emitter *E, LType t, const Type *sty) {
-    if (t == LT_PTR || t == LT_AGG) return sty_c(E, sty);
+    if (t == LT_PTR || t == LT_AGG || t == LT_FN) return sty_c(E, sty);
     return ltype_c_name(t);
 }
 
@@ -180,17 +216,78 @@ static const char *val_c(Emitter *E, LType t, const Type *sty) {
  * passed or returned by value, can still exceed the C compiler's limits.) */
 #define DEEP_ARRAY_NESTING 64u
 
-/* Is a value of this type a deeply nested array (see DEEP_ARRAY_NESTING),
- * copied with ar_copy_bytes and zeroed from a zero object? */
-static bool deep_array(LType t, const Type *sty) {
-    const Type *u = type_unqual(sty);
-    unsigned depth = 0;
-    if (t != LT_AGG) return false;
-    while (u && u->kind == TY_ARRAY && depth < DEEP_ARRAY_NESTING) {
-        depth++;
-        u = type_unqual(u->elem);
+/* M5: how deeply aggregates nest BY VALUE in t (0 for scalars, pointers,
+ * fn values; 1 for slices and str; 1 + the deepest member for arrays and
+ * records, anonymous members included), capped at DEEP_ARRAY_NESTING.
+ * Iterative post-order with a memo: a chain of 10^4 records nested by value
+ * costs one walk. */
+static unsigned agg_nesting(Emitter *E, const Type *t) {
+    typedef struct Fr {
+        const Type *u;
+        uint32_t next;
+        unsigned best;
+    } Fr;
+    Fr *stack = NULL;
+    Arena *a = &E->c->arena;
+    const Type *u = type_unqual(t);
+    void *v;
+    unsigned result = 0;
+    if (!u) return 0;
+    if (u->kind == TY_SLICE || u->kind == TY_STR) return 1;
+    if (u->kind != TY_ARRAY && !type_is_record(u)) return 0;
+    if (map_get_ex(&E->nesting, u, &v)) return (unsigned)((uintptr_t)v - 1);
+    {
+        Fr fr;
+        fr.u = u;
+        fr.next = 0;
+        fr.best = 0;
+        vec_push(a, stack, fr);
     }
-    return depth >= DEEP_ARRAY_NESTING;
+    while (vec_len(stack)) {
+        Fr *top = &stack[vec_len(stack) - 1];
+        uint32_t nkids = top->u->kind == TY_ARRAY ? 1u : (top->u->rec ? top->u->rec->nfields : 0u);
+        if (top->next < nkids && top->best + 1 < DEEP_ARRAY_NESTING) {
+            const Type *k = type_unqual(top->u->kind == TY_ARRAY ? top->u->elem : top->u->rec->fields[top->next].type);
+            top->next++;
+            if (!k) continue;
+            if (k->kind == TY_SLICE || k->kind == TY_STR) {
+                if (top->best < 1) top->best = 1;
+            } else if (k->kind == TY_ARRAY || type_is_record(k)) {
+                if (map_get_ex(&E->nesting, k, &v)) {
+                    unsigned d = (unsigned)((uintptr_t)v - 1);
+                    if (d > top->best) top->best = d;
+                } else {
+                    Fr fr;
+                    fr.u = k;
+                    fr.next = 0;
+                    fr.best = 0;
+                    vec_push(a, stack, fr);
+                }
+            }
+            continue;
+        }
+        {
+            unsigned d = top->best + 1 > DEEP_ARRAY_NESTING ? DEEP_ARRAY_NESTING : top->best + 1;
+            const Type *done = top->u;
+            map_put(&E->nesting, done, (void *)(uintptr_t)(d + 1));
+            vec_truncate(stack, vec_len(stack) - 1);
+            if (vec_len(stack)) {
+                Fr *parent = &stack[vec_len(stack) - 1];
+                if (d > parent->best) parent->best = d;
+            } else {
+                result = d;
+            }
+        }
+    }
+    return result;
+}
+
+/* Is a value of this type a deeply nested aggregate (see DEEP_ARRAY_NESTING;
+ * M4: arrays, M5: records and arrays nested by value in any mix), copied
+ * with ar_copy_bytes and zeroed from a zero object? */
+static bool deep_array(Emitter *E, LType t, const Type *sty) {
+    if (t != LT_AGG) return false;
+    return agg_nesting(E, sty) >= DEEP_ARRAY_NESTING;
 }
 
 /* The zero initialiser of an aggregate. */
@@ -198,6 +295,44 @@ static const char *agg_zero(Emitter *E, const Type *sty) {
     (void)E;
     (void)sty;
     return "{0}";
+}
+
+/* M5: the zero initialiser of a record as ONE designated leaf,
+ * `{ .f_a.a[0].f_y = 0 }`: every other member is then zero-initialised, and
+ * no compiler's -Wmissing-braces looks at designated initialisers. The
+ * leaf: a struct's first member, a union's largest (so every byte of the
+ * union is zero), an anonymous member's first leaf (C11 designates it
+ * directly), an array's first element, a slice's / str's .ptr; scalars,
+ * pointers, enums and fn values end the path. Iterative; a path of more
+ * than DEEP_ARRAY_NESTING records falls back to `{0}`. */
+static void zero_designated(Emitter *E, const Type *rec) {
+    StrBuf path;
+    const Type *u = type_unqual(rec);
+    unsigned steps = 0;
+    strbuf_init(&path, &E->c->arena);
+    while (u && steps++ < DEEP_ARRAY_NESTING) {
+        if (type_is_record(u) && u->rec && u->rec->nfields) {
+            const Field *pick = &u->rec->fields[0];
+            uint32_t k;
+            if (u->kind == TY_UNION)
+                for (k = 1; k < u->rec->nfields; k++)
+                    if (type_unqual(u->rec->fields[k].type)->size > type_unqual(pick->type)->size)
+                        pick = &u->rec->fields[k];
+            if (pick->name) strbuf_printf(&path, ".%s", mangle_field(&E->c->arena, pick->name));
+            u = type_unqual(pick->type);
+            continue;
+        }
+        if (u->kind == TY_ARRAY) {
+            strbuf_puts(&path, ".a[0]");
+            u = type_unqual(u->elem);
+            continue;
+        }
+        if (u->kind == TY_SLICE || u->kind == TY_STR) strbuf_puts(&path, ".ptr");
+        if (path.len == 0) break;
+        strbuf_printf(E->out, "{ %s = 0 }", strbuf_cstr(&path));
+        return;
+    }
+    strbuf_puts(E->out, "{0}");
 }
 
 /* The FULLY BRACED zero initialiser of an aggregate inside a compound
@@ -217,12 +352,19 @@ static void emit_full_zero(Emitter *E, const Type *sty) {
         depth++;
         u = type_unqual(u->elem);
     }
-    if (depth == 0 || depth >= DEEP_ARRAY_NESTING) {
+    if (depth >= DEEP_ARRAY_NESTING) {
         strbuf_puts(E->out, agg_zero(E, sty));
         return;
     }
+    if (depth == 0) {
+        /* M5: a record value: one designated zero leaf (zero_designated) */
+        if (type_is_record(u)) zero_designated(E, u);
+        else strbuf_puts(E->out, agg_zero(E, sty));
+        return;
+    }
     for (i = 0; i < depth; i++) strbuf_puts(E->out, "{{");
-    strbuf_puts(E->out, u && (u->kind == TY_SLICE || u->kind == TY_STR) ? "{0}" : "0");
+    if (type_is_record(u)) zero_designated(E, u);
+    else strbuf_puts(E->out, u && (u->kind == TY_SLICE || u->kind == TY_STR) ? "{0}" : "0");
     for (i = 0; i < depth; i++) strbuf_puts(E->out, "}}");
 }
 
@@ -370,6 +512,10 @@ static void emit_fimm(Emitter *E, LType t, double v, bool const_ctx) {
 static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e);
 static void emit_m4_expr(Emitter *E, const LFunc *f, const LExpr *e);
 static void emit_ptr_conv(Emitter *E, const LFunc *f, const LExpr *e);
+static void emit_m5_expr(Emitter *E, const LFunc *f, const LExpr *e);
+static void emit_fn_bits(Emitter *E, const LFunc *f, const LExpr *e);
+static bool path_has_field(const LExpr *e);
+static void emit_path(Emitter *E, const LFunc *f, const LExpr *addr, bool want_addr);
 
 /* `x != 0` for an integer x, as ar_nz((uint64_t)(x)) (arnold_rt_api.h:
  * gcc's -Wtautological-compare would reject `(x | 6) != 0`). */
@@ -388,6 +534,13 @@ static void emit_truth(Emitter *E, const LFunc *f, const LExpr *e) {
     }
     if (e && ltype_is_int(e->type)) {
         emit_nz(E, f, e);
+        return;
+    }
+    if (e && e->type == LT_FN) {
+        /* M5: never `f != 0` (gcc -Waddress on a function designator) */
+        strbuf_puts(E->out, "ar_nz(");
+        emit_fn_bits(E, f, e);
+        strbuf_push(E->out, ')');
         return;
     }
     strbuf_push(E->out, '(');
@@ -420,6 +573,17 @@ static bool emit_compare(Emitter *E, const LFunc *f, const LExpr *e) {
         emit_expr(E, f, e->bin.a);
         strbuf_puts(E->out, ", (double)");
         emit_expr(E, f, e->bin.b);
+        strbuf_push(E->out, ')');
+        return true;
+    }
+    if (ot == LT_FN) {
+        /* M5: fn values compared as their addresses (uintptr_t: ISO C
+         * converts any pointer to an integer; gcc's -Waddress would reject
+         * `a___1f == 0` for a function designator) */
+        strbuf_printf(E->out, "ar_%s_u(", name);
+        emit_fn_bits(E, f, e->bin.a);
+        strbuf_puts(E->out, ", ");
+        emit_fn_bits(E, f, e->bin.b);
         strbuf_push(E->out, ')');
         return true;
     }
@@ -556,6 +720,9 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         return;
     }
     switch (e->kind) {
+    case LE_FIELD_ADDR: case LE_RECORD_LIT: case LE_FUNC:
+        emit_m5_expr(E, f, e); /* M5 */
+        return;
     case LE_INT:
         emit_imm(E, e->type, e->imm);
         return;
@@ -613,6 +780,29 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         emit_binary(E, f, e);
         return;
     case LE_CONV:
+        if (e->type == LT_FN || (e->conv.a && e->conv.a->type == LT_FN)) {
+            /* M5: fn <-> *void through uintptr_t ('F' / 'G': ISO C has no
+             * cast between function and object pointers), fn -> bool */
+            if (e->type == LT_BOOL) {
+                strbuf_puts(E->out, "ar_nz(");
+                emit_fn_bits(E, f, e->conv.a);
+                strbuf_push(E->out, ')');
+            } else if (e->type == LT_PTR) {
+                strbuf_printf(E->out, "((%s)(uintptr_t)(", sty_c(E, e->sty));
+                emit_expr(E, f, e->conv.a);
+                strbuf_puts(E->out, "))");
+            } else if (e->type == LT_FN && e->conv.a && e->conv.a->type == LT_PTR) {
+                strbuf_printf(E->out, "((%s)(uintptr_t)(", sty_c(E, e->sty));
+                emit_expr(E, f, e->conv.a);
+                strbuf_puts(E->out, "))");
+            } else if (e->type == LT_FN && e->conv.a && e->conv.a->type == LT_FN) {
+                emit_expr(E, f, e->conv.a); /* identity */
+            } else {
+                ice(E, span_none(), "unsupported function value conversion");
+                strbuf_puts(E->out, "0");
+            }
+            return;
+        }
         if (e->type == LT_PTR || (e->conv.a && e->conv.a->type == LT_PTR && e->type != LT_BOOL)) {
             emit_ptr_conv(E, f, e);
             return;
@@ -728,6 +918,12 @@ static bool const_zero(const LExpr *e) {
     case LE_ZERO: return true;
     case LE_INT: return e->imm == 0;
     case LE_ARRAY_LIT: return vec_len(e->array_lit.elems) == 0;
+    case LE_RECORD_LIT: { /* M5: every init zero (bounded: literal nesting) */
+        size_t i;
+        for (i = 0; i < vec_len(e->record_lit.inits); i++)
+            if (!const_zero(e->record_lit.inits[i].value)) return false;
+        return true;
+    }
     case LE_STRLIT: return e->type == LT_AGG && e->strlit.len == 0 && type_is_array(type_unqual(e->sty));
     default: return false;
     }
@@ -860,14 +1056,41 @@ static void emit_m4_expr(Emitter *E, const LFunc *f, const LExpr *e) {
         strbuf_push(E->out, ')');
         return;
     case LE_LOAD:
+        if (e->type == LT_BOOL) {
+            /* M5: a bool in memory is read as its byte, any nonzero byte is
+             * true: a union member written as another type (or memory
+             * reached through a cast pointer, or a record copied from
+             * either) may hold a byte other than 0 or 1, which a C `bool`
+             * load must never see (a trap value; UBSan -fsanitize=bool) */
+            strbuf_printf(E->out, "(*(const %sunsigned char *)", e->load.volatile_ ? "volatile " : "");
+            if (path_has_field(e->load.p)) emit_path(E, f, e->load.p, true);
+            else emit_expr(E, f, e->load.p);
+            strbuf_puts(E->out, " != 0)");
+            return;
+        }
+        if (path_has_field(e->load.p)) {
+            /* M5: a field's lvalue path (never the address of a packed
+             * member: lir.h "unaligned") */
+            strbuf_push(E->out, '(');
+            emit_path(E, f, e->load.p, false);
+            strbuf_push(E->out, ')');
+            return;
+        }
         strbuf_puts(E->out, "(*");
         emit_expr(E, f, e->load.p);
         strbuf_push(E->out, ')');
         return;
     case LE_FIELD:
+        if (e->field.which == LFIELD_RECORD) { /* M5: a field of a record value */
+            strbuf_puts(E->out, "((");
+            emit_expr(E, f, e->field.agg);
+            strbuf_printf(E->out, ").%s)",
+                          mangle_field(&E->c->arena, e->field.rfield && e->field.rfield->name ? e->field.rfield->name : ""));
+            return;
+        }
         strbuf_push(E->out, '(');
         emit_expr(E, f, e->field.agg);
-        strbuf_puts(E->out, e->field.which == LFIELD_PTR ? ".ptr)" : ".len)");
+            strbuf_puts(E->out, e->field.which == LFIELD_PTR ? ".ptr)" : ".len)");
         return;
     case LE_MAKE_SLICE:
         open_compound(E, e->sty);
@@ -884,7 +1107,7 @@ static void emit_m4_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             if (E->const_ctx) strbuf_puts(E->out, agg_zero(E, e->sty));
             else emit_full_zero(E, e->sty);
             close_compound(E);
-        } else if (e->type == LT_PTR) {
+        } else if (e->type == LT_PTR || e->type == LT_FN) { /* M5: the null fn */
             if (E->const_ctx) strbuf_puts(E->out, "0");
             else strbuf_printf(E->out, "((%s)0)", sty_c(E, e->sty));
         } else if (ltype_is_float(e->type)) {
@@ -929,6 +1152,190 @@ static void emit_m4_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             strbuf_puts(E->out, "}}");
         }
         close_compound(E);
+        return;
+    default:
+        break;
+    }
+    ice(E, span_none(), "unexpected expression kind");
+    strbuf_puts(E->out, "0");
+}
+
+/* ---- M5: field paths, record literals, fn values ------------------------------- */
+
+/* A node of an address chain printed as one C path (lir.h "unaligned"). */
+static bool path_node(const LExpr *e) {
+    return e && (e->kind == LE_FIELD_ADDR || e->kind == LE_ARRAY_ELEMS || (e->kind == LE_PTR_ADD && !e->ptr_add.nullable));
+}
+
+static const LExpr *path_child(const LExpr *e) {
+    return e->kind == LE_FIELD_ADDR ? e->field_addr.p : e->kind == LE_ARRAY_ELEMS ? e->un.a : e->ptr_add.p;
+}
+
+/* Does the address chain e contain a record field (then loads and stores
+ * through it are written as C lvalue paths)? Iterative. */
+static bool path_has_field(const LExpr *e) {
+    for (; path_node(e); e = path_child(e))
+        if (e->kind == LE_FIELD_ADDR) return true;
+    return false;
+}
+
+/* M5: is the object at address chain `addr` "anchored": a named variable
+ * (or temp) or a subobject of one reached without a union member? Two
+ * anchored objects of one aggregate type are identical or disjoint; an
+ * object reached through a pointer value (which a cast may point anywhere)
+ * or through a union member (anonymous members crossed count: they may
+ * hide one) may partially overlap another. Iterative. */
+static bool path_anchored(const LExpr *addr) {
+    for (; path_node(addr); addr = path_child(addr)) {
+        if (addr->kind == LE_FIELD_ADDR) {
+            const Field *fl = addr->field_addr.field;
+            const Type *in = addr->field_addr.p ? type_unqual(type_pointee(addr->field_addr.p->sty)) : NULL;
+            if (!fl || !fl->record || type_unqual(fl->record)->kind == TY_UNION || type_unqual(fl->record) != in)
+                return false;
+        }
+    }
+    return addr && addr->kind == LE_ADDR;
+}
+
+/* M5: may `*dst = value` copy between partially overlapping objects (C11
+ * 6.5.16.1p3: undefined unless the overlap is exact)? Only for an
+ * aggregate read from memory (not a temp, literal or call result) where
+ * the two sides are not both anchored (path_anchored). */
+static bool agg_store_may_overlap(const LExpr *dst, const LExpr *value) {
+    if (!dst || !value || value->type != LT_AGG) return false;
+    if (value->kind == LE_LOAD) return !(path_anchored(value->load.p) && path_anchored(dst));
+    if (value->kind == LE_LOCAL || value->kind == LE_GLOBAL) return !path_anchored(dst);
+    return false;
+}
+
+/* What the text written so far denotes: a pointer value, an lvalue whose
+ * address is the current address, or an array member `X.a` whose decay is
+ * the current address. */
+typedef enum PathState { PS_PTR, PS_LV, PS_ARR } PathState;
+
+/* The C path of the address chain `addr`: its lvalue `*addr` (want_addr
+ * false) or the address itself. Fields are `.f_x` / `->f_x`, array
+ * elements `.a[i]`, so `(p)->f_a.f_b.a[i]` never forms the address of an
+ * (@packed) member; a whole variable at the base is named directly
+ * (`v_s.f_x`). Iterative: the prefixes are written outermost first, then
+ * the base, then the suffixes innermost first. */
+static void emit_path(Emitter *E, const LFunc *f, const LExpr *addr, bool want_addr) {
+    Arena *a = &E->c->arena;
+    const LExpr **nodes = NULL; /* outermost first */
+    PathState *before = NULL;   /* the state below each node */
+    const LExpr *base = addr;
+    PathState st;
+    size_t k, n;
+    while (path_node(base)) {
+        vec_push(a, nodes, base);
+        base = path_child(base);
+    }
+    n = vec_len(nodes);
+    st = base->kind == LE_ADDR ? PS_LV : PS_PTR;
+    for (k = 0; k < n; k++) vec_push(a, before, PS_PTR);
+    for (k = n; k > 0; k--) {
+        const LExpr *x = nodes[k - 1];
+        before[k - 1] = st;
+        if (x->kind == LE_FIELD_ADDR) st = PS_LV;
+        else if (x->kind == LE_ARRAY_ELEMS) st = PS_ARR;
+        else st = (st == PS_ARR && !x->ptr_add.sub) ? PS_LV : PS_PTR;
+    }
+    /* prefixes: the final form's, then each node's from the top down */
+    if (want_addr) strbuf_puts(E->out, st == PS_LV ? "(&" : st == PS_ARR ? "(" : "");
+    else if (st == PS_PTR) strbuf_puts(E->out, "(*");
+    for (k = 0; k < n; k++) {
+        const LExpr *x = nodes[k];
+        PathState b = before[k];
+        if (x->kind == LE_PTR_ADD) {
+            if (b == PS_PTR) strbuf_push(E->out, '(');
+            else if (b == PS_LV) strbuf_puts(E->out, "(&");
+            else if (x->ptr_add.sub) strbuf_puts(E->out, "(&");
+        } else if (b == PS_PTR) {
+            strbuf_push(E->out, '(');
+        }
+    }
+    /* the base */
+    if (base->kind == LE_ADDR) {
+        if (base->addr.base == LADDR_LOCAL) strbuf_puts(E->out, local_c_name(E, f, base->addr.id));
+        else if (base->addr.base == LADDR_GLOBAL) strbuf_puts(E->out, global_c_name(E, base->addr.id));
+        else strbuf_printf(E->out, "a_t%u", (unsigned)base->addr.id);
+    } else {
+        emit_expr(E, f, base);
+    }
+    /* suffixes from the bottom up */
+    for (k = n; k > 0; k--) {
+        const LExpr *x = nodes[k - 1];
+        PathState b = before[k - 1];
+        if (x->kind == LE_FIELD_ADDR) {
+            const char *fn = mangle_field(a, x->field_addr.field && x->field_addr.field->name ? x->field_addr.field->name : "");
+            if (b == PS_PTR) strbuf_printf(E->out, ")->%s", fn);
+            else if (b == PS_ARR) strbuf_printf(E->out, "[0].%s", fn);
+            else strbuf_printf(E->out, ".%s", fn);
+        } else if (x->kind == LE_ARRAY_ELEMS) {
+            if (b == PS_PTR) strbuf_puts(E->out, ")->a");
+            else if (b == PS_ARR) strbuf_puts(E->out, "[0].a");
+            else strbuf_puts(E->out, ".a");
+        } else if (b == PS_ARR && !x->ptr_add.sub) {
+            strbuf_push(E->out, '[');
+            emit_expr(E, f, x->ptr_add.i);
+            strbuf_push(E->out, ']');
+        } else {
+            if (b == PS_ARR) strbuf_puts(E->out, "[0]");
+            strbuf_puts(E->out, x->ptr_add.sub ? " - " : " + ");
+            emit_expr(E, f, x->ptr_add.i);
+            strbuf_push(E->out, ')');
+        }
+    }
+    if (want_addr) strbuf_puts(E->out, st == PS_PTR ? "" : ")");
+    else if (st == PS_PTR) strbuf_push(E->out, ')');
+    else if (st == PS_ARR) strbuf_puts(E->out, "[0]");
+}
+
+/* The address of a fn value as an integer, `(uint64_t)(uintptr_t)(f)`:
+ * comparisons and truth tests of fn values go through it (C converts any
+ * pointer to an integer; a function designator compared with 0 trips gcc's
+ * -Waddress). */
+static void emit_fn_bits(Emitter *E, const LFunc *f, const LExpr *e) {
+    strbuf_puts(E->out, "(uint64_t)(uintptr_t)(");
+    emit_expr(E, f, e);
+    strbuf_push(E->out, ')');
+}
+
+/* `.f_x = v, ...` of a record literal: designators of the named fields,
+ * which C11 accepts for fields of anonymous members too. In a constant
+ * initialiser, zero values are left out. */
+static void emit_record_inits(Emitter *E, const LFunc *f, const LExpr *e) {
+    size_t i, written = 0;
+    for (i = 0; i < vec_len(e->record_lit.inits); i++) {
+        const LRecordInit *ri = &e->record_lit.inits[i];
+        if (E->const_ctx && const_zero(ri->value)) continue;
+        strbuf_puts(E->out, written == 0 ? "{ " : written % 8 == 0 ? ",\n    " : ", ");
+        strbuf_printf(E->out, ".%s = ", mangle_field(&E->c->arena, ri->field && ri->field->name ? ri->field->name : ""));
+        emit_expr(E, f, ri->value);
+        written++;
+    }
+    if (written) strbuf_puts(E->out, " }");
+    else if (E->const_ctx) strbuf_puts(E->out, agg_zero(E, e->sty));
+    else zero_designated(E, e->sty);
+}
+
+static void emit_m5_expr(Emitter *E, const LFunc *f, const LExpr *e) {
+    switch (e->kind) {
+    case LE_FIELD_ADDR:
+        emit_path(E, f, e, true);
+        return;
+    case LE_RECORD_LIT:
+        open_compound(E, e->sty);
+        emit_record_inits(E, f, e);
+        close_compound(E);
+        return;
+    case LE_FUNC:
+        if (!e->func.fn) {
+            ice(E, span_none(), "function value without its function");
+            strbuf_puts(E->out, "0");
+            return;
+        }
+        strbuf_puts(E->out, func_c_name(E, e->func.fn));
         return;
     default:
         break;
@@ -1109,9 +1516,45 @@ static bool inplace_value(const LExpr *v) {
     const Type *u;
     if (!v || v->type != LT_AGG) return false;
     u = type_unqual(v->sty);
+    /* M5: a large record from @PLAIN ZERO or a record literal */
+    if (type_is_record(u) && u->size > EMIT_INPLACE_MIN_BYTES) return v->kind == LE_ZERO || v->kind == LE_RECORD_LIT;
     if (!type_is_array(u) || u->size <= EMIT_INPLACE_MIN_BYTES) return false;
     if (v->kind == LE_ZERO || v->kind == LE_STRLIT) return true;
     return v->kind == LE_ARRAY_LIT && inplace_ok(v, 0);
+}
+
+/* M5: a record literal in place: its non-constant values into a_e<k>
+ * (store == false), then `dst.f_x = ...` for every nonzero one (store ==
+ * true; a [N]u8 string literal is copied byte-wise). The inits are pure and
+ * flat (leaf designators, lir.h "literals"). */
+static void inplace_record(Emitter *E, const LFunc *f, const LExpr *e, const char *dst, bool vol, bool store) {
+    size_t i;
+    unsigned k = 0;
+    for (i = 0; i < vec_len(e->record_lit.inits); i++) {
+        const LRecordInit *ri = &e->record_lit.inits[i];
+        const LExpr *x = ri->value;
+        const char *sub = arena_printf(&E->c->arena, "%s.%s", dst,
+                                       mangle_field(&E->c->arena, ri->field && ri->field->name ? ri->field->name : ""));
+        if (!inplace_const_leaf(x)) {
+            if (store) strbuf_printf(E->out, "    %s = a_e%u;\n", sub, k);
+            else {
+                strbuf_printf(E->out, "    %s a_e%u = ", val_c(E, x->type, x->sty), k);
+                emit_expr(E, f, x);
+                strbuf_puts(E->out, ";\n");
+            }
+            k++;
+        } else if (!store || const_zero(x)) {
+            continue;
+        } else if (x->kind == LE_STRLIT && x->type == LT_AGG && type_is_array(type_unqual(x->sty))) {
+            strbuf_printf(E->out, "    ar_copy_bytes%s(%s.a, ", vol ? "_v" : "", sub);
+            emit_str_bytes(E, x->strlit.bytes, x->strlit.len);
+            strbuf_printf(E->out, ", %zuu);\n", x->strlit.len);
+        } else {
+            strbuf_printf(E->out, "    %s = ", sub);
+            emit_expr(E, f, x);
+            strbuf_puts(E->out, ";\n");
+        }
+    }
 }
 
 /* `dst = value` for an inplace_value (dst: an lvalue's C text). */
@@ -1120,6 +1563,7 @@ static void emit_inplace(Emitter *E, const LFunc *f, const char *dst, bool vol, 
     const char *T = sty_c(E, value->sty);
     strbuf_puts(E->out, "    {\n");
     if (value->kind == LE_ARRAY_LIT) inplace_eval(E, f, value, &k);
+    if (value->kind == LE_RECORD_LIT) inplace_record(E, f, value, dst, vol, false);
     strbuf_printf(E->out, "    ar_zero_bytes%s(&%s, sizeof(%s));\n", vol ? "_v" : "", dst, T);
     if (value->kind == LE_STRLIT && value->strlit.len) {
         strbuf_printf(E->out, "    ar_copy_bytes%s(%s.a, ", vol ? "_v" : "", dst);
@@ -1128,6 +1572,8 @@ static void emit_inplace(Emitter *E, const LFunc *f, const char *dst, bool vol, 
     } else if (value->kind == LE_ARRAY_LIT) {
         k = 0;
         inplace_store(E, f, value, dst, vol, &k);
+    } else if (value->kind == LE_RECORD_LIT) {
+        inplace_record(E, f, value, dst, vol, true);
     }
     strbuf_puts(E->out, "    }\n");
 }
@@ -1136,7 +1582,7 @@ static void emit_inplace(Emitter *E, const LFunc *f, const char *dst, bool vol, 
  * array or an inplace_value): emitted, true; else false. */
 static bool emit_agg_set(Emitter *E, const LFunc *f, const char *dst, bool vol, const LExpr *value) {
     if (!value) return false;
-    if (deep_array(value->type, value->sty)) {
+    if (deep_array(E, value->type, value->sty)) {
         emit_deep_copy(E, f, dst, vol, value);
         return true;
     }
@@ -1146,6 +1592,9 @@ static bool emit_agg_set(Emitter *E, const LFunc *f, const char *dst, bool vol, 
     }
     return false;
 }
+
+/* Does assigning this value need more than a C assignment (emit_agg_set)? */
+static bool big_agg_value(Emitter *E, const LExpr *v) { return v && (deep_array(E, v->type, v->sty) || inplace_value(v)); }
 
 /* LS_CHECK: an ar_chk_* call with the operator's position (§7). Indexes and
  * bounds travel as 64-bit values plus their signedness, so a negative index
@@ -1179,6 +1628,16 @@ static void emit_check(Emitter *E, const LFunc *f, const LStmt *s) {
         if (!a || a->type != LT_PTR) break;
         strbuf_puts(E->out, "    ar_chk_null(");
         emit_expr(E, f, a);
+        emit_pos_args(E, s->span, s->span);
+        strbuf_puts(E->out, ");\n");
+        return;
+    case LCHK_FN: /* M5: a function pointer is never converted to an object
+                     pointer (-Wpedantic): the runtime gets the test, made
+                     on the address as an integer (emit_fn_bits) */
+        if (!a || a->type != LT_FN) break;
+        strbuf_puts(E->out, "    ar_chk_fn(ar_nz(");
+        emit_fn_bits(E, f, a);
+        strbuf_puts(E->out, ")");
         emit_pos_args(E, s->span, s->span);
         strbuf_puts(E->out, ");\n");
         return;
@@ -1250,12 +1709,19 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
     case LS_CALL:
         strbuf_puts(E->out, "    ");
         if (s->call.dst) strbuf_printf(E->out, "a_t%u = ", (unsigned)s->call.dst);
-        if (!s->call.callee) {
+        if (s->call.callee_value) {
+            /* M5: through a function value (evaluated before the
+             * arguments by lowering; pure here) */
+            strbuf_push(E->out, '(');
+            emit_expr(E, f, s->call.callee_value);
+            strbuf_puts(E->out, ")(");
+        } else if (!s->call.callee) {
             ice(E, s->span, "call without a callee");
             strbuf_puts(E->out, "0;\n");
             return;
+        } else {
+            strbuf_printf(E->out, "%s(", func_c_name(E, s->call.callee));
         }
-        strbuf_printf(E->out, "%s(", func_c_name(E, s->call.callee));
         for (i = 0; i < vec_len(s->call.args); i++) {
             if (i) strbuf_puts(E->out, ", ");
             emit_expr(E, f, s->call.args[i]);
@@ -1349,7 +1815,36 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         return;
     /* M4 */
     case LS_STORE:
-        if (s->store.value && (deep_array(s->store.value->type, s->store.value->sty) || inplace_value(s->store.value))) {
+        if (agg_store_may_overlap(s->store.ptr, s->store.value) && !big_agg_value(E, s->store.value)) {
+            /* M5: the source may partially overlap the destination (union
+             * members of one object, records reached through pointers):
+             * C struct assignment between partially overlapping objects is
+             * undefined (C11 6.5.16.1p3; compilers lower it to memcpy), so
+             * the value goes through a temp first */
+            strbuf_printf(E->out, "    {\n    %s a_mv = ", sty_c(E, type_unqual(s->store.value->sty)));
+            emit_expr(E, f, s->store.value);
+            strbuf_puts(E->out, ";\n    ");
+            if (s->store.unaligned || path_has_field(s->store.ptr)) {
+                emit_path(E, f, s->store.ptr, false);
+            } else {
+                strbuf_puts(E->out, "*");
+                emit_expr(E, f, s->store.ptr);
+            }
+            strbuf_puts(E->out, " = a_mv;\n    }\n");
+            return;
+        }
+        if (s->store.unaligned || (path_has_field(s->store.ptr) && !big_agg_value(E, s->store.value))) {
+            /* M5: a field's lvalue path; inside an @packed record always
+             * (no address of a packed member is ever formed, so a_dp below
+             * is out: a plain assignment, the C compiler copies) */
+            strbuf_puts(E->out, "    ");
+            emit_path(E, f, s->store.ptr, false);
+            strbuf_puts(E->out, " = ");
+            emit_expr(E, f, s->store.value);
+            strbuf_puts(E->out, ";\n");
+            return;
+        }
+        if (s->store.value && (deep_array(E, s->store.value->type, s->store.value->sty) || inplace_value(s->store.value))) {
             /* the address once, into a_dp (the in-place form names dst
              * several times) */
             strbuf_printf(E->out, "    {\n    %s a_dp = ", sty_c(E, s->store.ptr->sty));
@@ -1378,18 +1873,18 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         strbuf_printf(E->out, "    a_t%u = (%s)", (unsigned)s->alloc.dst,
                       val_c(E, f->temp_types[s->alloc.dst], f->temp_stys[s->alloc.dst]));
         if (!s->alloc.count) {
-            strbuf_printf(E->out, "ar_alloc(1u, sizeof(%s)", elem);
+            strbuf_printf(E->out, "ar_alloc(1u, sizeof(%s), _Alignof(%s)", elem, elem);
         } else if (ltype_is_signed(ct)) {
             strbuf_puts(E->out, "ar_alloc_s((int64_t)");
             emit_expr(E, f, s->alloc.count);
-            strbuf_printf(E->out, ", sizeof(%s)", elem);
+            strbuf_printf(E->out, ", sizeof(%s), _Alignof(%s)", elem, elem);
         } else if (ltype_is_unsigned(ct)) {
             strbuf_puts(E->out, "ar_alloc_u((uint64_t)");
             emit_expr(E, f, s->alloc.count);
-            strbuf_printf(E->out, ", sizeof(%s)", elem);
+            strbuf_printf(E->out, ", sizeof(%s), _Alignof(%s)", elem, elem);
         } else {
             ice(E, s->span, "allocation count is not an integer");
-            strbuf_puts(E->out, "ar_alloc(1u, 1u");
+            strbuf_puts(E->out, "ar_alloc(1u, 1u, 1u");
         }
         emit_pos_args(E, s->span, s->span);
         strbuf_puts(E->out, ");\n");
@@ -1454,6 +1949,10 @@ static bool globals_take_addresses(const LProgram *p, Arena *a) {
             case LE_ARRAY_LIT:
                 for (k = 0; k < vec_len(e->array_lit.elems); k++) vec_push(a, stack, e->array_lit.elems[k]);
                 break;
+            case LE_RECORD_LIT: /* M5 */
+                for (k = 0; k < vec_len(e->record_lit.inits); k++) vec_push(a, stack, e->record_lit.inits[k].value);
+                break;
+            case LE_FIELD_ADDR: vec_push(a, stack, e->field_addr.p); break; /* M5 */
             default: break;
             }
         }
@@ -1461,8 +1960,32 @@ static bool globals_take_addresses(const LProgram *p, Arena *a) {
     return false;
 }
 
+/* M5: does any global's initialiser hold a function value (LE_FUNC)? */
+static bool globals_name_functions(const LProgram *p, Arena *a) {
+    const LExpr **stack = NULL;
+    size_t i, k;
+    for (i = 0; i < vec_len(p->globals); i++) {
+        if (p->globals[i].init) vec_push(a, stack, p->globals[i].init);
+        while (vec_len(stack)) {
+            const LExpr *e = stack[vec_len(stack) - 1];
+            vec_truncate(stack, vec_len(stack) - 1);
+            if (e->kind == LE_FUNC) return true;
+            if (e->kind == LE_ARRAY_LIT)
+                for (k = 0; k < vec_len(e->array_lit.elems); k++) vec_push(a, stack, e->array_lit.elems[k]);
+            if (e->kind == LE_RECORD_LIT)
+                for (k = 0; k < vec_len(e->record_lit.inits); k++) vec_push(a, stack, e->record_lit.inits[k].value);
+        }
+    }
+    return false;
+}
+
 /* M3: one C object per global (constants are folded at every use and never
  * referenced, so they are not emitted). The initialiser is a constant. */
+/* M5: `_Alignas(n) ` for an @align(n) object (none for 0). */
+static const char *align_spec(Emitter *E, uint32_t n) {
+    return n ? arena_printf(&E->c->arena, "_Alignas(%u) ", (unsigned)n) : "";
+}
+
 static void emit_globals(Emitter *E) {
     size_t i;
     if (globals_take_addresses(E->p, &E->c->arena)) {
@@ -1470,27 +1993,28 @@ static void emit_globals(Emitter *E) {
         for (i = 0; i < vec_len(E->p->globals); i++) {
             const LGlobal *g = &E->p->globals[i];
             if (g->is_const) continue;
-            strbuf_printf(E->out, "static AR_UNUSED %s %s;\n", obj_type(E, g->quals, g->type, g->sty),
-                          global_c_name(E, (LGlobalId)i));
+            strbuf_printf(E->out, "static AR_UNUSED %s%s %s;\n", align_spec(E, g->align),
+                          obj_type(E, g->quals, g->type, g->sty), global_c_name(E, (LGlobalId)i));
         }
     }
     for (i = 0; i < vec_len(E->p->globals); i++) {
         const LGlobal *g = &E->p->globals[i];
         if (g->is_const) continue;
         line_directive(E, g->span);
-        if (g->type == LT_AGG && (!g->init || g->init->kind == LE_ZERO)) {
+        if ((g->type == LT_AGG || g->type == LT_FN) &&
+            (!g->init || g->init->kind == LE_ZERO || (g->init->kind == LE_RECORD_LIT && const_zero(g->init)))) {
             /* M4: static storage starts zeroed; no `{0}` (see agg_zero) */
-            strbuf_printf(E->out, "static AR_UNUSED %s %s;\n", obj_type(E, g->quals, g->type, g->sty),
-                          global_c_name(E, (LGlobalId)i));
+            strbuf_printf(E->out, "static AR_UNUSED %s%s %s;\n", align_spec(E, g->align),
+                          obj_type(E, g->quals, g->type, g->sty), global_c_name(E, (LGlobalId)i));
             continue;
         }
-        strbuf_printf(E->out, "static AR_UNUSED %s %s = ", obj_type(E, g->quals, g->type, g->sty),
-                      global_c_name(E, (LGlobalId)i));
+        strbuf_printf(E->out, "static AR_UNUSED %s%s %s = ", align_spec(E, g->align),
+                      obj_type(E, g->quals, g->type, g->sty), global_c_name(E, (LGlobalId)i));
         if (!g->init) strbuf_puts(E->out, "0");
         else if (g->init->kind == LE_FLOAT && ltype_is_float(g->type)) emit_fimm(E, g->type, g->init->fimm, true);
         else if (g->init->kind == LE_INT && !ltype_is_float(g->type)) emit_imm(E, g->type, g->init->imm);
-        else if (g->type == LT_PTR || g->type == LT_AGG) {
-            /* M4: a constant tree (lir.h "globals") */
+        else if (g->type == LT_PTR || g->type == LT_AGG || g->type == LT_FN) {
+            /* M4: a constant tree (lir.h "globals"); M5: records, fn values */
             E->const_ctx = true;
             if (g->init->kind == LE_ARRAY_LIT) emit_global_array(E, g->init);
             else emit_expr(E, NULL, g->init);
@@ -1511,16 +2035,17 @@ static void emit_func(Emitter *E, const LFunc *f) {
     strbuf_puts(E->out, " {\n");
     for (i = f->nparams; i < vec_len(f->locals); i++) {
         const LVar *v = &f->locals[i];
-        if (deep_array(v->type, v->sty)) /* zeroed below */
-            strbuf_printf(E->out, "    %s %s;\n", obj_type(E, v->quals, v->type, v->sty),
+        if (deep_array(E, v->type, v->sty)) /* zeroed below */
+            strbuf_printf(E->out, "    %s%s %s;\n", align_spec(E, v->align), obj_type(E, v->quals, v->type, v->sty),
                           local_c_name(E, f, (LLocalId)i));
         else
-            strbuf_printf(E->out, "    %s %s = %s;\n", obj_type(E, v->quals, v->type, v->sty),
-                          local_c_name(E, f, (LLocalId)i), zero_init(E, v->type, v->sty));
+            strbuf_printf(E->out, "    %s%s %s = %s;\n", align_spec(E, v->align),
+                          obj_type(E, v->quals, v->type, v->sty), local_c_name(E, f, (LLocalId)i),
+                          zero_init(E, v->type, v->sty));
     }
     for (i = 1; i < vec_len(f->temp_types); i++) {
         const Type *ts = i < vec_len(f->temp_stys) ? f->temp_stys[i] : NULL;
-        if (deep_array(f->temp_types[i], ts))
+        if (deep_array(E, f->temp_types[i], ts))
             strbuf_printf(E->out, "    %s a_t%u;\n", val_c(E, f->temp_types[i], ts), (unsigned)i);
         else
             strbuf_printf(E->out, "    %s a_t%u = %s;\n", val_c(E, f->temp_types[i], ts), (unsigned)i,
@@ -1534,12 +2059,12 @@ static void emit_func(Emitter *E, const LFunc *f) {
     for (i = 1; i < vec_len(f->temp_types); i++) strbuf_printf(E->out, "    (void)a_t%u;\n", (unsigned)i);
     /* deeply nested arrays start zeroed too, byte by byte */
     for (i = f->nparams; i < vec_len(f->locals); i++)
-        if (deep_array(f->locals[i].type, f->locals[i].sty))
+        if (deep_array(E, f->locals[i].type, f->locals[i].sty))
             strbuf_printf(E->out, "    ar_zero_bytes%s(&%s, sizeof %s);\n",
                           f->locals[i].quals & TQ_VOLATILE ? "_v" : "", local_c_name(E, f, (LLocalId)i),
                           local_c_name(E, f, (LLocalId)i));
     for (i = 1; i < vec_len(f->temp_types); i++)
-        if (deep_array(f->temp_types[i], i < vec_len(f->temp_stys) ? f->temp_stys[i] : NULL))
+        if (deep_array(E, f->temp_types[i], i < vec_len(f->temp_stys) ? f->temp_stys[i] : NULL))
             strbuf_printf(E->out, "    ar_zero_bytes(&a_t%u, sizeof a_t%u);\n", (unsigned)i, (unsigned)i);
     for (i = 0; i < vec_len(f->body); i++) emit_stmt(E, f, f->body[i]);
     strbuf_puts(E->out, "}\n\n");
@@ -1567,6 +2092,7 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     E.out = out;
     E.ok = true;
     map_init(&E.ctypes, &c->arena);
+    map_init(&E.nesting, &c->arena);
     strbuf_init(&body, &c->arena);
     strbuf_init(&strtab, &c->arena);
     E.strtab = &strtab;
@@ -1627,12 +2153,24 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
      * before them */
     emit_types_section(c, p, out);
     E.out = &body;
-    emit_globals(&E);
-    for (i = 0; i < vec_len(p->funcs); i++) {
-        emit_signature(&E, p->funcs[i]);
-        strbuf_puts(&body, ";\n");
+    /* M5: prototypes before the globals, whose initialisers may name
+     * functions (dispatch tables); globals without any fn value keep the
+     * M4 order */
+    if (globals_name_functions(p, &c->arena)) {
+        for (i = 0; i < vec_len(p->funcs); i++) {
+            emit_signature(&E, p->funcs[i]);
+            strbuf_puts(&body, ";\n");
+        }
+        if (vec_len(p->funcs)) strbuf_push(&body, '\n');
+        emit_globals(&E);
+    } else {
+        emit_globals(&E);
+        for (i = 0; i < vec_len(p->funcs); i++) {
+            emit_signature(&E, p->funcs[i]);
+            strbuf_puts(&body, ";\n");
+        }
+        if (vec_len(p->funcs)) strbuf_push(&body, '\n');
     }
-    if (vec_len(p->funcs)) strbuf_push(&body, '\n');
     for (i = 0; i < vec_len(p->funcs); i++) emit_func(&E, p->funcs[i]);
     E.out = out;
     if (strtab.len) {

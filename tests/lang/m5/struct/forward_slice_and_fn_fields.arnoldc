@@ -1,0 +1,41 @@
+// Fields whose type mentions a record declared LATER without containing it
+// by value - a slice of it, a fn type taking or returning it - need no
+// layout of that record (M5 decision (i)): the record holding them is laid
+// out, emitted and usable, and @offset_of works on it. (Found by
+// tests/gen/gen_layout.c: such fields were emitted as `int` and
+// @offset_of on their record was an internal error.)
+I'M A CYBERNETIC ORGANISM Holder
+    HEY CHRISTMAS TREE items: []Item
+    HEY CHRISTMAS TREE make: fn(i32) Item
+    HEY CHRISTMAS TREE show: fn(Item) void
+    HEY CHRISTMAS TREE count: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Item
+    HEY CHRISTMAS TREE id: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE h: Holder YOU SET US UP Holder{make: new_item, show: print_item}
+GET TO THE CHOPPER h.items HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(Item, 3)
+TWO WEEKS i FROM 0 UNTIL h.items.len
+    GET TO THE CHOPPER h.items[i] HERE IS MY INVITATION h.make(I'M A COP YOU IDIOT(i32, i) * 10)
+    IT'S TURBO TIME h.count
+CHILL
+DO IT NOW h.show(h.items[2])
+TALK TO THE HAND PUMPING IRON(Holder), " ", @offset_of(Holder, make), " ", @offset_of(Holder, show), " ", @offset_of(Holder, count), " ", h.count
+YOU'VE JUST BEEN ERASED h.items
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY new_item(id: i32) GIVE THESE PEOPLE AIR Item
+    I'LL BE BACK {id}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY print_item(it: Item)
+    TALK TO THE HAND "item ", it.id
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// item 20
+// 40 16 24 32 3
+// EXPECT-STDOUT-END

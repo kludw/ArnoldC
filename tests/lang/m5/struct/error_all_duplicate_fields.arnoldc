@@ -1,0 +1,40 @@
+// Every duplicate field name of a record is reported (E0215), not only the
+// first, also across anonymous members and next to fields whose types
+// have errors of their own (names are known from the parse).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM T
+    HEY CHRISTMAS TREE a: i32
+    HEY CHRISTMAS TREE a: u8
+    HEY CHRISTMAS TREE c: i32
+    HEY CHRISTMAS TREE c: u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM A
+    HEY CHRISTMAS TREE x: Nope
+    HEY CHRISTMAS TREE d: i32
+    HEY CHRISTMAS TREE d: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM B
+    HEY CHRISTMAS TREE q: const i32
+    HEY CHRISTMAS TREE a: i32
+    HEY CHRISTMAS TREE b: i32
+    WE'RE TWINS
+        HEY CHRISTMAS TREE a: u8
+        HEY CHRISTMAS TREE b: u8
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: T
+HEY CHRISTMAS TREE u: A
+HEY CHRISTMAS TREE v: B
+TALK TO THE HAND t.a, u.d, v.b
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0215 @7 "duplicate field `a` in `T`"
+// EXPECT-ERROR E0215 @9 "duplicate field `c` in `T`"
+// EXPECT-ERROR E0305 @13
+// EXPECT-ERROR E0215 @15 "duplicate field `d` in `A`"
+// EXPECT-ERROR E0340 @19
+// EXPECT-ERROR E0215 @23 "duplicate field `a` in `B`"
+// EXPECT-ERROR E0215 @24 "duplicate field `b` in `B`"

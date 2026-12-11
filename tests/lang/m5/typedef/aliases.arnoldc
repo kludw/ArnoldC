@@ -1,0 +1,65 @@
+// Typedefs are transparent aliases (M5 decision (e)): an alias and its
+// target are the same type everywhere (assignment both ways, parameters,
+// arrays of either), for scalars, pointers, arrays, slices, records, enums,
+// fn types and opaque records; aliases of aliases; declared in any order;
+// T{...} through an alias of a record or array type; a record may point to
+// itself through an alias (`Link: *Node` with a field `next: Link`).
+IF I'M NOT ME THEN WHO THE HELL AM I Meters: f64
+IF I'M NOT ME THEN WHO THE HELL AM I Distance: Meters
+IF I'M NOT ME THEN WHO THE HELL AM I Bytes: []u8
+IF I'M NOT ME THEN WHO THE HELL AM I Grid: [2][2]i32
+IF I'M NOT ME THEN WHO THE HELL AM I Link: *Node
+IF I'M NOT ME THEN WHO THE HELL AM I Pt: Point
+IF I'M NOT ME THEN WHO THE HELL AM I Op: fn(Distance, Meters) f64
+IF I'M NOT ME THEN WHO THE HELL AM I Tone: Color
+IF I'M NOT ME THEN WHO THE HELL AM I File: Opaque
+IF I'M NOT ME THEN WHO THE HELL AM I FilePtr: *File
+
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE value: i32
+    HEY CHRISTMAS TREE next: Link
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: Meters
+    HEY CHRISTMAS TREE y: Distance
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Color
+    RED
+    GREEN
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Opaque
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE d: Distance YOU SET US UP 1.5
+HEY CHRISTMAS TREE m: f64 YOU SET US UP d
+GET TO THE CHOPPER d HERE IS MY INVITATION m * 2.0
+HEY CHRISTMAS TREE g: Grid YOU SET US UP Grid{{1, 2}, {3, 4}}
+HEY CHRISTMAS TREE raw: [2][2]i32 YOU SET US UP g
+HEY CHRISTMAS TREE b: Bytes YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, 3)
+HEY CHRISTMAS TREE s: []u8 YOU SET US UP b
+HEY CHRISTMAS TREE p: Pt YOU SET US UP Pt{x: 3.0, y: d}
+HEY CHRISTMAS TREE q: Point YOU SET US UP p
+HEY CHRISTMAS TREE add: Op YOU SET US UP plus
+HEY CHRISTMAS TREE f: fn(f64, f64) f64 YOU SET US UP add
+HEY CHRISTMAS TREE t: Tone YOU SET US UP Color.GREEN
+HEY CHRISTMAS TREE n2: Node YOU SET US UP {2, @PLAIN ZERO}
+HEY CHRISTMAS TREE n1: Node YOU SET US UP {1, &n2}
+HEY CHRISTMAS TREE l: Link YOU SET US UP &n1
+HEY CHRISTMAS TREE fp: FilePtr YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE vp: *Opaque YOU SET US UP fp
+TALK TO THE HAND d, " ", m, " ", raw[1][0], " ", s.len, " ", q.x, " ", q.y, " ", f(d, m), " ", t == Color.GREEN, " ", l.next.value, " ", vp == @PLAIN ZERO
+TALK TO THE HAND "sizes ", PUMPING IRON(Distance), " ", PUMPING IRON(Grid), " ", PUMPING IRON(Bytes), " ", PUMPING IRON(Pt), " ", PUMPING IRON(Op), " ", PUMPING IRON(Tone), " ", PUMPING IRON(FilePtr)
+YOU'VE JUST BEEN ERASED b
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY plus(a: Meters, b: f64) GIVE THESE PEOPLE AIR Distance
+    I'LL BE BACK a + b
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 3 1.5 3 3 3 3 4.5 1 2 1
+// sizes 8 16 16 16 8 4 8
+// EXPECT-STDOUT-END

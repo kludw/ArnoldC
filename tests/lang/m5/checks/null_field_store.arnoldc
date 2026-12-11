@@ -1,0 +1,31 @@
+// A store to a field through a null pointer (M5 decisions (m), (n)): the
+// target's address - and with it the null check at the `.` - comes before
+// the right-hand side under --checked, so rhs() never runs; under
+// --unchecked the right-hand side runs and the store faults.
+// MODE checked: --checked
+// MODE unchecked: -O2
+// [unchecked] NO-SANITIZE: relies on the runtime's SIGSEGV handler (not installed under sanitizers)
+I'M A CYBERNETIC ORGANISM Pair
+    HEY CHRISTMAS TREE a: i64
+    HEY CHRISTMAS TREE b: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE x: Pair
+HEY CHRISTMAS TREE p: *Pair
+BECAUSE I'M GOING TO SAY PLEASE args.len > 100
+    GET TO THE CHOPPER p HERE IS MY INVITATION &x
+YOU HAVE NO RESPECT FOR LOGIC
+GET TO THE CHOPPER p.b HERE IS MY INVITATION rhs()
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY rhs() GIVE THESE PEOPLE AIR i64
+    TALK TO THE HAND "rhs"
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+// EXPECT-EXIT 1
+// [unchecked] EXPECT-STDOUT: rhs
+// [checked] EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (
+// [checked] EXPECT-STDERR-CONTAINS: null_field_store.arnoldc:20:21)
+// [unchecked] EXPECT-STDERR: WHAT THE FUCK DID I DO WRONG: null dereference

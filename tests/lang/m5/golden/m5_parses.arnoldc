@@ -1,0 +1,80 @@
+// AST golden (§9 item 4) for the M5 grammar (parse_expr.h "M5 GRAMMAR"):
+// attribute lines before a record (@align, @packed), a member line, a
+// global and a local; a struct pointing to itself, a packed struct with an
+// anonymous union, a struct holding both by value and a fn-typed field; an
+// enum with a base type and an explicit value; typedefs of a fn type and of
+// an array; a global dispatch table of function names; composite literals
+// typed, untyped, nested and named; calls of any postfix expression
+// (`ops[0](2, 3)`, `b.apply(9, 4)`, `pick(1)(5, 6)`, `(pick(0))(1, 1)`);
+// @align_of / @offset_of (with a dotted path) and a MARS target field.
+@align(8)
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE value: i64
+    HEY CHRISTMAS TREE next: *Node
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@packed
+I'M A CYBERNETIC ORGANISM Packet
+    HEY CHRISTMAS TREE tag: u8
+    WE'RE TWINS
+        HEY CHRISTMAS TREE word: u32
+        HEY CHRISTMAS TREE bytes: [4]u8
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Box
+    @align(16)
+    HEY CHRISTMAS TREE inner: Packet
+    HEY CHRISTMAS TREE apply: Op
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Kind: u16
+    SMALL
+    LARGE YOU SET US UP 10
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IF I'M NOT ME THEN WHO THE HELL AM I Op: fn(i64, i64) i64
+IF I'M NOT ME THEN WHO THE HELL AM I Quad: [4]i64
+
+@align(32)
+HEY CHRISTMAS TREE ops: [2]Op YOU SET US UP {add, sub}
+
+LISTEN TO ME VERY CAREFULLY add(a: i64, b: i64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK a + b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY sub(a: i64, b: i64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK a - b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pick(i: usize) GIVE THESE PEOPLE AIR Op
+    I'LL BE BACK ops[i]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY push(head: *Node, v: i64) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Node)
+    GET TO THE CHOPPER *n HERE IS MY INVITATION Node{value: v, next: head}
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+@align(64)
+HEY CHRISTMAS TREE b: Box YOU SET US UP Box{Packet{1, {word: 0x01020304}}, ops[1]}
+HEY CHRISTMAS TREE q: Quad YOU SET US UP Quad{1, 2}
+HEY CHRISTMAS TREE list: *Node YOU SET US UP push(push(@PLAIN ZERO, 1), 2)
+TALK TO THE HAND ops[0](2, 3), " ", b.apply(9, 4), " ", pick(1)(5, 6), " ", (pick(0))(1, 1), " ", q[1]
+TALK TO THE HAND b.inner.tag, " ", list.value, " ", list.next.value, " ", Kind.LARGE
+TALK TO THE HAND @align_of(Node), " ", @offset_of(Box, inner.tag), " ", PUMPING IRON(Packet), " ", @offset_of(Packet, word)
+GET YOUR ASS TO MARS list.value
+DO IT NOW b.apply(100, 1)
+DO IT NOW ops[1](0, 0)
+TALK TO THE HAND list.value
+YOU'VE JUST BEEN ERASED list.next
+YOU'VE JUST BEEN ERASED list
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 5 5 -1 2 2
+// 1 2 1 10
+// 8 0 5 1
+// 99
+// EXPECT-STDOUT-END

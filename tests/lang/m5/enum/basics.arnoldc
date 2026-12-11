@@ -1,0 +1,56 @@
+// Enums (M5 decision (d)): the base type defaults to i32; the first member
+// is 0 and each next one the previous + 1; explicit values may be negative,
+// repeat or jump backwards; earlier members may be named unqualified in a
+// later member's value (as constants of the base type); members are scoped
+// (Mood.ANGRY) and print as their integer value; PUMPING IRON / @align_of of
+// an enum are its base type's.
+CRUSH YOUR ENEMIES Mood
+    CALM
+    ANGRY
+    FURIOUS YOU SET US UP 10
+    BERSERK
+    SULKY YOU SET US UP -3
+    GRUMPY
+    ALSO_CALM YOU SET US UP CALM
+    WORST YOU SET US UP BERSERK * 2 + ANGRY
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Small: u8
+    LOW
+    HIGH YOU SET US UP 255
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Wide: i64
+    MIN YOU SET US UP -9223372036854775808
+    NEXT
+    MAX YOU SET US UP 9223372036854775807
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Big: u64
+    TOP YOU SET US UP 18446744073709551615
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+TALK TO THE HAND Mood.CALM, " ", Mood.ANGRY, " ", Mood.FURIOUS, " ", Mood.BERSERK, " ", Mood.SULKY, " ", Mood.GRUMPY, " ", Mood.ALSO_CALM, " ", Mood.WORST
+TALK TO THE HAND Small.LOW, " ", Small.HIGH, " ", Wide.MIN, " ", Wide.NEXT, " ", Wide.MAX, " ", Big.TOP
+HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.SULKY
+HEY CHRISTMAS TREE s: Small
+HEY CHRISTMAS TREE w: Wide YOU SET US UP Wide.NEXT
+TALK TO THE HAND "variables ", m, " ", s, " ", w
+GET TO THE CHOPPER m HERE IS MY INVITATION Mood.WORST
+GET TO THE CHOPPER s HERE IS MY INVITATION Small.HIGH
+TALK TO THE HAND "assigned ", m, " ", s, ", passed ", same(Mood.FURIOUS)
+TALK TO THE HAND "sizes ", PUMPING IRON(Mood), " ", PUMPING IRON(Small), " ", PUMPING IRON(Wide), " ", @align_of(Small), " ", @align_of(Wide)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY same(m: Mood) GIVE THESE PEOPLE AIR Mood
+    I'LL BE BACK m
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0 1 10 11 -3 -2 0 23
+// 0 255 -9223372036854775808 -9223372036854775807 9223372036854775807 18446744073709551615
+// variables -3 0 -9223372036854775807
+// assigned 23 255, passed 10
+// sizes 4 1 8 1 8
+// EXPECT-STDOUT-END

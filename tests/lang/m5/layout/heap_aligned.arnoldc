@@ -1,0 +1,49 @@
+// REMEMBER IT FOR YOU WHOLESALE honours @align (M5 decision (k)): heap
+// memory for a record whose alignment is above malloc's 16 (an @align(n)
+// record, a record with an @align(n) field, a heap slice of either) is
+// aligned to @align_of(T), like a local or a global, and zeroed; every
+// access is UBSan-clean.
+@align(256)
+I'M A CYBERNETIC ORGANISM F
+    HEY CHRISTMAS TREE a: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(64)
+I'M A CYBERNETIC ORGANISM Line
+    HEY CHRISTMAS TREE b: [3]i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Holder
+    HEY CHRISTMAS TREE tag: u8
+    @align(128)
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE hp: *F YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(F)
+GET TO THE CHOPPER hp.a HERE IS MY INVITATION hp.a + 5
+TALK TO THE HAND "F ", aligned(hp, @align_of(F)), " ", @align_of(F), " ", hp.a
+HEY CHRISTMAS TREE ls: []Line YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Line, 3)
+GET TO THE CHOPPER ls[2].b[1] HERE IS MY INVITATION 9
+TALK TO THE HAND "Line ", aligned(&ls[0], 64), " ", aligned(&ls[1], 64), " ", aligned(&ls[2], 64), " ", ls[2].b[1], ls[1].b[0]
+HEY CHRISTMAS TREE h: *Holder YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Holder)
+GET TO THE CHOPPER h.x HERE IS MY INVITATION 4
+TALK TO THE HAND "Holder ", aligned(h, @align_of(Holder)), " ", aligned(&h.x, 128), " ", @align_of(Holder), " ", h.x
+HEY CHRISTMAS TREE hs: []Holder YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Holder, I'M A COP YOU IDIOT(usize, 2))
+TALK TO THE HAND "Holders ", aligned(&hs[1], 128), " ", hs[1].x
+YOU'VE JUST BEEN ERASED hp
+YOU'VE JUST BEEN ERASED ls
+YOU'VE JUST BEEN ERASED h
+YOU'VE JUST BEEN ERASED hs
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY aligned(p: *const void, n: usize) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK I'M A COP YOU IDIOT(usize, p) % n == 0
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// F 1 256 5
+// Line 1 1 1 90
+// Holder 1 1 128 4
+// Holders 1 0
+// EXPECT-STDOUT-END

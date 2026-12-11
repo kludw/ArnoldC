@@ -1,0 +1,63 @@
+// Every M5 parse shape in one program that runs (parse_expr.h "M5
+// GRAMMAR"; the AST goldens are in ../golden): attribute lines on a record, a field, a global and a local;
+// both struct openers, a union with nested anonymous members; an enum with
+// a base type and values; typedefs of a fn type returning a fn type and of
+// an array of fn values; an opaque union; composite literals positional,
+// named, nested and untyped; member chains with calls and indexes; calls
+// of any postfix expression (`ops[i](x)`, `s.cb(x)`, `(pick())(x)`,
+// `make()(x)`); @align_of / @offset_of with a dotted path; `fn` as an
+// ordinary name outside type position.
+@align(16)
+@packed
+I'M A CYBERNETIC ORGANISM Rec
+    HEY CHRISTMAS TREE a: u8
+    @align(4)
+    HEY CHRISTMAS TREE b: [2]Inner
+    WE'RE TWINS
+        HEY CHRISTMAS TREE c: f32
+        I'M CYBERNETIC ORGANISM
+            HEY CHRISTMAS TREE d: u16
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+    SEPARATED AT BIRTH
+    HEY CHRISTMAS TREE cb: Cb
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Inner
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+    ANGRY YOU SET US UP CALM + 10
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IF I'M NOT ME THEN WHO THE HELL AM I Cb: fn(i32) fn() i32
+IF I'M NOT ME THEN WHO THE HELL AM I Table: [2]fn(*Rec, Mood) void
+I'M A FRIEND OF SARAH CONNOR WE'RE TWINS Handle
+
+@align(64)
+HEY CHRISTMAS TREE g: Rec YOU SET US UP Rec{a: 1, b: {{2}, Inner{3}}, cb: outer}
+
+IT'S SHOWTIME
+@align(32)
+HEY CHRISTMAS TREE fn: i32 YOU SET US UP g.b[1].x
+HEY CHRISTMAS TREE ops: [1]Cb YOU SET US UP {outer}
+TALK TO THE HAND ops[0](1)(), " ", g.cb(fn)(), " ", (pick())(2)(), " ", pick()(3)(), " ", fn
+TALK TO THE HAND @align_of(Rec), " ", @offset_of(Rec, b), " ", @offset_of(Rec, d), " ", PUMPING IRON(Table), " ", Mood.ANGRY
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY outer(n: i32) GIVE THESE PEOPLE AIR fn() i32
+    I'LL BE BACK inner
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY inner() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 42
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pick() GIVE THESE PEOPLE AIR Cb
+    I'LL BE BACK outer
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 42 42 42 42 3
+// 16 4 12 16 10
+// EXPECT-STDOUT-END

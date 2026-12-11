@@ -79,8 +79,25 @@ static Symbol *declare_value(Sema *s, SymbolKind kind, const Ident *name, const 
     Symbol *prev, *sym;
     FuncDecl *f = &s->fn->func;
     if (!name->name) return NULL; /* only after a parse error */
+    {
+        /* M5 E0217: inside a function a name that is a type is always the
+         * type (`T{...}`, `T.X`, scope.h). The variable is still declared,
+         * poisoned, so its uses report nothing more (one cause, one
+         * error) */
+        Symbol *ty = sema_lookup_type(s, name->name);
+        if (ty) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0217, name->span, "`%s` is the name of a type",
+                                         name->name);
+            diag_primary_label(&s->c->diag, dg, "a %s cannot be named like a type",
+                               kind == SYM_PARAM ? "parameter" : kind == SYM_CONST ? "constant" : "variable");
+            diag_note(&s->c->diag, dg, ty->decl_span, "type `%s` declared here", name->name);
+            diag_help(&s->c->diag, dg, "rename the %s (types and values share the top-level namespace)",
+                      kind == SYM_PARAM ? "parameter" : kind == SYM_CONST ? "constant" : "variable");
+            type = s->t_poison;
+        }
+    }
     prev = scope_lookup_value(s->scope, name->name);
-    if (prev && prev->scope_id == 0) prev = NULL; /* M3: a local shadows a global silently */
+    if (prev && prev->scope_id == 0) prev = NULL; /* M3: a local shadows a global silently (M5: a type: E0217) */
     if (prev && prev->scope_id == s->scope->id) {
         Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0201, name->span, "DUPLICATE VARIABLE: %s", name->name);
         diag_note(&s->c->diag, dg, prev->decl_span,
@@ -235,7 +252,7 @@ static bool t1_check(Sema *s, const Stmt *st) {
 /* M4: ICE TO SEE YOU constants stay scalar (E0199). */
 static bool const_type_ok(Sema *s, const VarDecl *v, const Type *T, Span at) {
     Diagnostic *dg;
-    if (!T || type_is_poison(T) || sema_value_t(T)) return true;
+    if (!T || type_is_poison(T) || sema_scalar_t(T)) return true; /* M5: enums too */
     dg = diag_report(&s->c->diag, DIAG_E0199, at, "constants of type `%s` are not supported yet", type_name(T));
     diag_primary_label(&s->c->diag, dg, "`ICE TO SEE YOU` holds a bool, an integer or a float");
     diag_help(&s->c->diag, dg, "use a variable: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
@@ -297,6 +314,10 @@ static void check_decl(Sema *s, Stmt *st) {
         T = s->t_int; /* legacy: `int`, zero-initialised */
     }
     if (!T) T = s->t_poison;
+    /* M5: @align(n) on a local: at least its type's alignment */
+    if (v->attrs.align && !type_is_poison(T))
+        (void)sema_fold_align(s, &v->attrs, type_unqual(T)->align,
+                              arena_printf(&s->c->arena, "`%s`", type_name(type_unqual(T))));
     v->sym = declare_value(s, SYM_VAR, &v->name, st, T);
 }
 
@@ -448,6 +469,17 @@ static const char *assign_op_text(Sema *s, const Stmt *st) {
     return binop_c_symbol(st->assign.op);
 }
 
+/* M5 E0322: moving a pointer to an opaque record (its size is unknown). */
+static void report_opaque_step(Sema *s, Span at, const Type *pt) {
+    const Type *o = type_unqual(pt->elem);
+    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0322, at, "cannot move `%s`: `%s` is an opaque record",
+                                 type_name(pt), type_name(o));
+    diag_primary_label(&s->c->diag, dg, "`%s` has no known size", type_name(o));
+    if (o->rec && !span_is_none(o->rec->span))
+        diag_note(&s->c->diag, dg, o->rec->span, "`%s` is declared opaque (`I'M A FRIEND OF SARAH CONNOR`) here",
+                  type_name(o));
+}
+
 /* GET TO THE CHOPPER x OP e: typed as the binary x OP e, stored back into x. */
 static void check_compound(Sema *s, Stmt *st, const Target *t) {
     Expr *target = st->assign.target;
@@ -461,6 +493,10 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
     vt = sema_expr(s, st->assign.value);
     if (!binop_compound_ok(op)) return; /* E0115, reported by the parser */
     if (!T || type_is_poison(T) || type_is_poison(vt)) return;
+    if (type_is_ptr(T) && type_is_opaque(type_unqual(T->elem)) && (op == BIN_ADD || op == BIN_SUB)) { /* M5 */
+        report_opaque_step(s, st->assign.op_span, T);
+        return;
+    }
     if (type_is_ptr(T)) {
         /* M4 (S41): p += n / p -= n move by n elements; n keeps its integer
          * type (an untyped constant is an isize) */
@@ -578,6 +614,10 @@ static void check_assign(Sema *s, Stmt *st) {
         break;
     case ASSIGN_INC:
     case ASSIGN_DEC:
+        if (target && type_is_ptr(t.type) && type_is_opaque(type_unqual(t.type->elem))) { /* M5 */
+            report_opaque_step(s, st->assign.op_span, t.type);
+            break;
+        }
         /* M4: also a pointer to a non-void type (one element) */
         if (target && !type_is_poison(t.type) && !type_is_integer(t.type) && !type_is_float(t.type) &&
             !(type_is_ptr(t.type) && !type_is_void_ptr(t.type))) {
@@ -636,6 +676,24 @@ static void check_print(Sema *s, Stmt *st) {
             else
                 diag_help(&s->c->diag, dg, "print the elements in a loop: `TWO WEEKS i FROM 0 UNTIL %s.len`",
                           sema_span_text(s, (*pa)->span));
+            (*pa)->type = s->t_poison;
+            continue;
+        }
+        if (type_is_record(t) || type_is_fn(t)) { /* M5 (S56) */
+            dg = diag_report(&s->c->diag, DIAG_E0337, (*pa)->span, "cannot print a value of type `%s`", type_name(t));
+            diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(t));
+            if (type_is_fn(t) && (*pa)->kind == EXPR_NAME && (*pa)->sym && (*pa)->sym->kind == SYM_FUNC) {
+                diag_note(&s->c->diag, dg, (*pa)->sym->decl_span, "`%s` is a method; its name is a function value",
+                          (*pa)->sym->name);
+                if (!type_is_void(t->elem)) /* a void function returns nothing to print */
+                    diag_help(&s->c->diag, dg, "to print what it returns, call it: `%s(%s)`", (*pa)->sym->name,
+                              t->nparams ? "..." : "");
+            } else if (type_is_fn(t)) {
+                diag_note(&s->c->diag, dg, span_none(), "function values have no printed form");
+            } else {
+                diag_note(&s->c->diag, dg, span_none(), "records and unions have no automatic formatting");
+                diag_help(&s->c->diag, dg, "print their fields: `TALK TO THE HAND %s.x`", sema_span_text(s, (*pa)->span));
+            }
             (*pa)->type = s->t_poison;
             continue;
         }
@@ -944,9 +1002,9 @@ static void check_switch(Sema *s, Stmt *st) {
             sema_default(s, &st->switch_.value, false);
             vt = st->switch_.value->type;
         }
-        if (vt && !type_is_poison(vt) && !type_is_integer(vt) && !type_is_bool(vt)) {
+        if (vt && !type_is_poison(vt) && !type_is_integer(vt) && !type_is_bool(vt) && !type_is_enum(vt)) {
             Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0417, st->switch_.value->span,
-                                         "a switch value must be an integer or a bool, not %s",
+                                         "a switch value must be an integer, a bool or an enum, not %s",
                                          vt->kind == TY_UNTYPED_STR     ? "a string literal"
                                          : vt->kind == TY_UNTYPED_FLOAT ? "a floating-point constant"
                                                                         : arena_printf(&s->c->arena, "`%s`", type_name(vt)));
@@ -988,7 +1046,8 @@ static void check_switch(Sema *s, Stmt *st) {
                     Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0415, c->values[j]->span,
                                                  "duplicate case value %s in this switch",
                                                  type_is_bool(T) ? (c->values[j]->cv.bits ? "@NO PROBLEMO" : "@I LIED")
-                                                                 : bits_str(&s->c->arena, T, c->values[j]->cv.bits));
+                                                 : bits_str(&s->c->arena, type_is_enum(T) ? T->elem : T,
+                                                            c->values[j]->cv.bits));
                     diag_primary_label(&s->c->diag, dg, "this value is already matched");
                     diag_note(&s->c->diag, dg, first->span, "first matched here");
                     diag_help(&s->c->diag, dg, "remove one of them; a value can select only one arm");

@@ -1,0 +1,39 @@
+// Composite literal errors (M5 decision (g), codes.def): more elements than
+// fields (E0331); an unknown field name (E0334, with a suggestion); a field
+// named twice (E0345); T{...} where T is not a record or array type
+// (E0346) or
+// not a type at all (E0218); an untyped {...} without a record target
+// (E0332); a literal is not a place (E0324); an element that does not
+// convert to its field (E0302).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IF I'M NOT ME THEN WHO THE HELL AM I Number: i64
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: Point YOU SET US UP Point{1, 2, 3}
+HEY CHRISTMAS TREE b: Point YOU SET US UP Point{x: 1, z: 2}
+HEY CHRISTMAS TREE c: Point YOU SET US UP Point{x: 1, x: 2}
+HEY CHRISTMAS TREE e: i64 YOU SET US UP Number{1}
+HEY CHRISTMAS TREE f: Point YOU SET US UP Pointt{1, 2}
+HEY CHRISTMAS TREE g YOU SET US UP {x: 1}
+TALK TO THE HAND {1, 2}
+HEY CHRISTMAS TREE h: *Point YOU SET US UP &Point{1, 2}
+HEY CHRISTMAS TREE i: Point YOU SET US UP Point{"one", 2}
+HEY CHRISTMAS TREE j: Point YOU SET US UP {{1}, 2}
+HEY CHRISTMAS TREE k: [2]Point YOU SET US UP {{1, 2}, {3, 4}, {5, 6}}
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0331 @17
+// EXPECT-ERROR E0334 @18
+// EXPECT-ERROR E0345 @19
+// EXPECT-ERROR E0346 @20
+// EXPECT-ERROR E0218 @21
+// EXPECT-ERROR E0332 @22
+// EXPECT-ERROR E0332 @23
+// EXPECT-ERROR E0324 @24
+// EXPECT-ERROR E0302 @25
+// EXPECT-ERROR E0332 @26
+// EXPECT-ERROR E0331 @27

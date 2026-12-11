@@ -63,6 +63,11 @@
  * target's type and wraps there (`b: u8 YOU SET US UP 200 GET UP 100` is
  * 44, W0311); in const contexts a pending integer tree is folded exactly
  * (I128) and only its result is range-checked.
+ *
+ * M5 (sema.h "M5 TYPING RULES", S42-S58): function names as values, type
+ * names (E0219), enum members and record fields (auto-deref, read-only and
+ * unaligned places), record literals, indirect calls, @align_of /
+ * @offset_of, opaque pointees (E0322) and packed fields (E0323).
  */
 #include <float.h>
 #include <stdint.h>
@@ -122,6 +127,27 @@ static const char *qual_words_of(unsigned q) {
 static const char *range_str(Sema *s, const Type *t) {
     return arena_printf(&s->c->arena, "%s to %s", bits_str(&s->c->arena, t, type_min_bits(t)),
                         bits_str(&s->c->arena, t, type_max_bits(t)));
+}
+
+/* M5: where the fn type of the function `fn` (from) differs from the
+ * wanted fn type `to`: the parameter count, the first differing parameter,
+ * or the result (a note at the function's declaration). */
+static void note_fn_mismatch(Sema *s, Diagnostic *dg, const Symbol *fn, const Type *from, const Type *to) {
+    uint32_t i;
+    if (from->nparams != to->nparams) {
+        diag_note(E(s), dg, fn->decl_span, "`%s` takes %u parameter%s, `%s` takes %u", fn->name,
+                  (unsigned)from->nparams, from->nparams == 1 ? "" : "s", type_name(to), (unsigned)to->nparams);
+        return;
+    }
+    for (i = 0; i < from->nparams; i++)
+        if (from->params[i] != to->params[i]) {
+            diag_note(E(s), dg, fn->decl_span, "parameter %u of `%s` is `%s`, `%s` wants `%s`", (unsigned)i + 1,
+                      fn->name, type_name(from->params[i]), type_name(to), type_name(to->params[i]));
+            return;
+        }
+    if (from->elem != to->elem)
+        diag_note(E(s), dg, fn->decl_span, "`%s` returns `%s`, `%s` wants `%s`", fn->name, type_name(from->elem),
+                  type_name(to), type_name(to->elem));
 }
 
 /* ---- literals ----------------------------------------------------------------------- */
@@ -697,7 +723,7 @@ static const Type *pick_default(Sema *s, const Expr *e, bool wide) {
 static void report_no_target(Sema *s, Expr *e) {
     Diagnostic *dg;
     if (e->kind == EXPR_BRACE) {
-        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs a known array type here");
+        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs a known array or record type here");
         diag_primary_label(E(s), dg, "its element type and length come from where it goes");
         diag_help(E(s), dg, "use it where the type is written: `HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, 2, 3}`, "
                             "or assign it to an array, pass it to an array parameter or return it");
@@ -718,7 +744,7 @@ static void materialize_ref(Sema *s, Expr *e, const Type *T) {
     e->type = T;
     switch (e->kind) {
     case EXPR_ZERO:
-        if (value_t(T)) {
+        if (value_t(T) || type_is_enum(T)) { /* M5: an enum's zero is the constant 0 (S49) */
             e->cv.known = true;
             e->cv.bits = 0;
             e->cv.f = 0.0;
@@ -815,6 +841,15 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     diag_primary_label(E(s), dg, "this is %s", ft);
     if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
     if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
+    if (e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_FUNC) {
+        /* M5: a method's name is its function value */
+        if (type_is_fn(to) && type_is_fn(from))
+            note_fn_mismatch(s, dg, e->sym, from, to);
+        else
+            diag_note(E(s), dg, e->sym->decl_span,
+                      "`%s` is a method; its name alone is a function value (call it: `%s(%s)`)", e->sym->name,
+                      e->sym->name, type_is_fn(from) && from->nparams ? "..." : "");
+    }
     note_pointer_mismatch(s, dg, e, from, to);
     if (from && from->kind == TY_UNTYPED_STR) {
         if (conv_ref_cell(from, to) == CONV_LIT_ARRAY)
@@ -851,6 +886,64 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     }
 }
 
+/* ---- M5: packed fields, opaque pointees ---------------------------------------------------- */
+
+/* The @packed record a PL_UNALIGNED place lies in (the innermost field of a
+ * packed record on its path), or NULL. */
+static const Type *packed_record_of(const Expr *e) {
+    while (e) {
+        if (e->kind == EXPR_MEMBER && e->member.which == MEMBER_FIELD && e->member.base) {
+            const Type *vt = type_unqual(e->member.base->type);
+            if (e->member.auto_deref && vt) vt = type_unqual(vt->elem);
+            if (type_is_record(vt) && vt->rec->packed) return vt;
+            if (e->member.auto_deref) return NULL; /* *p is an aligned record */
+            e = e->member.base;
+            continue;
+        }
+        if (e->kind == EXPR_INDEX && e->index.base && type_is_array(e->index.base->type)) {
+            e = e->index.base;
+            continue;
+        }
+        if (e->kind == EXPR_MEMBER && e->member.which == MEMBER_FIELD && !e->member.auto_deref && e->member.base) {
+            e = e->member.base; /* M5: a field of a record object */
+            continue;
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
+/* E0323: `what` (take the address of, make a slice of) a place inside an
+ * @packed record; `at` is the operator. */
+static void report_packed(Sema *s, const Expr *e, Span at, const char *what) {
+    const Type *r = packed_record_of(e);
+    Diagnostic *dg = diag_report(E(s), DIAG_E0323, at, "cannot %s `%s`: it lies in the `@packed` record `%s`", what,
+                                 sema_span_text(s, e->span), r ? type_name(r) : "?");
+    diag_primary_label(E(s), dg, "its address may be misaligned");
+    if (r && r->rec && r->rec->decl && !span_is_none(r->rec->decl->attrs.packed_span))
+        diag_note(E(s), dg, r->rec->decl->attrs.packed_span, "`%s` is `@packed` here", type_name(r));
+    diag_help(E(s), dg, "copy the field into a local first: `HEY CHRISTMAS TREE tmp YOU SET US UP %s`",
+              sema_span_text(s, e->span));
+}
+
+/* The opaque record a pointer type points to, or NULL. */
+static const Type *opaque_pointee(const Type *t) {
+    const Type *p = type_is_ptr(t) && t->elem ? type_unqual(t->elem) : NULL;
+    return type_is_opaque(p) ? p : NULL;
+}
+
+/* E0322: an operation that needs the size of the opaque pointee of `pt`. */
+static void report_opaque_pointee(Sema *s, Span at, const Type *pt, const char *what) {
+    const Type *o = opaque_pointee(pt);
+    Diagnostic *dg = diag_report(E(s), DIAG_E0322, at, "cannot %s `%s`: `%s` is an opaque record", what, type_name(pt),
+                                 type_name(o));
+    diag_primary_label(E(s), dg, "`%s` has no known size or fields", type_name(o));
+    if (o && o->rec && !span_is_none(o->rec->span))
+        diag_note(E(s), dg, o->rec->span, "`%s` is declared opaque (`I'M A FRIEND OF SARAH CONNOR`) here", type_name(o));
+    diag_help(E(s), dg, "only pass `%s` around and compare it; the code that defines `%s` reads it", type_name(pt),
+              type_name(o));
+}
+
 /* M4 'A' ([N]T -> []T): only from an array place that may be written
  * through the slice (S27): E0335 for a temporary, E0325 for a const (or
  * volatile) array. */
@@ -860,6 +953,10 @@ static bool array_place_ok(Sema *s, const Expr *e) {
         dg = diag_report(E(s), DIAG_E0335, e->span, "cannot make a slice of a temporary array");
         diag_primary_label(E(s), dg, "this `%s` is not stored in a variable", type_name(e->type));
         diag_help(E(s), dg, "store it in a variable first, then slice that");
+        return false;
+    }
+    if (e->place & PL_UNALIGNED) { /* M5 */
+        report_packed(s, e, e->span, "make a slice of");
         return false;
     }
     if (e->place & (PL_READONLY | PL_VOLATILE)) {
@@ -875,7 +972,147 @@ static bool array_place_ok(Sema *s, const Expr *e) {
     return true;
 }
 
-/* A brace literal converted to its target type (S34). */
+/* ---- M5: record literals (S46) ---------------------------------------------------------------- */
+
+/* The direct member of `outer` that holds `inner` (an anonymous member's
+ * record), or NULL. */
+static const Field *member_holding(const Type *outer, const Type *inner) {
+    uint32_t i;
+    if (!type_is_record(outer) || !outer->rec) return NULL;
+    for (i = 0; i < outer->rec->nfields; i++)
+        if (type_unqual(outer->rec->fields[i].type) == inner) return &outer->rec->fields[i];
+    return NULL;
+}
+
+/* The candidates of a "did you mean" over a record's fields. */
+static StrId suggest_field(Sema *s, const Type *r, StrId name) {
+    StrId *cands = NULL;
+    uint32_t i;
+    if (!type_record_complete(r)) return NULL;
+    for (i = 0; i < r->rec->nflat; i++) vec_push(&s->c->arena, cands, r->rec->flat[i].field->name);
+    return suggest_name(name, cands, vec_len(cands));
+}
+
+/* E0334 for an unknown field name of record r at `at`. */
+static void report_no_field(Sema *s, Span at, StrId name, const Type *r, const Expr *base) {
+    StrId sug = suggest_field(s, r, name);
+    Diagnostic *dg = diag_report(E(s), DIAG_E0334, at, "no field `%s` in `%s`", name, type_name(r));
+    diag_primary_label(E(s), dg, "unknown field");
+    if (base) diag_label(E(s), dg, base->span, "this is %s", tdesc(s, base->type));
+    if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
+    if (r->rec && r->rec->name && !span_is_none(r->rec->span))
+        diag_note(E(s), dg, r->rec->span, "`%s` is declared here", type_name(r));
+}
+
+static void check_record_lit(Sema *s, Expr *e, const Type *R) {
+    size_t i, n = vec_len(e->brace.elems);
+    const Field **fields = NULL;
+    bool bad = false;
+    Diagnostic *dg;
+    Map seen, used;
+    if (type_is_opaque(R)) {
+        sema_report_opaque(s, e->span, R, "the type of a composite literal");
+        e->type = s->t_poison;
+        return;
+    }
+    if (!type_record_complete(R)) { /* a record in error: reported */
+        e->type = s->t_poison;
+        return;
+    }
+    if (!e->brace.names) {
+        /* positional: the direct members in declaration order */
+        if (R->rec->is_union && n > 1) {
+            dg = diag_report(E(s), DIAG_E0344, e->brace.elems[1]->span,
+                             "a union literal initialises one member, but %zu values are given", n);
+            diag_primary_label(E(s), dg, "a second member");
+            diag_help(E(s), dg, "name the member to set: `%s{%s: ...}`", type_name(R),
+                      R->rec->nfields && R->rec->fields[0].name ? R->rec->fields[0].name : "x");
+            e->type = s->t_poison;
+            return;
+        }
+        if (n > R->rec->nfields) {
+            dg = diag_report(E(s), DIAG_E0331, e->brace.elems[R->rec->nfields]->span,
+                             "too many elements for `%s`: %zu given, it has %u member%s", type_name(R), n,
+                             (unsigned)R->rec->nfields, R->rec->nfields == 1 ? "" : "s");
+            diag_primary_label(E(s), dg, "element %u has no member", (unsigned)R->rec->nfields + 1u);
+            diag_help(E(s), dg, "members left out are zero; more elements than members are an error");
+            e->type = s->t_poison;
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            const Field *f = &R->rec->fields[i];
+            Target et;
+            memset(&et, 0, sizeof et);
+            et.kind = TGT_ELEM;
+            et.type = f->type;
+            et.span = span_none();
+            sema_expr_to(s, &e->brace.elems[i], &et);
+            vec_push(&s->c->arena, fields, f);
+            if (!e->brace.elems[i]->type || type_is_poison(e->brace.elems[i]->type)) bad = true;
+        }
+        e->brace.fields = fields;
+        e->type = bad ? s->t_poison : R;
+        return;
+    }
+    /* named: any field reachable without a dot, once; one member per union */
+    map_init(&seen, &s->c->arena);
+    map_init(&used, &s->c->arena);
+    for (i = 0; i < n; i++) {
+        const Ident *nm = &e->brace.names[i];
+        const FieldHit *hit = type_record_lookup(R, nm->name);
+        const Field *f = hit ? hit->field : NULL;
+        Target et;
+        vec_push(&s->c->arena, fields, f);
+        if (!f) {
+            report_no_field(s, nm->span, nm->name, R, NULL);
+            bad = true;
+            continue;
+        }
+        if (map_get(&seen, f)) {
+            const Ident *first = (const Ident *)map_get(&seen, f);
+            dg = diag_report(E(s), DIAG_E0345, nm->span, "field `%s` is initialised twice", nm->name);
+            diag_primary_label(E(s), dg, "second value for `%s`", nm->name);
+            diag_note(E(s), dg, first->span, "first initialised here");
+            bad = true;
+            continue;
+        }
+        map_put(&seen, f, (void *)nm);
+        {
+            /* the union members on the way from the leaf up to R */
+            const Type *rec = type_unqual(f->record);
+            const Field *member = f;
+            bool clash = false;
+            while (rec && !clash) {
+                if (type_is_union(rec)) {
+                    const Field *prev = (const Field *)map_get(&used, rec);
+                    if (prev && prev != member) clash = true;
+                    else map_put(&used, rec, (void *)member);
+                }
+                if (rec == R || !rec->rec || !rec->rec->parent) break;
+                member = member_holding(rec->rec->parent, rec);
+                rec = rec->rec->parent;
+            }
+            if (clash) {
+                dg = diag_report(E(s), DIAG_E0344, nm->span, "`%s` and another member of the same union are both "
+                                 "initialised", nm->name);
+                diag_primary_label(E(s), dg, "a union holds one member at a time");
+                diag_help(E(s), dg, "initialise only one of its members");
+                bad = true;
+                continue;
+            }
+        }
+        memset(&et, 0, sizeof et);
+        et.kind = TGT_ELEM;
+        et.type = f->type;
+        et.span = span_none();
+        sema_expr_to(s, &e->brace.elems[i], &et);
+        if (!e->brace.elems[i]->type || type_is_poison(e->brace.elems[i]->type)) bad = true;
+    }
+    e->brace.fields = fields;
+    e->type = bad ? s->t_poison : R;
+}
+
+/* A brace literal converted to its target type (S34; M5: S46). */
 static void check_brace(Sema *s, Expr *e, const Target *t, const Type *to) {
     size_t i, n = vec_len(e->brace.elems);
     Target et;
@@ -884,9 +1121,23 @@ static void check_brace(Sema *s, Expr *e, const Target *t, const Type *to) {
         e->type = s->t_poison;
         return;
     }
+    if (type_is_record(to)) { /* M5 */
+        check_record_lit(s, e, to);
+        return;
+    }
+    if (type_is_array(to) && e->brace.names) {
+        dg = diag_report(E(s), DIAG_E0346, e->span, "a literal with field names needs a record type, not `%s`",
+                         type_name(to));
+        diag_primary_label(E(s), dg, "named elements `{x: ...}` set fields");
+        if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
+        diag_help(E(s), dg, "an array literal lists its elements in order: `{1, 2, 3}`");
+        e->type = s->t_poison;
+        return;
+    }
     if (!type_is_array(to)) {
-        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs an array type, not %s", tdesc(s, to));
-        diag_primary_label(E(s), dg, "brace literals build arrays");
+        dg = diag_report(E(s), DIAG_E0332, e->span, "a brace literal needs an array or record type, not %s",
+                         tdesc(s, to));
+        diag_primary_label(E(s), dg, "brace literals build arrays and records");
         if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
         if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
         if (type_is_slice(to) && n > 0)
@@ -915,6 +1166,50 @@ static void check_brace(Sema *s, Expr *e, const Target *t, const Type *to) {
     e->type = to;
 }
 
+/* M5: `T{...}` (EXPR_BRACE with brace.type): its own type, so it needs no
+ * target. E0218 for an unknown name, E0346 for a type that is neither a
+ * record nor an array (typedefs followed). */
+static const Type *check_typed_brace(Sema *s, Expr *e) {
+    TypeExpr *te = e->brace.type;
+    const Type *t;
+    Target tg;
+    Diagnostic *dg;
+    if (te->kind == TYPEX_NAME && te->name.name && !type_lookup(s->tt, te->name.name) &&
+        !sema_lookup_type(s, te->name.name)) {
+        StrId *cands = NULL, sug;
+        size_t i;
+        Symbol *val = s->scope ? scope_lookup_value(s->scope, te->name.name) : NULL;
+        for (i = 0; i < vec_len(s->m->types); i++) {
+            const Decl *d = s->m->types[i];
+            if (d->kind == DECL_RECORD && d->record.name.name) vec_push(&s->c->arena, cands, d->record.name.name);
+            if (d->kind == DECL_TYPEDEF && d->typedef_.name.name) vec_push(&s->c->arena, cands, d->typedef_.name.name);
+        }
+        sug = suggest_name(te->name.name, cands, vec_len(cands));
+        dg = diag_report(E(s), DIAG_E0218, te->span, "TYPE NOT DECLARED: `%s`", te->name.name);
+        diag_primary_label(E(s), dg, "`%s{...}` needs a record or array type", te->name.name);
+        if (val) diag_note(E(s), dg, val->decl_span, "`%s` is a variable, not a type", te->name.name);
+        if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
+        return s->t_poison;
+    }
+    t = sema_value_type(s, te, "a composite literal");
+    if (!t || type_is_poison(t)) return s->t_poison;
+    if (!type_is_record(t) && !type_is_array(t)) {
+        dg = diag_report(E(s), DIAG_E0346, te->span, "`%s{...}`: a composite literal needs a record or array type, "
+                         "not `%s`", sema_span_text(s, te->span), type_name(t));
+        diag_primary_label(E(s), dg, "this is `%s`", type_name(t));
+        if (sema_value_t(t) || type_is_enum(t) || type_is_ptr(t))
+            diag_help(E(s), dg, "a value of `%s` is written directly; to convert one use `I'M A COP YOU IDIOT(%s, e)`",
+                      type_name(t), type_name(t));
+        return s->t_poison;
+    }
+    memset(&tg, 0, sizeof tg);
+    tg.kind = TGT_INIT;
+    tg.type = t;
+    tg.span = te->span;
+    check_brace(s, e, &tg, t);
+    return e->type ? e->type : s->t_poison;
+}
+
 void sema_expr_to(Sema *s, Expr **pe, const Target *t) {
     Expr *saved = s->brace_ok;
     if (!*pe) return;
@@ -928,7 +1223,7 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
     Expr *e = *pe;
     const Type *from, *to = type_unqual(t->type);
     if (!e) return;
-    if (e->kind == EXPR_BRACE && !e->type) { /* M4: allowed by sema_expr_to */
+    if (e->kind == EXPR_BRACE && !e->type && !e->brace.type) { /* M4: allowed by sema_expr_to */
         check_brace(s, e, t, to);
         return;
     }
@@ -1016,7 +1311,7 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what) {
         wrap_conv(s, pe, s->t_bool);
         return;
     }
-    if (type_is_integer(t) || type_is_ptr(t)) { /* M4: a pointer is true unless null */
+    if (type_is_integer(t) || type_is_ptr(t) || type_is_fn(t)) { /* M4: a pointer is true unless null; M5: fn too */
         wrap_conv(s, pe, s->t_bool);
         return;
     }
@@ -1035,6 +1330,11 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what) {
                       sema_span_text(s, e->span));
         else if (type_is_slice(t) || type_is_str(t))
             diag_help(E(s), dg, "test its length: `%s.len IT'S NOT A TUMOR 0`", sema_span_text(s, e->span));
+        else if (type_is_enum(t) && t->enm->nmembers) /* M5 */
+            diag_help(E(s), dg, "compare it with a member: `%s IT'S NOT A TUMOR %s.%s`", sema_span_text(s, e->span),
+                      type_name(t), t->enm->members[0].name);
+        else if (type_is_record(t))
+            diag_help(E(s), dg, "a record is not a truth value; test one of its fields");
         e->type = s->t_poison;
     }
 }
@@ -1079,6 +1379,43 @@ static StrId suggest_func(Sema *s, StrId name) {
     return suggest_name(name, cands, vec_len(cands));
 }
 
+/* M5 E0219: a type name where a value is expected. */
+static void report_type_as_value(Sema *s, const Expr *e, const Symbol *sym) {
+    const Decl *d = sema_type_decl(s, sym);
+    Diagnostic *dg = diag_report(E(s), DIAG_E0219, e->span, "`%s` is a type, not a value", sym->name);
+    diag_primary_label(E(s), dg, "a type here");
+    diag_note(E(s), dg, sym->decl_span, "`%s` is declared here", sym->name);
+    if (d && d->kind == DECL_ENUM)
+        diag_help(E(s), dg, "name one of its members: `%s.%s`", sym->name,
+                  vec_len(d->enum_.members) && d->enum_.members[0].name.name ? d->enum_.members[0].name.name : "X");
+    else if (d && d->kind == DECL_RECORD && !d->record.opaque)
+        diag_help(E(s), dg, "build a value with a composite literal: `%s{...}` (or `@PLAIN ZERO`)", sym->name);
+    else
+        diag_help(E(s), dg, "types are used in declarations, `I'M A COP YOU IDIOT(T, e)`, `PUMPING IRON(T)` and "
+                            "`T{...}`");
+}
+
+/* M5: a function name used as a value (S47): its fn type. */
+static const Type *function_value(Sema *s, Expr *e, Symbol *fn) {
+    e->sym = fn;
+    e->place = PL_NONE;
+    fn->used = true;
+    if (!fn->sig && fn->owner) sema_build_sig(s, fn->owner); /* defensive: normally built */
+    e->type = fn->sig && fn->sig->fn_type ? fn->sig->fn_type : s->t_poison;
+    return e->type;
+}
+
+/* M5: may the EXPR_NAME e denote a function value? (no value of that name is
+ * in scope, a non-main method has it, default dialect only) */
+static Symbol *value_func(Sema *s, const Expr *e) {
+    Symbol *fn;
+    if (s->d.t1 || !e->name.name) return NULL;
+    if (s->scope ? scope_lookup_value(s->scope, e->name.name) : scope_lookup_local(s->module_scope, e->name.name))
+        return NULL;
+    fn = sema_lookup_func(s, e->name.name);
+    return fn && fn->owner && fn->owner->kind == DECL_FUNC ? fn : NULL;
+}
+
 Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
     Symbol *sym;
     StrId name = e->name.name;
@@ -1106,6 +1443,10 @@ Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
                 }
             }
         }
+        return NULL;
+    }
+    if (sym->kind == SYM_TYPE) { /* M5 */
+        report_type_as_value(s, e, sym);
         return NULL;
     }
     e->sym = sym;
@@ -1177,16 +1518,33 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
             diag_help(E(s), dg, "pointers support `+` / `-` with an integer, `-` of two pointers and comparisons");
         else if (bad->type && bad->type->kind == TY_UNTYPED_ZERO)
             diag_help(E(s), dg, "`@PLAIN ZERO` is an operand only of `==` / `!=` next to a pointer");
+        else if (type_is_enum(bad->type)) /* M5 */
+            diag_help(E(s), dg, "cast to the base type: `I'M A COP YOU IDIOT(%s, %s)`", type_name(bad->type->elem),
+                      sema_span_text(s, bad->span));
+        else if (type_is_fn(bad->type))
+            diag_help(E(s), dg, "function values support only `==` / `!=`, truth tests and calls");
+        else if (type_is_record(bad->type))
+            diag_help(E(s), dg, "records have no operators; use their fields");
         return;
     }
     if (err == DIAG_E0336) { /* M4 */
-        const Expr *agg = type_is_aggregate(l->type) || (l->type && l->type->kind == TY_UNTYPED_STR) ? l : r;
+        const Expr *agg = type_is_aggregate(l->type) || type_is_fn(l->type) || (l->type && l->type->kind == TY_UNTYPED_STR)
+                              ? l
+                              : r;
         dg = diag_report(E(s), DIAG_E0336, op_span, "`%s` cannot compare %s", ot, tdesc(s, agg->type));
         diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
         diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
-        diag_note(E(s), dg, span_none(), "arrays, slices and `str` have no built-in comparison");
-        diag_help(E(s), dg, "compare their lengths and elements in a loop (byte comparison of strings comes with "
-                            "std/str.eq)");
+        if (type_is_fn(agg->type)) { /* M5 */
+            diag_note(E(s), dg, span_none(), "function values have no order; they are equal or not");
+            diag_help(E(s), dg, "use `==` / `!=` (`YOU ARE NOT YOU YOU ARE ME` / `IT'S NOT A TUMOR`)");
+        } else if (type_is_record(agg->type)) {
+            diag_note(E(s), dg, span_none(), "records and unions have no built-in comparison");
+            diag_help(E(s), dg, "compare their fields one by one");
+        } else {
+            diag_note(E(s), dg, span_none(), "arrays, slices and `str` have no built-in comparison");
+            diag_help(E(s), dg, "compare their lengths and elements in a loop (byte comparison of strings comes with "
+                                "std/str.eq)");
+        }
         return;
     }
     if (err == DIAG_E0332) { /* M4: @PLAIN ZERO on both sides */
@@ -1224,7 +1582,15 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
                      ctx ? ctx : arena_printf(&s->c->arena, "`%s`", ot), tdesc(s, l->type), tdesc(s, r->type));
     diag_label(E(s), dg, l->span, "this is %s", tdesc(s, l->type));
     diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
-    if ((type_is_ptr(l->type) && !type_is_ptr(r->type)) || (type_is_ptr(r->type) && !type_is_ptr(l->type)))
+    if (type_is_enum(l->type) || type_is_enum(r->type)) { /* M5 */
+        const Expr *en = type_is_enum(l->type) ? l : r;
+        diag_help(E(s), dg, "an enum compares only with values of the same enum: compare with a member (`%s.%s`) or "
+                            "cast to the base type `%s`",
+                  type_name(en->type), en->type->enm->nmembers ? en->type->enm->members[0].name : "X",
+                  type_name(en->type->elem));
+    } else if (type_is_fn(l->type) || type_is_fn(r->type)) {
+        diag_help(E(s), dg, "function values compare only with the same function type or `@PLAIN ZERO`");
+    } else if ((type_is_ptr(l->type) && !type_is_ptr(r->type)) || (type_is_ptr(r->type) && !type_is_ptr(l->type)))
         diag_help(E(s), dg, "to test for null compare with `@PLAIN ZERO`; to compare addresses as numbers cast the "
                             "pointer: `I'M A COP YOU IDIOT(usize, p)`");
     else if (type_is_ptr(l->type) && type_is_ptr(r->type) && l->type->elem && r->type->elem) {
@@ -1271,6 +1637,10 @@ static const Type *check_binary(Sema *s, Expr *e) {
     rt = sema_expr(s, e->binary.rhs);
     if (type_is_poison(lt) || type_is_poison(rt)) return s->t_poison;
     if (k == OPC_NONE) return s->t_poison;
+    if ((op == BIN_ADD || op == BIN_SUB) && (opaque_pointee(lt) || opaque_pointee(rt))) { /* M5 */
+        report_opaque_pointee(s, e->binary.op_span, opaque_pointee(lt) ? lt : rt, "do pointer arithmetic on");
+        return s->t_poison;
+    }
     if (!conv_binary(s->tt, op, lt, rt, &ty, &err, &bad_rhs)) {
         /* M4: *const T vs *volatile T meet at *const volatile T */
         const Type *j = (k == OPC_EQ || k == OPC_REL || op == BIN_SUB) ? ptr_qual_join(s, lt, rt) : NULL;
@@ -1323,7 +1693,18 @@ static void report_not_place(Sema *s, const Expr *e, const char *what) {
         diag_help(E(s), dg, "declare it with `HEY CHRISTMAS TREE` to give it storage");
         return;
     }
+    if (e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_FUNC) { /* M5 */
+        dg = diag_report(E(s), DIAG_E0324, e->span, "cannot %s function `%s`", what, e->sym->name);
+        diag_primary_label(E(s), dg, "a function is not an object");
+        diag_help(E(s), dg, "a function name is already a value: write `%s` (a `%s`)", e->sym->name, type_name(e->type));
+        return;
+    }
     dg = diag_report(E(s), DIAG_E0324, e->span, "cannot %s `%s`: it is not a place", what, txt);
+    if (e->kind == EXPR_BRACE && e->brace.type) { /* M5 */
+        diag_primary_label(E(s), dg, "a composite literal is a temporary value");
+        diag_help(E(s), dg, "store it in a variable first: `HEY CHRISTMAS TREE v YOU SET US UP %s`", txt);
+        return;
+    }
     switch (e->kind) {
     case EXPR_INT: case EXPR_FLOAT: case EXPR_BOOL: case EXPR_ZERO: case EXPR_BRACE:
         diag_primary_label(E(s), dg, "a literal has no storage");
@@ -1342,6 +1723,14 @@ static void report_not_place(Sema *s, const Expr *e, const char *what) {
         diag_primary_label(E(s), dg, "an element of a temporary array");
         diag_help(E(s), dg, "store the array in a variable first");
         break;
+    case EXPR_MEMBER: /* M5 */
+        if (e->member.which == MEMBER_FIELD) {
+            diag_primary_label(E(s), dg, "a field of a temporary record (a call result or a composite literal)");
+            diag_help(E(s), dg, "store the record in a variable first");
+        } else {
+            diag_primary_label(E(s), dg, "this value is a temporary");
+        }
+        break;
     default:
         diag_primary_label(E(s), dg, "this value is a temporary");
         break;
@@ -1359,6 +1748,10 @@ static const Type *check_addr(Sema *s, Expr *e) {
     if (type_is_poison(t)) return s->t_poison;
     if (!(o->place & PL_PLACE)) {
         report_not_place(s, o, "take the address of");
+        return s->t_poison;
+    }
+    if (o->place & PL_UNALIGNED) { /* M5 (S53) */
+        report_packed(s, o, e->unary.op_span, "take the address of");
         return s->t_poison;
     }
     q = (o->place & PL_READONLY ? TQ_CONST : 0u) | (o->place & PL_VOLATILE ? TQ_VOLATILE : 0u);
@@ -1381,6 +1774,10 @@ static const Type *check_deref(Sema *s, Expr *e) {
                       sema_span_text(s, o->span));
         else if (type_is_array(t) || type_is_slice(t) || type_is_str(t))
             diag_help(E(s), dg, "index it instead: `%s[0]`", sema_span_text(s, o->span));
+        return s->t_poison;
+    }
+    if (opaque_pointee(t)) { /* M5 */
+        report_opaque_pointee(s, e->unary.op_span, t, "dereference");
         return s->t_poison;
     }
     {
@@ -1461,6 +1858,16 @@ static const Type *check_ternary(Sema *s, Expr *e) {
 static const Type *check_cast(Sema *s, Expr *e) {
     const Type *to = sema_value_type(s, e->cast.to, "a cast"), *from;
     if (!e->cast.operand) return s->t_poison;
+    if (e->cast.operand->kind == EXPR_BRACE && !e->cast.operand->brace.type && to && !type_is_poison(to)) {
+        /* M5: an untyped `{...}` takes the cast's type (an identity cast) */
+        Target tg;
+        memset(&tg, 0, sizeof tg);
+        tg.kind = TGT_INIT;
+        tg.type = to;
+        tg.span = e->cast.to->span;
+        sema_expr_to(s, &e->cast.operand, &tg);
+        return type_is_poison(e->cast.operand->type) ? s->t_poison : to;
+    }
     from = sema_expr(s, e->cast.operand);
     if (!to || type_is_poison(to)) return s->t_poison;
     if (type_is_poison(from)) return to;
@@ -1491,7 +1898,43 @@ static const Type *check_cast(Sema *s, Expr *e) {
             diag_help(E(s), dg, "a `str`'s bytes are read-only; copy them into a `[]u8`");
         else if (type_is_slice(from) && type_is_ptr(to))
             diag_help(E(s), dg, "a slice's pointer is `%s.ptr`", sema_span_text(s, e->cast.operand->span));
-        return to;
+        /* M5 */
+        else if (type_is_fn(from) && type_is_fn(to))
+            diag_help(E(s), dg, "a function value converts to another function type only on purpose, through "
+                                "`*void`: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(*void, %s))`",
+                      type_name(to), sema_span_text(s, e->cast.operand->span));
+        else if (type_is_fn(from) || type_is_fn(to))
+            diag_help(E(s), dg, "a function value converts only to and from `*void` (and `*const void`)");
+        else if (type_is_enum(from) && type_is_enum(to))
+            diag_help(E(s), dg, "cast through the base type: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(%s, %s))`",
+                      type_name(to), type_name(from->elem), sema_span_text(s, e->cast.operand->span));
+        else if (type_is_enum(from) || type_is_enum(to))
+            diag_help(E(s), dg, "an enum converts only to and from integer types");
+        else if (type_is_record(from) || type_is_record(to))
+            diag_help(E(s), dg, "a record converts only to itself; build the other value from its fields");
+        /* M5: no value of a fn / record / enum type was made (one cause, one
+         * error: printing or calling it must not report again) */
+        return type_is_fn(to) || type_is_record(to) || type_is_enum(to) ? s->t_poison : to;
+    }
+    if (from->kind == TY_UNTYPED_INT && type_is_enum(to)) {
+        /* M5 'M': the constant at the enum's base type (must fit, E0310,
+         * worded for the enum: wrapping is spelled through the base) */
+        I128 v;
+        Expr *at = e->cast.operand;
+        if (pend_exact(s, e->cast.operand, &v, &at) == PX_OK && !i128_fits(v, to->elem)) {
+            const char *txt = sema_span_text(s, e->cast.operand->span);
+            Diagnostic *dg = diag_report(E(s), DIAG_E0310, e->cast.operand->span,
+                                         "integer constant `%s` does not fit in `%s`, the base type of enum `%s`",
+                                         txt, type_name(to->elem), type_name(to));
+            diag_primary_label(E(s), dg, "`%s` holds %s", type_name(to->elem), range_str(s, to->elem));
+            diag_help(E(s), dg, "to wrap it on purpose, convert through the base type: `I'M A COP YOU IDIOT(%s, "
+                                "I'M A COP YOU IDIOT(%s, %s))`",
+                      type_name(to), type_name(to->elem), txt);
+            e->cast.operand->type = s->t_poison;
+            return s->t_poison;
+        }
+        materialize(s, e->cast.operand, to->elem);
+        return type_is_poison(e->cast.operand->type) ? s->t_poison : to;
     }
     if (untyped_ref(from)) {
         /* M4: @PLAIN ZERO / a string literal at the cast's type ('Z' 'L' 'P') */
@@ -1525,8 +1968,77 @@ static const Type *check_cast(Sema *s, Expr *e) {
     return to;
 }
 
+/* M5: @offset_of(T, a.b.c) (S52): T a complete record; each step a field of
+ * the previous step's record (anonymous members' fields named directly);
+ * every step but the last a record field by value (E0343). */
+static const Type *check_offset_of(Sema *s, Expr *e) {
+    const Type *t = sema_type_expr(s, e->intrinsic.type_arg), *cur;
+    const FieldHit *prev = NULL;
+    uint64_t off = 0;
+    size_t i, n = vec_len(e->intrinsic.path);
+    Diagnostic *dg;
+    if (!t) return s->t_poison;
+    t = type_unqual(t);
+    if (type_is_opaque(t)) {
+        sema_report_opaque(s, e->intrinsic.type_arg->span, t, "the type of `@offset_of`");
+        return s->t_poison;
+    }
+    if (!type_is_record(t)) {
+        dg = diag_report(E(s), DIAG_E0343, e->intrinsic.type_arg->span, "`@offset_of` needs a record type, not `%s`",
+                         type_name(t));
+        diag_primary_label(E(s), dg, "this is `%s`", type_name(t));
+        diag_help(E(s), dg, "write `@offset_of(Record, field)`");
+        return s->t_poison;
+    }
+    if (!type_record_complete(t)) return s->t_poison; /* reported */
+    cur = t;
+    for (i = 0; i < n; i++) {
+        const Ident *step = &e->intrinsic.path[i];
+        const FieldHit *hit;
+        if (!type_is_record(cur) || !type_record_complete(cur)) {
+            /* the field's type as written: inside a type declaration the
+             * record may only be laid out so far (its pointer fields then
+             * have stand-in types, check_decl.c "SHAPES") */
+            const Field *pf = prev ? prev->field : NULL;
+            const RecordInfo *pr = pf && pf->record ? type_unqual(pf->record)->rec : NULL;
+            const char *written = pr && pr->decl && pf->index < vec_len(pr->decl->fields) &&
+                                          pr->decl->fields[pf->index].type
+                                      ? sema_span_text(s, pr->decl->fields[pf->index].type->span)
+                                      : type_name(cur);
+            dg = diag_report(E(s), DIAG_E0343, step->span, "`%s` is not a record, so it has no field `%s`",
+                             e->intrinsic.path[i - 1].name, step->name);
+            diag_primary_label(E(s), dg, "`%s` is `%s`", e->intrinsic.path[i - 1].name, written);
+            diag_help(E(s), dg, "each step of the path but the last must be a record field held by value");
+            return s->t_poison;
+        }
+        hit = type_record_lookup(cur, step->name);
+        if (!hit) {
+            StrId sug = suggest_field(s, cur, step->name);
+            dg = diag_report(E(s), DIAG_E0343, step->span, "no field `%s` in `%s`", step->name, type_name(cur));
+            diag_primary_label(E(s), dg, "unknown field");
+            if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
+            return s->t_poison;
+        }
+        off += hit->offset;
+        prev = hit;
+        cur = type_unqual(hit->field->type);
+        if (type_is_poison(cur)) return s->t_poison;
+    }
+    e->cv.known = true;
+    e->cv.bits = off;
+    return s->t_usize;
+}
+
 static const Type *check_intrinsic(Sema *s, Expr *e) {
     const Type *t;
+    if (e->intrinsic.which == INTR_ALIGN_OF) { /* M5: a usize constant (S52) */
+        t = sema_value_type(s, e->intrinsic.type_arg, "the type of `@align_of`");
+        if (!t || type_is_poison(t)) return s->t_poison;
+        e->cv.known = true;
+        e->cv.bits = type_unqual(t)->align;
+        return s->t_usize;
+    }
+    if (e->intrinsic.which == INTR_OFFSET_OF) return check_offset_of(s, e);
     if (e->intrinsic.which != INTR_MIN && e->intrinsic.which != INTR_MAX) return s->t_poison; /* E0009 / E0199 */
     t = sema_type_expr(s, e->intrinsic.type_arg);
     if (!t) return s->t_poison;
@@ -1664,6 +2176,10 @@ static const Type *check_index(Sema *s, Expr *e) {
         return s->t_u8;
     case TY_PTR:
         if (type_is_void_ptr(bt)) break;
+        if (opaque_pointee(bt)) { /* M5 */
+            report_opaque_pointee(s, e->index.lbracket, bt, "index");
+            return s->t_poison;
+        }
         e->index.check = ACHK_POINTER;
         {
             unsigned q = type_quals(bt->elem);
@@ -1704,6 +2220,10 @@ static const Type *check_slice(Sema *s, Expr *e) {
     if (lo) fold_here(s, lo);
     if (hi) fold_here(s, hi);
     e->slice.check = ACHK_BOUNDS;
+    if (opaque_pointee(bt)) { /* M5 */
+        report_opaque_pointee(s, e->slice.lbracket, bt, "slice");
+        return s->t_poison;
+    }
     if (type_is_ptr(bt) && !type_is_void_ptr(bt)) {
         Diagnostic *dg;
         if (!lo || !hi) {
@@ -1772,14 +2292,127 @@ static const Type *check_slice(Sema *s, Expr *e) {
     return bt; /* []T or str */
 }
 
-/* x.len / x.ptr (S33); members auto-dereference one pointer. */
+/* M5: `Enum.MEMBER` (S45). `ts` is the SYM_TYPE the base names. */
+static const Type *check_enum_member(Sema *s, Expr *e, Symbol *ts) {
+    Expr *b = e->member.base;
+    const Type *t = ts->type;
+    StrId name = e->member.name.name;
+    const EnumMemberInfo *mi = NULL;
+    uint32_t idx = 0, i;
+    Diagnostic *dg;
+    b->sym = ts;
+    b->place = PL_NONE;
+    if (!t || type_is_poison(t)) return b->type = s->t_poison; /* a typedef in error */
+    if (!type_is_enum(t)) {
+        report_type_as_value(s, b, ts);
+        return b->type = s->t_poison;
+    }
+    b->type = t;
+    if (map_get(&s->bad_enums, t) || !name) return s->t_poison;
+    if (t->enm->complete) {
+        mi = type_enum_lookup(t, name, &idx);
+    } else if (t == s->cur_enum) {
+        /* inside its own body: only the members folded so far */
+        const EnumDecl *ed = t->enm->decl;
+        for (i = 0; i < s->enum_npartial && !mi; i++)
+            if (s->enum_partial[i].name == name) {
+                mi = &s->enum_partial[i];
+                idx = i;
+            }
+        for (i = s->enum_npartial; !mi && ed && i < vec_len(ed->members); i++) {
+            if (ed->members[i].name.name != name) continue;
+            dg = diag_report(E(s), DIAG_E0316, e->span, "`%s` is used before its value is known",
+                             sema_span_text(s, e->span));
+            diag_primary_label(E(s), dg, "a member's value may only use the members before it");
+            diag_note(E(s), dg, ed->members[i].name.span, "`%s` is declared here", name);
+            return s->t_poison;
+        }
+    } else {
+        return s->t_poison; /* not folded: on a cycle (reported) */
+    }
+    if (!mi) {
+        StrId *cands = NULL, sug;
+        for (i = 0; i < t->enm->nmembers; i++) vec_push(&s->c->arena, cands, t->enm->members[i].name);
+        for (i = 0; t == s->cur_enum && i < s->enum_npartial; i++) vec_push(&s->c->arena, cands, s->enum_partial[i].name);
+        sug = suggest_name(name, cands, vec_len(cands));
+        dg = diag_report(E(s), DIAG_E0334, e->member.name.span, "no member `%s` in enum `%s`", name, type_name(t));
+        diag_primary_label(E(s), dg, "unknown member");
+        if (sug) diag_help(E(s), dg, "did you mean `%s.%s`?", sema_span_text(s, b->span), sug);
+        if (!span_is_none(t->enm->span)) diag_note(E(s), dg, t->enm->span, "`%s` is declared here", type_name(t));
+        return s->t_poison;
+    }
+    e->member.which = MEMBER_ENUM;
+    e->member.enum_index = idx;
+    e->cv.known = true;
+    e->cv.bits = mi->bits;
+    e->cv.f = 0.0;
+    return t;
+}
+
+/* M5: a record field `b.name` (S44): b is the record (bt == vt) or one
+ * pointer to it (auto-deref). */
+static const Type *check_field(Sema *s, Expr *e, const Type *bt, const Type *vt) {
+    Expr *b = e->member.base;
+    const FieldHit *hit;
+    uint8_t place;
+    if (type_is_opaque(vt)) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0322, e->member.name.span,
+                                     "cannot access field `%s` of the opaque record `%s`", e->member.name.name,
+                                     type_name(vt));
+        diag_primary_label(E(s), dg, "`%s` has no known fields", type_name(vt));
+        diag_label(E(s), dg, b->span, "this is %s", tdesc(s, bt));
+        if (vt->rec && !span_is_none(vt->rec->span))
+            diag_note(E(s), dg, vt->rec->span, "`%s` is declared opaque (`I'M A FRIEND OF SARAH CONNOR`) here",
+                      type_name(vt));
+        return s->t_poison;
+    }
+    if (!type_record_complete(vt)) return s->t_poison; /* in error: reported */
+    hit = type_record_lookup(vt, e->member.name.name);
+    if (!hit) {
+        report_no_field(s, e->member.name.span, e->member.name.name, vt, b);
+        return s->t_poison;
+    }
+    e->member.which = MEMBER_FIELD;
+    e->member.field = hit->field;
+    e->member.offset = hit->offset;
+    if (e->member.auto_deref) {
+        unsigned q = type_quals(bt->elem);
+        place = (uint8_t)(PL_PLACE | (q & TQ_CONST ? PL_READONLY : 0) | (q & TQ_VOLATILE ? PL_VOLATILE : 0));
+    } else {
+        place = b->place;
+    }
+    if ((place & PL_PLACE) && vt->rec->packed) place |= PL_UNALIGNED;
+    if (!(place & PL_PLACE)) place = PL_NONE;
+    e->place = place;
+    if (!hit->field->type || type_is_poison(hit->field->type)) return s->t_poison;
+    return type_unqual(hit->field->type);
+}
+
+/* x.len / x.ptr (S33); members auto-dereference one pointer. M5: record
+ * fields and enum members. */
 static const Type *check_member(Sema *s, Expr *e) {
     Expr *b = e->member.base;
     const Type *bt, *vt;
     const char *name = e->member.name.name;
     Diagnostic *dg;
     uint32_t effects;
+    bool undeclared_base = false;
     if (!b) return s->t_poison;
+    if (b->kind == EXPR_NAME && b->name.name && !b->parens) { /* M5: Enum.MEMBER */
+        Symbol *v = s->scope ? scope_lookup_value(s->scope, b->name.name) : NULL;
+        bool is_global = !s->scope && s->module_scope && scope_lookup_local(s->module_scope, b->name.name);
+        if (!v && !value_func(s, b)) v = sema_lookup_type(s, b->name.name);
+        if (v && v->kind == SYM_TYPE) return check_enum_member(s, e, v);
+        if (!v && !is_global && !value_func(s, b)) {
+            if (map_get(&s->unknown_types, b->name.name)) {
+                /* `Mood.A` after E0305 for `Mood`: the missing type is the
+                 * one cause, already reported */
+                b->type = s->t_poison;
+                return s->t_poison;
+            }
+            undeclared_base = true; /* E0202 below, unless the name is a value after all */
+        }
+    }
     /* the base of an array's .len is not evaluated unless it calls or
      * allocates: in a const context its names may be variables (`g.len`
      * sizes an array) */
@@ -1787,6 +2420,7 @@ static const Type *check_member(Sema *s, Expr *e) {
     effects = s->effects_seen;
     bt = sema_expr(s, b);
     s->const_place_ok = false;
+    if (undeclared_base && type_is_poison(bt) && !b->sym) map_put(&s->undeclared_bases, b->name.name, b);
     if (bt && bt->kind == TY_UNTYPED_STR) {
         materialize_ref(s, b, s->t_str);
         bt = s->t_str;
@@ -1797,6 +2431,7 @@ static const Type *check_member(Sema *s, Expr *e) {
         e->member.auto_deref = true;
         vt = type_unqual(bt->elem);
     }
+    if (type_is_record(vt)) return check_field(s, e, bt, vt); /* M5 */
     if (!type_is_aggregate(vt)) {
         /* Nothing an M4 program can name has members besides arrays,
          * slices and str (records arrive in M5, and a scalar, an untyped
@@ -1809,9 +2444,20 @@ static const Type *check_member(Sema *s, Expr *e) {
             type_is_aggregate(type_unqual(type_unqual(bt->elem)->elem)))
             diag_help(E(s), dg, "members auto-dereference one pointer only; dereference the other explicitly: "
                                 "`(*%s).%s`", sema_span_text(s, b->span), name);
-        else
-            diag_note(E(s), dg, span_none(), "only arrays (`.len`), slices and `str` (`.len`, `.ptr`) have members, "
-                                             "also through one pointer");
+        else if (type_is_enum(bt)) {
+            /* only an actual member of the enum makes a useful suggestion */
+            const Type *et = type_unqual(bt);
+            uint32_t k;
+            bool member = false;
+            for (k = 0; et->enm && k < et->enm->nmembers && !member; k++) member = et->enm->members[k].name == name;
+            if (member)
+                diag_help(E(s), dg, "enum members are named through the type: `%s.%s`", type_name(et), name);
+            else
+                diag_note(E(s), dg, span_none(), "an enum value has no members; `%s` has no member `%s` either",
+                          type_name(et), name);
+        } else
+            diag_note(E(s), dg, span_none(), "only records (fields), arrays (`.len`), slices and `str` (`.len`, `.ptr`) "
+                                             "have members, also through one pointer");
         return s->t_poison;
     }
     if (strcmp(name, "len") == 0) {
@@ -1909,7 +2555,9 @@ const Type *sema_expr(Sema *s, Expr *e) {
         t = s->t_ustr;
         break;
     case EXPR_NAME: {
-        Symbol *sym = sema_resolve_value(s, e, true);
+        Symbol *sym, *fn = value_func(s, e);
+        if (fn) return function_value(s, e, fn); /* M5: also in const contexts (S54) */
+        sym = sema_resolve_value(s, e, true);
         if (sym && sym->kind == SYM_CONST) {
             /* M3: every use of a constant is its value (S2', S17) */
             if (!type_is_poison(e->type) && sym->var && sym->var->init && sym->var->init->cv.known)
@@ -1959,6 +2607,10 @@ const Type *sema_expr(Sema *s, Expr *e) {
         t = check_member(s, e);
         break;
     case EXPR_BRACE:
+        if (e->brace.type) { /* M5: T{...} */
+            t = check_typed_brace(s, e);
+            break;
+        }
         if (e == s->brace_ok) {
             e->type = NULL; /* typed by the context's sema_coerce (check_brace) */
             return NULL;
@@ -1992,6 +2644,10 @@ const Symbol *sema_place_root(const Expr *e) {
             e = e->index.base;
             continue;
         }
+        if (e->kind == EXPR_MEMBER && e->member.which == MEMBER_FIELD && !e->member.auto_deref && e->member.base) {
+            e = e->member.base; /* M5: a field of a record object */
+            continue;
+        }
         return NULL;
     }
     return NULL;
@@ -2001,7 +2657,7 @@ bool sema_check_writable(Sema *s, const Expr *e, const char *what) {
     Diagnostic *dg;
     if (!e || !e->type || type_is_poison(e->type)) return false;
     if (!(e->place & PL_PLACE)) {
-        if (e->kind == EXPR_MEMBER && e->member.which != MEMBER_NONE) {
+        if (e->kind == EXPR_MEMBER && (e->member.which == MEMBER_LEN || e->member.which == MEMBER_PTR)) {
             const char *m = e->member.which == MEMBER_LEN ? "len" : "ptr";
             dg = diag_report(E(s), DIAG_E0325, e->span, "cannot %s `%s`: `.%s` is read-only", what,
                              sema_span_text(s, e->span), m);
@@ -2141,9 +2797,15 @@ static Symbol *resolve_callee(Sema *s, Expr *call) {
         return fn;
     }
     dg = diag_report(E(s), DIAG_E0206, callee->span, "METHOD: %s NOT DECLARED!", name);
-    if (val) {
+    if (val && val->kind == SYM_TYPE) {
+        diag_note(E(s), dg, val->decl_span, "`%s` is a type, not a method", name);
+    } else if (val) {
         diag_note(E(s), dg, val->decl_span, "`%s` is a variable; methods and variables live in separate namespaces",
                   name);
+        if (!s->d.t1 && val->type && type_is_fn(type_unqual(val->type)))
+            diag_help(E(s), dg, "to call the function value `%s`, write `DO IT NOW %s(...)`: the legacy form `DO IT NOW "
+                                "%s a b` only calls methods",
+                      name, name, name);
     } else {
         StrId sug = suggest_func(s, name);
         if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
@@ -2219,11 +2881,38 @@ bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym) {
     return true;
 }
 
+/* What a call calls (M5: a method's FuncSig, or a fn type for an indirect
+ * call). */
+typedef struct CalleeInfo {
+    const Type *const *params;
+    uint32_t nparams;
+    const char *name;        /* the method, or the callee's text */
+    Span decl_span;          /* the method's name; none for a fn value */
+    const FuncDecl *fdecl;   /* parameter notes; NULL for a fn value */
+    const Type *fntype;      /* indirect: the fn type (E0207 note) */
+} CalleeInfo;
+
+static void check_args(Sema *s, Expr *call, const CalleeInfo *cl);
+
 /* Arguments of a call to `fn` (NULL: unresolved, already reported): each is
  * converted to its parameter's type (S13; E0318, E0310 for an untyped
  * constant); then the arity (E0207, legacy wording, every form). */
 static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
-    const FuncSig *sig = fn ? fn->sig : NULL;
+    CalleeInfo cl;
+    if (!fn || !fn->sig) {
+        check_args(s, call, NULL);
+        return;
+    }
+    memset(&cl, 0, sizeof cl);
+    cl.params = fn->sig->params;
+    cl.nparams = fn->sig->nparams;
+    cl.name = fn->name;
+    cl.decl_span = fn->decl_span;
+    cl.fdecl = &fn->owner->func;
+    check_args(s, call, &cl);
+}
+
+static void check_args(Sema *s, Expr *call, const CalleeInfo *cl) {
     size_t i, nargs = vec_len(call->call.args);
     bool saved_paren = s->paren_arg, saved_atoms = s->legacy_atoms;
     s->paren_arg = call->call.form == CALL_PAREN;
@@ -2231,14 +2920,14 @@ static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
     for (i = 0; i < nargs; i++) {
         Expr **pa = &call->call.args[i];
         if (!*pa) continue;
-        if (sig && i < sig->nparams) {
+        if (cl && i < cl->nparams) {
             Target t;
             memset(&t, 0, sizeof t);
             t.kind = TGT_ARG;
-            t.type = type_unqual(sig->params[i]); /* M4: a `const T` parameter takes a T */
+            t.type = type_unqual(cl->params[i]); /* M4: a `const T` parameter takes a T */
             t.span = span_none();
-            t.fname = fn->name;
-            t.param = i < vec_len(fn->owner->func.params) ? &fn->owner->func.params[i] : NULL;
+            t.fname = cl->name;
+            t.param = cl->fdecl && i < vec_len(cl->fdecl->params) ? &cl->fdecl->params[i] : NULL;
             sema_expr_to(s, pa, &t); /* M4: a brace literal for an array parameter */
         } else {
             Expr *saved = s->brace_ok;
@@ -2252,16 +2941,92 @@ static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
     }
     s->paren_arg = saved_paren;
     s->legacy_atoms = saved_atoms;
-    if (sig && nargs != sig->nparams) {
-        unsigned want = (unsigned)sig->nparams;
+    if (cl && nargs != cl->nparams) {
+        unsigned want = (unsigned)cl->nparams;
         Diagnostic *dg = diag_report(E(s), DIAG_E0207, call->span,
                                      "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: %s (EXPECTED: %u, GOT: %u)",
-                                     fn->name, want, (unsigned)nargs);
+                                     cl->name, want, (unsigned)nargs);
         if (nargs > 0 && !span_is_none(call->call.args_span)) {
             diag_label(E(s), dg, call->call.args_span, "%u argument%s given", (unsigned)nargs, nargs == 1 ? "" : "s");
         }
-        diag_note(E(s), dg, fn->decl_span, "`%s` takes %u parameter%s", fn->name, want, want == 1 ? "" : "s");
+        if (cl->fntype)
+            diag_note(E(s), dg, span_none(), "`%s` is a `%s`, which takes %u parameter%s", cl->name,
+                      type_name(cl->fntype), want, want == 1 ? "" : "s");
+        else
+            diag_note(E(s), dg, cl->decl_span, "`%s` takes %u parameter%s", cl->name, want, want == 1 ? "" : "s");
     }
+}
+
+/* M5: the callee of a CALL_PAREN call (S48). A name with no value in scope
+ * is a method (direct: returns its SYM_FUNC, as M3); a value of a fn type,
+ * or any other expression of a fn type, is called indirectly (*ft = the fn
+ * type, call.indirect); a value of another type is E0208 (a name) / E0326.
+ * NULL and *ft == NULL after an error (reported). */
+static Symbol *paren_callee(Sema *s, Expr *call, const Type **ft) {
+    Expr *callee = call->call.callee;
+    const Type *t;
+    Diagnostic *dg;
+    *ft = NULL;
+    if (!callee) return NULL;
+    if (callee->kind == EXPR_NAME && callee->name.name) {
+        Symbol *val = s->scope ? scope_lookup_value(s->scope, callee->name.name) : NULL;
+        if (!val) return resolve_callee(s, call); /* the function namespace (E0206) */
+        if (val->kind == SYM_TYPE) {
+            const Decl *d = sema_type_decl(s, val);
+            dg = diag_report(E(s), DIAG_E0219, callee->span, "`%s` is a type, not a method", val->name);
+            diag_primary_label(E(s), dg, "a type cannot be called");
+            diag_note(E(s), dg, val->decl_span, "`%s` is declared here", val->name);
+            if (d && d->kind == DECL_RECORD)
+                diag_help(E(s), dg, "build a value with a composite literal: `%s{...}`", val->name);
+            else
+                diag_help(E(s), dg, "convert with `I'M A COP YOU IDIOT(%s, e)`", val->name);
+            return NULL;
+        }
+        t = sema_expr(s, callee);
+        if (type_is_poison(t)) return NULL;
+        if (type_is_fn(t)) {
+            *ft = t;
+            return NULL;
+        }
+        /* M3 wording: a variable is not a method */
+        dg = diag_report(E(s), DIAG_E0208, callee->span, "`%s` is a variable, not a method", callee->name.name);
+        diag_note(E(s), dg, val->decl_span, "`%s` declared here", callee->name.name);
+        if (sema_lookup_func(s, callee->name.name)) {
+            diag_help(E(s), dg,
+                      "in `DO IT NOW %s(...)` the variable hides the method; rename the variable, or use the "
+                      "legacy `DO IT NOW %s a b` form, which looks up methods first",
+                      callee->name.name, callee->name.name);
+        } else {
+            diag_help(E(s), dg, "only methods (`LISTEN TO ME VERY CAREFULLY %s`) and function values (`fn(...) R`) can "
+                                "be called",
+                      callee->name.name);
+        }
+        return NULL;
+    }
+    t = sema_expr(s, callee);
+    if (type_is_poison(t)) return NULL;
+    if (type_is_fn(t)) {
+        *ft = t;
+        return NULL;
+    }
+    dg = diag_report(E(s), DIAG_E0326, callee->span, "`%s` is not callable: it is %s", sema_span_text(s, callee->span),
+                     tdesc(s, t));
+    diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
+    diag_help(E(s), dg, "only methods and values of a function type `fn(...) R` can be called");
+    return NULL;
+}
+
+/* M5: the arguments of an indirect call through a value of fn type F. */
+static void check_indirect_args(Sema *s, Expr *call, const Type *F) {
+    CalleeInfo cl;
+    memset(&cl, 0, sizeof cl);
+    cl.params = F->params;
+    cl.nparams = F->nparams;
+    cl.name = sema_span_text(s, call->call.callee->span);
+    cl.decl_span = span_none();
+    cl.fntype = F;
+    call->call.indirect = true;
+    check_args(s, call, &cl);
 }
 
 /* M3: f(a, b) inside an expression: a value of the callee's return type. */
@@ -2276,7 +3041,23 @@ static const Type *check_call_expr(Sema *s, Expr *e) {
         return s->t_poison;
     }
     s->effects_seen++;
-    fn = resolve_callee(s, e);
+    {
+        const Type *ft = NULL;
+        fn = paren_callee(s, e, &ft);
+        if (ft) { /* M5: an indirect call (S48) */
+            check_indirect_args(s, e, ft);
+            if (type_is_void(ft->elem)) {
+                dg = diag_report(E(s), DIAG_E0308, e->span, "`%s` returns no value, but its call is used as one",
+                                 sema_span_text(s, e->call.callee->span));
+                diag_primary_label(E(s), dg, "this call gives nothing");
+                diag_note(E(s), dg, span_none(), "it is a `%s`", type_name(ft));
+                diag_help(E(s), dg, "call it as a statement: `DO IT NOW %s(...)`",
+                          sema_span_text(s, e->call.callee->span));
+                return s->t_poison;
+            }
+            return ft->elem;
+        }
+    }
     check_call_args(s, e, fn);
     if (!fn || !fn->sig || type_is_poison(fn->sig->ret)) return s->t_poison;
     if (type_is_void(fn->sig->ret)) {
@@ -2297,8 +3078,36 @@ void sema_check_call_stmt(Sema *s, Stmt *st) {
     const Type *rt = NULL;
 
     if (call && call->kind == EXPR_CALL) {
+        const Type *ft = NULL;
         if (call->call.form == CALL_LEGACY && call->call.resplit) resplit_fixit(s, call);
-        fn = resolve_callee(s, call);
+        fn = call->call.form == CALL_PAREN ? paren_callee(s, call, &ft) : resolve_callee(s, call);
+        if (ft) { /* M5: an indirect call statement (S48) */
+            check_indirect_args(s, call, ft);
+            call->type = ft->elem;
+            if (target && type_is_void(ft->elem)) {
+                const char *tn = sema_span_text(s, target->span);
+                Diagnostic *dg = diag_report(E(s), DIAG_E0301, target->span,
+                                             "CANNOT ASSIGN VALUE TO VARIABLE %s, METHOD %s IS A TYPE OF VOID", tn,
+                                             sema_span_text(s, call->call.callee->span));
+                diag_note(E(s), dg, span_none(), "it is a `%s`, which returns nothing", type_name(ft));
+                diag_help(E(s), dg, "drop the `GET YOUR ASS TO MARS %s` line", tn);
+                return;
+            }
+            if (!target) return;
+            if (target->kind != EXPR_NAME) {
+                sema_expr(s, target);
+                sema_fold(s, target);
+                tsym = NULL;
+            } else {
+                tsym = sema_resolve_value(s, target, false);
+                if (sema_reject_const_target(s, target, tsym)) return;
+            }
+            if (!sema_check_writable(s, target, "assign the result to")) return;
+            check_result_target(s, target, tsym, arena_printf(&s->c->arena, "`%s`",
+                                                              sema_span_text(s, call->call.callee->span)),
+                                ft->elem);
+            return;
+        }
         check_call_args(s, call, fn);
         /* S13: the call's type is the callee's return type (void included) */
         call->type = fn && fn->sig ? fn->sig->ret : s->t_poison;
@@ -2398,7 +3207,7 @@ const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t) {
     if (!*pe) return s->t_poison;
     s->const_ctx = true;
     s->array_len_ctx = false;
-    if (!target || !value_t(target)) {
+    if (!target || !sema_scalar_t(target)) {
         /* M4: a global initialiser of a pointer, array, slice or str type, or
          * without a type: its root may be a brace literal (typed) or name a
          * global whose address is taken (an array converted to a slice);
@@ -2415,7 +3224,7 @@ const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t) {
     if (s->c->diag.error_count == errs && e->type && !type_is_poison(e->type)) {
         sema_fold_const(s, e);
         if (s->c->diag.error_count == errs) {
-            if (value_t(e->type)) {
+            if (sema_scalar_t(e->type)) { /* M5: enums too */
                 if (!e->cv.known) blame_nonconst(s, e);
             } else {
                 (void)sema_const_tree(s, e); /* S36 */

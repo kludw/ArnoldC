@@ -1,0 +1,71 @@
+// Evaluation order of indirect calls (M3 left-to-right rule, M5 decision
+// (j)): the callee expression is evaluated before the arguments, the
+// arguments left to right, then the call; a call result used as a callee
+// runs before its own arguments; a composite literal's elements run in
+// SOURCE order (named ones too), before the call that receives it.
+I'M A CYBERNETIC ORGANISM Pt
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE table: [2]fn(i32, i32) i32 YOU SET US UP {add, mul}
+
+IT'S SHOWTIME
+TALK TO THE HAND "result ", pick("callee")(arg("a", 2), arg("b", 3))
+TALK TO THE HAND "result ", table[idx("slot", 1)](arg("a", 4), arg("b", 5))
+TALK TO THE HAND "result ", maker("outer")("x")(arg("a", 6), arg("b", 7))
+TALK TO THE HAND "result ", norm(Pt{y: arg("y", 3), x: arg("x", 4)})
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY add(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a + b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY mul(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a * b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pick(name: str) GIVE THESE PEOPLE AIR fn(i32, i32) i32
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK add
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY maker(name: str) GIVE THESE PEOPLE AIR fn(str) fn(i32, i32) i32
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK pick
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY idx(name: str, k: i64) GIVE THESE PEOPLE AIR i64
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK k
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY arg(name: str, v: i32) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "  ", name
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY norm(p: Pt) GIVE THESE PEOPLE AIR i32
+    TALK TO THE HAND "  norm"
+    I'LL BE BACK p.x * p.x + p.y * p.y
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//   callee
+//   a
+//   b
+// result 5
+//   slot
+//   a
+//   b
+// result 20
+//   outer
+//   x
+//   a
+//   b
+// result 13
+//   y
+//   x
+//   norm
+// result 25
+// EXPECT-STDOUT-END

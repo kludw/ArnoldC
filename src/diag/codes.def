@@ -56,6 +56,15 @@ X(E0119, ERROR,   1, "",                   "`ICE TO SEE YOU` needs an initialise
 /* M4 */
 X(E0120, ERROR,   1, "",                   "expected an assignable place: `*` / OPEN YOUR MIND prefixes, a name or `(place)`, then `[i]`, `[lo:hi]`, `.name` or a call")
 X(E0122, ERROR,   1, "",                   "unbalanced brackets: expected `]`, `}` or `WATT RANGE`")
+/* M5 (record / enum / typedef syntax; parse.c, grammar in parse_expr.h "M5") */
+X(E0123, ERROR,   1, "",                   "a record member is `HEY CHRISTMAS TREE name: T` (the type is required; no initialiser)")
+X(E0124, ERROR,   1, "",                   "only member lines, anonymous members and `@align` may appear inside a record body")
+X(E0125, ERROR,   1, "",                   "an enum member line is `NAME` or `NAME YOU SET US UP const-expr`")
+X(E0126, ERROR,   1, "",                   "records, enums and typedefs are declared at the top level only (not inside a function or a record body)")
+X(E0127, ERROR,   1, "",                   "`@packed` / `@align(n)` must be on its own line directly before a declaration it applies to")
+X(E0128, ERROR,   1, "",                   "a composite literal is either positional or named (`T{1, 2}` / `T{x: 1, y: 2}`), not both")
+X(E0129, ERROR,   1, "",                   "a function type spells its result type: `fn(A, B) R` (`fn() void` when nothing is returned)")
+X(E0130, ERROR,   1, "",                   "only a record or a union can be opaque (`I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name`), not an enum or a typedef")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -73,6 +82,14 @@ X(E0210, ERROR,   1, "",                   "cannot assign to a constant (`ICE TO
 X(E0211, ERROR,   1, "",                   "duplicate loop label in one function")
 X(E0212, ERROR,   1, "",                   "the label does not name an enclosing loop")
 X(E0213, ERROR,   1, "",                   "constant defined in terms of itself (cycle between constants)")
+/* M5 */
+X(E0214, ERROR,   1, "",                   "DUPLICATE TYPE: a top-level name is declared twice (types share one namespace with functions, globals and constants)")
+X(E0215, ERROR,   1, "",                   "duplicate field name in a record (anonymous members' fields included)")
+X(E0216, ERROR,   1, "",                   "duplicate member name in an enum")
+X(E0217, ERROR,   1, "",                   "a local variable, parameter or loop variable cannot be named like a type")
+X(E0218, ERROR,   1, "",                   "TYPE NOT DECLARED: unknown record, enum or typedef in `T{...}` / `T.MEMBER`")
+X(E0219, ERROR,   1, "",                   "a type is not a value (use `T{...}`, `T.MEMBER`, `PUMPING IRON(T)` or `@PLAIN ZERO`)")
+X(E0220, ERROR,   1, "",                   "a builtin type name (i32, str, void, fn, ...) cannot be declared as a type")
 
 /* ---- 03xx types ---------------------------------------------------------- */
 X(E0301, ERROR,   1, "",                   "CANNOT ASSIGN VALUE TO VARIABLE: the method IS A TYPE OF VOID")
@@ -93,33 +110,49 @@ X(E0312, ERROR,   1, "",                   "floating-point and integer operands 
  * E0303); conv_common reports it for any other pair, so it goes live with
  * floats (M3) and pointers (M4). Its unit test is in test_conv.c. */
 X(E0313, ERROR,   1, "",                   "mismatched operand types")
+/* M5 */
+X(E0314, ERROR,   1, "",                   "typedef defined in terms of itself (an alias cycle with no record or pointer in between)")
 X(E0315, ERROR,   1, "",                   "signed and unsigned operands mixed (cast one of them)")
 /* M3 */
 /* E0316 also: an untyped integer subtree that meets a float type divides by
  * zero (the kind rule folds it exactly, so it must have a value). */
 X(E0316, ERROR,   1, "",                   "not a compile-time constant (constant and global initialisers, case labels; an untyped integer division by zero)")
+/* M5 */
+X(E0317, ERROR,   1, "",                   "an enum's base type must be an integer type (`CRUSH YOUR ENEMIES Name: u8`)")
 X(E0318, ERROR,   1, "",                   "argument type does not convert implicitly to the parameter type")
 X(E0319, ERROR,   1, "",                   "returned value does not convert implicitly to the function's return type")
-/* M4. E0320, E0322 and E0323 are reserved for M5 records (§4.7: by-value
- * cycle, opaque record body, address of a packed field). */
-X(E0321, ERROR,   1, "",                   "array length must be a constant of at least 1 (`[0]T` is not valid C; M5: also an empty record)")
+/* M5 (§4.7) */
+X(E0320, ERROR,   1, "",                   "a record contains itself by value (directly or through arrays and other records): use a pointer")
+/* M4; M5 extends it to records and enums with no members */
+X(E0321, ERROR,   1, "",                   "array length must be a constant of at least 1 (`[0]T` is not valid C); a record or enum needs at least one member")
+/* M5 (§4.7) */
+X(E0322, ERROR,   1, "",                   "an opaque record (`I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM`) can only be used behind a pointer")
+X(E0323, ERROR,   1, "",                   "the address of a field of an `@packed` record may be misaligned (copy the field into a local first)")
 X(E0324, ERROR,   1, "",                   "not a place: it cannot be assigned or have its address taken (constants, literals, calls, temporaries)")
 X(E0325, ERROR,   1, "",                   "read-only place: assignment, `++`/`--`, free or a non-const pointer through `const` (also `str` bytes and `.len` / `.ptr`)")
+/* M5 */
+X(E0326, ERROR,   1, "",                   "not callable: only functions and values of a function type `fn(...) R` can be called")
 X(E0327, ERROR,   1, "",                   "dereference of a non-pointer or of `*void`")
 X(E0328, ERROR,   1, "",                   "cannot index or slice this type (`p[lo:hi]` on a pointer needs both bounds)")
 X(E0329, ERROR,   1, "",                   "constant index or slice bound out of range for the array")
 X(E0330, ERROR,   1, "",                   "array type too large")
-X(E0331, ERROR,   1, "",                   "too many elements in a brace literal for its array type")
-X(E0332, ERROR,   1, "",                   "the value needs a known target type (`{...}`: an array type; `@PLAIN ZERO`: any type)")
+X(E0331, ERROR,   1, "",                   "too many elements in a brace literal for its array or record type (M5: a union literal sets one member)")
+X(E0332, ERROR,   1, "",                   "the value needs a known target type (`{...}`: an array or record type; `@PLAIN ZERO`: any type)")
 X(E0333, ERROR,   1, "",                   "string literal longer than the `[N]u8` array it initialises")
-X(E0334, ERROR,   1, "",                   "no such member (arrays, slices and `str` have `.len`; slices and `str` also `.ptr`)")
+X(E0334, ERROR,   1, "",                   "no such member (arrays, slices and `str` have `.len`; slices and `str` also `.ptr`; M5: record fields, enum members; `.` dereferences one pointer level only)")
 X(E0335, ERROR,   1, "",                   "cannot slice an array that is not a place (store it in a variable first)")
-X(E0336, ERROR,   1, "",                   "arrays, slices and `str` cannot be compared with `==` / `<` (compare elements, or std/str.eq later)")
-X(E0337, ERROR,   1, "",                   "this value cannot be printed (arrays and slices have no automatic formatting; cast `[]u8` to `str`)")
+X(E0336, ERROR,   1, "",                   "arrays, slices, `str`, records and unions cannot be compared with `==` / `<` (compare elements or fields; std/str.eq later); function values only with `==` / `!=`")
+X(E0337, ERROR,   1, "",                   "this value cannot be printed (arrays, slices, records, unions and function values have no automatic formatting; cast `[]u8` to `str`)")
 X(E0338, ERROR,   1, "",                   "`YOU'VE JUST BEEN ERASED` needs an assignable pointer or slice place")
 X(E0339, ERROR,   1, "",                   "the arguments of `IT'S SHOWTIME` must be declared `name: []str`")
 X(E0340, ERROR,   1, "",                   "type qualifier not allowed here (only on a declared object's type or on a pointer's pointee)")
 X(E0341, ERROR,   1, "",                   "global variables too large for static storage (1 GiB in total; use the heap)")
+/* M5 */
+X(E0342, ERROR,   1, "",                   "invalid `@align(n)`: n must be a constant power of two from 1 to 4096, at least the natural alignment")
+X(E0343, ERROR,   1, "",                   "invalid `@offset_of(T, field)`: T must be a record type and field one of its fields (a dotted path through nested members)")
+X(E0344, ERROR,   1, "",                   "a union composite literal initialises exactly one member")
+X(E0345, ERROR,   1, "",                   "a composite literal initialises a field twice (an unknown field name is E0334)")
+X(E0346, ERROR,   1, "",                   "a composite literal `T{...}` needs a record or array type T")
 
 /* ---- 04xx operators and expressions -------------------------------------- */
 X(E0402, ERROR,   1, "",                   "comparisons cannot be chained (`a < b < c`)")
@@ -162,4 +195,6 @@ X(E0635, ERROR,   1, "",                   "runtime build failed")
 X(E0636, ERROR,   1, "",                   "cannot run program")
 X(E0637, ERROR,   1, "",                   "invalid command line")
 X(W0638, WARNING, 0, "runtime-cache",      "no writable runtime cache directory; building the runtime in the temp dir")
+/* M5 */
+X(E0639, ERROR,   1, "",                   "the C compiler crashed on the generated code (usually one of its own limits)")
 X(E0699, ERROR,   1, "",                   "I'M A CYBORG, NOT PERFECT: internal compiler error")

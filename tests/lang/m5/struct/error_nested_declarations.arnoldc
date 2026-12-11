@@ -1,0 +1,27 @@
+// An indented enum, typedef or opaque record line inside a record body is
+// one E0126 (like a named record opener there), skipped with its body; the
+// record goes on with its remaining members and its own closer (no false
+// "never closed" E0103, no stray-closer E0104, no members read as
+// globals). An attribute line before such a declaration goes with it.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM S
+    HEY CHRISTMAS TREE a: i32
+    CRUSH YOUR ENEMIES E
+        A
+    HEAR THE LAMENTATION OF THEIR WOMEN
+    HEY CHRISTMAS TREE b: i32
+    IF I'M NOT ME THEN WHO THE HELL AM I T: i32
+    @align(8)
+    IF I'M NOT ME THEN WHO THE HELL AM I U: i32
+    I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM H
+    HEY CHRISTMAS TREE c: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: S YOU SET US UP S{1, 2, 3}
+TALK TO THE HAND s.a + s.b + s.c, " ", PUMPING IRON(S)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0126 @9 "an enum declaration"
+// EXPECT-ERROR E0126 @13 "a typedef"
+// EXPECT-ERROR E0126 @15 "a typedef"
+// EXPECT-ERROR E0126 @16 "an opaque record"

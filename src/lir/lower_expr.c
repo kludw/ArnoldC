@@ -268,6 +268,7 @@ static LExpr *lower_slice(Lowerer *L, const Expr *e);
 static LExpr *lower_member(Lowerer *L, const Expr *e);
 static LExpr *lower_brace(Lowerer *L, const Expr *e);
 static LExpr *lower_alloc(Lowerer *L, const Expr *e);
+static LExpr *lower_func_value(Lowerer *L, const Expr *e);
 
 LLocalId lower_name_local(Lowerer *L, const Expr *name) {
     const Symbol *sym;
@@ -370,7 +371,7 @@ static LExpr *lower_ternary(Lowerer *L, const Expr *e, LType t) {
         return zero(L, t);
     }
     c = lower_cond(L, e->ternary.cond);
-    r = lir_new_temp_sty(arena(L), L->fn, t, (t == LT_PTR || t == LT_AGG) ? e->type : NULL);
+    r = lir_new_temp_sty(arena(L), L->fn, t, (t == LT_PTR || t == LT_AGG || t == LT_FN) ? type_unqual(e->type) : NULL);
     lthen = lir_new_label(L->fn);
     lelse = lir_new_label(L->fn);
     lend = lir_new_label(L->fn);
@@ -440,6 +441,7 @@ static LExpr *lower_expr_node(Lowerer *L, const Expr *e) {
         return lir_int(arena(L), t, e->bool_lit.value ? 1 : 0);
     case EXPR_NAME: {
         LLocalId id;
+        if (e->sym && e->sym->kind == SYM_FUNC) return lower_func_value(L, e); /* M5 (S47) */
         if (e->sym && e->sym->kind == SYM_GLOBAL) {
             LTarget g = lower_target(L, e);
             return lower_target_load(L, g);
@@ -521,7 +523,7 @@ static LExpr *usize_c(Lowerer *L, uint64_t v) { return lir_int(arena(L), LT_USIZ
 /* A conversion node whose result keeps its sema type (pointer results). */
 static LExpr *conv_sty(Lowerer *L, LType to, const Type *sty, LExpr *x) {
     LExpr *c = lir_conv(arena(L), to, x);
-    c->sty = to == LT_PTR || to == LT_AGG ? sty : NULL;
+    c->sty = to == LT_PTR || to == LT_AGG || to == LT_FN ? sty : NULL; /* M5: 'G' *void -> fn */
     return c;
 }
 
@@ -549,6 +551,16 @@ static void note_sizeofs(Lowerer *L, const Expr *e) {
         vec_push(arena(L), L->prog->sizeof_types, t);
         return;
     }
+    case EXPR_INTRINSIC: {
+        /* M5: @align_of(T) / @offset_of(T, f) (emit_types.c asserts them) */
+        const Type *t = e->intrinsic.type_arg ? e->intrinsic.type_arg->type : NULL;
+        if (!t || (e->intrinsic.which != INTR_ALIGN_OF && e->intrinsic.which != INTR_OFFSET_OF)) return;
+        if (!L->layout_seen.arena) map_init(&L->layout_seen, arena(L));
+        if (map_has(&L->layout_seen, t)) return;
+        map_put(&L->layout_seen, t, (void *)t);
+        vec_push(arena(L), L->prog->layout_types, t);
+        return;
+    }
     case EXPR_BINARY:
         note_sizeofs(L, e->binary.lhs);
         note_sizeofs(L, e->binary.rhs);
@@ -567,7 +579,7 @@ static void note_sizeofs(Lowerer *L, const Expr *e) {
 
 LExpr *lower_zero_of(Lowerer *L, const Type *t) {
     LType lt = ltype_of(t);
-    if (lt == LT_PTR || lt == LT_AGG) return lir_zero(arena(L), lt, type_unqual(t));
+    if (lt == LT_PTR || lt == LT_AGG || lt == LT_FN) return lir_zero(arena(L), lt, type_unqual(t)); /* M5: null fn */
     return zero(L, lt);
 }
 
@@ -591,8 +603,11 @@ LExpr *lower_place_addr(Lowerer *L, const LPlace *pl) {
 }
 
 LExpr *lower_place_load(Lowerer *L, const LPlace *pl) {
-    if (pl->kind == LPLACE_MEM)
-        return lir_load(arena(L), pl->addr, ltype_of(pl->type), pl->type, (pl->quals & TQ_VOLATILE) != 0);
+    if (pl->kind == LPLACE_MEM) {
+        LExpr *x = lir_load(arena(L), pl->addr, ltype_of(pl->type), pl->type, (pl->quals & TQ_VOLATILE) != 0);
+        x->load.unaligned = pl->unaligned; /* M5 */
+        return x;
+    }
     {
         LTarget tg;
         tg.global = pl->kind == LPLACE_GLOBAL;
@@ -608,8 +623,9 @@ void lower_place_store(Lowerer *L, const LPlace *pl, LExpr *value, Span span) {
         LType t = ltype_of(pl->type);
         s->store.ptr = pl->addr;
         /* a MARS call result converts implicitly (S13), without an EXPR_CONV */
-        s->store.value = t == LT_PTR || t == LT_AGG ? value : lower_coerce(L, t, value);
+        s->store.value = t == LT_PTR || t == LT_AGG || t == LT_FN ? value : lower_coerce(L, t, value);
         s->store.volatile_ = (pl->quals & TQ_VOLATILE) != 0;
+        s->store.unaligned = pl->unaligned; /* M5 */
         return;
     }
     {
@@ -621,29 +637,82 @@ void lower_place_store(Lowerer *L, const LPlace *pl, LExpr *value, Span span) {
     }
 }
 
+/* Is e a node of an address chain lowering may rebuild (lir.h "unaligned")? */
+static bool chain_node(const LExpr *e) {
+    return e && (e->kind == LE_FIELD_ADDR || e->kind == LE_ARRAY_ELEMS || (e->kind == LE_PTR_ADD && !e->ptr_add.nullable));
+}
+
+/* M5: the unaligned address chain a, rebuilt over its base pointer and
+ * indexes evaluated into temps now (each unless constant or a temp), so
+ * the chain stays valid after later statements without ever storing an
+ * address inside an @packed record. Iterative (a member chain may be
+ * long). */
+static LExpr *pin_chain(Lowerer *L, LExpr *a) {
+    LExpr **nodes = NULL; /* outermost first */
+    LExpr *x = a, *cur;
+    size_t k;
+    while (chain_node(x)) {
+        vec_push(arena(L), nodes, x);
+        x = x->kind == LE_FIELD_ADDR ? x->field_addr.p : x->kind == LE_ARRAY_ELEMS ? x->un.a : x->ptr_add.p;
+    }
+    cur = (x->kind == LE_TEMP || x->kind == LE_ADDR) ? x : set_temp(L, x);
+    for (k = vec_len(nodes); k > 0; k--) {
+        LExpr *n = ARENA_NEW(arena(L), LExpr);
+        *n = *nodes[k - 1];
+        if (n->kind == LE_FIELD_ADDR) {
+            n->field_addr.p = cur;
+        } else if (n->kind == LE_ARRAY_ELEMS) {
+            n->un.a = cur;
+        } else {
+            n->ptr_add.p = cur;
+            n->ptr_add.i = lower_spill(L, n->ptr_add.i);
+        }
+        n->depth = 1 + lir_depth_max(cur, n->kind == LE_PTR_ADD ? n->ptr_add.i : NULL);
+        cur = n;
+    }
+    return cur;
+}
+
 void lower_place_pin(Lowerer *L, LPlace *pl) {
-    if (pl->kind == LPLACE_MEM && pl->addr->kind != LE_TEMP && pl->addr->kind != LE_ADDR)
-        pl->addr = set_temp(L, pl->addr);
+    if (pl->kind != LPLACE_MEM) return;
+    if (pl->unaligned) {
+        pl->addr = pin_chain(L, pl->addr);
+        return;
+    }
+    if (pl->addr->kind != LE_TEMP && pl->addr->kind != LE_ADDR) pl->addr = set_temp(L, pl->addr);
 }
 
 /* Is the index node x an index of an array (its base is an array value)? */
 static bool indexes_array(const Expr *x) { return x->kind == EXPR_INDEX && type_is_array(x->index.base->type); }
 
-/* The operand of a chain node (dereference: the pointer; index: the base). */
-static const Expr *chain_operand(const Expr *x) { return x->kind == EXPR_UNARY ? x->unary.operand : x->index.base; }
+/* M5: a record field member (sema S44), a step of a place chain. */
+static bool is_field(const Expr *x) {
+    return x->kind == EXPR_MEMBER && x->member.which == MEMBER_FIELD && x->member.base && x->member.field;
+}
+
+/* The operand of a chain node (dereference: the pointer; index: the base;
+ * M5 field: the record or the pointer to it). */
+static const Expr *chain_operand(const Expr *x) {
+    if (x->kind == EXPR_UNARY) return x->unary.operand;
+    if (x->kind == EXPR_MEMBER) return x->member.base;
+    return x->index.base;
+}
 
 /* Does chain node x want its operand as a PLACE (an array to index in
- * place) rather than as a value (a pointer, a slice, str, an rvalue
- * array)? */
+ * place, M5: a record whose field is taken in place) rather than as a value
+ * (a pointer, a slice, str, an rvalue array or record)? */
 static bool wants_place(const Expr *x) {
+    if (is_field(x)) return !x->member.auto_deref && (x->member.base->place & PL_PLACE);
     return indexes_array(x) && (x->index.base->place & PL_PLACE);
 }
 
 /* Keep pure address trees within LIR_MAX_EXPR_DEPTH (the index chain is not
- * lowered through lower_expr). */
+ * lowered through lower_expr). M5: an unaligned address chain is never
+ * spilled (emit_c prints it as one flat C lvalue path, iteratively). */
 static LExpr *cap_depth(Lowerer *L, LExpr *x) {
     return x->depth + 4 > LIR_MAX_EXPR_DEPTH ? set_temp(L, x) : x;
 }
+static LExpr *cap_depth_pl(Lowerer *L, LExpr *x, bool unaligned) { return unaligned ? x : cap_depth(L, x); }
 
 /* The element place base[i] for an array base place `bp` (any kind), a
  * slice / str value or a pointer value `bv` (exactly one is used). The
@@ -657,17 +726,20 @@ static void index_step(Lowerer *L, const Expr *x, LPlace *bp, LExpr *bv, bool ac
     out->kind = LPLACE_MEM;
     out->id = 0;
     out->type = x->type;
+    out->unaligned = false;
     if (type_is_array(bt)) {
-        /* elements of an array place: its qualifiers carry over */
+        /* elements of an array place: its qualifiers carry over (M5: and
+         * its misalignment inside an @packed record) */
         if (later) lower_place_pin(L, bp);
         out->quals = bp->quals;
+        out->unaligned = bp->unaligned;
         elems = lir_array_elems(arena(L), lower_place_addr(L, bp), ptr_to(L, bt->elem, bp->quals));
         i = lower_expr(L, ix);
         if (x->index.check != ACHK_NONE) {
             i = lower_stable(L, i);
             lower_check_index(L, i, usize_c(L, bt->count), x->index.lbracket);
         }
-        out->addr = cap_depth(L, lir_ptr_add(arena(L), elems, i, false));
+        out->addr = cap_depth_pl(L, lir_ptr_add(arena(L), elems, i, false), out->unaligned);
         return;
     }
     if (type_is_slice(bt) || type_is_str(bt)) {
@@ -697,7 +769,53 @@ static void index_step(Lowerer *L, const Expr *x, LPlace *bp, LExpr *bv, bool ac
  * elements of an array place, for a slice or an [N]T -> []T conversion),
  * so an outermost *p / p[i] step is null-checked as if accessed: forming
  * `p->a` from a null p is already undefined in C. Only a bare `&*p` /
- * `&p[i]` (pointer arithmetic, like p + i) stays unchecked. */
+ * `&p[i]` (pointer arithmetic, like p + i) stays unchecked; an auto-deref
+ * field step `&p.f` is always checked (lower_place_ex). */
+/* M5: the field place x (MEMBER_FIELD) of a record place `bp`, of the
+ * record a pointer value `bv` points to (auto-deref: null-checked at the
+ * `.` when accessed), or of a record VALUE `bv` (copied into a temp first:
+ * an rvalue record whose array field is indexed). */
+static void field_step(Lowerer *L, const Expr *x, LPlace *bp, LExpr *bv, bool access, LPlace *out) {
+    const Type *bt = x->member.base->type;
+    const Type *rt;
+    LExpr *base;
+    unsigned q;
+    bool unal;
+    out->kind = LPLACE_MEM;
+    out->id = 0;
+    out->type = type_unqual(x->type);
+    if (x->member.auto_deref) {
+        LExpr *p = bp ? lower_place_load(L, bp) : bv;
+        if (access) {
+            p = lower_stable(L, p);
+            lower_check_null(L, p, x->member.dot_span);
+        }
+        rt = type_unqual(type_pointee(bt));
+        q = type_quals(type_pointee(bt));
+        base = p;
+        unal = false; /* *p is a properly aligned record (S44) */
+    } else if (bp) {
+        rt = type_unqual(bt);
+        q = bp->quals;
+        base = lower_place_addr(L, bp);
+        unal = bp->unaligned;
+    } else {
+        LExpr *v = bv;
+        if (v->kind != LE_TEMP) v = set_temp(L, v);
+        rt = type_unqual(bt);
+        q = 0;
+        base = lir_addr(arena(L), LADDR_TEMP, v->temp, type_ptr(L->c, rt));
+        unal = false;
+    }
+    if (rt && rt->rec && rt->rec->packed) unal = true;
+    out->quals = q;
+    out->unaligned = unal;
+    out->addr = cap_depth_pl(L,
+                             lir_field_addr(arena(L), base, x->member.field, x->member.offset,
+                                            ptr_to(L, out->type, q), unal),
+                             unal);
+}
+
 static bool lower_place_ex(Lowerer *L, const Expr *e, bool access, bool project, LPlace *out) {
     const Expr **chain = NULL; /* outermost first */
     bool *acc = NULL;          /* acc[k]: is chain[k]'s place accessed? */
@@ -712,7 +830,7 @@ static bool lower_place_ex(Lowerer *L, const Expr *e, bool access, bool project,
     out->type = e ? e->type : NULL;
     if (!e) return false;
     while ((root->kind == EXPR_UNARY && root->unary.op == UN_DEREF && root->unary.operand) ||
-           (root->kind == EXPR_INDEX && root->index.base && root->index.index)) {
+           (root->kind == EXPR_INDEX && root->index.base && root->index.index) || is_field(root)) {
         vec_push(arena(L), chain, root);
         root = chain_operand(root);
     }
@@ -734,9 +852,12 @@ static bool lower_place_ex(Lowerer *L, const Expr *e, bool access, bool project,
     /* a dereference or pointer index whose place an array index projects
      * through (`(*pa)[i]`, `pa[0][i]`) is null-checked even when only the
      * element's address is wanted (`&(*pa)[i]`); likewise the outermost
-     * step when the caller projects the result */
+     * step when the caller projects the result. M5: an auto-deref field
+     * step (`p.f` with p: *T) is a member access even when only the
+     * field's address is wanted (`&p.f`, SARAH CONNOR p.f): forming
+     * `p->f` from a null p is undefined in C, so it is always checked */
     for (k = 0; k < n; k++)
-        if (k > 0 || project) acc[k] = true;
+        if (k > 0 || project || (is_field(chain[k]) && chain[k]->member.auto_deref)) acc[k] = true;
     /* the innermost operand */
     memset(&cur, 0, sizeof cur);
     if (wants_place(chain[n - 1])) {
@@ -767,6 +888,12 @@ static bool lower_place_ex(Lowerer *L, const Expr *e, bool access, bool project,
             next.addr = cap_depth(L, p);
             next.type = x->type;
             next.quals = type_quals(type_pointee(x->unary.operand->type));
+        } else if (is_field(x)) {
+            /* M5: a record field (of a place, through a pointer, or of an
+             * rvalue record copied into a temp) */
+            field_step(L, x, have_place && !x->member.auto_deref ? &cur : NULL,
+                       have_place ? (x->member.auto_deref ? lower_place_load(L, &cur) : NULL) : val, acc[k - 1],
+                       &next);
         } else if (indexes_array(x) && have_place) {
             /* an array place (or an element of an rvalue array's temp) */
             index_step(L, x, &cur, NULL, acc[k - 1], &next);
@@ -841,8 +968,9 @@ static LExpr *lower_m4_conv(Lowerer *L, const Expr *e, const Expr *operand) {
     {
         LExpr *x = lower_expr(L, operand);
         if (t == LT_PTR) return x->type == LT_PTR ? as_ptr(L, x, to) : conv_sty(L, LT_PTR, to, x);
-        /* pointer -> bool (!= null) or -> usize / isize (the address) */
-        return conv_sty(L, t, NULL, x);
+        /* pointer -> bool (!= null) or -> usize / isize (the address); M5:
+         * 'G' *void -> fn, 'F' fn -> *void (above) */
+        return conv_sty(L, t, t == LT_FN ? type_unqual(to) : NULL, x);
     }
 }
 
@@ -914,6 +1042,37 @@ static LExpr *lower_slice(Lowerer *L, const Expr *e) {
 static LExpr *lower_member(Lowerer *L, const Expr *e) {
     const Expr *base = e->member.base;
     LExpr *agg;
+    if (is_field(e)) {
+        /* M5 (S44): a field of a place (or through a pointer) is a load of
+         * the field's place; a field of a record VALUE is (field v .x) */
+        if (e->member.auto_deref || (base->place & PL_PLACE) || base->kind == EXPR_INDEX) {
+            LPlace pl;
+            if (!lower_place(L, e, true, &pl)) return lower_zero_of(L, e->type);
+            return lower_place_load(L, &pl);
+        }
+        agg = lower_expr(L, base);
+        {
+            const Type *ft = type_unqual(e->type);
+            LType lt = ltype_of(ft);
+            if (lt == LT_BOOL) {
+                /* a bool field of a record value is read through its
+                 * address (emit_c reads a bool in memory as its byte: a
+                 * union may hold any byte there), so the value goes into a
+                 * temp first, like an indexed array field (field_step) */
+                LPlace pl;
+                field_step(L, e, NULL, agg, true, &pl);
+                return lower_place_load(L, &pl);
+            }
+            return lir_record_field(arena(L), agg, e->member.field, lt,
+                                    lt == LT_PTR || lt == LT_AGG || lt == LT_FN ? ft : NULL);
+        }
+    }
+    if (e->member.which == MEMBER_ENUM) {
+        /* always folded (S45); not reached through lower_expr */
+        if (e->cv.known) return lower_const(L, e, lower_expr_ltype(e));
+        lower_ice(L, e->span, "enum member that sema did not fold (sema guarantee S45)");
+        return zero(L, lower_expr_ltype(e));
+    }
     if (e->member.which != MEMBER_LEN && e->member.which != MEMBER_PTR) {
         lower_ice(L, e->span, "unresolved member (sema guarantee S33)");
         return zero(L, lower_expr_ltype(e));
@@ -941,11 +1100,140 @@ static LExpr *lower_member(Lowerer *L, const Expr *e) {
     return lir_field(arena(L), agg, LFIELD_PTR, e->type);
 }
 
-/* {e1, e2, ...} (S34): elements left to right; a long literal is stored
- * element by element into a zeroed temp. */
-static LExpr *lower_brace(Lowerer *L, const Expr *e) {
-    const Type *at = e->type;
+/* ---- M5: composite literals ------------------------------------------------------ */
+
+/* One element of a record literal, flattened: the NAMED field it
+ * initialises (a direct member or a leaf inside anonymous members) and its
+ * expression. */
+typedef struct RecInit {
+    const Field *field;
+    const Expr *value;
+} RecInit;
+
+/* The elements of record literal e in SOURCE order, an anonymous member's
+ * nested `{...}` expanded in place into its leaf fields (S46: such an
+ * element is an EXPR_BRACE of the anonymous record type; @PLAIN ZERO of it
+ * initialises nothing). Recursion bounded by MAX_ANON_DEPTH. false after an
+ * ICE. */
+static bool flatten_record_lit(Lowerer *L, const Expr *e, RecInit **out) {
     size_t i, n = vec_len(e->brace.elems);
+    if (vec_len(e->brace.fields) != n) {
+        lower_ice(L, e->span, "record literal without its fields (sema guarantee S46)");
+        return false;
+    }
+    for (i = 0; i < n; i++) {
+        const Field *f = e->brace.fields[i];
+        const Expr *v = e->brace.elems[i];
+        if (!f || !v) {
+            lower_ice(L, e->span, "record literal element without its field (sema guarantee S46)");
+            return false;
+        }
+        if (!f->name) {
+            if (v->kind == EXPR_ZERO) continue;
+            if (v->kind != EXPR_BRACE || !type_is_record(type_unqual(v->type))) {
+                lower_ice(L, v->span, "anonymous member initialised by a non-literal (sema guarantee S46)");
+                return false;
+            }
+            if (!flatten_record_lit(L, v, out)) return false;
+            continue;
+        }
+        {
+            RecInit ri;
+            ri.field = f;
+            ri.value = v;
+            vec_push(arena(L), *out, ri);
+        }
+    }
+    return true;
+}
+
+/* The offset of a named field of record rt from rt's start (anonymous
+ * members included). */
+static uint64_t field_offset_in(const Type *rt, const Field *f) {
+    const FieldHit *h = type_record_lookup(rt, f->name);
+    return h && h->field == f ? h->offset : f->offset;
+}
+
+/* Sort record inits into the record's FIELD DECLARATION order (its flat
+ * order: anonymous members expanded in place); values are pure, so this
+ * changes nothing at run time (lir.h "literals"). */
+static void sort_inits(Lowerer *L, const Type *rt, LRecordInit *inits) {
+    size_t n = vec_len(inits), i, j;
+    uint32_t k;
+    Map pos;
+    if (n < 2 || !rt->rec) return;
+    map_init(&pos, &L->c->scratch);
+    for (k = 0; k < rt->rec->nflat; k++) map_put(&pos, rt->rec->flat[k].field, (void *)(uintptr_t)(k + 1u));
+    for (i = 1; i < n; i++) {
+        LRecordInit x = inits[i];
+        uintptr_t kx = (uintptr_t)map_get(&pos, x.field);
+        for (j = i; j > 0 && (uintptr_t)map_get(&pos, inits[j - 1].field) > kx; j--) inits[j] = inits[j - 1];
+        inits[j] = x;
+    }
+}
+
+/* T{...} / {...} of a record type (S46): elements evaluated left to right
+ * in source order (each spilled before a later one that needs statements),
+ * then (record T .f=v ...) in field order; more than LIR_MAX_ARRAY_LIT
+ * elements: stored field by field into a zeroed temp, in source order. */
+static LExpr *lower_record_brace(Lowerer *L, const Expr *e) {
+    const Type *rt = type_unqual(e->type);
+    RecInit *flat = NULL;
+    LRecordInit *inits = NULL;
+    size_t i, n;
+    if (!type_record_complete(rt) || !flatten_record_lit(L, e, &flat)) {
+        if (!type_record_complete(rt)) lower_ice(L, e->span, "literal of an incomplete record (sema guarantee S42)");
+        return lower_zero_of(L, e->type);
+    }
+    n = vec_len(flat);
+    if (vec_len(e->brace.elems) > LIR_MAX_ARRAY_LIT) {
+        LTempId t = lir_new_temp_sty(arena(L), L->fn, LT_AGG, rt);
+        LExpr *addr = lir_addr(arena(L), LADDR_TEMP, t, type_ptr(L->c, rt));
+        set_existing_temp(L, t, lir_zero(arena(L), LT_AGG, rt));
+        for (i = 0; i < n; i++) {
+            const Field *f = flat[i].field;
+            LExpr *v = lower_expr(L, flat[i].value);
+            LStmt *st = lir_stmt(arena(L), L->fn, LS_STORE, L->stmt_span);
+            st->store.ptr = lir_field_addr(arena(L), addr, f, field_offset_in(rt, f), type_ptr(L->c, type_unqual(f->type)),
+                                           rt->rec->packed);
+            st->store.value = v;
+            st->store.unaligned = rt->rec->packed;
+        }
+        return lir_temp(arena(L), L->fn, t);
+    }
+    {
+        Expr **exprs = NULL;
+        LExpr **vals;
+        for (i = 0; i < n; i++) vec_push(arena(L), exprs, (Expr *)flat[i].value);
+        vals = lower_arg_list(L, exprs, n);
+        for (i = 0; i < n; i++) {
+            LRecordInit ri;
+            ri.field = flat[i].field;
+            ri.value = vals[i];
+            vec_push(arena(L), inits, ri);
+        }
+    }
+    sort_inits(L, rt, inits);
+    return lir_record_lit(arena(L), rt, inits);
+}
+
+/* M5 (S47): a function used as a value. */
+static LExpr *lower_func_value(Lowerer *L, const Expr *e) {
+    const Symbol *fs = e->sym;
+    if (!fs || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] || L->by_decl[fs->index]->is_main ||
+        !type_is_fn(e->type)) {
+        lower_ice(L, e->span, "function value without its function (sema guarantee S47)");
+        return lir_zero(arena(L), LT_FN, type_is_fn(e->type) ? type_unqual(e->type) : NULL);
+    }
+    return lir_func(arena(L), L->by_decl[fs->index], type_unqual(e->type));
+}
+
+/* {e1, e2, ...} (S34): elements left to right; a long literal is stored
+ * element by element into a zeroed temp. M5: record literals above. */
+static LExpr *lower_brace(Lowerer *L, const Expr *e) {
+    const Type *at = type_unqual(e->type);
+    size_t i, n = vec_len(e->brace.elems);
+    if (type_is_record(at)) return lower_record_brace(L, e);
     if (!type_is_array(at) || n > at->count) {
         lower_ice(L, e->span, "brace literal without an array type (sema guarantee S34)");
         return lower_zero_of(L, at);
@@ -992,23 +1280,30 @@ static LExpr *lower_alloc(Lowerer *L, const Expr *e) {
 /* ---- global initialisers (S36) ------------------------------------------------- */
 
 /* The address of a global place `&g`, `&g[k]`, `&g[k1][k2]` (constant
- * indexes), or NULL (ICE). */
+ * indexes; M5: and fields, `&g.f`, `&g[k].f.a[j]`), or NULL (ICE). */
 static LExpr *global_addr(Lowerer *L, const Expr *x, unsigned *quals) {
     const Expr **chain = NULL;
     LExpr *a;
     size_t k;
-    while (x->kind == EXPR_INDEX && type_is_array(x->index.base->type) && x->index.index->cv.known) {
+    while ((x->kind == EXPR_INDEX && type_is_array(x->index.base->type) && x->index.index->cv.known) ||
+           (is_field(x) && !x->member.auto_deref)) {
         vec_push(arena(L), chain, x);
-        x = x->index.base;
+        x = x->kind == EXPR_INDEX ? x->index.base : x->member.base;
     }
     if (x->kind != EXPR_NAME || !x->sym || x->sym->kind != SYM_GLOBAL) return NULL;
     *quals = type_quals(x->sym->type);
     a = lir_addr(arena(L), LADDR_GLOBAL, x->sym->index, ptr_to(L, type_unqual(x->sym->type), *quals));
     for (k = vec_len(chain); k > 0; k--) {
         const Expr *ix = chain[k - 1];
-        const Type *bt = ix->index.base->type;
-        LExpr *elems = lir_array_elems(arena(L), a, ptr_to(L, bt->elem, *quals));
-        a = lir_ptr_add(arena(L), elems, usize_c(L, ix->index.index->cv.bits), false);
+        if (ix->kind == EXPR_MEMBER) {
+            /* a field of an aligned global record (S53: never @packed here) */
+            a = lir_field_addr(arena(L), a, ix->member.field, ix->member.offset,
+                               ptr_to(L, type_unqual(ix->type), *quals), false);
+        } else {
+            const Type *bt = ix->index.base->type;
+            LExpr *elems = lir_array_elems(arena(L), a, ptr_to(L, bt->elem, *quals));
+            a = lir_ptr_add(arena(L), elems, usize_c(L, ix->index.index->cv.bits), false);
+        }
     }
     return a;
 }
@@ -1025,12 +1320,32 @@ LExpr *lower_global_init(Lowerer *L, const Expr *e, const Type *gty) {
     }
     switch (e->kind) {
     case EXPR_ZERO: return lower_zero_of(L, gty);
+    case EXPR_NAME:
+        /* M5 (S54): a function as a value (dispatch tables) */
+        if (e->sym && e->sym->kind == SYM_FUNC && t == LT_FN) return lower_func_value(L, e);
+        break;
     case EXPR_STRING:
         if (t == LT_PTR || t == LT_AGG) return lir_strlit(arena(L), t, e->type, e->str_lit.bytes, e->str_lit.len);
         break;
     case EXPR_BRACE: {
         LExpr **vals = NULL;
         size_t i;
+        if (type_is_record(type_unqual(e->type))) {
+            /* M5 (S54): a record literal of constants */
+            const Type *rt = type_unqual(e->type);
+            RecInit *flat = NULL;
+            LRecordInit *inits = NULL;
+            if (!type_record_complete(rt) || !flatten_record_lit(L, e, &flat)) break;
+            for (i = 0; i < vec_len(flat); i++) {
+                LRecordInit ri;
+                ri.field = flat[i].field;
+                ri.value = lower_global_init(L, flat[i].value, type_unqual(flat[i].field->type));
+                if (!ri.value) return NULL;
+                vec_push(arena(L), inits, ri);
+            }
+            sort_inits(L, rt, inits);
+            return lir_record_lit(arena(L), rt, inits);
+        }
         if (!type_is_array(e->type)) break;
         for (i = 0; i < vec_len(e->brace.elems); i++) {
             LExpr *v = lower_global_init(L, e->brace.elems[i], e->type->elem);
@@ -1050,6 +1365,8 @@ LExpr *lower_global_init(Lowerer *L, const Expr *e, const Type *gty) {
     case EXPR_CONV:
     case EXPR_CAST: {
         const Expr *op = e->kind == EXPR_CONV ? e->conv.operand : e->cast.operand;
+        /* M5: an identity cast (`I'M A COP YOU IDIOT(T, T{...})`, S49) */
+        if (op && type_unqual(op->type) == type_unqual(e->type)) return lower_global_init(L, op, gty);
         if (type_is_ptr(e->type) && type_is_ptr(op->type)) {
             LExpr *x = lower_global_init(L, op, op->type);
             return x ? as_ptr(L, x, e->type) : NULL;
@@ -1087,6 +1404,43 @@ LExpr **lower_arg_list(Lowerer *L, Expr *const *args, size_t n) {
     return vals;
 }
 
+/* M5 (S48): a call through a function value: the callee expression first
+ * (spilled when an argument needs statements, made stable otherwise: the
+ * null check and the call both read it), then the arguments left to right,
+ * then under --checked the null check at the `(`, then the call. */
+static LExpr *lower_indirect_call(Lowerer *L, const Expr *call, bool keep, bool *ok) {
+    Arena *a = arena(L);
+    const Expr *ce = call->call.callee;
+    const Type *ft = ce ? type_unqual(ce->type) : NULL;
+    LExpr *fv, **args;
+    LTempId dst = 0;
+    LStmt *ls;
+    LType ret;
+    size_t i, n = vec_len(call->call.args);
+    bool later = false;
+    if (!type_is_fn(ft) || n != ft->nparams) {
+        lower_ice(L, call->span, "indirect call without a matching fn type (sema guarantee S48)");
+        if (ok) *ok = false;
+        return NULL;
+    }
+    for (i = 0; i < n; i++)
+        if (lower_needs_stmts(call->call.args[i])) later = true;
+    fv = lower_expr(L, ce);
+    fv = later ? lower_spill(L, fv) : lower_stable(L, fv);
+    args = lower_arg_list(L, call->call.args, n);
+    for (i = 0; i < n; i++) args[i] = lower_coerce(L, ltype_of(ft->params[i]), args[i]);
+    lower_check_fn(L, fv, span_is_none(call->call.args_span) ? call->span : call->call.args_span);
+    ret = ltype_of(ft->elem);
+    if (keep && ret != LT_VOID)
+        dst = lir_new_temp_sty(a, L->fn, ret, ret == LT_PTR || ret == LT_AGG || ret == LT_FN ? type_unqual(ft->elem) : NULL);
+    ls = lir_stmt(a, L->fn, LS_CALL, L->stmt_span);
+    ls->call.dst = dst;
+    ls->call.callee = NULL;
+    ls->call.callee_value = fv;
+    ls->call.args = args;
+    return dst ? lir_temp(a, L->fn, dst) : NULL;
+}
+
 LExpr *lower_call(Lowerer *L, const Expr *call, bool keep, bool *ok) {
     Arena *a = arena(L);
     const Symbol *fs = call && call->kind == EXPR_CALL && call->call.callee ? call->call.callee->sym : NULL;
@@ -1095,6 +1449,7 @@ LExpr *lower_call(Lowerer *L, const Expr *call, bool keep, bool *ok) {
     LTempId dst = 0;
     LStmt *ls;
     size_t i, n;
+    if (call && call->kind == EXPR_CALL && call->call.indirect) return lower_indirect_call(L, call, keep, ok);
     if (!fs || fs->kind != SYM_FUNC || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] ||
         L->by_decl[fs->index]->is_main) {
         lower_ice(L, call ? call->span : span_none(), "call to an unresolved method (sema guarantee G3)");

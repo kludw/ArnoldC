@@ -1505,14 +1505,22 @@ static void test_namespaces(TestState *ts) {
                 "DO IT NOW g\n"
                 "YOU HAVE BEEN TERMINATED\n",
                 "E0206:4");
-    /* a method name used as a variable */
-    expect_both(ts,
-                "IT'S SHOWTIME\n"
-                "TALK TO THE HAND m\n"
-                "YOU HAVE BEEN TERMINATED\n"
-                "LISTEN TO ME VERY CAREFULLY m\n"
-                "HASTA LA VISTA, BABY\n",
-                "E0202:2");
+    /* a method name used as a variable: 1.x (and t1) VARIABLE NOT DECLARED;
+     * M5 (default dialect): the method's function value, not printable */
+    expect(ts, T1,
+           "IT'S SHOWTIME\n"
+           "TALK TO THE HAND m\n"
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY m\n"
+           "HASTA LA VISTA, BABY\n",
+           "E0202:2");
+    expect(ts, DEF,
+           "IT'S SHOWTIME\n"
+           "TALK TO THE HAND m\n"
+           "YOU HAVE BEEN TERMINATED\n"
+           "LISTEN TO ME VERY CAREFULLY m\n"
+           "HASTA LA VISTA, BABY\n",
+           "E0337:2");
 
     /* paren calls (default dialect only): value first */
     expect(ts, DEF,

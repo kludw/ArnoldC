@@ -1,0 +1,57 @@
+// Globals of fn type and arrays of fn values are initialised with function
+// names, which are constants (§4.3, M5 decision (j)): the M5 brief's
+// dispatch table `[4]fn(i32, i32) i32 YOU SET US UP {add, sub, mul, div}`,
+// a global fn variable, a record global holding a fn value, a table of
+// records with fn fields, and a null entry from @PLAIN ZERO; globals and
+// functions may appear in any order.
+HEY CHRISTMAS TREE ops: [4]fn(i32, i32) i32 YOU SET US UP {add, sub, mul, div}
+HEY CHRISTMAS TREE fallback: fn(i32, i32) i32 YOU SET US UP sub
+HEY CHRISTMAS TREE none: fn(i32, i32) i32 YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE named: [3]Entry YOU SET US UP {{"plus", add}, {"times", mul}, {"nothing"}}
+HEY CHRISTMAS TREE single: Entry YOU SET US UP Entry{name: "div", op: div}
+
+I'M A CYBERNETIC ORGANISM Entry
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE op: fn(i32, i32) i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+TWO WEEKS i FROM 0 UNTIL ops.len
+    WHISPER TO THE HAND ops[i](84, 4), " "
+CHILL
+TALK TO THE HAND "| ", fallback(1, 2), " ", none == @PLAIN ZERO, " ", single.name, " ", single.op(9, 3)
+TWO WEEKS i FROM 0 UNTIL named.len
+    BECAUSE I'M GOING TO SAY PLEASE named[i].op
+        TALK TO THE HAND named[i].name, " -> ", named[i].op(6, 7)
+    BULLSHIT
+        TALK TO THE HAND named[i].name, " is null"
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+GET TO THE CHOPPER ops[3] HERE IS MY INVITATION fallback
+GET TO THE CHOPPER fallback HERE IS MY INVITATION ops[0]
+TALK TO THE HAND "swapped ", ops[3](10, 3), " ", fallback(10, 3)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY add(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a + b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY sub(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a - b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY mul(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a * b
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY div(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a / b
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 88 80 336 21 | -1 1 div 3
+// plus -> 13
+// times -> 42
+// nothing is null
+// swapped 7 13
+// EXPECT-STDOUT-END

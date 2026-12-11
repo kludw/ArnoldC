@@ -1,0 +1,52 @@
+// Recursive and mutually recursive records (M5 decision (i)): a record
+// points to itself, holds a slice of pointers to itself and a function
+// value that takes it by value and by pointer; two records refer to each
+// other in both orders. None of that is containment by value, so there is
+// no cycle (E0320 is only for by-value containment).
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE value: i32
+    HEY CHRISTMAS TREE next: *Node
+    HEY CHRISTMAS TREE kids: []*Node
+    HEY CHRISTMAS TREE visit: fn(*Node, Node) i32
+    HEY CHRISTMAS TREE owner: *Forest
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Forest
+    HEY CHRISTMAS TREE first: *Node
+    HEY CHRISTMAS TREE size: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE forest: Forest
+HEY CHRISTMAS TREE nodes: [4]Node
+HEY CHRISTMAS TREE kids: [2]*Node YOU SET US UP {&nodes[2], &nodes[3]}
+TWO WEEKS i FROM 0 UNTIL nodes.len
+    GET TO THE CHOPPER nodes[i].value HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, i + 1) * 10
+    GET TO THE CHOPPER nodes[i].owner HERE IS MY INVITATION &forest
+    GET TO THE CHOPPER nodes[i].visit HERE IS MY INVITATION sum_pair
+    BECAUSE I'M GOING TO SAY PLEASE i + 1 < nodes.len
+        GET TO THE CHOPPER nodes[i].next HERE IS MY INVITATION &nodes[i + 1]
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME forest.size
+CHILL
+GET TO THE CHOPPER forest.first HERE IS MY INVITATION &nodes[0]
+GET TO THE CHOPPER nodes[1].kids HERE IS MY INVITATION kids
+HEY CHRISTMAS TREE total: i32
+HEY CHRISTMAS TREE n: *Node YOU SET US UP forest.first
+STICK AROUND n != @PLAIN ZERO ONE MORE REP n HERE IS MY INVITATION n.next
+    GET TO THE CHOPPER total GET UP n.value
+CHILL
+TALK TO THE HAND "list total ", total, ", forest size ", nodes[3].owner.size
+TALK TO THE HAND "kids of 20: ", nodes[1].kids.len, " -> ", nodes[1].kids[0].value, " ", nodes[1].kids[1].value
+TALK TO THE HAND "visit: ", nodes[0].visit(&nodes[0], nodes[1]), " ", forest.first.next.visit(forest.first.next, forest.first.next.next.next[0])
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sum_pair(a: *Node, b: Node) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK a.value + b.value
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// list total 100, forest size 4
+// kids of 20: 2 -> 30 40
+// visit: 30 60
+// EXPECT-STDOUT-END

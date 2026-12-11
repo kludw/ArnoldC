@@ -1,0 +1,32 @@
+// A field of a record VALUE (a call result, a composite literal) is a
+// readable rvalue (M5 decision (f)): assigning to it or taking its address
+// is E0324, slicing its array field is E0335; through a returned POINTER
+// the field is a place (getp().x below is fine).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Box
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE arr: [4]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE g: Box
+
+IT'S SHOWTIME
+GET TO THE CHOPPER make().x HERE IS MY INVITATION 1
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP &make().x
+HEY CHRISTMAS TREE s: []u8 YOU SET US UP make().arr[1:]
+HEY CHRISTMAS TREE q: *u8 YOU SET US UP &Box{}.arr[0]
+GET TO THE CHOPPER getp().x HERE IS MY INVITATION 2
+TALK TO THE HAND make().arr[3], " ", g.x
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY make() GIVE THESE PEOPLE AIR Box
+    I'LL BE BACK {7, {1, 2, 3, 4}}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY getp() GIVE THESE PEOPLE AIR *Box
+    I'LL BE BACK &g
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0324 @14
+// EXPECT-ERROR E0324 @15
+// EXPECT-ERROR E0335 @16
+// EXPECT-ERROR E0324 @17

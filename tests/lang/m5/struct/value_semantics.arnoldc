@@ -1,0 +1,67 @@
+// Records are values (M5 decision (h)): assignment, initialisation, passing
+// and returning copy the whole record, arrays inside it included, so no
+// copy aliases another; a function changing its parameter changes only its
+// copy; a returned record is a fresh value; swapping through a temporary.
+I'M A CYBERNETIC ORGANISM Squad
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE ammo: [3]i32
+    HEY CHRISTMAS TREE leader: Soldier
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Soldier
+    HEY CHRISTMAS TREE rank: i32
+    HEY CHRISTMAS TREE alive: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: Squad YOU SET US UP Squad{"Dutch", {10, 20, 30}, {5, @NO PROBLEMO}}
+HEY CHRISTMAS TREE b: Squad YOU SET US UP a
+GET TO THE CHOPPER b.ammo[0] HERE IS MY INVITATION 99
+GET TO THE CHOPPER b.leader.rank HERE IS MY INVITATION 1
+GET TO THE CHOPPER b.name HERE IS MY INVITATION "Dillon"
+DO IT NOW show(a)
+DO IT NOW show(b)
+DO IT NOW spend(a)
+DO IT NOW show(a)
+HEY CHRISTMAS TREE c: Squad YOU SET US UP resupply(b)
+DO IT NOW show(b)
+DO IT NOW show(c)
+HEY CHRISTMAS TREE t: Squad YOU SET US UP a
+GET TO THE CHOPPER a HERE IS MY INVITATION c
+GET TO THE CHOPPER c HERE IS MY INVITATION t
+DO IT NOW show(a)
+DO IT NOW show(c)
+HEY CHRISTMAS TREE l: Soldier YOU SET US UP a.leader
+GET TO THE CHOPPER a.leader.alive HERE IS MY INVITATION @I LIED
+TALK TO THE HAND "copied leader alive ", l.alive, ", squad leader alive ", a.leader.alive
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY spend(s: Squad)
+    GET TO THE CHOPPER s.ammo[1] HERE IS MY INVITATION 0
+    WHISPER TO THE HAND "  inside spend: "
+    DO IT NOW show(s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY resupply(s: Squad) GIVE THESE PEOPLE AIR Squad
+    HEY CHRISTMAS TREE r: Squad YOU SET US UP s
+    TWO WEEKS i FROM 0 UNTIL r.ammo.len
+        GET TO THE CHOPPER r.ammo[i] GET UP 100
+    CHILL
+    I'LL BE BACK r
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY show(s: Squad)
+    TALK TO THE HAND s.name, " ", s.ammo[0], "/", s.ammo[1], "/", s.ammo[2], " leader ", s.leader.rank, " ", s.leader.alive
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// Dutch 10/20/30 leader 5 1
+// Dillon 99/20/30 leader 1 1
+//   inside spend: Dutch 10/0/30 leader 5 1
+// Dutch 10/20/30 leader 5 1
+// Dillon 99/20/30 leader 1 1
+// Dillon 199/120/130 leader 1 1
+// Dillon 199/120/130 leader 1 1
+// Dutch 10/20/30 leader 5 1
+// copied leader alive 1, squad leader alive 0
+// EXPECT-STDOUT-END

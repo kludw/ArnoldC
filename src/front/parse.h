@@ -94,6 +94,11 @@
  *     exit statements: grammar in parse_expr.h ("M3 GRAMMAR"), with the
  *     contextual-word rule of the TWO WEEKS header. The AST shapes are
  *     listed at the top of ast.h.
+ *   - M4: pointers, arrays, slices, the heap and the lvalue grammar
+ *     (parse_expr.h "M4 GRAMMAR"). M5: records, unions, enums, typedefs and
+ *     opaque records (AstModule.types), layout attribute lines, function
+ *     types, composite literals, calls of any operand and `DO IT NOW
+ *     <postfix>` (parse_expr.h "M5 GRAMMAR" / "M5 PARSER NOTES").
  *
  * RECOVERY: one error per broken construct; after an error skip to the end
  * of the line, then skip continuation lines (chain steps, YOU SET US UP,
@@ -116,5 +121,10 @@ struct Compiler;
  * compiler_dialect(c) for paren_calls, resplit_fixit, decl_without_init.
  * No annotation ([sema] fields in ast.h) is set. */
 AstModule *parse_module(struct Compiler *c, const SourceFile *src);
+
+/* M5: what a type name reserved for a later milestone stands for (`c_int`:
+ * "C interop types ..."), or NULL. Type position reports those names as
+ * E0199, so sema refuses to declare a type with one of them (E0220). */
+const char *parse_type_name_is_later(const char *name);
 
 #endif

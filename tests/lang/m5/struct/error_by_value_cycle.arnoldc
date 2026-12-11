@@ -1,0 +1,40 @@
+// A record that contains itself by value - directly, through an array,
+// through another record or union, or through a typedef - is E0320,
+// reported once per cycle at its first record in source order with a note
+// per step and a help to use a pointer (M5 decision (i)); every record on
+// the cycle is poisoned, so its uses report nothing more. Pointers,
+// slices and fn types break a cycle (Fine below).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Ouroboros
+    HEY CHRISTMAS TREE tail: Ouroboros
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM A
+    HEY CHRISTMAS TREE b: [2]B
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS B
+    HEY CHRISTMAS TREE c: C
+    HEY CHRISTMAS TREE n: i32
+SEPARATED AT BIRTH
+
+I'M A CYBERNETIC ORGANISM C
+    HEY CHRISTMAS TREE again: Alias
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IF I'M NOT ME THEN WHO THE HELL AM I Alias: A
+
+I'M A CYBERNETIC ORGANISM Fine
+    HEY CHRISTMAS TREE next: *Fine
+    HEY CHRISTMAS TREE all: []Fine
+    HEY CHRISTMAS TREE f: fn(Fine) Fine
+    HEY CHRISTMAS TREE a: *A
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE o: Ouroboros
+HEY CHRISTMAS TREE a: A
+TALK TO THE HAND PUMPING IRON(Fine)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0320 @8
+// EXPECT-ERROR E0320 @12

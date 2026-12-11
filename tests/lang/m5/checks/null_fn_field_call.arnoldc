@@ -1,0 +1,28 @@
+// The null check of an indirect call covers every callee form (M5
+// decision (j)): here a record field read through a pointer
+// (`h.cb(x)`) and an array element; the panic points at the call's `(`.
+// MODE checked: --checked
+I'M A CYBERNETIC ORGANISM Hooks
+    HEY CHRISTMAS TREE cb: fn(str) void
+    HEY CHRISTMAS TREE table: [2]fn(str) void
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE hooks: Hooks YOU SET US UP {cb: hello}
+HEY CHRISTMAS TREE h: *Hooks YOU SET US UP &hooks
+DO IT NOW h.cb("field")
+GET TO THE CHOPPER h.table[0] HERE IS MY INVITATION h.cb
+DO IT NOW h.table[0]("element")
+DO IT NOW h.table[1]("null element")
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY hello(s: str)
+    TALK TO THE HAND "hello ", s
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// hello field
+// hello element
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null function call (
+// EXPECT-STDERR-CONTAINS: null_fn_field_call.arnoldc:16:21)

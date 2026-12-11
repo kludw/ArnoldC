@@ -1,0 +1,7 @@
+(module "exit_cast_composite.arnoldc"
+  (struct @4:1 T
+    (field @5:5 a (type i32))
+    (field @6:5 b (type i32)))
+  (main @9:1
+    (decl @10:1 t (type T) (cast (type T) (brace T (int 1) (int 2))))
+    (print @11:1 (member (name t) a) (string " ") (member (name t) b) (string " ") (member (cast (type T) (brace T (named b (int 7)))) b) (string " ") (member (cast (type T) (brace T (named b (int 7)))) a))))

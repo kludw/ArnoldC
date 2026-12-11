@@ -1,0 +1,28 @@
+// `@packed` / `@align(n)` before a record declared inside a function: one
+// E0126 for the declaration (top level only), which covers the attribute
+// (no E0127 "must be directly before a record declaration, not a record
+// declaration"). The same for an attribute before a named record opener
+// inside a record body.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Outer
+    HEY CHRISTMAS TREE a: i32
+    @align(16)
+    I'M A CYBERNETIC ORGANISM Inner
+        HEY CHRISTMAS TREE x: i32
+    LIVING TISSUE OVER A METAL ENDOSKELETON
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+@packed
+I'M A CYBERNETIC ORGANISM P
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+@align(8)
+CRUSH YOUR ENEMIES E
+    A
+HEAR THE LAMENTATION OF THEIR WOMEN
+TALK TO THE HAND "ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0126 @10
+// EXPECT-ERROR E0126 @17
+// EXPECT-ERROR E0126 @21

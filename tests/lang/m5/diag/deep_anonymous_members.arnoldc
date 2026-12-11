@@ -1,0 +1,207 @@
+// Anonymous members nest up to MAX_ANON_DEPTH (64) levels (parse_expr.h): the
+// innermost field is still a field of the outer record, reached without a
+// dot; every level alternates struct and union.
+I'M A CYBERNETIC ORGANISM Deep
+    HEY CHRISTMAS TREE top: i32
+    WE'RE TWINS
+        HEY CHRISTMAS TREE f0: u8
+        I'M A CYBERNETIC ORGANISM
+            HEY CHRISTMAS TREE f1: u8
+            WE'RE TWINS
+                HEY CHRISTMAS TREE f2: u8
+                I'M A CYBERNETIC ORGANISM
+                    HEY CHRISTMAS TREE f3: u8
+                    WE'RE TWINS
+                        HEY CHRISTMAS TREE f4: u8
+                        I'M A CYBERNETIC ORGANISM
+                            HEY CHRISTMAS TREE f5: u8
+                            WE'RE TWINS
+                                HEY CHRISTMAS TREE f6: u8
+                                I'M A CYBERNETIC ORGANISM
+                                    HEY CHRISTMAS TREE f7: u8
+                                    WE'RE TWINS
+                                        HEY CHRISTMAS TREE f8: u8
+                                        I'M A CYBERNETIC ORGANISM
+                                            HEY CHRISTMAS TREE f9: u8
+                                            WE'RE TWINS
+                                                HEY CHRISTMAS TREE f10: u8
+                                                I'M A CYBERNETIC ORGANISM
+                                                    HEY CHRISTMAS TREE f11: u8
+                                                    WE'RE TWINS
+                                                        HEY CHRISTMAS TREE f12: u8
+                                                        I'M A CYBERNETIC ORGANISM
+                                                            HEY CHRISTMAS TREE f13: u8
+                                                            WE'RE TWINS
+                                                                HEY CHRISTMAS TREE f14: u8
+                                                                I'M A CYBERNETIC ORGANISM
+                                                                    HEY CHRISTMAS TREE f15: u8
+                                                                    WE'RE TWINS
+                                                                        HEY CHRISTMAS TREE f16: u8
+                                                                        I'M A CYBERNETIC ORGANISM
+                                                                            HEY CHRISTMAS TREE f17: u8
+                                                                            WE'RE TWINS
+                                                                                HEY CHRISTMAS TREE f18: u8
+                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                    HEY CHRISTMAS TREE f19: u8
+                                                                                    WE'RE TWINS
+                                                                                        HEY CHRISTMAS TREE f20: u8
+                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                            HEY CHRISTMAS TREE f21: u8
+                                                                                            WE'RE TWINS
+                                                                                                HEY CHRISTMAS TREE f22: u8
+                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                    HEY CHRISTMAS TREE f23: u8
+                                                                                                    WE'RE TWINS
+                                                                                                        HEY CHRISTMAS TREE f24: u8
+                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                            HEY CHRISTMAS TREE f25: u8
+                                                                                                            WE'RE TWINS
+                                                                                                                HEY CHRISTMAS TREE f26: u8
+                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                    HEY CHRISTMAS TREE f27: u8
+                                                                                                                    WE'RE TWINS
+                                                                                                                        HEY CHRISTMAS TREE f28: u8
+                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                            HEY CHRISTMAS TREE f29: u8
+                                                                                                                            WE'RE TWINS
+                                                                                                                                HEY CHRISTMAS TREE f30: u8
+                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                    HEY CHRISTMAS TREE f31: u8
+                                                                                                                                    WE'RE TWINS
+                                                                                                                                        HEY CHRISTMAS TREE f32: u8
+                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                            HEY CHRISTMAS TREE f33: u8
+                                                                                                                                            WE'RE TWINS
+                                                                                                                                                HEY CHRISTMAS TREE f34: u8
+                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                    HEY CHRISTMAS TREE f35: u8
+                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                        HEY CHRISTMAS TREE f36: u8
+                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                            HEY CHRISTMAS TREE f37: u8
+                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                HEY CHRISTMAS TREE f38: u8
+                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                    HEY CHRISTMAS TREE f39: u8
+                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                        HEY CHRISTMAS TREE f40: u8
+                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                            HEY CHRISTMAS TREE f41: u8
+                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                HEY CHRISTMAS TREE f42: u8
+                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                    HEY CHRISTMAS TREE f43: u8
+                                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                                        HEY CHRISTMAS TREE f44: u8
+                                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                            HEY CHRISTMAS TREE f45: u8
+                                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                                HEY CHRISTMAS TREE f46: u8
+                                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                    HEY CHRISTMAS TREE f47: u8
+                                                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                                                        HEY CHRISTMAS TREE f48: u8
+                                                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                            HEY CHRISTMAS TREE f49: u8
+                                                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                                                HEY CHRISTMAS TREE f50: u8
+                                                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                    HEY CHRISTMAS TREE f51: u8
+                                                                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                                                                        HEY CHRISTMAS TREE f52: u8
+                                                                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                            HEY CHRISTMAS TREE f53: u8
+                                                                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                                                                HEY CHRISTMAS TREE f54: u8
+                                                                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                                    HEY CHRISTMAS TREE f55: u8
+                                                                                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                                                                                        HEY CHRISTMAS TREE f56: u8
+                                                                                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                                            HEY CHRISTMAS TREE f57: u8
+                                                                                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                                                                                HEY CHRISTMAS TREE f58: u8
+                                                                                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                                                    HEY CHRISTMAS TREE f59: u8
+                                                                                                                                                                                                                                                    WE'RE TWINS
+                                                                                                                                                                                                                                                        HEY CHRISTMAS TREE f60: u8
+                                                                                                                                                                                                                                                        I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                                                            HEY CHRISTMAS TREE f61: u8
+                                                                                                                                                                                                                                                            WE'RE TWINS
+                                                                                                                                                                                                                                                                HEY CHRISTMAS TREE f62: u8
+                                                                                                                                                                                                                                                                I'M A CYBERNETIC ORGANISM
+                                                                                                                                                                                                                                                                    HEY CHRISTMAS TREE f63: u8
+                                                                                                                                                                                                                                                                    HEY CHRISTMAS TREE bottom: i64
+                                                                                                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                            SEPARATED AT BIRTH
+                                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                                    SEPARATED AT BIRTH
+                                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                            SEPARATED AT BIRTH
+                                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                                    SEPARATED AT BIRTH
+                                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                            SEPARATED AT BIRTH
+                                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                                    SEPARATED AT BIRTH
+                                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                            SEPARATED AT BIRTH
+                                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                                    SEPARATED AT BIRTH
+                                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                            SEPARATED AT BIRTH
+                                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                                    SEPARATED AT BIRTH
+                                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                                            SEPARATED AT BIRTH
+                                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                                    SEPARATED AT BIRTH
+                                LIVING TISSUE OVER A METAL ENDOSKELETON
+                            SEPARATED AT BIRTH
+                        LIVING TISSUE OVER A METAL ENDOSKELETON
+                    SEPARATED AT BIRTH
+                LIVING TISSUE OVER A METAL ENDOSKELETON
+            SEPARATED AT BIRTH
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE d: Deep
+GET TO THE CHOPPER d.bottom HERE IS MY INVITATION 42
+TALK TO THE HAND d.bottom, " ", d.top, " ", @offset_of(Deep, f0), " ", @align_of(Deep)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 42 0 8 8

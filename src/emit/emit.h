@@ -102,4 +102,94 @@ const char *emit_c_type(struct Compiler *c, const struct Type *t);
  * when p uses no array or slice type, so M1-M3 output is byte-identical. */
 void emit_types_section(struct Compiler *c, const LProgram *p, StrBuf *out);
 
+/* ---- M5 (P3): records, enums and function types in emit_types.c ---------------
+ * C spellings (emit_c_type):
+ *   record (struct / union)  mangle_user_type(module, name) ("t___5Point");
+ *                            an anonymous member's record is never named: it
+ *                            is spelled inline inside its parent's body
+ *   enum                     mangle_user_type(...): `typedef <base C type>
+ *                            t___4Mood;` (never a C enum, whose underlying
+ *                            type is implementation-defined); its members are
+ *                            integer constants of the base type in the code
+ *                            (lir.h "enums"), so PUMPING IRON(Mood) ==
+ *                            PUMPING IRON(base) by construction
+ *   fn(A, B) R               t_F<id>: `typedef R (*t_F<id>)(A, B);` (`(void)`
+ *                            for no parameters); one per hash-consed fn type
+ * The typedef section (emit_types_section, iterative, collecting from the
+ * same roots as M4 plus record field types, fn parameter / result types,
+ * LE_FUNC / LE_RECORD_LIT / LE_FIELD_ADDR nodes and LProgram.layout_types)
+ * is emitted in four phases, because records may point to themselves and to
+ * each other in any order and fn types may mention records by value:
+ *   1. a forward typedef for every struct-like type used: records
+ *        typedef struct t___5Point t___5Point;  (union: `typedef union ...`)
+ *      and the M4 array and slice wrappers (`typedef struct t_A12 t_A12;`),
+ *      opaque records included (they get nothing else: an incomplete C type);
+ *   2. enum typedefs, then pointer-chain cuts (t_P<id>) and fn typedefs in
+ *      ascending Type.id (a fn typedef may name records, arrays and slices by
+ *      value: C accepts incomplete types in a prototype that is not a
+ *      definition; a fn type mentioning another fn type follows it, since
+ *      type_fn builds the inner one first);
+ *   3. the BODIES of records, arrays and slices in by-value dependency order
+ *      (a topological sort: a record body after the bodies of every record
+ *      and array it contains BY VALUE, including through anonymous members;
+ *      an array body after its element's; a slice body needs only phase 1),
+ *      ties broken by Type.id so the output is deterministic. sema
+ *      guarantees there is no by-value cycle (E0320), so the sort always
+ *      succeeds; it must be iterative (Kahn's algorithm or an explicit stack:
+ *      a chain of 10^4 records nested by value must not recurse):
+ *        struct AR_PACKED AR_ALIGNED(16) t___5Point {   (attributes only when
+ *            int32_t f_x;                                set: rec->packed,
+ *            AR_ALIGNED(8) int32_t f_y;  (Field.align_attr) rec->align_attr)
+ *            union { float f_f; uint32_t f_u; };  (anonymous member, inline)
+ *        };
+ *      (a struct with a field of fn type names its t_F<id> from phase 2);
+ *   4. static assertions after all bodies: for every complete record used,
+ *        _Static_assert(sizeof(t___5Point) == 8, "Point");
+ *        _Static_assert(_Alignof(t___5Point) == 4, "Point");
+ *        _Static_assert(offsetof(t___5Point, f_y) == 4, "Point.y");
+ *      one offsetof per named field reachable without a dot (FieldHit, so
+ *      fields of anonymous members too: C11 offsetof accepts them), plus the
+ *      M4 sizeof asserts (arrays, slices, LProgram.sizeof_types) and an
+ *      _Alignof assert per LProgram.layout_types entry. offsetof comes from
+ *      <stddef.h>, already in arnold_rt_api.h.
+ * ORDER OF THE TRANSLATION UNIT (amends item 3 at the top): function
+ * PROTOTYPES now come right after the typedef section and BEFORE the
+ * globals, because a global's initialiser may name functions (dispatch
+ * tables of fn values, lir.h "fn values"); prototypes may name records by
+ * value, which phase 3 has completed by then.
+ * Globals and locals with LVar.align / LGlobal.align get `_Alignas(n)`.
+ * Composite literals: `(t___5Point){ .f_x = 1, .f_y = 2 }` in code; in a
+ * global's static initialiser the braces without the compound-literal
+ * cast (as M4 does for arrays); unions designate their one member; nested
+ * anonymous members flatten to leaf designators. Everything must stay clean
+ * under -Wall -Wextra -Wpedantic -Werror with clang and gcc (-Wmissing-
+ * field-initializers: designated initialisers are exempt; `{0}` is the
+ * universal zero initialiser both accept).
+ * AS IMPLEMENTED (P3, emit_types.c / emit_c.c):
+ *   - a program with no record, enum or fn type keeps the M4 section byte
+ *     for byte (no forward typedefs);
+ *   - phase 1 forward-declares records, arrays and slices in Type.id order;
+ *     phase 3 is a depth-first post-order (explicit stack) from each body in
+ *     Type.id order; anonymous members are written inline, recursively
+ *     (bounded by MAX_ANON_DEPTH);
+ *   - prototypes precede the globals only when some initialiser names a
+ *     function, so M4 output is unchanged;
+ *   - zero records in code are `((T){ .f_<first leaf path> = 0 })` (a
+ *     union's largest member first), not `{0}`; declarations keep `= {0}`;
+ *   - loads and stores through field addresses are C lvalue paths
+ *     (`v_s.f_a.a[i]`, `(p)->f_x`); see emit_c.c "M5". Clang's own limit:
+ *     a record nested by value ~10^4 deep cannot be an object at all
+ *     (clang's codegen recurses on the type and crashes; 6000 levels work),
+ *     like the M4 deep-array limits;
+ *   - an aggregate store whose source may partially overlap its target (a
+ *     union member into another member of the same union, records reached
+ *     through pointers: not both sides "anchored", emit_c.c
+ *     path_anchored) goes through a temp, `{ T a_mv = src; dst = a_mv; }`
+ *     (C11 6.5.16.1p3); ar_copy_bytes copies like memmove;
+ *   - every bool LE_LOAD reads the byte, `(*(const unsigned char *)p !=
+ *     0)`: a union member (or memory behind a cast pointer, or a copy of
+ *     either) may hold a byte other than 0 / 1, a trap value for a C bool;
+ *   - REMEMBER IT FOR YOU WHOLESALE passes `_Alignof(T)` to ar_alloc /
+ *     _s / _u, which align an @align(n) record above malloc's 16. */
+
 #endif

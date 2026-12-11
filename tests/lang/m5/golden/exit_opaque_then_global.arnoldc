@@ -1,0 +1,12 @@
+// AST golden of the M5 exit (§8): an opaque record line followed directly
+// by a global HEY CHRISTMAS TREE parses as two declarations (the opaque
+// line has no body and no closer), for a struct and for a union.
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+HEY CHRISTMAS TREE h: *Handle
+I'M A FRIEND OF SARAH CONNOR WE'RE TWINS Blob
+HEY CHRISTMAS TREE b: **Blob YOU SET US UP @PLAIN ZERO
+
+IT'S SHOWTIME
+TALK TO THE HAND h == @PLAIN ZERO, " ", b == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 1 1

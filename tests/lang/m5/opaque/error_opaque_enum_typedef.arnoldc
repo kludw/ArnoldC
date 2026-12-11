@@ -1,0 +1,20 @@
+// Only records and unions can be opaque: `I'M A FRIEND OF SARAH CONNOR`
+// before an enum or a typedef is E0130 (not the M6 extern E0199: neither
+// form is planned), with a fix-it dropping the prefix. The declaration is
+// still read, so its body and its uses report nothing more.
+// FLAGS: --error-limit=0
+I'M A FRIEND OF SARAH CONNOR CRUSH YOUR ENEMIES E
+    A
+    B
+HEAR THE LAMENTATION OF THEIR WOMEN
+I'M A FRIEND OF SARAH CONNOR IF I'M NOT ME THEN WHO THE HELL AM I Byte: u8
+I'M A FRIEND OF SARAH CONNOR WE'RE TWINS Handle
+HEY CHRISTMAS TREE h: *Handle
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE e: E YOU SET US UP E.B
+HEY CHRISTMAS TREE b: Byte YOU SET US UP 7
+TALK TO THE HAND e, b, h == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0130 @6 "an enum cannot be opaque"
+// EXPECT-ERROR E0130 @10 "a typedef cannot be opaque"

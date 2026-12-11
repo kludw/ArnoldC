@@ -1,0 +1,34 @@
+// A union literal initialises at most one member (E0344, decision (g),
+// sema.h): two named members, two positional elements, and two fields of
+// one anonymous union inside a struct literal. Fields of ONE struct member
+// of an anonymous union (u below) are one member, and fine.
+// FLAGS: --error-limit=0
+WE'RE TWINS Number
+    HEY CHRISTMAS TREE i: i32
+    HEY CHRISTMAS TREE f: f32
+SEPARATED AT BIRTH
+
+I'M A CYBERNETIC ORGANISM Tagged
+    HEY CHRISTMAS TREE tag: u8
+    WE'RE TWINS
+        HEY CHRISTMAS TREE a: i64
+        HEY CHRISTMAS TREE b: f64
+        I'M A CYBERNETIC ORGANISM
+            HEY CHRISTMAS TREE lo: i32
+            HEY CHRISTMAS TREE hi: i32
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: Number YOU SET US UP Number{i: 1, f: 2.0}
+HEY CHRISTMAS TREE m: Number YOU SET US UP Number{1, 2}
+HEY CHRISTMAS TREE t: Tagged YOU SET US UP Tagged{tag: 1, a: 2, b: 3.0}
+HEY CHRISTMAS TREE v: Tagged YOU SET US UP {a: 1, lo: 2}
+HEY CHRISTMAS TREE u: Tagged YOU SET US UP {tag: 1, lo: 2, hi: 3}
+TALK TO THE HAND u.hi
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0344 @24
+// EXPECT-ERROR E0344 @25
+// EXPECT-ERROR E0344 @26
+// EXPECT-ERROR E0344 @27

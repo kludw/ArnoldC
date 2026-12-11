@@ -1,0 +1,27 @@
+// An untyped constant cast to an enum must fit the enum's base type
+// (E0310, worded for the enum, help: wrap it on purpose through the base
+// type); a typed value converts with no range check, wrapping like any
+// integer cast. A base written as an alias of a non-integer type is E0317;
+// the auto-increment past a 64-bit base's maximum is E0310 with no wider
+// type to suggest.
+// FLAGS: --error-limit=0
+CRUSH YOUR ENEMIES Small: i8
+    A
+HEAR THE LAMENTATION OF THEIR WOMEN
+IF I'M NOT ME THEN WHO THE HELL AM I Real: f64
+CRUSH YOUR ENEMIES Bad: Real
+    X
+HEAR THE LAMENTATION OF THEIR WOMEN
+CRUSH YOUR ENEMIES Big: u64
+    MAXED YOU SET US UP 18446744073709551615
+    OVER
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: Small YOU SET US UP I'M A COP YOU IDIOT(Small, 300)
+HEY CHRISTMAS TREE t: Small YOU SET US UP I'M A COP YOU IDIOT(Small, I'M A COP YOU IDIOT(i8, 300))
+TALK TO THE HAND s, t
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0317 @12 "must be an integer type, not `Real`"
+// EXPECT-ERROR E0310 @17 "would be 18446744073709551615 + 1"
+// EXPECT-ERROR E0310 @21 "does not fit in `i8`, the base type of enum `Small`"

@@ -1,6 +1,11 @@
 /* conv.c - the conversion matrix (one table) and operator typing (conv.h). */
 #include "sema/conv.h"
 
+#include <ctype.h>
+#include <string.h>
+
+#include "compiler.h"
+
 #include "front/operators.h"
 
 /* Row / column index of a concrete scalar type in conv_table, -1 otherwise. */
@@ -158,6 +163,60 @@ static const ConvRefRow conv_ref_rows[] = {
     {"const *i32",               "*i32",                 '='},
     {"*i32",                     "const *const i32",     'Q'},
     {"const [3]i32",             "[]i32",                'A'},
+    /* ---- M5: user types (conv.h "M5 USER-TYPE CONVERSIONS"; the names are
+     * the fixtures, conv_ref_fixtures / conv_ref_fixture_source) ---- */
+    /* enums */
+    {"Mood",                     "Mood",                 '='},
+    {"Mood",                     "u8",                   'K'},
+    {"Mood",                     "i32",                  'K'},
+    {"Mood",                     "u64",                  'K'},
+    {"Hue",                      "i8",                   'K'},
+    {"Mood",                     "bool",                 '-'},
+    {"Mood",                     "f64",                  '-'},
+    {"Mood",                     "Hue",                  '-'},
+    {"Mood",                     "*u8",                  '-'},
+    {"u8",                       "Mood",                 'M'},
+    {"i64",                      "Mood",                 'M'},
+    {"untyped integer constant", "Mood",                 'M'},
+    {"bool",                     "Mood",                 '-'},
+    {"f64",                      "Mood",                 '-'},
+    {"Hue",                      "Mood",                 '-'},
+    {"@PLAIN ZERO",              "Mood",                 'Z'},
+    {"*Mood",                    "*u8",                  'X'},
+    /* function types */
+    {"fn(i32) void",             "fn(i32) void",         '='},
+    {"fn(i32) void",             "fn(i64) void",         '-'},
+    {"fn(i32) void",             "fn(i32) i32",          '-'},
+    {"fn() void",                "fn(i32) void",         '-'},
+    {"fn(i32) void",             "*void",                'F'},
+    {"fn(i32) void",             "*const void",          'F'},
+    {"fn(i32) void",             "*i32",                 '-'},
+    {"fn(i32) void",             "usize",                '-'},
+    {"fn(i32) void",             "bool",                 '-'},
+    {"*void",                    "fn(i32) void",         'G'},
+    {"*const void",              "fn(i32) void",         'G'},
+    {"*i32",                     "fn(i32) void",         '-'},
+    {"usize",                    "fn(i32) void",         '-'},
+    {"untyped integer constant", "fn(i32) void",         '-'},
+    {"@PLAIN ZERO",              "fn(i32) void",         'Z'},
+    {"fn(Point, *Bits) Point",   "fn(Point, *Bits) Point", '='},
+    /* records */
+    {"Point",                    "Point",                '='},
+    {"Point",                    "Pair",                 '-'},
+    {"Point",                    "Bits",                 '-'},
+    {"Bits",                     "Bits",                 '='},
+    {"Bits",                     "u32",                  '-'},
+    {"Point",                    "*Point",               '-'},
+    {"Point",                    "i64",                  '-'},
+    {"@PLAIN ZERO",              "Point",                'Z'},
+    {"@PLAIN ZERO",              "Bits",                 'Z'},
+    {"@PLAIN ZERO",              "Handle",               '-'},
+    {"const Point",              "Point",                '='},
+    {"*Point",                   "*void",                'V'},
+    {"*Point",                   "*const Point",         'Q'},
+    {"*Handle",                  "*void",                'V'},
+    {"*void",                    "*Handle",              'O'},
+    {"*Point",                   "*Pair",                'X'},
 };
 
 const ConvRefRow *conv_ref_rules(size_t *n) {
@@ -169,8 +228,106 @@ static bool is_ref_kind(const Type *t) {
     if (!t) return false;
     switch (t->kind) {
     case TY_PTR: case TY_ARRAY: case TY_SLICE: case TY_STR: case TY_UNTYPED_STR: case TY_UNTYPED_ZERO: return true;
+    case TY_ENUM: case TY_FN: case TY_STRUCT: case TY_UNION: return true; /* M5 */
     default: return false;
     }
+}
+
+/* ---- M5 fixtures (conv.h "M5 FIXTURES") ---- */
+
+static const char *const fixture_names[] = {"Mood", "Hue", "Point", "Pair", "Bits", "Handle"};
+
+bool conv_ref_row_is_m5(const ConvRefRow *row) {
+    size_t i, k;
+    for (k = 0; k < 2; k++) {
+        const char *s = k ? row->to : row->from;
+        if (strstr(s, "fn(")) return true;
+        for (i = 0; i < sizeof fixture_names / sizeof fixture_names[0]; i++) {
+            const char *hit = strstr(s, fixture_names[i]);
+            size_t n = strlen(fixture_names[i]);
+            /* a whole word: not inside a longer identifier */
+            while (hit) {
+                bool before = hit == s || !(isalnum((unsigned char)hit[-1]) || hit[-1] == '_');
+                bool after = !(isalnum((unsigned char)hit[n]) || hit[n] == '_');
+                if (before && after) return true;
+                hit = strstr(hit + 1, fixture_names[i]);
+            }
+        }
+    }
+    return false;
+}
+
+const char *conv_ref_fixture_source(void) {
+    return "CRUSH YOUR ENEMIES Mood: u8\n"
+           "    CALM\n"
+           "    ANGRY YOU SET US UP 10\n"
+           "HEAR THE LAMENTATION OF THEIR WOMEN\n"
+           "CRUSH YOUR ENEMIES Hue\n"
+           "    RED\n"
+           "    GREEN\n"
+           "HEAR THE LAMENTATION OF THEIR WOMEN\n"
+           "I'M A CYBERNETIC ORGANISM Point\n"
+           "    HEY CHRISTMAS TREE x: i32\n"
+           "    HEY CHRISTMAS TREE y: i32\n"
+           "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+           "I'M A CYBERNETIC ORGANISM Pair\n"
+           "    HEY CHRISTMAS TREE x: i32\n"
+           "    HEY CHRISTMAS TREE y: i32\n"
+           "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+           "WE'RE TWINS Bits\n"
+           "    HEY CHRISTMAS TREE f: f32\n"
+           "    HEY CHRISTMAS TREE u: u32\n"
+           "SEPARATED AT BIRTH\n"
+           "I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle\n";
+}
+
+static Type *fixture_record(Compiler *c, TypeKind kind, const char *name, const char *f1, TypeKind t1, const char *f2,
+                            TypeKind t2) {
+    const TypeTable *tt = types_get(c);
+    Type *r = type_record_new(c, kind, intern_cstr(&c->strs, name), false, NULL, span_none());
+    Field *fs = ARENA_NEW_ARRAY(&c->arena, Field, 2);
+    memset(fs, 0, 2 * sizeof *fs);
+    fs[0].name = intern_cstr(&c->strs, f1);
+    fs[0].type = type_scalar(tt, t1);
+    fs[0].span = span_none();
+    fs[1].name = intern_cstr(&c->strs, f2);
+    fs[1].type = type_scalar(tt, t2);
+    fs[1].span = span_none();
+    type_record_set_fields(r, fs, 2, false, 0);
+    (void)type_record_layout(c, r, NULL, NULL);
+    return r;
+}
+
+static Type *fixture_enum(Compiler *c, const char *name, TypeKind base, const char *m1, uint64_t v1, const char *m2,
+                          uint64_t v2) {
+    const TypeTable *tt = types_get(c);
+    Type *e = type_enum_new(c, intern_cstr(&c->strs, name), type_scalar(tt, base), span_none());
+    EnumMemberInfo *ms = ARENA_NEW_ARRAY(&c->arena, EnumMemberInfo, 2);
+    memset(ms, 0, 2 * sizeof *ms);
+    ms[0].name = intern_cstr(&c->strs, m1);
+    ms[0].bits = v1;
+    ms[0].span = span_none();
+    ms[1].name = intern_cstr(&c->strs, m2);
+    ms[1].bits = v2;
+    ms[1].span = span_none();
+    type_enum_set_members(e, ms, 2);
+    return e;
+}
+
+void conv_ref_fixtures(Compiler *c, Map *out) {
+    Type *t;
+    t = fixture_enum(c, "Mood", TY_U8, "CALM", 0, "ANGRY", 10);
+    map_put(out, t->name, t);
+    t = fixture_enum(c, "Hue", TY_I32, "RED", 0, "GREEN", 1);
+    map_put(out, t->name, t);
+    t = fixture_record(c, TY_STRUCT, "Point", "x", TY_I32, "y", TY_I32);
+    map_put(out, t->name, t);
+    t = fixture_record(c, TY_STRUCT, "Pair", "x", TY_I32, "y", TY_I32);
+    map_put(out, t->name, t);
+    t = fixture_record(c, TY_UNION, "Bits", "f", TY_F32, "u", TY_U32);
+    map_put(out, t->name, t);
+    t = type_record_new(c, TY_STRUCT, intern_cstr(&c->strs, "Handle"), true, NULL, span_none());
+    map_put(out, t->name, t);
 }
 
 static bool is_ptr_int(const Type *t) { return t && (t->kind == TY_USIZE || t->kind == TY_ISIZE); }
@@ -193,7 +350,15 @@ ConvCell conv_ref_cell(const Type *from, const Type *to) {
     to = type_unqual(to);
     if (!is_ref_kind(from) && !is_ref_kind(to)) return CONV_NONE;
     if (from == to) return CONV_IDENTITY;
+    /* M5: user types (conv.h "M5 USER-TYPE CONVERSIONS") */
+    if (to->kind == TY_ENUM && from->kind != TY_UNTYPED_ZERO)
+        return type_is_integer(from) || from->kind == TY_UNTYPED_INT ? CONV_INT_TO_ENUM : CONV_NONE;
+    if (to->kind == TY_FN && from->kind != TY_UNTYPED_ZERO) return type_is_void_ptr(from) ? CONV_PTR_TO_FN : CONV_NONE;
+    if (type_is_record(to) && from->kind != TY_UNTYPED_ZERO) return CONV_NONE;
     switch (from->kind) {
+    case TY_ENUM: return type_is_integer(to) ? CONV_ENUM_TO_INT : CONV_NONE;
+    case TY_FN: return type_is_void_ptr(to) ? CONV_FN_TO_PTR : CONV_NONE;
+    case TY_STRUCT: case TY_UNION: return CONV_NONE;
     case TY_UNTYPED_ZERO:
         return type_is_value(to) ? CONV_ZERO : CONV_NONE;
     case TY_UNTYPED_STR:
@@ -263,7 +428,9 @@ static bool scalar_value_ok(const Type *t) {
     return t && (type_is_poison(t) || type_is_bool(t) || type_is_integer(t) || is_untyped_num(t));
 }
 
-bool conv_truth_ok(const Type *t) { return scalar_value_ok(t) || type_is_ptr(t); /* M4: pointers */ }
+bool conv_truth_ok(const Type *t) {
+    return scalar_value_ok(t) || type_is_ptr(t) /* M4: pointers */ || type_is_fn(t) /* M5: fn values */;
+}
 
 const Type *conv_default(const TypeTable *tt, const Type *t) {
     if (is_untyped_num(t)) return type_scalar(tt, TY_I32);
@@ -432,6 +599,57 @@ static bool conv_binary_ref(const TypeTable *tt, BinOp op, const Type *lhs, cons
     return false;
 }
 
+/* M5: conv.h "M5 OPERATOR TYPING"; at least one operand is an enum or a fn
+ * value (records are M4 aggregates). */
+static bool conv_binary_user(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs, OpTyping *out,
+                             DiagCode *err, bool *bad_rhs) {
+    const Type *b = type_scalar(tt, TY_BOOL);
+    OpClass k = binop_class(op);
+    bool lu = type_is_enum(lhs) || type_is_fn(lhs);
+    if (k == OPC_LOGICAL) {
+        if (!conv_truth_ok(lhs) || !conv_truth_ok(rhs)) {
+            if (bad_rhs) *bad_rhs = conv_truth_ok(lhs);
+            if (err) *err = DIAG_E0303;
+            return false;
+        }
+        set_typing(out, b, b, b);
+        return true;
+    }
+    if (type_is_fn(lhs) || type_is_fn(rhs)) {
+        const Type *f = type_is_fn(lhs) ? lhs : rhs, *o = type_is_fn(lhs) ? rhs : lhs;
+        if (k == OPC_REL) {
+            if (bad_rhs) *bad_rhs = !type_is_fn(lhs);
+            if (err) *err = DIAG_E0336;
+            return false;
+        }
+        if (k != OPC_EQ) {
+            if (bad_rhs) *bad_rhs = !lu;
+            if (err) *err = DIAG_E0303;
+            return false;
+        }
+        if (o != f && o->kind != TY_UNTYPED_ZERO) {
+            if (bad_rhs) *bad_rhs = type_is_fn(lhs);
+            if (err) *err = DIAG_E0313;
+            return false;
+        }
+        set_typing(out, f, f, b);
+        return true;
+    }
+    /* enums */
+    if (k != OPC_EQ && k != OPC_REL) {
+        if (bad_rhs) *bad_rhs = !lu;
+        if (err) *err = DIAG_E0303;
+        return false;
+    }
+    if (lhs != rhs) {
+        if (bad_rhs) *bad_rhs = lu;
+        if (err) *err = DIAG_E0313;
+        return false;
+    }
+    set_typing(out, lhs, rhs, b);
+    return true;
+}
+
 bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs, OpTyping *out, DiagCode *err,
                  bool *bad_rhs) {
     const Type *b = type_scalar(tt, TY_BOOL), *common;
@@ -442,6 +660,9 @@ bool conv_binary(const TypeTable *tt, BinOp op, const Type *lhs, const Type *rhs
         set_typing(out, p, p, p);
         return true;
     }
+    if (type_is_enum(type_unqual(lhs)) || type_is_enum(type_unqual(rhs)) || type_is_fn(type_unqual(lhs)) ||
+        type_is_fn(type_unqual(rhs))) /* M5 */
+        return conv_binary_user(tt, op, type_unqual(lhs), type_unqual(rhs), out, err, bad_rhs);
     if (is_ref_operand(lhs) || is_ref_operand(rhs)) /* M4 */
         return conv_binary_ref(tt, op, lhs, rhs, out, err, bad_rhs);
     if (k == OPC_EQ && (is_floatish(lhs) || is_floatish(rhs))) { /* M3: IEEE == / != */

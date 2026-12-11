@@ -237,6 +237,74 @@
  *       pointer type); anything else E0327. UN_ADDR is typed by sema
  *       (it needs Expr.place: E0324); conv_unary returns E0303 for it.
  * ======================================================================
+ *
+ * M5 USER-TYPE CONVERSIONS (enums, function types, records; decisions (d),
+ * (h), (j) of the M5 brief). Still ONE function, conv_ref_cell, and the SAME
+ * reference table conv_ref_rows (its "M5" section), whose user type names
+ * are the FIXTURES below; the M5 kinds TY_ENUM, TY_FN, TY_STRUCT and
+ * TY_UNION are "reference kinds" here (conv_ref_cell decides every pair
+ * where one side is one of them).
+ *
+ *   cell  meaning                                          implicit?  cast?
+ *   '='   same type: one enum, one record (nominal: the    yes        yes
+ *         SAME declaration), one fn type (structural)
+ *   'Z'   @PLAIN ZERO -> any enum (value 0, even if no     yes        yes
+ *         member has it), record (all fields zero) or fn
+ *         type (the null function); NOT an opaque record
+ *   'K'   enum -> any integer type (C conversion of the    no         yes
+ *         base value, as 'c' / 'W' would convert it)
+ *   'M'   integer (or an untyped integer constant, which   no         yes
+ *         is first materialised at the enum's BASE type:
+ *         must fit, E0310) -> enum; no range check
+ *         against the members (C semantics)
+ *   'F'   fn -> *void / *const void (the address of the   no         yes
+ *         code; emitted through uintptr_t, never a direct
+ *         C cast: -Wpedantic forbids function <-> object
+ *         pointer casts)
+ *   'G'   *void / *const void -> fn (for dlsym; through    no         yes
+ *         uintptr_t)
+ *   '-'   everything else involving an enum, fn or record: enum <-> bool,
+ *         enum <-> float, enum <-> another enum, enum <-> pointer, fn
+ *         <-> a different fn type (help: go through *void deliberately),
+ *         fn <-> integer, fn <-> *T (T not void), records of different
+ *         declarations, record <-> anything else; an untyped bool or float
+ *         -> enum
+ * Pointers TO user types follow the M4 pointer cells unchanged (*Point ->
+ * *void 'V', *void -> *Handle 'O', *Point -> *Pair 'X', ...).
+ *
+ * M5 TRUTHINESS: fn values are truth-testable (null is false), like
+ * pointers. Enums and records are not (E0306 / E0303: compare an enum with
+ * a member, `m IT'S NOT A TUMOR Mood.CALM`).
+ *
+ * M5 COMMON TYPE: same type -> it (enums, records, fn types); @PLAIN ZERO +
+ * a value type -> that type (as M4: records, enums and fn types included);
+ * anything else with an enum, fn or record -> E0313.
+ *
+ * M5 OPERATOR TYPING (conv_binary / conv_unary):
+ *   enum:   == != < <= > >= between two values of the SAME enum type
+ *           (operands the enum, result bool; ordered by the base values);
+ *           an enum next to an integer, an untyped constant or another
+ *           enum in a comparison is E0313 (help: cast, or compare with a
+ *           member); every other operator (arithmetic, bitwise, shifts,
+ *           unary - ~, && || NOT TO BE) is E0303 (help: cast to the base)
+ *   fn:     == != between two values of the SAME fn type, or a fn and
+ *           @PLAIN ZERO (operands the fn type, result bool); && || NOT TO
+ *           BE truth-test it; < <= > >= are E0336; everything else E0303;
+ *           dereference E0327
+ *   record: every comparison E0336 (compare fields), every other operator
+ *           E0303 (records are M4 aggregates for conv_binary)
+ *
+ * M5 FIXTURES. conv_ref_rows names these types; conv_ref_fixtures builds
+ * them (nominal, so build them ONCE per Compiler and reuse the map) and
+ * conv_ref_fixture_source() is the same declarations as ArnoldC source, to
+ * prefix generated programs (test_conv.c, tools/gen_conv_tests.py):
+ *   Mood    enum, base u8: CALM = 0, ANGRY = 10
+ *   Hue     enum, base i32 (default): RED = 0, GREEN = 1
+ *   Point   struct {x: i32, y: i32}
+ *   Pair    struct {x: i32, y: i32} (same shape, different type)
+ *   Bits    union {f: f32, u: u32}
+ *   Handle  opaque struct (I'M A FRIEND OF SARAH CONNOR ...)
+ * ======================================================================
  */
 #ifndef ARNOLDC_SEMA_CONV_H
 #define ARNOLDC_SEMA_CONV_H
@@ -247,6 +315,8 @@
 #include "diag/diag.h"
 #include "front/ast.h"
 #include "sema/types.h"
+
+struct Compiler;
 
 typedef enum ConvCell {
     CONV_NONE = '-',
@@ -271,7 +341,12 @@ typedef enum ConvCell {
     CONV_PTR_CAST = 'X',      /* *T -> *U (cast) */
     CONV_PTR_TO_INT = 'Y',    /* *T -> usize / isize (cast) */
     CONV_INT_TO_PTR = 'U',    /* usize / isize -> *T (cast) */
-    CONV_BYTES_STR = 'E'      /* []u8 -> str (cast) */
+    CONV_BYTES_STR = 'E',     /* []u8 -> str (cast) */
+    /* M5: user types (legend "M5 USER-TYPE CONVERSIONS") */
+    CONV_ENUM_TO_INT = 'K',   /* enum -> integer (cast) */
+    CONV_INT_TO_ENUM = 'M',   /* integer / untyped int -> enum (cast) */
+    CONV_FN_TO_PTR = 'F',     /* fn -> *void / *const void (cast) */
+    CONV_PTR_TO_FN = 'G'      /* *void / *const void -> fn (cast) */
 } ConvCell;
 
 /* Number of rows (and columns) of the table: bool, 10 integers, f32, f64. */
@@ -297,6 +372,18 @@ typedef struct ConvRefRow {
 } ConvRefRow;
 /* The enumeration hook: every row, in table order; *n = the count. */
 const ConvRefRow *conv_ref_rules(size_t *n);
+/* M5: is it an M5 row, naming a fixture type (Mood, Hue, Point, Pair, Bits,
+ * Handle) or a function type `fn(...) R`? Such rows need
+ * type_from_spelling_in with conv_ref_fixtures to instantiate their
+ * spellings, and conv_ref_fixture_source() in front of a generated program
+ * (tools/gen_conv_tests.py: uses_fixtures). */
+bool conv_ref_row_is_m5(const ConvRefRow *row);
+/* M5: build the fixture types into `out` (StrId name -> const Type*, map
+ * initialised by the caller); call once per Compiler, then pass `out` to
+ * type_from_spelling_in. */
+void conv_ref_fixtures(struct Compiler *c, Map *out);
+/* M5: the fixtures as ArnoldC top-level declarations ("\n"-terminated). */
+const char *conv_ref_fixture_source(void);
 
 /* Implicit conversion allowed (assignment, initialiser, operand, argument,
  * return)? Concrete types: cell is '=', 'W' or 'B'. M4: reference cells
@@ -316,7 +403,7 @@ bool conv_implicit(const Type *from, const Type *to);
 bool conv_cast_ok(const Type *from, const Type *to);
 
 /* Usable as a condition / logical operand (C truthiness)? M4: pointers
- * too. */
+ * too. M5: fn values too (not enums, not records). */
 bool conv_truth_ok(const Type *t);
 
 /* The type an untyped constant takes when nothing else decides (§4.2

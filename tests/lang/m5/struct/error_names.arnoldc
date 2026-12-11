@@ -1,0 +1,64 @@
+// Type names live in the one top-level namespace (M5 decision (b)): a
+// second declaration of a name - type against type, function, global or
+// constant, in either order - is E0214 at the one that comes second in
+// source order (note at the first); a local, parameter or loop variable
+// named like a type is E0217, and is then declared poisoned, so its uses
+// (`p YOU SET US UP Point`) report nothing more; a type used as a value is
+// E0219; a builtin type name or `fn` declared as a type is E0220.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS Point
+    HEY CHRISTMAS TREE y: i32
+SEPARATED AT BIRTH
+
+HEY CHRISTMAS TREE Mood: i32
+
+CRUSH YOUR ENEMIES Mood
+    CALM
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+LISTEN TO ME VERY CAREFULLY Alias()
+HASTA LA VISTA, BABY
+
+IF I'M NOT ME THEN WHO THE HELL AM I Alias: u8
+
+IF I'M NOT ME THEN WHO THE HELL AM I Limit: i64
+ICE TO SEE YOU Limit: i32 YOU SET US UP 3
+
+I'M A CYBERNETIC ORGANISM i32
+    HEY CHRISTMAS TREE v: u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IF I'M NOT ME THEN WHO THE HELL AM I str: []u8
+CRUSH YOUR ENEMIES fn
+    A
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IF I'M NOT ME THEN WHO THE HELL AM I Speed: f64
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE Point: i32
+TWO WEEKS Speed FROM 0 UNTIL 2
+CHILL
+HEY CHRISTMAS TREE p YOU SET US UP Point
+TALK TO THE HAND Speed
+TALK TO THE HAND Speed GET UP 1
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f(Speed: i32)
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0214 @13
+// EXPECT-ERROR E0214 @19
+// EXPECT-ERROR E0214 @26
+// EXPECT-ERROR E0214 @29
+// EXPECT-ERROR E0220 @31
+// EXPECT-ERROR E0220 @35
+// EXPECT-ERROR E0220 @36
+// EXPECT-ERROR E0217 @43
+// EXPECT-ERROR E0217 @44
+// EXPECT-ERROR E0219 @47
+// EXPECT-ERROR E0219 @48
+// EXPECT-ERROR E0217 @51

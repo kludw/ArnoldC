@@ -1,0 +1,44 @@
+// Conversions and operators of enums (M5 decision (d), conv.h "M5"): enum
+// -> any integer and integer -> enum only through a cast (no range check
+// against the members, as in C: 77 is a valid Mood); == != < <= > >= between
+// two values of one enum, ordered by the base values (signed or unsigned);
+// @PLAIN ZERO is the value 0 even when no member has it (Flag below).
+CRUSH YOUR ENEMIES Level: i16
+    LOW YOU SET US UP -5
+    MID YOU SET US UP 0
+    HIGH YOU SET US UP 5
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Flag: u8
+    ON YOU SET US UP 1
+    MAX YOU SET US UP 200
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE l: Level YOU SET US UP Level.LOW
+TALK TO THE HAND "to integers: ", I'M A COP YOU IDIOT(i16, l), " ", I'M A COP YOU IDIOT(u16, l), " ", I'M A COP YOU IDIOT(i64, l), " ", I'M A COP YOU IDIOT(u8, Flag.MAX), " ", I'M A COP YOU IDIOT(i8, Flag.MAX)
+HEY CHRISTMAS TREE n: i64 YOU SET US UP 77
+HEY CHRISTMAS TREE odd: Level YOU SET US UP I'M A COP YOU IDIOT(Level, n)
+HEY CHRISTMAS TREE wrapped: Flag YOU SET US UP I'M A COP YOU IDIOT(Flag, I'M A COP YOU IDIOT(u16, 300))
+TALK TO THE HAND "from integers: ", odd, " ", I'M A COP YOU IDIOT(Level, 5) == Level.HIGH, " ", wrapped, " ", I'M A COP YOU IDIOT(Flag, 200) == Flag.MAX
+HEY CHRISTMAS TREE z: Flag YOU SET US UP @PLAIN ZERO
+TALK TO THE HAND "zero: ", z, " ", z == I'M A COP YOU IDIOT(Flag, 0), " ", z < Flag.ON
+HEY CHRISTMAS TREE levels: [3]Level YOU SET US UP {Level.HIGH, Level.LOW, Level.MID}
+TWO WEEKS i FROM 0 UNTIL 3
+    TWO WEEKS j FROM 0 UNTIL 3
+        HEY CHRISTMAS TREE a: Level YOU SET US UP levels[i]
+        HEY CHRISTMAS TREE b: Level YOU SET US UP levels[j]
+        WHISPER TO THE HAND " ", a == b, a != b, a < b, a <= b, a > b, a >= b
+    CHILL
+CHILL
+TALK TO THE HAND ""
+TALK TO THE HAND "unsigned order: ", Flag.MAX > Flag.ON, " ", wrapped < Flag.ON, ", phrases: ", Level.LOW YOU HIT LIKE A VEGETARIAN Level.MID, Level.HIGH I'M OLD NOT OBSOLETE Level.MID, Level.MID YOU ARE NOT YOU YOU ARE ME Level.MID
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// to integers: -5 65531 -5 200 -56
+// from integers: 77 1 44 1
+// zero: 0 1 1
+//  100101 010011 010011 011100 100101 011100 011100 010011 100101
+// unsigned order: 1 0, phrases: 111
+// EXPECT-STDOUT-END

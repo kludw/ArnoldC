@@ -1,0 +1,55 @@
+// Enum values are constants (M5 decision (d)): switch on an enum with
+// member case labels (several per case, no exhaustiveness check in M5);
+// ICE TO SEE YOU of an enum type; array lengths from a cast member; enum
+// globals and arrays of enums initialised with members; a member cast in a
+// case label of an integer switch.
+CRUSH YOUR ENEMIES Day: u8
+    MON
+    TUE
+    WED
+    THU
+    FRI
+    SAT
+    SUN
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+ICE TO SEE YOU PAYDAY: Day YOU SET US UP Day.FRI
+ICE TO SEE YOU DAYS: usize YOU SET US UP I'M A COP YOU IDIOT(usize, Day.SUN) + 1
+HEY CHRISTMAS TREE weekend: [2]Day YOU SET US UP {Day.SAT, Day.SUN}
+HEY CHRISTMAS TREE hours: [I'M A COP YOU IDIOT(u8, Day.SUN) + 1]i32
+HEY CHRISTMAS TREE today: Day YOU SET US UP Day.WED
+
+IT'S SHOWTIME
+TWO WEEKS i: u8 FROM 0 UNTIL I'M A COP YOU IDIOT(u8, DAYS)
+    HEY CHRISTMAS TREE d: Day YOU SET US UP I'M A COP YOU IDIOT(Day, i)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO d
+    MY DADDY IS Day.SAT, Day.SUN
+        GET TO THE CHOPPER hours[i] HERE IS MY INVITATION 0
+    MY DADDY IS PAYDAY
+        GET TO THE CHOPPER hours[i] HERE IS MY INVITATION 4
+    MY DADDY IS I'M A COP YOU IDIOT(Day, 0)
+        GET TO THE CHOPPER hours[i] HERE IS MY INVITATION 10
+    YOU LACK DISCIPLINE
+        GET TO THE CHOPPER hours[i] HERE IS MY INVITATION 8
+    STOP WHINING
+CHILL
+HEY CHRISTMAS TREE total: i32
+TWO WEEKS i FROM 0 UNTIL hours.len
+    WHISPER TO THE HAND hours[i], " "
+    GET TO THE CHOPPER total GET UP hours[i]
+CHILL
+TALK TO THE HAND "= ", total, " over ", hours.len, " days"
+WHO IS YOUR DADDY AND WHAT DOES HE DO I'M A COP YOU IDIOT(i32, today)
+MY DADDY IS I'M A COP YOU IDIOT(i32, Day.WED)
+    TALK TO THE HAND "midweek, weekend starts on day ", weekend[0], ", payday is ", PAYDAY
+STOP WHINING
+WHO IS YOUR DADDY AND WHAT DOES HE DO today
+MY DADDY IS Day.MON
+    TALK TO THE HAND "not reached"
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 10 8 8 8 4 0 0 = 38 over 7 days
+// midweek, weekend starts on day 5, payday is 4
+// EXPECT-STDOUT-END

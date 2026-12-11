@@ -1,0 +1,75 @@
+// Copying one union member into another member of the same union that
+// overlaps it partially is a value copy (M5 decision (h)): the source is
+// read first, then stored, with no C struct assignment between
+// overlapping objects (undefined in C, memcpy-param-overlap under ASan).
+// The same for records reached through pointers that overlap (a cast
+// pointer into one array) and for a union on the heap.
+I'M A CYBERNETIC ORGANISM Inner
+    HEY CHRISTMAS TREE v: [16]i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A CYBERNETIC ORGANISM Big
+    HEY CHRISTMAS TREE pad: i64
+    HEY CHRISTMAS TREE inner: Inner
+LIVING TISSUE OVER A METAL ENDOSKELETON
+WE'RE TWINS U
+    HEY CHRISTMAS TREE small: Inner
+    HEY CHRISTMAS TREE big: Big
+SEPARATED AT BIRTH
+I'M A CYBERNETIC ORGANISM Anon
+    HEY CHRISTMAS TREE tag: u8
+    WE'RE TWINS
+        HEY CHRISTMAS TREE small: Inner
+        HEY CHRISTMAS TREE big: Big
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY fill(p: *Inner)
+    HEY CHRISTMAS TREE i: i32 YOU SET US UP 0
+    STICK AROUND i < 16
+        GET TO THE CHOPPER p.v[i] HERE IS MY INVITATION i
+        GET TO THE CHOPPER i HERE IS MY INVITATION i + 1
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY show(label: str, x: Inner)
+    TALK TO THE HAND label, x.v[0], " ", x.v[1], " ", x.v[15]
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE u: U
+DO IT NOW fill(&u.small)
+GET TO THE CHOPPER u.big.inner HERE IS MY INVITATION u.small
+DO IT NOW show("up ", u.big.inner)
+GET TO THE CHOPPER u.small HERE IS MY INVITATION u.big.inner
+DO IT NOW show("down ", u.small)
+
+HEY CHRISTMAS TREE hp: *U YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(U)
+DO IT NOW fill(&hp.small)
+GET TO THE CHOPPER hp.big.inner HERE IS MY INVITATION hp.small
+DO IT NOW show("heap ", hp.big.inner)
+YOU'VE JUST BEEN ERASED hp
+
+HEY CHRISTMAS TREE a: Anon
+DO IT NOW fill(&a.small)
+GET TO THE CHOPPER a.big.inner HERE IS MY INVITATION a.small
+DO IT NOW show("anon ", a.big.inner)
+
+HEY CHRISTMAS TREE arr: [20]i64
+HEY CHRISTMAS TREE p: *Inner YOU SET US UP I'M A COP YOU IDIOT(*Inner, &arr[0])
+HEY CHRISTMAS TREE q: *Inner YOU SET US UP I'M A COP YOU IDIOT(*Inner, &arr[1])
+DO IT NOW fill(p)
+GET TO THE CHOPPER OPEN YOUR MIND q HERE IS MY INVITATION OPEN YOUR MIND p
+DO IT NOW show("ptr ", OPEN YOUR MIND q)
+DO IT NOW fill(q)
+GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION OPEN YOUR MIND q
+DO IT NOW show("back ", OPEN YOUR MIND p)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// up 0 1 15
+// down 0 1 15
+// heap 0 1 15
+// anon 0 1 15
+// ptr 0 1 15
+// back 0 1 15
+// EXPECT-STDOUT-END

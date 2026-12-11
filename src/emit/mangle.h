@@ -39,10 +39,21 @@ const char *mangle_global(Arena *a, const char *module_path, const char *name);
  * temps / labels / renamed locals have "t<digit>", "L<digit>", "l<digit>",
  * so "a_g" + digit-or-"__" collides with nothing. */
 const char *mangle_global_var(Arena *a, const char *module_path, const char *name);
-/* "v_<name>", "f_<name>", "t_<name>" (name must be a valid identifier). */
+/* "v_<name>", "f_<name>", "t_<name>" (name must be a valid identifier). M5:
+ * record fields are emitted as mangle_field ("f_x"; anonymous members have
+ * no C name at all: C11 anonymous struct / union members). mangle_type is
+ * NOT used for user types: "t_" + an arbitrary user name could meet the
+ * generated "t_A<id>" names (a record named A12); use mangle_user_type. */
 const char *mangle_local(Arena *a, const char *name);
 const char *mangle_field(Arena *a, const char *name);
 const char *mangle_type(Arena *a, const char *name);
+/* M5: the C typedef name of a user record or enum (§4.9 "generated type
+ * names use t_"): "t_" <seg(module component)>* "__" <seg(name)>, e.g.
+ * module "" name "Point" -> t___5Point. Injective (length-delimited
+ * segments) and disjoint from every generated type name, which has a
+ * capital letter right after "t_": t_A<id> arrays, t_S<id> slices, t_P<id>
+ * pointer-chain cuts, t_F<id> function types (emit.h "M5"). */
+const char *mangle_user_type(Arena *a, const char *module_path, const char *name);
 
 /* Inverse of mangle_global, for round-trip tests and debugging.
  * On success *module_path is the '/'-joined components ("" if none) and

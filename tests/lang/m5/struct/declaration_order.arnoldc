@@ -1,0 +1,51 @@
+// Declaration order never matters (§4.3, M5 decision (b)): main, globals
+// and functions use records declared after them, records point to records
+// declared later and to each other in a cycle through pointers, and a
+// record holds another declared further down by value.
+HEY CHRISTMAS TREE origin: Segment YOU SET US UP {{1, 2}, {3, 4}}
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: Segment YOU SET US UP origin
+GET TO THE CHOPPER s.b.y HERE IS MY INVITATION 40
+TALK TO THE HAND "segment ", s.a.x, " ", s.a.y, " ", s.b.x, " ", s.b.y, ", length^2 ", len2(s)
+HEY CHRISTMAS TREE husband: Husband
+HEY CHRISTMAS TREE wife: Wife
+GET TO THE CHOPPER husband.name HERE IS MY INVITATION "Harry"
+GET TO THE CHOPPER wife.name HERE IS MY INVITATION "Helen"
+GET TO THE CHOPPER husband.spouse HERE IS MY INVITATION &wife
+GET TO THE CHOPPER wife.spouse HERE IS MY INVITATION &husband
+TALK TO THE HAND husband.name, " is married to ", husband.spouse.name, ", who is married to ", wife.spouse.name
+TALK TO THE HAND "round trip: ", husband.spouse.spouse == &husband
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY len2(s: Segment) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE dx: i32 YOU SET US UP s.b.x - s.a.x
+    HEY CHRISTMAS TREE dy: i32 YOU SET US UP s.b.y - s.a.y
+    I'LL BE BACK dx * dx + dy * dy
+HASTA LA VISTA, BABY
+
+I'M A CYBERNETIC ORGANISM Segment
+    HEY CHRISTMAS TREE a: Point
+    HEY CHRISTMAS TREE b: Point
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Husband
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE spouse: *Wife
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Wife
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE spouse: *Husband
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+    HEY CHRISTMAS TREE y: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// segment 1 2 3 40, length^2 1448
+// Harry is married to Helen, who is married to Harry
+// round trip: 1
+// EXPECT-STDOUT-END

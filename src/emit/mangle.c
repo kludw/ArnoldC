@@ -48,10 +48,11 @@ void mangle_segment(StrBuf *sb, const char *s, size_t len) {
 
 /* "a_" + kind + seg(module component)* + "__" + seg(name); kind is "" for
  * functions and "g" for global variables (M3). */
-static const char *mangle_module_level(Arena *a, const char *kind, const char *module_path, const char *name) {
+static const char *mangle_prefixed_level(Arena *a, const char *prefix, const char *kind, const char *module_path,
+                                         const char *name) {
     StrBuf sb;
     strbuf_init(&sb, a);
-    strbuf_puts(&sb, "a_");
+    strbuf_puts(&sb, prefix);
     strbuf_puts(&sb, kind);
     if (module_path) {
         const char *p = module_path;
@@ -66,6 +67,15 @@ static const char *mangle_module_level(Arena *a, const char *kind, const char *m
     strbuf_puts(&sb, "__");
     mangle_segment(&sb, name ? name : "", name ? strlen(name) : 0);
     return strbuf_cstr(&sb);
+}
+
+static const char *mangle_module_level(Arena *a, const char *kind, const char *module_path, const char *name) {
+    return mangle_prefixed_level(a, "a_", kind, module_path, name);
+}
+
+/* M5: "t_" + seg(module component)* + "__" + seg(name). */
+const char *mangle_user_type(Arena *a, const char *module_path, const char *name) {
+    return mangle_prefixed_level(a, "t_", "", module_path, name);
 }
 
 const char *mangle_global(Arena *a, const char *module_path, const char *name) {

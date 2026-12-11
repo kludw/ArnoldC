@@ -1,0 +1,62 @@
+// A bool member of a union (or a bool inside a record member of one) read
+// after another member wrote its byte: any nonzero byte is true, zero is
+// false (M5: a bool in memory is read as its byte, so no C `bool` trap value
+// is ever loaded; clean under UBSan). Copies of the union or of a record
+// holding the byte keep it, and read the same way; so do [N]bool members,
+// a bool field of a returned union and a bool reached through a pointer.
+// MODE o0: -O0
+// MODE o2: -O2
+I'M A CYBERNETIC ORGANISM Flagged
+    HEY CHRISTMAS TREE n: u8
+    HEY CHRISTMAS TREE ok: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+WE'RE TWINS B
+    HEY CHRISTMAS TREE byte: u8
+    HEY CHRISTMAS TREE flag: bool
+    HEY CHRISTMAS TREE word: u16
+    HEY CHRISTMAS TREE rec: Flagged
+    HEY CHRISTMAS TREE flags: [2]bool
+SEPARATED AT BIRTH
+
+LISTEN TO ME VERY CAREFULLY make(w: u16) GIVE THESE PEOPLE AIR B
+    I'LL BE BACK B{word: w}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY yes(b: bool) GIVE THESE PEOPLE AIR str
+    BECAUSE I'M GOING TO SAY PLEASE b
+        I'LL BE BACK "true"
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK "false"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: B YOU SET US UP {byte: 2}
+TALK TO THE HAND "flag ", b.flag, " ", yes(b.flag), " ", yes(!b.flag)
+GET TO THE CHOPPER b.byte HERE IS MY INVITATION 3
+TALK TO THE HAND "three ", b.flag
+GET TO THE CHOPPER b.byte HERE IS MY INVITATION 0
+TALK TO THE HAND "zero ", b.flag, " ", yes(b.flag)
+GET TO THE CHOPPER b.word HERE IS MY INVITATION 0x0402
+HEY CHRISTMAS TREE c: B YOU SET US UP b
+HEY CHRISTMAS TREE r: Flagged YOU SET US UP b.rec
+TALK TO THE HAND "copies ", c.flag, " ", r.ok, " ", c.rec.ok, " ", c.flags[0], c.flags[1]
+HEY CHRISTMAS TREE fl: [2]bool YOU SET US UP b.flags
+TALK TO THE HAND "array ", fl[0], fl[1]
+TALK TO THE HAND "returned ", make(0x0300).flag, " ", make(0x0300).rec.ok, " ", make(0x0004).flag
+HEY CHRISTMAS TREE p: *B YOU SET US UP &b
+HEY CHRISTMAS TREE pb: *bool YOU SET US UP &b.flag
+TALK TO THE HAND "pointer ", p.flag, " ", OPEN YOUR MIND pb, " ", p.rec.ok
+HEY CHRISTMAS TREE v: bool YOU SET US UP p.rec.ok
+TALK TO THE HAND "stored ", v, " ", v == @NO PROBLEMO
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// flag 1 true false
+// three 1
+// zero 0 false
+// copies 1 1 1 11
+// array 11
+// returned 0 1 1
+// pointer 1 1 1
+// stored 1 1
+// EXPECT-STDOUT-END

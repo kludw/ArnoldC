@@ -317,13 +317,14 @@ static void test_calls(TestState *ts) {
               "\n    (print @2:1 (call paren (name CHILL) (int 1) (int 2)))\n    (print @4:1 (int 3))");
     expect_none(ts, &fx, "multi-line call");
     compiler_free(&fx.c);
-    /* calling anything but a plain name is E0199 (function values, M5) */
-    body_ast(&fx, "TALK TO THE HAND (f)(1)\nTALK TO THE HAND f(1)(2)\nTALK TO THE HAND 5(1)\nTALK TO THE HAND 1", STD_T2);
-    {
-        static const WantDiag want[] = {{DIAG_E0199, 2, 21}, {DIAG_E0199, 3, 22}, {DIAG_E0199, 4, 19}};
-        expect_diags(ts, &fx, want, 3, "non-name calls");
-        if (ndiags(&fx) == 3) CHECK(ts, any_text_has(fx.c.diag.diags[0], "M5"));
-    }
+    /* calling anything but a plain name was E0199 through M4; since M5 (function
+     * values) every postfix operand may be called and sema types the callee
+     * (E0326 "not callable"): tests/unit/test_parse_m5.c */
+    CHECK_STR(ts, body_ast(&fx, "TALK TO THE HAND (f)(1)\nTALK TO THE HAND f(1)(2)\nTALK TO THE HAND 5(1)", STD_T2),
+              "\n    (print @2:1 (call paren (paren (name f)) (int 1)))\n"
+              "    (print @3:1 (call paren (call paren (name f) (int 1)) (int 2)))\n"
+              "    (print @4:1 (call paren (int 5) (int 1)))");
+    expect_none(ts, &fx, "non-name calls");
     compiler_free(&fx.c);
     /* argument list errors: missing `)` (E0113 with a fix-it), trailing comma */
     body_ast(&fx, "TALK TO THE HAND f(1 2)\nTALK TO THE HAND f(1,)\nTALK TO THE HAND f(1\nTALK TO THE HAND 2", STD_T2);

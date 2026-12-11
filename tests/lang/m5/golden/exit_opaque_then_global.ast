@@ -1,0 +1,7 @@
+(module "exit_opaque_then_global.arnoldc"
+  (opaque struct @4:1 Handle)
+  (global @5:1 h (ptr (type Handle)))
+  (opaque union @6:1 Blob)
+  (global @7:1 b (ptr (ptr (type Blob))) (zero))
+  (main @9:1
+    (print @10:1 (binary eq (name h) (zero)) (string " ") (binary eq (name b) (zero)))))

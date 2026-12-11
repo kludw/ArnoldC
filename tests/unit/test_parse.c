@@ -11,7 +11,7 @@
  *   - §4.1: soft BULLSHIT / CHILL, atom-list re-splitting with W0001 and its
  *     fix-it (default dialect only), negative-literal atoms, E0011, E0107,
  *     E0008, and the --std=t1 rejections (E0109);
- *   - M5+ syntax: exactly one E0199 per construct, with recovery (the M2
+ *   - M6+ syntax: exactly one E0199 per construct, with recovery (the M2
  *     syntax is tested in test_parse_expr.c, which also checks that every
  *     ArnoldC 2 form is one E0109 under --std=t1);
  *   - block-stack errors (E0103 naming the opener and what was found,
@@ -692,7 +692,7 @@ static void test_resplit(TestState *ts) {
     compiler_free(&fx.c);
 }
 
-/* ---- M5+ syntax: one E0199 each, with recovery ------------------------------------------ */
+/* ---- M6+ syntax: one E0199 each, with recovery ------------------------------------------ */
 
 static size_t count_prints(const Block *b) {
     size_t i, n = 0;
@@ -718,16 +718,16 @@ static void test_unsupported(TestState *ts) {
          * E0103): in M2 it is an expression missing its operand */
         {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 19, 1},
         {"IT'S SHOWTIME\nTALK TO THE HAND (1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0113, 2, 20, 1},
-        /* calls of anything but a function name (function values, M5); M3
-         * accepts `f(1)` inside expressions */
-        {"IT'S SHOWTIME\nTALK TO THE HAND (f)(1)\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 21,
+        /* intrinsics of M6 (M5 calls any operand, `(f)(1)`, and accepts
+         * @align_of / @offset_of) */
+        {"IT'S SHOWTIME\nTALK TO THE HAND @debug\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 18,
          1},
         /* M3 accepts typed headers, main's exit status and THERE IS NO BATHROOM
-         * (void), M4 `*void` and main's `args: []str`; these stay later
-         * (function types M5, C interop types M6) */
-        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn\nTALK TO THE HAND \"a\"\n"
+         * (void), M4 `*void` and main's `args: []str`, M5 function types;
+         * these stay later (variadic function types and C interop types M6) */
+        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn(i32, ...) i32\nTALK TO THE HAND \"a\"\n"
          "HASTA LA VISTA, BABY\n",
-         DIAG_E0199, 1, 67, 1},
+         DIAG_E0199, 1, 75, 1},
         {"IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []*c_char\nTALK TO THE HAND \"a\"\n"
          "YOU HAVE BEEN TERMINATED\n",
          DIAG_E0199, 2, 61, 1},

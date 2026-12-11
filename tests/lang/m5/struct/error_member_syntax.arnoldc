@@ -1,0 +1,27 @@
+// Member lines (parse_expr.h "M5 GRAMMAR"): a member needs its type and
+// has no initialiser - a missing `: T`, a same-line YOU SET US UP and a
+// two-line YOU SET US UP are each E0123 (the member is kept when it has a
+// type); any other line in a body is E0124, once per line (a block opener
+// there skips its whole block, so the body's own closer still matches).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x
+    HEY CHRISTMAS TREE y: i32 YOU SET US UP 3
+    HEY CHRISTMAS TREE z: i32
+    YOU SET US UP 4
+    TALK TO THE HAND "no statements here"
+    STICK AROUND @NO PROBLEMO
+        TALK TO THE HAND "skipped with its block"
+    CHILL
+    ICE TO SEE YOU K: i32 YOU SET US UP 1
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: Point
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0123 @8
+// EXPECT-ERROR E0123 @9
+// EXPECT-ERROR E0123 @11
+// EXPECT-ERROR E0124 @12
+// EXPECT-ERROR E0124 @13
+// EXPECT-ERROR E0124 @16

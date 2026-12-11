@@ -393,6 +393,9 @@ const char **cc_link_argv(Compiler *c, const CcInfo *cc, const char *c_path, con
     if (c->opts.debug_info) vec_push(&c->arena, v, "-g");
     if (san && *san) vec_push(&c->arena, v, arena_printf(&c->arena, "-fsanitize=%s", san));
     if (cc->family == CC_CLANG) vec_push(&c->arena, v, "-Wno-incompatible-library-redeclaration");
+    /* M5: if clang crashes (E0639: e.g. records nested ~10,000 levels deep
+     * by value), no reproducer files are left in the system temp dir */
+    if (cc->family == CC_CLANG) vec_push(&c->arena, v, "-fno-crash-diagnostics");
     else if (cc->family == CC_GCC) vec_push(&c->arena, v, "-Wno-builtin-declaration-mismatch");
     /* User-derived paths: never an option (`-x.c`), never a bare name. */
     vec_push(&c->arena, v, path_for_argv(&c->arena, c_path));
@@ -421,12 +424,49 @@ static void note_stderr_head(Compiler *c, Diagnostic *d, const char *tool, const
     if (*s && lines == max_lines) diag_note(&c->diag, d, span_none(), "%s: ...", tool);
 }
 
+/* M5: did the C compiler itself crash or run out of memory (rather than
+ * reject the code)? Killed by a signal, or the crash reports of clang's
+ * driver and of gcc. */
+bool cc_crashed(const ProcResult *r) {
+    static const char *const marks[] = {
+        "command failed due to signal",          /* clang: cc1 (or the linker) died */
+        "internal compiler error",               /* gcc */
+        "virtual memory exhausted",              /* gcc */
+        "out of memory",                         /* gcc cc1, clang */
+        "Killed signal terminated program",      /* gcc: cc1 killed (OOM killer) */
+    };
+    size_t i;
+    if (!r->spawned) return false;
+    if (!r->exited) return true;
+    if (r->exit_code == 0 || !r->err) return false;
+    for (i = 0; i < sizeof marks / sizeof marks[0]; i++)
+        if (strstr(r->err, marks[i])) return true;
+    return false;
+}
+
 bool cc_compile_and_link(Compiler *c, const CcInfo *cc, const char *c_path, const char *rt_obj,
                          const char *out_path) {
     const char **argv = cc_link_argv(c, cc, c_path, rt_obj, out_path);
     ProcResult r;
     Diagnostic *d;
     if (proc_run(c, argv, true, true, &r) && r.exited && r.exit_code == 0) return true;
+    if (cc_crashed(&r)) {
+        /* Not an arnoldc bug as far as anyone can tell: the C compiler
+         * itself failed (MIGRATION.md: types nested thousands of levels deep
+         * by value are beyond clang's and gcc's limits). */
+        d = diag_report(&c->diag, DIAG_E0639, span_none(), "the C compiler `%s` crashed on the generated code (%s)",
+                        cc->path,
+                        r.exited ? arena_printf(&c->scratch, "exit status %d", r.exit_code)
+                                 : arena_printf(&c->scratch, "killed by signal %d", r.term_signal));
+        note_stderr_head(c, d, "cc", r.err, 4);
+        diag_note(&c->diag, d, span_none(), "the generated C was kept: %s", c_path);
+        diag_help(&c->diag, d,
+                  "the program probably exceeds a limit of the C compiler, such as records or arrays nested "
+                  "thousands of levels deep by value (see docs/MIGRATION.md); simplify the deepest type, or try "
+                  "another C compiler with --cc; if nothing in the program is that large, please report it with "
+                  "the kept .c file");
+        return false;
+    }
     if (!r.spawned) {
         d = diag_report(&c->diag, DIAG_E0699, span_none(),
                         "I'M A CYBORG, NOT PERFECT: internal compiler error: cannot start `%s`: %s",

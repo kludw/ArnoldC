@@ -1,0 +1,12 @@
+// --std=t1: attribute lines are new syntax (E0109 at the attribute, and the
+// record it precedes is E0109 too: two constructs).
+// FLAGS: --std=t1 --error-limit=0
+@packed
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+IT'S SHOWTIME
+TALK TO THE HAND 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @4
+// EXPECT-ERROR E0109 @5

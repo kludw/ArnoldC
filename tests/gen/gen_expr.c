@@ -206,7 +206,10 @@
  * expressions, dereferenced pointers and right-hand sides call
  * side-effecting helpers; see "M4: ASSIGNMENT-ORDER PROGRAMS" below. N then
  * counts statements (K per program). The other flags are ignored there,
- * except --no-panics.
+ * except --no-panics. M5: the places include record fields (an array of
+ * records whose pointer, slice and pointer-to-array fields point into the
+ * same storage, reached by index, through a call returning a pointer and
+ * through pointer fields), and whole records are copied by value.
  *
  * Plain C11 + POSIX; no dependency on the compiler's sources. No mutable
  * globals: all state lives in Gen / Harness.
@@ -4220,22 +4223,42 @@ static void rc_program(Gen *g, Buf *b, unsigned index) {
  * unspecified C evaluation order; it shares no code with the compiler or
  * its runtime (its own panic text, bounds checks and wrapping arithmetic
  * through uint32_t). The generator's interpreter below (asg_*) is the third
- * model. */
+ * model.
+ * M5 (M5 decisions (f), (h), (m)): a record type View {tag: u8, n: i32, p:
+ * *i32, s: []i32, row: *[8]i32, next: *View} (declared after its uses) and a
+ * global gv: [4]View whose pointer, slice and pointer-to-array fields point
+ * into gm (gvp: *View = &gv[0]; next links the views in a ring), set up at
+ * the start of main with composite literals. New places: gv[i].n,
+ * pv(K, i).n (pv returns &gv[i]), gv[i].p[j], *gv[i].p, gv[i].s[j],
+ * (*gv[i].row)[j], gv[i].next.p[j] and gvp.s[j] - each base field (and each
+ * `.next`) read at its position, BEFORE the next index runs; a new value
+ * call setv(K, i, r, o) -> o repoints gv[i]'s p, s and row into gm[r] at o,
+ * so an index that calls it observes the order; and a statement copying a
+ * whole record (gv[i] = gv[j], gv[i] = *pv(K, j), *pv(K, i) = gv[j]: the
+ * target address first). The deliberate panics include gv[ix(K, 8)].n
+ * (length 4), gv[i].s[ix(K, 8)] and (*gv[i].row)[ix(K, 8)]; the checksum
+ * and the final dump include every gv[i].n. */
 
-#define A_NARR 6 /* ga, gm[0..3], la */
+#define A_NARR 7 /* ga, gm[0..3], la; M5: gv[0..3].n in row 6 (A_GVN) */
 #define A_LEN 8
 #define A_GA 0
 #define A_LA 5
+#define A_GVN 6 /* M5: mem[A_GVN][0..3] is gv[0..3].n */
+#define A_NVIEW 4
 #define A_PRINT_MARK '\x01'
 
 typedef enum AK {
     AX_LIT, AX_GI, AX_GJ, AX_LI, AX_IX, AX_SETI, AX_TICK, AX_SUM, AX_U8, AX_MASK,
-    AV_LIT, AV_READ, AV_VI, AV_WR, AV_WRM, AV_SETS, AV_BIN, AV_SAY
+    AV_LIT, AV_READ, AV_VI, AV_WR, AV_WRM, AV_SETS, AV_BIN, AV_SAY,
+    AV_SETV /* M5 */
 } AK;
 
 typedef enum PK {
     P_GA, P_GM, P_LA, P_GS, P_LS, P_DGP, P_DLP, P_GPI, P_LPI, P_GPA, P_DDGPP, P_GPPI,
-    P_DPGA, P_DPGM, P_PGMI, P_DSETP, P_SLI, P_DGPADD, P_COUNT
+    P_DPGA, P_DPGM, P_PGMI, P_DSETP, P_SLI, P_DGPADD,
+    /* M5: record fields (see "M5" in the block comment above) */
+    P_VN, P_PVN, P_VPI, P_DVP, P_VSI, P_VROW, P_VNEXT, P_GVPS,
+    P_COUNT
 } PK;
 
 typedef struct AN AN;
@@ -4257,7 +4280,8 @@ struct AN {
     APl *pl;
 };
 
-typedef enum ASK { AS_ASSIGN, AS_COMPOUND, AS_INC, AS_DEC, AS_MARS, AS_CHAIN, AS_SETIDX, AS_SETPTR, AS_SETSLICE } ASK;
+typedef enum ASK { AS_ASSIGN, AS_COMPOUND, AS_INC, AS_DEC, AS_MARS, AS_CHAIN, AS_SETIDX, AS_SETPTR, AS_SETSLICE,
+                   AS_SETVIEW /* M5: a whole record copied */ } ASK;
 
 #define A_MAX_STEPS 4
 typedef struct AStmt {
@@ -4279,8 +4303,17 @@ typedef struct AStmt {
 typedef struct APtr { int arr, off; } APtr;
 typedef struct ASl { int arr, off, len; } ASl;
 
+/* M5: one View record of gv (its n field lives in mem[A_GVN]) */
+typedef struct AView {
+    APtr p;            /* View.p: *i32 */
+    ASl s;             /* View.s: []i32 */
+    int row;           /* View.row: *[8]i32, the storage row (a gm row) */
+    int next;          /* View.next: *View, an index into gv */
+} AView;
+
 typedef struct AState {
     int32_t mem[A_NARR][A_LEN];
+    AView gv[A_NVIEW]; /* M5 */
     APtr gp, lp;
     ASl gs, ls;
     int64_t gi, gj, li, cnt;
@@ -4372,7 +4405,7 @@ static AN *agen_ix(AG *g, int depth) {
 
 static APl *agen_place(AG *g, int depth, bool for_panic) {
     APl *p = aalloc(g, sizeof *p);
-    static const PK panic_kinds[] = {P_GA, P_GM, P_LA, P_GS, P_LS, P_GPA, P_SLI};
+    static const PK panic_kinds[] = {P_GA, P_GM, P_LA, P_GS, P_LS, P_GPA, P_SLI, P_VN, P_VSI, P_VROW};
     p->k = for_panic ? panic_kinds[below(&g->rng, COUNT_OF(panic_kinds))] : (PK)below(&g->rng, P_COUNT);
     p->phrase = pct(&g->rng, 50);
     switch (p->k) {
@@ -4400,6 +4433,18 @@ static APl *agen_place(AG *g, int depth, bool for_panic) {
         break;
     case P_DGP: case P_DLP: case P_DDGPP: case P_COUNT:
         break;
+    /* M5 */
+    case P_VN: case P_DVP: case P_GVPS:
+        p->i1 = agen_ix(g, depth);
+        break;
+    case P_PVN:
+        p->id = ++g->nid;
+        p->i1 = agen_ix(g, depth);
+        break;
+    case P_VPI: case P_VSI: case P_VROW: case P_VNEXT:
+        p->i1 = agen_ix(g, depth);
+        p->i2 = agen_ix(g, depth);
+        break;
     }
     if (for_panic) {
         /* the last index becomes ix(K, 8): out of range for every length here */
@@ -4407,7 +4452,7 @@ static APl *agen_place(AG *g, int depth, bool for_panic) {
         bad->id = ++g->nid;
         bad->a = an(g, AX_LIT);
         bad->a->lit = 8;
-        last = p->k == P_GM ? &p->i2 : p->k == P_SLI ? &p->i3 : &p->i1;
+        last = p->k == P_GM || p->k == P_VSI || p->k == P_VROW ? &p->i2 : p->k == P_SLI ? &p->i3 : &p->i1;
         *last = bad;
         p->panic = true;
     }
@@ -4443,6 +4488,12 @@ static AN *agen_val(AG *g, int depth) {
         n->id = ++g->nid;
         n->a = agen_ix(g, depth - 1);
         n->b = agen_ix(g, depth - 1);
+    } else if (r < 80) {
+        n = an(g, AV_SETV); /* M5 */
+        n->id = ++g->nid;
+        n->a = agen_ix(g, depth - 1);
+        n->b = agen_ix(g, depth - 1);
+        n->c = agen_ix(g, depth - 1);
     } else {
         n = an(g, AV_BIN);
         n->op = (int)below(&g->rng, 6);
@@ -4453,13 +4504,14 @@ static AN *agen_val(AG *g, int depth) {
 }
 
 static AN *agen_call(AG *g, int depth) {
-    static const AK kinds[] = {AV_VI, AV_WR, AV_WRM, AV_SETS};
+    static const AK kinds[] = {AV_VI, AV_WR, AV_WRM, AV_SETS, AV_SETV};
     AN *n = an(g, kinds[below(&g->rng, COUNT_OF(kinds))]);
     n->id = ++g->nid;
     switch (n->k) {
     case AV_VI: n->a = agen_val(g, depth); break;
     case AV_WR: n->a = agen_ix(g, depth); n->b = agen_val(g, depth); break;
     case AV_WRM: n->a = agen_ix(g, depth); n->b = agen_ix(g, depth); n->c = agen_val(g, depth); break;
+    case AV_SETV: n->a = agen_ix(g, depth); n->b = agen_ix(g, depth); n->c = agen_ix(g, depth); break;
     default: n->a = agen_ix(g, depth); n->b = agen_ix(g, depth); break;
     }
     return n;
@@ -4487,8 +4539,10 @@ static AStmt *agen_stmt(AG *g) {
         s->k = AS_SETIDX;
     } else if (r < 94) {
         s->k = AS_SETPTR;
-    } else {
+    } else if (r < 97) {
         s->k = AS_SETSLICE;
+    } else {
+        s->k = AS_SETVIEW; /* M5 */
     }
     switch (s->k) {
     case AS_ASSIGN: case AS_COMPOUND:
@@ -4530,6 +4584,13 @@ static AStmt *agen_stmt(AG *g) {
         s->arr = (int)below(&g->rng, 3);
         if (s->arr == 1) s->row = agen_ix(g, d);
         if (s->form != 0) s->ix = agen_ix(g, d);
+        break;
+    case AS_SETVIEW:
+        /* form 0: gv[i] = gv[j]; 1: gv[i] = *pv(K, j); 2: *pv(K, i) = gv[j] */
+        s->form = (int)below(&g->rng, 3);
+        s->row = agen_ix(g, d);
+        s->ix = agen_ix(g, d);
+        if (s->form) s->id = ++g->nid;
         break;
     }
     return s;
@@ -4635,6 +4696,42 @@ static AAddr aaddr(AG *g, const APl *p) {
         a.arr = 1 + (int)i;
         a.off = (int)j + (int)k;
         return a;
+    /* M5: record fields. The base (a pointer, slice or pointer-to-array
+     * field, a `.next` pointer) is read at its position, before the next
+     * index is evaluated. */
+    case P_VN: case P_PVN:
+        i = aeval_ix(g, p->i1);
+        if (p->k == P_PVN) atr(g, p->id);
+        else if (!achk(g, p, i, A_NVIEW)) return a;
+        a.arr = A_GVN;
+        a.off = (int)i;
+        return a;
+    case P_VPI: case P_DVP: case P_VNEXT:
+        i = aeval_ix(g, p->i1);
+        if (!achk(g, p, i, A_NVIEW)) return a;
+        q = g->st.gv[p->k == P_VNEXT ? g->st.gv[i].next : (int)i].p;
+        j = p->k == P_DVP ? 0 : aeval_ix(g, p->i2);
+        a.arr = q.arr;
+        a.off = q.off + (int)j;
+        return a;
+    case P_VSI: case P_GVPS:
+        i = p->k == P_GVPS ? 0 : aeval_ix(g, p->i1);
+        if (!achk(g, p, i, A_NVIEW)) return a;
+        s = g->st.gv[i].s;
+        j = aeval_ix(g, p->k == P_GVPS ? p->i1 : p->i2);
+        if (!achk(g, p, j, s.len)) return a;
+        a.arr = s.arr;
+        a.off = s.off + (int)j;
+        return a;
+    case P_VROW:
+        i = aeval_ix(g, p->i1);
+        if (!achk(g, p, i, A_NVIEW)) return a;
+        k = g->st.gv[i].row;
+        j = aeval_ix(g, p->i2);
+        if (!achk(g, p, j, A_LEN)) return a;
+        a.arr = (int)k;
+        a.off = (int)j;
+        return a;
     case P_COUNT:
         break;
     }
@@ -4720,6 +4817,22 @@ static int32_t aeval_val(AG *g, const AN *n) {
         v = aeval_val(g, n->a);
         w = aeval_val(g, n->b);
         return awrap(n->op, v, w);
+    case AV_SETV: { /* M5: setv(K, i, r, o) repoints gv[i]'s fields into gm[r] */
+        int64_t o;
+        AView *vw;
+        i = aeval_ix(g, n->a);
+        j = aeval_ix(g, n->b);
+        o = aeval_ix(g, n->c);
+        atr(g, n->id);
+        vw = &g->st.gv[i];
+        vw->p.arr = 1 + (int)j;
+        vw->p.off = (int)o;
+        vw->s.arr = 1 + (int)j;
+        vw->s.off = (int)o;
+        vw->s.len = A_LEN - (int)o;
+        vw->row = 1 + (int)j;
+        return (int32_t)o;
+    }
     default: break;
     }
     die("internal: not a value expression");
@@ -4750,6 +4863,7 @@ static uint64_t ack(const AState *st) {
         for (r = 0; r < 4; r++) h = h * 3u + (uint64_t)(int64_t)st->mem[1 + r][i];
         h = h * 3u + (uint64_t)(int64_t)st->mem[A_LA][i];
     }
+    for (i = 0; i < A_NVIEW; i++) h = h * 3u + (uint64_t)(int64_t)st->mem[A_GVN][i]; /* M5: gv[i].n */
     return h;
 }
 
@@ -4824,6 +4938,15 @@ static void aexec(AG *g, const AStmt *s, int idx) {
         sl.len = s->form == 0 ? A_LEN : s->form == 1 ? A_LEN - (int)x : (int)x + 4;
         if (s->var == 0) g->st.gs = sl;
         else g->st.ls = sl;
+        break;
+    }
+    case AS_SETVIEW: { /* M5: the target record first, then the source, then the copy */
+        int64_t ti = aeval_ix(g, s->row), si;
+        if (s->form == 2) atr(g, s->id);
+        si = aeval_ix(g, s->ix);
+        if (s->form == 1) atr(g, s->id);
+        g->st.gv[ti] = g->st.gv[si];
+        g->st.mem[A_GVN][ti] = g->st.mem[A_GVN][si];
         break;
     }
     }
@@ -4901,6 +5024,48 @@ static void ra_place(Buf *b, const APl *p) {
         ra_ix(b, p->i1);
         bputc(b, ')');
         return;
+    /* M5 */
+    case P_VN:
+        bprintf(b, "gv%s[", mark);
+        ra_ix(b, p->i1);
+        bputs(b, "].n");
+        return;
+    case P_PVN:
+        bprintf(b, "pv(%d, ", p->id);
+        ra_ix(b, p->i1);
+        bputs(b, ").n");
+        return;
+    case P_VPI: case P_VNEXT:
+        bputs(b, "gv[");
+        ra_ix(b, p->i1);
+        bputs(b, p->k == P_VNEXT ? "].next.p[" : "].p[");
+        ra_ix(b, p->i2);
+        bputc(b, ']');
+        return;
+    case P_DVP:
+        bprintf(b, "%sgv[", deref);
+        ra_ix(b, p->i1);
+        bputs(b, "].p");
+        return;
+    case P_VSI:
+        bputs(b, "gv[");
+        ra_ix(b, p->i1);
+        bprintf(b, "].s%s[", mark);
+        ra_ix(b, p->i2);
+        bputc(b, ']');
+        return;
+    case P_VROW:
+        bprintf(b, "(%sgv[", deref);
+        ra_ix(b, p->i1);
+        bprintf(b, "].row)%s[", mark);
+        ra_ix(b, p->i2);
+        bputc(b, ']');
+        return;
+    case P_GVPS:
+        bputs(b, "gvp.s[");
+        ra_ix(b, p->i1);
+        bputc(b, ']');
+        return;
     case P_COUNT: break;
     }
 }
@@ -4973,6 +5138,15 @@ static void ra_val(Buf *b, const AN *n) {
         ra_ix(b, n->a);
         bputs(b, ", ");
         ra_ix(b, n->b);
+        bputc(b, ')');
+        return;
+    case AV_SETV:
+        bprintf(b, "setv(%d, ", n->id);
+        ra_ix(b, n->a);
+        bputs(b, ", ");
+        ra_ix(b, n->b);
+        bputs(b, ", ");
+        ra_ix(b, n->c);
         bputc(b, ')');
         return;
     case AV_BIN:
@@ -5108,6 +5282,21 @@ static void ra_stmt_lines(AG *g, Buf *out, unsigned *lineno, const AStmt *s, int
         }
         ra_line(g, out, lineno, &l);
         break;
+    case AS_SETVIEW: {
+        const char *deref = s->phrase ? "OPEN YOUR MIND " : "*";
+        bputs(&l, "GET TO THE CHOPPER ");
+        if (s->form == 2) bprintf(&l, "%spv(%d, ", deref, s->id);
+        else bputs(&l, "gv[");
+        ra_ix(&l, s->row);
+        bputs(&l, s->form == 2 ? ")" : "]");
+        bputs(&l, " HERE IS MY INVITATION ");
+        if (s->form == 1) bprintf(&l, "%spv(%d, ", deref, s->id);
+        else bputs(&l, "gv[");
+        ra_ix(&l, s->ix);
+        bputs(&l, s->form == 1 ? ")" : "]");
+        ra_line(g, out, lineno, &l);
+        break;
+    }
     }
     if (idx >= 0) {
         l.n = 0;
@@ -5146,6 +5335,14 @@ static const char ASSIGN_HELPERS_ARNOLDC[] =
     "    DO IT NOW rec(k)\n    GET TO THE CHOPPER gp HERE IS MY INVITATION &gm[r][c]\n    I'LL BE BACK gp\nHASTA LA VISTA, BABY\n\n"
     "LISTEN TO ME VERY CAREFULLY sl(k: i64, r: i64, o: i64) GIVE THESE PEOPLE AIR []i32\n"
     "    DO IT NOW rec(k)\n    I'LL BE BACK gm[r][o:]\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY setv(k: i64, i: i64, r: i64, o: i64) GIVE THESE PEOPLE AIR i32\n"
+    "    DO IT NOW rec(k)\n"
+    "    GET TO THE CHOPPER gv[i].p HERE IS MY INVITATION &gm[r][o]\n"
+    "    GET TO THE CHOPPER gv[i].s HERE IS MY INVITATION gm[r][o:]\n"
+    "    GET TO THE CHOPPER gv[i].row HERE IS MY INVITATION SARAH CONNOR gm[r]\n"
+    "    I'LL BE BACK I'M A COP YOU IDIOT(i32, o)\nHASTA LA VISTA, BABY\n\n"
+    "LISTEN TO ME VERY CAREFULLY pv(k: i64, i: i64) GIVE THESE PEOPLE AIR *View\n"
+    "    DO IT NOW rec(k)\n    I'LL BE BACK &gv[i]\nHASTA LA VISTA, BABY\n\n"
     "LISTEN TO ME VERY CAREFULLY row(name: str, r: []i32)\n"
     "    WHISPER TO THE HAND name\n"
     "    TWO WEEKS i FROM 0 UNTIL r.len\n"
@@ -5160,6 +5357,7 @@ static const char ASSIGN_HELPERS_ARNOLDC[] =
     "    DO IT NOW row(\"gm2\", gm[2])\n"
     "    DO IT NOW row(\"gm3\", gm[3])\n"
     "    DO IT NOW row(\"la\", *pla)\n"
+    "    TALK TO THE HAND \"gvn \", gv[0].n, \" \", gv[1].n, \" \", gv[2].n, \" \", gv[3].n\n"
     "HASTA LA VISTA, BABY\n\n"
     "LISTEN TO ME VERY CAREFULLY ck(pla: *[8]i32) GIVE THESE PEOPLE AIR i64\n"
     "    HEY CHRISTMAS TREE h: i64\n"
@@ -5169,6 +5367,9 @@ static const char ASSIGN_HELPERS_ARNOLDC[] =
     "            GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP gm[r][i]\n"
     "        CHILL\n"
     "        GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP (*pla)[i]\n"
+    "    CHILL\n"
+    "    TWO WEEKS v FROM 0 UNTIL gv.len\n"
+    "        GET TO THE CHOPPER h HERE IS MY INVITATION h YOU'RE FIRED 3 GET UP gv[v].n\n"
     "    CHILL\n"
     "    I'LL BE BACK h\n"
     "HASTA LA VISTA, BABY\n";
@@ -5213,8 +5414,26 @@ static void ra_assign_program(AG *g, Buf *b, unsigned index) {
     LINE("HEY CHRISTMAS TREE gp: *i32 YOU SET US UP &ga[3]");
     LINE("HEY CHRISTMAS TREE gpp: **i32 YOU SET US UP &gp");
     LINE("HEY CHRISTMAS TREE gpa: *[8]i32 YOU SET US UP &ga");
+    /* M5: an array of records pointing into gm, declared after its uses */
+    LINE("HEY CHRISTMAS TREE gv: [4]View");
+    LINE("HEY CHRISTMAS TREE gvp: *View YOU SET US UP &gv[0]");
+    LINE("%s", "");
+    LINE("I'M A CYBERNETIC ORGANISM View");
+    LINE("    HEY CHRISTMAS TREE tag: u8");
+    LINE("    HEY CHRISTMAS TREE n: i32");
+    LINE("    HEY CHRISTMAS TREE p: *i32");
+    LINE("    HEY CHRISTMAS TREE s: []i32");
+    LINE("    HEY CHRISTMAS TREE row: *[8]i32");
+    LINE("    HEY CHRISTMAS TREE next: *View");
+    LINE("LIVING TISSUE OVER A METAL ENDOSKELETON");
     LINE("%s", "");
     LINE("IT'S SHOWTIME");
+    for (i = 0; i < A_NVIEW; i++) {
+        const AView *v = &g->init.gv[i];
+        LINE("GET TO THE CHOPPER gv[%d] HERE IS MY INVITATION View{tag: 7, n: %d, p: &gm[%d][%d], s: gm[%d][%d:], "
+             "row: &gm[%d], next: &gv[%d]}",
+             i, g->init.mem[A_GVN][i], v->p.arr - 1, v->p.off, v->s.arr - 1, v->s.off, v->row - 1, v->next);
+    }
     l.n = 0;
     bputs(&l, "HEY CHRISTMAS TREE la: [8]i32 YOU SET US UP ");
     ra_arr_init(&l, g->init.mem[A_LA]);
@@ -5240,6 +5459,8 @@ static const char ASSIGN_ORACLE_PRELUDE[] =
     "static int32_t ga[8];\nstatic int32_t gm[4][8];\nstatic int64_t gi, gj;\n"
     "static sl_t gs = {ga, 8};\nstatic int32_t *gp = &ga[3];\nstatic int32_t **gpp = &gp;\n"
     "static int32_t (*gpa)[8] = &ga;\n"
+    "typedef struct View { uint8_t tag; int32_t n; int32_t *p; sl_t s; int32_t (*row)[8]; struct View *next; } View;\n"
+    "static View gv[4];\nstatic View *gvp = &gv[0];\n"
     "static const char *src_path;\n"
     "static void chk(int64_t i, size_t len, unsigned line, unsigned col) {\n"
     "    if (i < 0 || (uint64_t)i >= (uint64_t)len) {\n"
@@ -5262,6 +5483,12 @@ static const char ASSIGN_ORACLE_PRELUDE[] =
     "static int32_t *pgm(int64_t k, int64_t r, int64_t c) { rec(k); chk(r, 4, 0, 0); chk(c, 8, 0, 0); return &gm[r][c]; }\n"
     "static int32_t *setp(int64_t k, int64_t r, int64_t c) { rec(k); chk(r, 4, 0, 0); chk(c, 8, 0, 0); gp = &gm[r][c]; return gp; }\n"
     "static sl_t sl(int64_t k, int64_t r, int64_t o) { sl_t s; rec(k); chk(r, 4, 0, 0); chk(o, 8, 0, 0); s.ptr = &gm[r][o]; s.len = (size_t)(8 - o); return s; }\n"
+    "static int32_t setv(int64_t k, int64_t i, int64_t r, int64_t o) {\n"
+    "    rec(k); chk(i, 4, 0, 0); chk(r, 4, 0, 0); chk(o, 8, 0, 0);\n"
+    "    gv[i].p = &gm[r][o]; gv[i].s.ptr = &gm[r][o]; gv[i].s.len = (size_t)(8 - o); gv[i].row = &gm[r];\n"
+    "    return (int32_t)o;\n"
+    "}\n"
+    "static View *pv(int64_t k, int64_t i) { rec(k); chk(i, 4, 0, 0); return &gv[i]; }\n"
     "static int32_t W(int op, int32_t a, int32_t b) {\n"
     "    uint32_t x = (uint32_t)a, y = (uint32_t)b;\n"
     "    switch (op) { case 0: return (int32_t)(x + y); case 1: return (int32_t)(x - y); case 2: return (int32_t)(x * y);\n"
@@ -5274,6 +5501,7 @@ static const char ASSIGN_ORACLE_PRELUDE[] =
     "        for (int r = 0; r < 4; r++) h = h * 3u + (uint64_t)(int64_t)gm[r][i];\n"
     "        h = h * 3u + (uint64_t)(int64_t)(*pla)[i];\n"
     "    }\n"
+    "    for (int v = 0; v < 4; v++) h = h * 3u + (uint64_t)(int64_t)gv[v].n;\n"
     "    return (int64_t)h;\n"
     "}\n";
 
@@ -5342,6 +5570,59 @@ static const char *rc_place(AG *g, Buf *b, const APl *p) {
         k = rc_aix(g, b, p->i3);
         bprintf(b, "    chk(%s, %s.len, %u, %u);\n", k, base, line, col);
         bprintf(b, "    int32_t *%s = %s.ptr + %s;\n", t, base, k);
+        return t;
+    /* M5: record fields; the base field is read before the next index */
+    case P_VN:
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    chk(%s, 4, %u, %u);\n", i, line, col);
+        bprintf(b, "    int32_t *%s = &gv[%s].n;\n", t, i);
+        return t;
+    case P_PVN:
+        i = rc_aix(g, b, p->i1);
+        base = rc_tmp(g);
+        bprintf(b, "    View *%s = pv(%d, %s);\n", base, p->id, i);
+        bprintf(b, "    int32_t *%s = &%s->n;\n", t, base);
+        return t;
+    case P_VPI: case P_DVP: case P_VNEXT:
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    chk(%s, 4, 0, 0);\n", i);
+        base = rc_tmp(g);
+        if (p->k == P_VNEXT) {
+            const char *nx = rc_tmp(g);
+            bprintf(b, "    View *%s = gv[%s].next;\n", nx, i);
+            bprintf(b, "    int32_t *%s = %s->p;\n", base, nx);
+        } else {
+            bprintf(b, "    int32_t *%s = gv[%s].p;\n", base, i);
+        }
+        if (p->k == P_DVP) {
+            bprintf(b, "    int32_t *%s = %s;\n", t, base);
+            return t;
+        }
+        j = rc_aix(g, b, p->i2);
+        bprintf(b, "    int32_t *%s = %s + %s;\n", t, base, j);
+        return t;
+    case P_VSI: case P_GVPS:
+        base = rc_tmp(g);
+        if (p->k == P_GVPS) {
+            bprintf(b, "    sl_t %s = gvp->s;\n", base);
+            j = rc_aix(g, b, p->i1);
+        } else {
+            i = rc_aix(g, b, p->i1);
+            bprintf(b, "    chk(%s, 4, 0, 0);\n", i);
+            bprintf(b, "    sl_t %s = gv[%s].s;\n", base, i);
+            j = rc_aix(g, b, p->i2);
+        }
+        bprintf(b, "    chk(%s, %s.len, %u, %u);\n", j, base, line, col);
+        bprintf(b, "    int32_t *%s = %s.ptr + %s;\n", t, base, j);
+        return t;
+    case P_VROW:
+        i = rc_aix(g, b, p->i1);
+        bprintf(b, "    chk(%s, 4, 0, 0);\n", i);
+        base = rc_tmp(g);
+        bprintf(b, "    int32_t (*%s)[8] = gv[%s].row;\n", base, i);
+        j = rc_aix(g, b, p->i2);
+        bprintf(b, "    chk(%s, 8, %u, %u);\n", j, line, col);
+        bprintf(b, "    int32_t *%s = &(*%s)[%s];\n", t, base, j);
         return t;
     case P_COUNT: break;
     }
@@ -5419,6 +5700,13 @@ static const char *rc_aval(AG *g, Buf *b, const AN *n) {
         y = rc_aval(g, b, n->b);
         t = rc_tmp(g);
         bprintf(b, "    int32_t %s = W(%d, %s, %s);\n", t, n->op, x, y);
+        return t;
+    case AV_SETV:
+        x = rc_aix(g, b, n->a);
+        y = rc_aix(g, b, n->b);
+        z = rc_aix(g, b, n->c);
+        t = rc_tmp(g);
+        bprintf(b, "    int32_t %s = setv(%d, %s, %s, %s);\n", t, n->id, x, y, z);
         return t;
     default: die("internal: rc_aval");
     }
@@ -5499,6 +5787,25 @@ static void rc_astmt(AG *g, Buf *b, const AStmt *s, int idx) {
         }
         break;
     }
+    case AS_SETVIEW: { /* M5: the target's address, then the source value, then the copy */
+        const char *ta = rc_tmp(g), *tv = rc_tmp(g);
+        x = rc_aix(g, b, s->row);
+        if (s->form == 2) {
+            bprintf(b, "    View *%s = pv(%d, %s);\n", ta, s->id, x);
+        } else {
+            bprintf(b, "    chk(%s, 4, 0, 0);\n", x);
+            bprintf(b, "    View *%s = &gv[%s];\n", ta, x);
+        }
+        v = rc_aix(g, b, s->ix);
+        if (s->form == 1) {
+            bprintf(b, "    View %s = *pv(%d, %s);\n", tv, s->id, v);
+        } else {
+            bprintf(b, "    chk(%s, 4, 0, 0);\n", v);
+            bprintf(b, "    View %s = gv[%s];\n", tv, v);
+        }
+        bprintf(b, "    *%s = %s;\n", ta, tv);
+        break;
+    }
     }
     if (idx >= 0)
         bprintf(b, "    printf(\"s%d %%\" PRIu64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \" %%\" PRId64 \"\\n\", "
@@ -5527,13 +5834,19 @@ static void rc_assign_program(AG *g, Buf *b, unsigned index) {
     bputs(b, "};\n");
     bprintf(b, "    sl_t ls = {la, 8};\n    int32_t *lp = &la[1];\n    int64_t li = %" PRId64 ";\n", g->init.li);
     bputs(b, "    (void)ls; (void)lp; (void)li;\n");
+    for (i = 0; i < A_NVIEW; i++) {
+        const AView *v = &g->init.gv[i];
+        bprintf(b, "    gv[%d] = (View){7, %d, &gm[%d][%d], {&gm[%d][%d], %d}, &gm[%d], &gv[%d]};\n", i,
+                g->init.mem[A_GVN][i], v->p.arr - 1, v->p.off, v->s.arr - 1, v->s.off, v->s.len, v->row - 1, v->next);
+    }
     for (i = 0; i < g->n; i++) rc_astmt(g, b, g->stmts[i], i == g->n - 1 && g->panicked ? -1 : i);
     if (!g->panicked) {
         bputs(b, "    {\n        static const char *const nm[] = {\"ga\", \"gm0\", \"gm1\", \"gm2\", \"gm3\", \"la\"};\n");
         bputs(b, "        int32_t *rows[6] = {ga, gm[0], gm[1], gm[2], gm[3], la};\n");
         bputs(b, "        for (int a = 0; a < 6; a++) {\n            printf(\"%s\", nm[a]);\n");
         bputs(b, "            for (int i = 0; i < 8; i++) printf(\" %\" PRId32, rows[a][i]);\n");
-        bputs(b, "            printf(\"\\n\");\n        }\n    }\n");
+        bputs(b, "            printf(\"\\n\");\n        }\n");
+        bputs(b, "        printf(\"gvn %\" PRId32 \" %\" PRId32 \" %\" PRId32 \" %\" PRId32 \"\\n\", gv[0].n, gv[1].n, gv[2].n, gv[3].n);\n    }\n");
     }
     bputs(b, "    return 0;\n}\n");
 }
@@ -5562,6 +5875,16 @@ static unsigned generate_assign(const Opts *o, unsigned index, const char *path,
     g.init.ls.len = A_LEN;
     g.init.lp.arr = A_LA;
     g.init.lp.off = 1;
+    for (i = 0; i < A_NVIEW; i++) { /* M5: every view points into gm, in range for any index in [0, 4) */
+        AView *v = &g.init.gv[i];
+        v->p.arr = 1 + i;
+        v->p.off = (i * 3) % 4;
+        v->s.arr = 1 + (i + 1) % 4;
+        v->s.off = i;
+        v->s.len = A_LEN - i;
+        v->row = 1 + (i + 2) % 4;
+        v->next = (i + 1) % A_NVIEW;
+    }
     g.st = g.init;
     while ((unsigned)g.n < o->per_prog) {
         AStmt *s = agen_stmt(&g);
@@ -5592,11 +5915,13 @@ static unsigned generate_assign(const Opts *o, unsigned index, const char *path,
     if (!g.panicked) {
         /* the final contents of every array (dump(&la) in the program) */
         static const char *const names[] = {"ga", "gm0", "gm1", "gm2", "gm3", "la"};
-        for (a = 0; a < A_NARR; a++) {
+        for (a = 0; a < A_GVN; a++) {
             bputs(&g.out, names[a]);
             for (i = 0; i < A_LEN; i++) bprintf(&g.out, " %d", g.st.mem[a][i]);
             bputc(&g.out, '\n');
         }
+        bprintf(&g.out, "gvn %d %d %d %d\n", g.st.mem[A_GVN][0], g.st.mem[A_GVN][1], g.st.mem[A_GVN][2],
+                g.st.mem[A_GVN][3]);
     }
     ra_assign_program(&g, arnold, index);
     rc_assign_program(&g, oracle, index);

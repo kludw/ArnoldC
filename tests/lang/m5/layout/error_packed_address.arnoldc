@@ -1,0 +1,53 @@
+// The address of a field of an @packed record may be misaligned, so taking
+// it in ANY form is E0323 (M5 decision (k); label at the operator, note at
+// the @packed line, help: copy the field into a local first): &s.f and
+// SARAH CONNOR s.f, an element of an array field, a field of a nested
+// record, through a pointer to the packed record, passing an array field
+// where a slice is expected, and slicing an array field - even of a u8
+// field. The address of the whole record, reading and copying are fine.
+// FLAGS: --error-limit=0
+@packed
+I'M A CYBERNETIC ORGANISM Wire
+    HEY CHRISTMAS TREE kind: u8
+    HEY CHRISTMAS TREE len: u32
+    HEY CHRISTMAS TREE data: [4]u16
+    HEY CHRISTMAS TREE origin: Spot
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Spot
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE w: Wire
+HEY CHRISTMAS TREE pw: *Wire YOU SET US UP &w
+HEY CHRISTMAS TREE a: *u32 YOU SET US UP &w.len
+HEY CHRISTMAS TREE b: *u32 YOU SET US UP SARAH CONNOR w.len
+HEY CHRISTMAS TREE c: *u16 YOU SET US UP &w.data[1]
+HEY CHRISTMAS TREE d: *i32 YOU SET US UP &w.origin.x
+HEY CHRISTMAS TREE e: *Spot YOU SET US UP &w.origin
+HEY CHRISTMAS TREE f: *u32 YOU SET US UP &pw.len
+DO IT NOW sum(w.data)
+HEY CHRISTMAS TREE g: []u16 YOU SET US UP w.data[1:]
+HEY CHRISTMAS TREE h: *u8 YOU SET US UP &w.kind
+HEY CHRISTMAS TREE whole: *Wire YOU SET US UP &w
+HEY CHRISTMAS TREE copy: u32 YOU SET US UP w.len
+TALK TO THE HAND sum2(w.data), " ", copy
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY sum(s: []u16) GIVE THESE PEOPLE AIR u16
+    I'LL BE BACK s[0]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY sum2(a: [4]u16) GIVE THESE PEOPLE AIR u16
+    I'LL BE BACK a[0] + a[3]
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0323 @24
+// EXPECT-ERROR E0323 @25
+// EXPECT-ERROR E0323 @26
+// EXPECT-ERROR E0323 @27
+// EXPECT-ERROR E0323 @28
+// EXPECT-ERROR E0323 @29
+// EXPECT-ERROR E0323 @30
+// EXPECT-ERROR E0323 @31
+// EXPECT-ERROR E0323 @32

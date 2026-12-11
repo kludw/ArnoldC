@@ -8,6 +8,11 @@
  *                 | callee '(' args ')'       parenthesised (default dialect)
  *                 | / I WANT TO ASK YOU ... IMMEDIATELY )   read-int
  *
+ * M5 (default dialect): `DO IT NOW` followed by a postfix call of any
+ * operand (`DO IT NOW ops[i](a)`, `DO IT NOW s.cb(x)`, `DO IT NOW (f)(x)`,
+ * `DO IT NOW f(1)(2)`), which must end in a call (E0101); E0109 under
+ * --std=t1.
+ *
  * M3 (default dialect): a float literal (and `-1.5`) is an atom too, like a
  * character literal (E0109 under --std=t1).
  *
@@ -591,6 +596,40 @@ static bool parse_paren_args(Parser *p, Expr *call) {
     return true;
 }
 
+/* M5: the `DO IT NOW <postfix>` form (parse_expr.h "M5 GRAMMAR"): `e` is
+ * the whole postfix expression (EXPR_ERROR after a reported error), which
+ * must end in a call. `dot` is the DO IT NOW token. */
+static Stmt *finish_postfix_call(Parser *p, Stmt *s, Expr *e, const Token *dot) {
+    DiagEngine *de = &p->c->diag;
+    if (e->kind == EXPR_ERROR) {
+        p_skip_line(p);
+        return p_error_stmt(p, s->span);
+    }
+    if (e->kind != EXPR_CALL) {
+        Diagnostic *d = diag_report(de, DIAG_E0101, p_outer_span(e), "`DO IT NOW` needs a call, but `%s` is not one",
+                                    p_span_str_short(p, p_outer_span(e)));
+        diag_primary_label(de, d, "not a call");
+        diag_help(de, d, "a call ends with its argument list: `DO IT NOW %s(...)`",
+                  p_span_str_short(p, p_outer_span(e)));
+        p_skip_line(p);
+        return p_error_stmt(p, s->span);
+    }
+    s->call.call = e;
+    if (!s->call.target) s->span = span_join(dot->span, p_outer_span(e));
+    if (!p_expect_eol(p, "the call")) return p_error_stmt(p, s->span);
+    return s;
+}
+
+/* M5 under --std=t1: a postfix call statement (`DO IT NOW (f)(x)`, `DO IT
+ * NOW s.cb(x)`, `DO IT NOW f(1)(2)`) is E0109. */
+static Stmt *reject_postfix_call(Parser *p, Stmt *s) {
+    p_t1_reject(p, p_peek(p)->span, "a call of an expression (`DO IT NOW s.cb(x)`, `DO IT NOW (f)(x)`)");
+    p_skip_line(p);
+    return p_error_stmt(p, s->span);
+}
+
+static bool continues_postfix(TokenKind k) { return k == TK_LPAREN || k == TK_LBRACKET || k == TK_DOT; }
+
 Stmt *parse_call_stmt(Parser *p) {
     DiagEngine *e = &p->c->diag;
     Arena *a = &p->c->arena;
@@ -662,6 +701,12 @@ Stmt *parse_call_stmt(Parser *p) {
         return p_error_stmt(p, s->span);
     }
 
+    /* M5: `DO IT NOW (pick())(x)` */
+    if (p_kind(p) == TK_LPAREN) {
+        if (!p->dialect.new_syntax) return reject_postfix_call(p, s);
+        return finish_postfix_call(p, s, p_postfix_stmt(p, NULL), &dot);
+    }
+
     /* callee */
     t = p_peek(p);
     if (p_is_phrase(t->kind)) {
@@ -684,6 +729,11 @@ Stmt *parse_call_stmt(Parser *p) {
         Token ct = p_advance(p);
         callee = p_name_expr(p, &ct);
     }
+    /* M5: `DO IT NOW ops[i](a, b)`, `DO IT NOW s.cb(x)` */
+    if ((p_kind(p) == TK_LBRACKET || p_kind(p) == TK_DOT) && vec_len(resplit_spans) == 0) {
+        if (!p->dialect.new_syntax) return reject_postfix_call(p, s);
+        return finish_postfix_call(p, s, p_postfix_stmt(p, callee), &dot);
+    }
     call = ast_new_expr(a, EXPR_CALL, callee->span);
     call->call.callee = callee;
     s->call.call = call;
@@ -697,6 +747,11 @@ Stmt *parse_call_stmt(Parser *p) {
         }
         call->span = span_join(callee->span, call->call.args_span);
         if (!target) s->span = span_join(s->span, call->span);
+        if (continues_postfix(p_kind(p))) {
+            /* M5: `DO IT NOW f(1)(2)`, `DO IT NOW make().run()` */
+            if (!p->dialect.new_syntax) return reject_postfix_call(p, s);
+            return finish_postfix_call(p, s, p_postfix_stmt(p, call), &dot);
+        }
         if (!p->dialect.paren_calls) {
             d = diag_report(e, DIAG_E0109, call->span,
                             "the parenthesised call `DO IT NOW %s(...)` is not part of ArnoldC 1.x (--std=t1)",

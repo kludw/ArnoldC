@@ -211,6 +211,35 @@ Expr *p_parse_subexpr(Parser *p, const char *context, unsigned *depth);
  * caller adds to its own height. parse_type is this at statement level
  * (it starts a fresh E0111 budget). parse_type.c. */
 TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth);
+/* Every expression node is one level of recursion in sema and lowering, and
+ * every nesting (parentheses, prefix operators, ternary parts, brace
+ * literals; M5: `fn(` parameter lists) one in the parser: both are bounded,
+ * like nested blocks (E0111), so a pathological line cannot overflow the
+ * stack. Real expressions stay far below. (M5: moved here from
+ * parse_expr.c so parse_type.c bounds fn types with the same counter.) */
+#define MAX_EXPR_DEPTH 1000
+/* M4/M5: E0111 "expression nested too deeply", once per statement-level
+ * expression (Parser.expr_too_deep); returns an EXPR_ERROR. parse_expr.c. */
+Expr *p_too_deep(Parser *p, Span at);
+void p_type_too_deep(Parser *p, Span at);
+/* M5: a member word (parse_expr.h "M5 GRAMMAR": after `.`, on an enum
+ * member line, in an @offset_of path) at the cursor: an IDENT, a soft
+ * keyword (CHILL, BULLSHIT), or the FIRST word of a multi-word phrase
+ * token when that word is an identifier - the phrase is consumed and the
+ * lexer rescans the line right after its first word, so the rest is lexed
+ * afresh (`s.KNOCK KNOCK KNOCK t` is s.KNOCK && t). Fills *out and returns
+ * true; false (nothing consumed, nothing reported) for anything else.
+ * parse_expr.c. */
+bool p_member_word(Parser *p, Ident *out);
+/* M5: the `DO IT NOW <postfix>` statement form: with `e` NULL the cursor is
+ * at `(` and a parenthesised expression is parsed first; otherwise `e` (a
+ * name or a call already parsed) is the start. Then the postfix chain
+ * (calls, index, slice, member, composite literal). Starts a fresh E0111
+ * budget. Never NULL (EXPR_ERROR after reporting). parse_expr.c. */
+Expr *p_postfix_stmt(Parser *p, Expr *e);
+/* M5: is `t` the attribute intrinsic `@packed` / `@align` (TK_INTRINSIC
+ * named packed or align)? parse.c. */
+bool p_is_attr_token(const Token *t);
 /* M3: is `t` the IDENT `word` (exact spelling; the contextual words FROM,
  * UNTIL, BY, IN of the TWO WEEKS header)? parse_expr.c. */
 bool p_ident_is(const Token *t, const char *word);

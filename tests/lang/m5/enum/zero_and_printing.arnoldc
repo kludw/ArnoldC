@@ -1,0 +1,27 @@
+// @PLAIN ZERO of an enum is its value 0 even when no member is 0, a
+// zero-initialised enum variable and field are 0 too, and printing an enum
+// prints its integer value in every print statement (decision (d)).
+CRUSH YOUR ENEMIES Odd: i64
+    ONE YOU SET US UP 1
+    THREE YOU SET US UP 3
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Holder
+    HEY CHRISTMAS TREE o: Odd
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE z: Odd YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE u: Odd
+HEY CHRISTMAS TREE h: Holder
+TALK TO THE HAND z, " ", u, " ", h.o, " ", z == u, " ", z < Odd.ONE
+WHISPER TO THE HAND Odd.THREE, " "
+DILLON! YOU SON OF A BITCH Odd.ONE
+TALK TO THE HAND I'M A COP YOU IDIOT(Odd, -7)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0 0 0 1 1
+// 3 -7
+// EXPECT-STDOUT-END
+// EXPECT-STDERR: 1

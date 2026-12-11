@@ -49,6 +49,8 @@ typedef struct Lowerer {
                          read ONLY by lower_checks.c */
     Map sizeof_seen;  /* M4: Type* of every PUMPING IRON already in
                          LProgram.sizeof_types */
+    Map layout_seen;  /* M5: Type* of every @align_of / @offset_of already in
+                         LProgram.layout_types */
 } Lowerer;
 
 /* E0199: a construct of a later milestone reached lowering (kept so that a
@@ -72,6 +74,10 @@ LType lower_sym_ltype(const Symbol *sym);
 void lower_check_index(Lowerer *L, LExpr *index, LExpr *len, Span at);         /* 0 <= index < len */
 void lower_check_slice(Lowerer *L, LExpr *lo, LExpr *hi, LExpr *len, Span at); /* 0 <= lo <= hi <= len */
 void lower_check_null(Lowerer *L, LExpr *ptr, Span at);                        /* ptr != null */
+/* M5: the callee of an indirect call (an LT_FN value) is not null; dropped
+ * for a function used as a value (LE_FUNC), which never is. Span: the
+ * call's `(`. */
+void lower_check_fn(Lowerer *L, LExpr *fn, Span at);
 
 /* ---- lower.c: shared statement helpers -------------------------------------- */
 
@@ -110,6 +116,12 @@ typedef struct LPlace {
     const struct Type *type;   /* the object's UNQUALIFIED type */
     unsigned quals;            /* TQ_* of the object (a const local, a *const T
                                   pointee, an element of a volatile array...) */
+    bool unaligned;            /* M5: the place lies inside an @packed record
+                                  (lir.h "unaligned"): addr is a chain of
+                                  LE_FIELD_ADDR / LE_ARRAY_ELEMS / LE_PTR_ADD over
+                                  an aligned base that must never be spilled,
+                                  passed or converted; loads and stores through
+                                  it carry the unaligned flag */
 } LPlace;
 
 /* Lower the place expression e (sema PL_PLACE, or an rvalue array that is
@@ -128,7 +140,9 @@ void lower_place_store(Lowerer *L, const LPlace *pl, LExpr *value, Span span);
 /* Make a place's address safe to use after statements that may write
  * memory or locals (a right-hand side, call arguments): an LPLACE_MEM
  * address that is not a temp or a constant address is evaluated into an
- * LT_PTR temp now. */
+ * LT_PTR temp now. M5: an unaligned place keeps its address chain; its
+ * aligned base pointer and its indexes are evaluated into temps instead and
+ * the chain is rebuilt over them (lir.h "unaligned"). */
 void lower_place_pin(Lowerer *L, LPlace *pl);
 /* e evaluated into a temp unless reading it twice is the same as reading it
  * once (a constant, a temp, a constant address, a non-volatile local). */

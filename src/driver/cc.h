@@ -4,7 +4,10 @@
  * posix_spawnp and waited for with waitpid; output can be captured into
  * arena strings. When cc rejects generated C, that is an internal compiler
  * error: the driver keeps the .c file and reports E0699 with the first lines
- * of cc's stderr (cc_compile_and_link does this).
+ * of cc's stderr (cc_compile_and_link does this). When cc itself crashes or
+ * runs out of memory (M5: clang on records nested ~10,000 levels deep by
+ * value), the code is E0639 instead, whose help names the C compiler's
+ * limits rather than claiming an arnoldc bug.
  */
 #ifndef ARNOLDC_DRIVER_CC_H
 #define ARNOLDC_DRIVER_CC_H
@@ -70,8 +73,13 @@ int proc_status(const ProcResult *res);
 const char **cc_link_argv(struct Compiler *c, const CcInfo *cc, const char *c_path,
                           const char *rt_obj, const char *out_path);
 
+/* M5: did the C compiler crash or run out of memory (killed by a signal, or
+ * clang's / gcc's crash report in r->err) rather than reject the code? */
+bool cc_crashed(const ProcResult *r);
+
 /* Compile + link. On cc failure reports E0699 (ICE) naming the kept c_path
- * and the first lines of stderr, and returns false. */
+ * and the first lines of stderr, or E0639 if the C compiler itself crashed
+ * (cc_crashed), and returns false. */
 bool cc_compile_and_link(struct Compiler *c, const CcInfo *cc, const char *c_path,
                          const char *rt_obj, const char *out_path);
 

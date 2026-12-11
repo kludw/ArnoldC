@@ -1073,16 +1073,22 @@ static void test_ref_rows(TestState *ts) {
     Compiler c;
     size_t i, n;
     const ConvRefRow *rows;
+    Map fx; /* M5: the fixture types (conv.h "M5 FIXTURES"), built once */
     init_compiler(&c, STD_T2);
+    map_init(&fx, &c.arena);
+    conv_ref_fixtures(&c, &fx);
     rows = conv_ref_rules(&n);
     CHECK(ts, n > 0);
     for (i = 0; i < n; i++) {
-        const Type *f = type_from_spelling(&c, rows[i].from), *t = type_from_spelling(&c, rows[i].to);
+        const Type *f = type_from_spelling_in(&c, rows[i].from, &fx), *t = type_from_spelling_in(&c, rows[i].to, &fx);
         ConvCell cell;
         bool imp, cast;
         CHECKF(ts, f && t, "row %zu: spellings %s / %s", i, rows[i].from, rows[i].to);
         if (!f || !t) continue;
-        CHECKF(ts, f == type_from_spelling(&c, rows[i].from), "hash-consing %s", rows[i].from);
+        CHECKF(ts, f == type_from_spelling_in(&c, rows[i].from, &fx), "hash-consing %s", rows[i].from);
+        CHECKF(ts, strcmp(type_name(f), rows[i].from) == 0 || strncmp(rows[i].from, "const ", 6) == 0 ||
+                       f->kind == TY_I32 || f->kind >= TY_UNTYPED_INT,
+               "spelling round trip %s / %s", rows[i].from, type_name(f));
         cell = conv_ref_cell(f, t);
         CHECKF(ts, (char)cell == rows[i].cell, "%s -> %s: want '%c' got '%c'", rows[i].from, rows[i].to, rows[i].cell,
                (char)cell);
@@ -1105,43 +1111,187 @@ static void test_ref_programs(TestState *ts) {
     Compiler c;
     size_t i, n;
     const ConvRefRow *rows;
-    char buf[1024];
+    char buf[2048];
+    Map fx; /* M5: the fixture types; programs start with their declarations */
     init_compiler(&c, STD_T2);
+    map_init(&fx, &c.arena);
+    conv_ref_fixtures(&c, &fx);
     rows = conv_ref_rules(&n);
     for (i = 0; i < n; i++) {
-        const Type *f = type_from_spelling(&c, rows[i].from), *t = type_from_spelling(&c, rows[i].to);
+        const Type *f = type_from_spelling_in(&c, rows[i].from, &fx), *t = type_from_spelling_in(&c, rows[i].to, &fx);
         char cell = rows[i].cell, decl[128], val[16];
         bool implicit = strchr("=QVOZALPN", cell) != NULL;
         bool const_array = cell == 'A' && (type_quals(f) & TQ_CONST);
+        bool opaque_to = type_is_opaque(type_unqual(t)); /* M5: `b: Handle` is E0322 whatever the value */
         const char *init_want, *assign_want, *cast_want;
+        const char *pre = conv_ref_row_is_m5(&rows[i]) ? conv_ref_fixture_source() : "";
         if (!f || !t) continue; /* test_ref_rows reports it */
         if (type_is_void(t)) continue; /* `@PLAIN ZERO -> void`: no void object to initialise */
         if (f->kind == TY_UNTYPED_STR) snprintf(val, sizeof val, "\"abc\"");
         else if (f->kind == TY_UNTYPED_ZERO) snprintf(val, sizeof val, "@PLAIN ZERO");
-        else if (f->kind == TY_UNTYPED_INT) snprintf(val, sizeof val, "4096");
+        else if (f->kind == TY_UNTYPED_INT) snprintf(val, sizeof val, type_is_enum(t) ? "10" : "4096"); /* M5 'M': fits u8 */
         else snprintf(val, sizeof val, "a");
         if (strcmp(val, "a") == 0) snprintf(decl, sizeof decl, "HEY CHRISTMAS TREE a: %s\n", rows[i].from);
         else decl[0] = '\0';
-        init_want = const_array ? "E0325" : implicit ? "" : "E0302";
-        assign_want = const_array ? "E0325" : implicit && cell != 'N' ? "" : "E0302";
-        cast_want = const_array ? "E0325" : cell != '-' && cell != 'N' ? "" : "E0304";
-        snprintf(buf, sizeof buf, "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP %s\nYOU HAVE BEEN TERMINATED\n",
-                 decl, rows[i].to, val);
+        init_want = opaque_to ? "E0322" : const_array ? "E0325" : implicit ? "" : "E0302";
+        assign_want = opaque_to ? "E0322" : const_array ? "E0325" : implicit && cell != 'N' ? "" : "E0302";
+        cast_want = opaque_to ? "E0322 E0322" /* the variable's type and the cast's */ : const_array ? "E0325" : cell != '-' && cell != 'N' ? "" : "E0304";
+        snprintf(buf, sizeof buf, "%sIT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP %s\nYOU HAVE BEEN TERMINATED\n",
+                 pre, decl, rows[i].to, val);
         expect_prog(ts, buf, init_want);
-        if (!type_quals(t)) {
+        if (!type_quals(t) && !opaque_to) {
             snprintf(buf, sizeof buf,
-                     "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s\nGET TO THE CHOPPER b HERE IS MY INVITATION %s\n"
+                     "%sIT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s\nGET TO THE CHOPPER b HERE IS MY INVITATION %s\n"
                      "YOU HAVE BEEN TERMINATED\n",
-                     decl, rows[i].to, val);
+                     pre, decl, rows[i].to, val);
             expect_prog(ts, buf, assign_want);
         }
         snprintf(buf, sizeof buf,
-                 "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)\n"
+                 "%sIT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)\n"
                  "YOU HAVE BEEN TERMINATED\n",
-                 decl, type_name(type_unqual(t)), type_name(type_unqual(t)), val);
+                 pre, decl, type_name(type_unqual(t)), type_name(type_unqual(t)), val);
         expect_prog(ts, buf, cast_want);
     }
     compiler_free(&c);
+}
+
+/* M5: operator typing, common types and truthiness of enums, fn values
+ * and records (conv.h "M5 OPERATOR TYPING" / "M5 TRUTHINESS" / "M5 COMMON
+ * TYPE"), and the same operators through the front end. */
+static void test_m5_operators(TestState *ts) {
+    Compiler c;
+    Map fx;
+    const TypeTable *tt;
+    const Type *mood, *hue, *point, *bits, *f1, *f2, *i32, *bo, *zero, *ui, *pv;
+    OpTyping ty;
+    DiagCode err;
+    bool bad_rhs;
+    BinOp op;
+    UnaryOp uop;
+    char buf[2048];
+    init_compiler(&c, STD_T2);
+    map_init(&fx, &c.arena);
+    conv_ref_fixtures(&c, &fx);
+    tt = types_get(&c);
+    mood = type_from_spelling_in(&c, "Mood", &fx);
+    hue = type_from_spelling_in(&c, "Hue", &fx);
+    point = type_from_spelling_in(&c, "Point", &fx);
+    bits = type_from_spelling_in(&c, "Bits", &fx);
+    f1 = type_from_spelling_in(&c, "fn(i32) void", &fx);
+    f2 = type_from_spelling_in(&c, "fn(i64) void", &fx);
+    i32 = type_scalar(tt, TY_I32);
+    bo = type_scalar(tt, TY_BOOL);
+    zero = type_scalar(tt, TY_UNTYPED_ZERO);
+    ui = type_scalar(tt, TY_UNTYPED_INT);
+    pv = type_from_spelling(&c, "*void");
+    CHECK(ts, mood && hue && point && bits && f1 && f2);
+    if (!mood || !hue || !point || !bits || !f1 || !f2) {
+        compiler_free(&c);
+        return;
+    }
+    /* enums: comparisons of one enum only; nothing else */
+    for (op = (BinOp)(BIN_NONE + 1); op < BIN_COUNT_; op = (BinOp)(op + 1)) {
+        OpClass k = binop_class(op);
+        if (k == OPC_NONE) continue;
+        err = DIAG_E0199;
+        if (k == OPC_EQ || k == OPC_REL) {
+            CHECKF(ts, conv_binary(tt, op, mood, mood, &ty, &err, &bad_rhs) && ty.lhs == mood && ty.rhs == mood &&
+                           ty.result == bo,
+                   "%s Mood Mood", binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, mood, i32, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s Mood i32",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, mood, hue, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s Mood Hue",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, ui, mood, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s const Mood",
+                   binop_name(op));
+        } else {
+            CHECKF(ts, !conv_binary(tt, op, mood, mood, &ty, &err, &bad_rhs) && err == DIAG_E0303, "%s Mood Mood",
+                   binop_name(op));
+        }
+        /* fn values: == / != with the same fn type or @PLAIN ZERO */
+        err = DIAG_E0199;
+        if (k == OPC_EQ) {
+            CHECKF(ts, conv_binary(tt, op, f1, f1, &ty, &err, &bad_rhs) && ty.lhs == f1 && ty.result == bo, "%s fn fn",
+                   binop_name(op));
+            CHECKF(ts, conv_binary(tt, op, f1, zero, &ty, &err, &bad_rhs) && ty.rhs == f1, "%s fn zero",
+                   binop_name(op));
+            CHECKF(ts, conv_binary(tt, op, zero, f1, &ty, &err, &bad_rhs) && ty.lhs == f1, "%s zero fn",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, f1, f2, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s fn fn2",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, f1, pv, &ty, &err, &bad_rhs) && err == DIAG_E0313, "%s fn *void",
+                   binop_name(op));
+        } else if (k == OPC_REL) {
+            CHECKF(ts, !conv_binary(tt, op, f1, f1, &ty, &err, &bad_rhs) && err == DIAG_E0336, "%s fn fn",
+                   binop_name(op));
+        } else if (k == OPC_LOGICAL) {
+            CHECKF(ts, conv_binary(tt, op, f1, f1, &ty, &err, &bad_rhs) && ty.lhs == bo && ty.result == bo, "%s fn",
+                   binop_name(op));
+            err = DIAG_E0199;
+            CHECKF(ts, !conv_binary(tt, op, mood, bo, &ty, &err, &bad_rhs) && err == DIAG_E0303 && !bad_rhs, "%s Mood",
+                   binop_name(op));
+        } else {
+            CHECKF(ts, !conv_binary(tt, op, f1, f1, &ty, &err, &bad_rhs) && err == DIAG_E0303, "%s fn fn",
+                   binop_name(op));
+        }
+        /* records: E0336 for comparisons, E0303 otherwise */
+        err = DIAG_E0199;
+        CHECKF(ts, !conv_binary(tt, op, point, point, &ty, &err, &bad_rhs) &&
+                       (k == OPC_EQ || k == OPC_REL ? err == DIAG_E0336 : err == DIAG_E0303),
+               "%s Point Point", binop_name(op));
+    }
+    for (uop = (UnaryOp)(UN_NONE + 1); uop < UN_COUNT_; uop = (UnaryOp)(uop + 1)) {
+        if (uop == UN_ADDR) continue;
+        err = DIAG_E0199;
+        CHECKF(ts, !conv_unary(tt, uop, mood, &ty, &err), "unary %s Mood", unop_name(uop));
+        CHECKF(ts, uop == UN_NOT ? conv_unary(tt, uop, f1, &ty, &err) : !conv_unary(tt, uop, f1, &ty, &err),
+               "unary %s fn", unop_name(uop));
+        CHECKF(ts, !conv_unary(tt, uop, bits, &ty, &err), "unary %s Bits", unop_name(uop));
+    }
+    /* truthiness, common types, defaults */
+    CHECK(ts, conv_truth_ok(f1) && !conv_truth_ok(mood) && !conv_truth_ok(point) && !conv_truth_ok(bits));
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, mood, mood, &err) == mood && conv_common(tt, f1, f1, &err) == f1 &&
+                  conv_common(tt, point, point, &err) == point);
+    CHECK(ts, conv_common(tt, zero, mood, &err) == mood && conv_common(tt, f1, zero, &err) == f1 &&
+                  conv_common(tt, zero, point, &err) == point);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, mood, hue, &err) == NULL && err == DIAG_E0313);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, mood, i32, &err) == NULL && err == DIAG_E0313);
+    err = DIAG_E0199;
+    CHECK(ts, conv_common(tt, f1, f2, &err) == NULL && err == DIAG_E0313);
+    CHECK(ts, conv_default(tt, mood) == mood && conv_default(tt, f1) == f1);
+    /* hash-consed fn types: equal spellings are one type */
+    CHECK(ts, f1 == type_from_spelling_in(&c, "fn(i32) void", &fx) && f1 != f2 && f1->size == 8 && f1->align == 8);
+    CHECK(ts, mood->size == 1 && hue->size == 4 && point->size == 8 && bits->size == 4);
+    compiler_free(&c);
+
+    /* through the front end: one passing and one failing program per rule */
+    snprintf(buf, sizeof buf,
+             "%sLISTEN TO ME VERY CAREFULLY f(a: i32)\nHASTA LA VISTA, BABY\n"
+             "IT'S SHOWTIME\nHEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY\n"
+             "HEY CHRISTMAS TREE g: fn(i32) void YOU SET US UP f\n"
+             "TALK TO THE HAND m YOU ARE NOT YOU YOU ARE ME Mood.CALM, m I'M OLD NOT OBSOLETE m, "
+             "g IT'S NOT A TUMOR @PLAIN ZERO, NOT TO BE g, g KNOCK KNOCK @NO PROBLEMO\n"
+             "YOU HAVE BEEN TERMINATED\n",
+             conv_ref_fixture_source());
+    expect_prog(ts, buf, "");
+    snprintf(buf, sizeof buf,
+             "%sLISTEN TO ME VERY CAREFULLY f(a: i32)\nHASTA LA VISTA, BABY\n"
+             "IT'S SHOWTIME\nHEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY\n"
+             "HEY CHRISTMAS TREE g: fn(i32) void YOU SET US UP f\nHEY CHRISTMAS TREE p: Point\n"
+             "TALK TO THE HAND m GET UP 1\nTALK TO THE HAND m YOU ARE NOT YOU YOU ARE ME Hue.RED\n"
+             "TALK TO THE HAND g YOU HIT LIKE A VEGETARIAN g\nTALK TO THE HAND p YOU ARE NOT YOU YOU ARE ME p\n"
+             "TALK TO THE HAND NOT TO BE m\nTALK TO THE HAND -m\nTALK TO THE HAND g THEY WERE ALL BAD g\n"
+             "YOU HAVE BEEN TERMINATED\n",
+             conv_ref_fixture_source());
+    expect_prog(ts, buf, "E0303 E0313 E0336 E0336 E0303 E0303 E0303");
 }
 
 /* M4 common types, truthiness, defaults and operator typing (conv.h "M4
@@ -1315,6 +1465,7 @@ int main(void) {
     TestState ts = {0, 0};
     test_ref_rows(&ts);
     test_ref_programs(&ts);
+    test_m5_operators(&ts);
     test_ref_operators(&ts);
     test_ref_sizes(&ts);
     test_types(&ts);

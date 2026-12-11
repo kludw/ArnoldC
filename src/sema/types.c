@@ -407,3 +407,345 @@ uint64_t intconst_bits(IntConst v, const Type *t) {
 const char *type_name(const Type *t) { return t && t->name ? t->name : "<no type>"; }
 
 void type_print(StrBuf *sb, const Type *t) { strbuf_puts(sb, type_name(t)); }
+
+/* ---- M5: records, enums, function types (types.h "M5") ---------------------------- */
+
+Type *type_record_new(Compiler *c, TypeKind kind, StrId name, bool opaque, const Type *parent, Span span) {
+    TypeTable *tt = table(c);
+    Type *t = ARENA_NEW(&c->arena, Type);
+    RecordInfo *r = ARENA_NEW(&c->arena, RecordInfo);
+    memset(t, 0, sizeof *t);
+    memset(r, 0, sizeof *r);
+    t->kind = kind == TY_UNION ? TY_UNION : TY_STRUCT;
+    t->id = tt->next_id++;
+    t->unqual = t;
+    t->align = 1;
+    t->rec = r;
+    r->name = name;
+    r->is_union = t->kind == TY_UNION;
+    r->opaque = opaque;
+    r->parent = parent;
+    r->span = span;
+    r->state = REC_DECLARED;
+    map_init(&r->by_name, &c->arena);
+    if (name) {
+        t->name = name;
+    } else {
+        StrId n = bounded_name(c, r->is_union ? "union <anonymous in " : "struct <anonymous in ",
+                               arena_printf(&c->scratch, "%s>", parent ? type_name(parent) : "?"));
+        t->name = n;
+    }
+    return t;
+}
+
+void type_record_set_fields(Type *rec, Field *fields, uint32_t n, bool packed, uint32_t align_attr) {
+    RecordInfo *r;
+    uint32_t i;
+    if (!rec || !rec->rec) return;
+    r = rec->rec;
+    r->fields = fields;
+    r->nfields = n;
+    r->packed = packed;
+    r->align_attr = align_attr;
+    for (i = 0; i < n; i++) {
+        fields[i].index = i;
+        fields[i].record = rec;
+    }
+    r->state = REC_FIELDS;
+}
+
+static uint64_t round_up(uint64_t v, uint64_t a) { return a <= 1 ? v : (v + (a - 1)) / a * a; }
+
+LayoutResult type_record_layout(Compiler *c, Type *rec, const Field **dup_first, const Field **dup_second) {
+    RecordInfo *r;
+    uint64_t off = 0, size = 0, end;
+    uint32_t align = 1, i, j;
+    FieldHit *flat = NULL;
+    if (dup_first) *dup_first = NULL;
+    if (dup_second) *dup_second = NULL;
+    if (!rec || !rec->rec) return LAYOUT_INCOMPLETE;
+    r = rec->rec;
+    if (r->state == REC_COMPLETE) return LAYOUT_OK;
+    if (r->nfields == 0) {
+        r->state = REC_ERROR;
+        return LAYOUT_EMPTY;
+    }
+    for (i = 0; i < r->nfields; i++) {
+        Field *f = &r->fields[i];
+        uint32_t fa;
+        const Type *ft = type_unqual(f->type);
+        if (!ft) {
+            r->state = REC_ERROR;
+            return LAYOUT_INCOMPLETE;
+        }
+        if (!f->name && type_is_record(ft) && ft->rec->state != REC_COMPLETE) {
+            /* an anonymous member: bounded nesting (MAX_ANON_DEPTH) */
+            LayoutResult sub = type_record_layout(c, (Type *)ft, dup_first, dup_second);
+            if (sub != LAYOUT_OK) {
+                r->state = REC_ERROR;
+                return sub;
+            }
+        }
+        if (ft->size == 0 || (type_is_record(ft) && ft->rec->state != REC_COMPLETE)) {
+            r->state = REC_ERROR;
+            return LAYOUT_INCOMPLETE;
+        }
+        fa = r->packed ? (f->align_attr ? f->align_attr : 1u) : (ft->align > f->align_attr ? ft->align : f->align_attr);
+        if (fa == 0) fa = 1;
+        f->align = fa;
+        if (fa > align) align = fa;
+        if (r->is_union) {
+            f->offset = 0;
+            end = ft->size;
+        } else {
+            off = round_up(off, fa);
+            f->offset = off;
+            if (ft->size > TYPE_MAX_OBJECT_SIZE || off > TYPE_MAX_OBJECT_SIZE - ft->size) {
+                r->state = REC_ERROR;
+                return LAYOUT_TOO_LARGE;
+            }
+            off += ft->size;
+            end = off;
+        }
+        if (end > size) size = end;
+    }
+    if (r->align_attr > align) align = r->align_attr;
+    size = round_up(size, align);
+    if (size > TYPE_MAX_OBJECT_SIZE) {
+        r->state = REC_ERROR;
+        return LAYOUT_TOO_LARGE;
+    }
+    /* the flattened names, declaration order, anonymous members in place */
+    for (i = 0; i < r->nfields; i++) {
+        const Field *f = &r->fields[i];
+        if (f->name) {
+            FieldHit h;
+            h.field = f;
+            h.offset = f->offset;
+            h.depth = 0;
+            vec_push(&c->arena, flat, h);
+        } else {
+            const RecordInfo *sub = type_unqual(f->type)->rec;
+            for (j = 0; j < sub->nflat; j++) {
+                FieldHit h = sub->flat[j];
+                h.offset += f->offset;
+                h.depth++;
+                vec_push(&c->arena, flat, h);
+            }
+        }
+    }
+    r->nflat = (uint32_t)vec_len(flat);
+    r->flat = flat;
+    for (i = 0; i < r->nflat; i++) {
+        FieldHit *prev = (FieldHit *)map_get(&r->by_name, flat[i].field->name);
+        if (prev) {
+            if (dup_first) *dup_first = prev->field;
+            if (dup_second) *dup_second = flat[i].field;
+            r->state = REC_ERROR;
+            return LAYOUT_DUP_FIELD;
+        }
+        map_put(&r->by_name, flat[i].field->name, &flat[i]);
+    }
+    rec->size = size;
+    rec->align = align;
+    r->state = REC_COMPLETE;
+    {
+        /* qualified versions made before the layout (`*const Node` inside
+         * Node's own fields) copied size 0: give them the real layout */
+        unsigned q;
+        for (q = 1; q <= (unsigned)(TQ_CONST | TQ_VOLATILE); q++) {
+            char key[32];
+            Type *qt;
+            snprintf(key, sizeof key, "Q%u:%u", q, (unsigned)rec->id);
+            qt = (Type *)map_get(&table(c)->structural, compiler_intern(c, key, strlen(key)));
+            if (qt) {
+                qt->size = size;
+                qt->align = align;
+            }
+        }
+    }
+    return LAYOUT_OK;
+}
+
+const FieldHit *type_record_lookup(const Type *rec, StrId name) {
+    const Type *u = type_unqual(rec);
+    if (!type_is_record(u) || !u->rec || u->rec->state != REC_COMPLETE || !name) return NULL;
+    return (const FieldHit *)map_get(&u->rec->by_name, name);
+}
+
+Type *type_enum_new(Compiler *c, StrId name, const Type *base, Span span) {
+    TypeTable *tt = table(c);
+    Type *t = ARENA_NEW(&c->arena, Type);
+    EnumInfo *e = ARENA_NEW(&c->arena, EnumInfo);
+    memset(t, 0, sizeof *t);
+    memset(e, 0, sizeof *e);
+    if (!base) base = &tt->scalars[TY_I32];
+    t->kind = TY_ENUM;
+    t->id = tt->next_id++;
+    t->unqual = t;
+    t->name = name ? name : intern_cstr(&c->strs, "<enum>");
+    t->elem = type_unqual(base);
+    t->size = base->size;
+    t->align = base->align;
+    t->enm = e;
+    e->name = name;
+    e->span = span;
+    map_init(&e->by_name, &c->arena);
+    return t;
+}
+
+void type_enum_set_base(Type *t, const Type *base) {
+    if (!type_is_enum(t) || !base) return;
+    t->elem = type_unqual(base);
+    t->size = base->size;
+    t->align = base->align;
+}
+
+void type_enum_set_members(Type *t, EnumMemberInfo *members, uint32_t n) {
+    EnumInfo *e;
+    uint32_t i;
+    if (!type_is_enum(t) || !t->enm) return;
+    e = t->enm;
+    e->members = members;
+    e->nmembers = n;
+    for (i = 0; i < n; i++)
+        if (members[i].name && !map_has(&e->by_name, members[i].name))
+            map_put(&e->by_name, members[i].name, (void *)(uintptr_t)(i + 1u));
+    e->complete = true;
+}
+
+const EnumMemberInfo *type_enum_lookup(const Type *t, StrId name, uint32_t *index) {
+    const Type *u = type_unqual(t);
+    void *v;
+    uint32_t i;
+    if (!type_is_enum(u) || !u->enm || !name || !map_get_ex(&u->enm->by_name, name, &v)) return NULL;
+    i = (uint32_t)((uintptr_t)v - 1u);
+    if (index) *index = i;
+    return &u->enm->members[i];
+}
+
+const Type *type_fn(Compiler *c, const Type *const *params, uint32_t nparams, const Type *result) {
+    StrBuf key, name;
+    uint32_t i;
+    bool created;
+    Type *t;
+    if (!result || (nparams && !params)) return NULL;
+    for (i = 0; i < nparams; i++)
+        if (!params[i]) return NULL;
+    strbuf_init(&key, &c->scratch);
+    strbuf_printf(&key, "F%u", (unsigned)nparams);
+    for (i = 0; i < nparams; i++) strbuf_printf(&key, ":%u", (unsigned)type_unqual(params[i])->id);
+    strbuf_printf(&key, ">%u", (unsigned)result->id);
+    t = intern_type(c, strbuf_cstr(&key), &created);
+    if (created) {
+        const Type **ps = nparams ? ARENA_NEW_ARRAY(&c->arena, const Type *, nparams) : NULL;
+        for (i = 0; i < nparams; i++) ps[i] = type_unqual(params[i]);
+        t->kind = TY_FN;
+        t->params = ps;
+        t->nparams = nparams;
+        t->elem = result;
+        t->size = TYPE_PTR_BITS / 8u;
+        t->align = TYPE_PTR_BITS / 8u;
+        strbuf_init(&name, &c->scratch);
+        for (i = 0; i < nparams; i++) {
+            if (i) strbuf_puts(&name, ", ");
+            strbuf_puts(&name, type_name(ps[i]));
+        }
+        strbuf_puts(&name, ") ");
+        strbuf_puts(&name, type_name(result));
+        t->name = bounded_name(c, "fn(", strbuf_cstr(&name));
+    }
+    return t;
+}
+
+const char *type_name_aka(Compiler *c, StrId alias, const Type *t) {
+    if (!alias || (t && t->name == alias)) return type_name(t);
+    return arena_printf(&c->arena, "%s (aka %s)", alias, type_name(t));
+}
+
+/* "fn(A, B) R" at *s (s points at "fn("); params recurse (a test hook: the
+ * spellings are short fixed rows). */
+static const Type *fn_from_spelling(Compiler *c, const char **s, const Map *user);
+
+/* One whole type at *s, stopping at ',' / ')' / end (prefixes, then a base:
+ * a name, "fn(...) R", or a pseudo type name when nothing else). */
+static const Type *spelling_at(Compiler *c, const char **sp, const Map *user, bool whole) {
+    typedef struct Pre {
+        char kind;
+        uint64_t n;
+        unsigned quals;
+    } Pre;
+    Pre *pres = NULL;
+    const char *s = *sp;
+    const Type *t = NULL;
+    size_t i;
+    for (;;) {
+        Pre pr;
+        pr.n = 0;
+        pr.quals = 0;
+        pr.kind = spelling_prefix(&s, &pr.n, &pr.quals);
+        if (!pr.kind) break;
+        vec_push(&c->scratch, pres, pr);
+    }
+    if (strncmp(s, "fn(", 3) == 0) {
+        t = fn_from_spelling(c, &s, user);
+    } else {
+        const TypeTable *tt = types_get(c);
+        const char *e = s;
+        StrId name;
+        if (whole) e = s + strlen(s);
+        else
+            while (*e && *e != ',' && *e != ')') e++;
+        name = compiler_intern(c, s, (size_t)(e - s));
+        t = type_lookup(tt, name);
+        if (!t && user) t = (const Type *)map_get(user, name);
+        /* pseudo types by their names ("string literal", "@PLAIN ZERO",
+         * "untyped integer constant", ...), unprefixed only */
+        for (i = 0; !t && vec_len(pres) == 0 && i < TY_SCALAR_COUNT; i++)
+            if (tt->scalars[i].name == name) t = &tt->scalars[i];
+        s = e;
+    }
+    for (i = vec_len(pres); t && i-- > 0;) {
+        switch (pres[i].kind) {
+        case 'P': t = type_ptr(c, t); break;
+        case 'S': t = type_slice(c, t); break;
+        case 'A': t = type_array(c, t, pres[i].n); break;
+        case 'Q': t = type_qualified(c, t, pres[i].quals); break;
+        default: t = NULL; break;
+        }
+    }
+    *sp = s;
+    return t;
+}
+
+static const Type *fn_from_spelling(Compiler *c, const char **sp, const Map *user) {
+    const char *s = *sp + 3; /* after "fn(" */
+    const Type **ps = NULL;
+    const Type *r;
+    if (*s != ')') {
+        for (;;) {
+            const Type *p = spelling_at(c, &s, user, false);
+            if (!p) return NULL;
+            vec_push(&c->scratch, ps, p);
+            if (strncmp(s, ", ", 2) == 0) {
+                s += 2;
+                continue;
+            }
+            break;
+        }
+    }
+    if (strncmp(s, ") ", 2) != 0) return NULL;
+    s += 2;
+    r = spelling_at(c, &s, user, false);
+    *sp = s;
+    return r ? type_fn(c, ps, (uint32_t)vec_len(ps), r) : NULL;
+}
+
+const Type *type_from_spelling_in(Compiler *c, const char *spelling, const Map *user) {
+    const char *s = spelling;
+    const Type *t;
+    if (!s) return NULL;
+    if (strstr(s, "fn(") == NULL) return user ? spelling_at(c, &s, user, true) : type_from_spelling(c, s);
+    t = spelling_at(c, &s, user, false);
+    return t && *s == '\0' ? t : NULL;
+}

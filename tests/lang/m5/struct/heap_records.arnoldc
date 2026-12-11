@@ -1,0 +1,76 @@
+// Records on the heap (M5 decision (l)): REMEMBER IT FOR YOU WHOLESALE(T)
+// gives a zeroed *T; fields are written through the pointer; YOU'VE JUST
+// BEEN ERASED works on pointer fields (erasing t.next frees it and sets
+// t.next to null) and on the record pointer itself; a slice field is freed
+// the same way. The §6 hitlist patterns: t.name auto-deref, a **Target
+// link walking the list, SARAH CONNOR t.next, OPEN YOUR MIND link as an
+// lvalue (str instead of *const c_char, which is M6).
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE threat: i32
+    HEY CHRISTMAS TREE next: *Target
+    HEY CHRISTMAS TREE notes: []u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE fresh: *Target YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Target)
+TALK TO THE HAND "zeroed: [", fresh.name, "] ", fresh.threat, " ", fresh.next == @PLAIN ZERO, " ", fresh.notes.len
+GET TO THE CHOPPER fresh.next HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(Target)
+GET TO THE CHOPPER fresh.notes HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(u8, 3)
+YOU'VE JUST BEEN ERASED fresh.next
+YOU'VE JUST BEEN ERASED fresh.notes
+TALK TO THE HAND "erased fields are null: ", fresh.next == @PLAIN ZERO, " ", fresh.notes.len, " ", fresh.notes.ptr == @PLAIN ZERO
+YOU'VE JUST BEEN ERASED fresh
+TALK TO THE HAND "erased record pointer is null: ", fresh == @PLAIN ZERO
+
+HEY CHRISTMAS TREE names: [4]str YOU SET US UP {"T-1000", "Bennett", "Sully", "Cooke"}
+HEY CHRISTMAS TREE threats: [4]i32 YOU SET US UP {9, 5, 1, 3}
+HEY CHRISTMAS TREE list: *Target YOU SET US UP @PLAIN ZERO
+TWO WEEKS i FROM 0 UNTIL 4
+    GET TO THE CHOPPER list HERE IS MY INVITATION push(list, names[i], threats[i])
+CHILL
+HEY CHRISTMAS TREE kills: i32
+HEY CHRISTMAS TREE link: **Target YOU SET US UP SARAH CONNOR list
+STICK AROUND OPEN YOUR MIND link IT'S NOT A TUMOR @PLAIN ZERO
+    HEY CHRISTMAS TREE t YOU SET US UP OPEN YOUR MIND link
+    BECAUSE I'M GOING TO SAY PLEASE t.threat I'M OLD NOT OBSOLETE 3
+        TALK TO THE HAND "terminated ", t.name, " threat ", t.threat
+        GET TO THE CHOPPER OPEN YOUR MIND link HERE IS MY INVITATION t.next
+        YOU'VE JUST BEEN ERASED t
+        IT'S TURBO TIME kills
+    BULLSHIT
+        GET TO THE CHOPPER link HERE IS MY INVITATION SARAH CONNOR t.next
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND "survivors:"
+HEY CHRISTMAS TREE p YOU SET US UP list
+STICK AROUND p IT'S NOT A TUMOR @PLAIN ZERO ONE MORE REP p HERE IS MY INVITATION p.next
+    TALK TO THE HAND "  ", p.name, " (threat ", p.threat, ")"
+CHILL
+TALK TO THE HAND "terminated: ", kills
+STICK AROUND list IT'S NOT A TUMOR @PLAIN ZERO
+    HEY CHRISTMAS TREE dead YOU SET US UP list
+    GET TO THE CHOPPER list HERE IS MY INVITATION list.next
+    YOU'VE JUST BEEN ERASED dead
+CHILL
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY push(head: *Target, name: str, threat: i32) GIVE THESE PEOPLE AIR *Target
+    HEY CHRISTMAS TREE t YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Target)
+    GET TO THE CHOPPER t.name HERE IS MY INVITATION name
+    GET TO THE CHOPPER t.threat HERE IS MY INVITATION threat
+    GET TO THE CHOPPER t.next HERE IS MY INVITATION head
+    I'LL BE BACK t
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// zeroed: [] 0 1 0
+// erased fields are null: 1 0 1
+// erased record pointer is null: 1
+// terminated Cooke threat 3
+// terminated Bennett threat 5
+// terminated T-1000 threat 9
+// survivors:
+//   Sully (threat 1)
+// terminated: 3
+// EXPECT-STDOUT-END

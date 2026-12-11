@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -153,5 +153,17 @@ Arrays `PHASED PLASMA RIFLE IN THE 40 WATT RANGE u8` (`[40]u8`, a value: it copi
 Heap `REMEMBER IT FOR YOU WHOLESALE(i32, n)` (zeroed), Free `YOU'VE JUST BEEN ERASED p` (and it really is null afterwards), SizeOf `PUMPING IRON(T)`
 
 MainArguments `IT'S SHOWTIME` / `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str` (`./arnoldc run examples/echo_args.arnoldc -- Come with me if you want to live`)
+
+Struct `I'M A CYBERNETIC ORGANISM Target` ... `LIVING TISSUE OVER A METAL ENDOSKELETON` (living tissue over a metal endoskeleton, C layout inside), members `HEY CHRISTMAS TREE name: str`, fields `t.name` (one `.` sees through one pointer), literals `Target{name: "Bennett"}`
+
+Union `WE'RE TWINS Bits` ... `SEPARATED AT BIRTH` (only their mother can tell them apart, and only by reading the other member)
+
+Enum `CRUSH YOUR ENEMIES Mood: u8` ... `HEAR THE LAMENTATION OF THEIR WOMEN`, members `Mood.ANGRY` (yes, a member may be called `CHILL`)
+
+Typedef `IF I'M NOT ME THEN WHO THE HELL AM I Callback: fn(*Target) void`, OpaqueRecord `I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE`
+
+Functions are values: `HEY CHRISTMAS TREE ops: [4]fn(i32, i32) i32 YOU SET US UP {add, sub, mul, div}`, then `ops[i](a, b)`
+
+Layout `@packed`, `@align(16)`, `@align_of(T)`, `@offset_of(T, field)`; `make gen-layout` checks them against C on arm64 and x86-64
 
 An index out of range is `WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (prog.arnoldc:9:50)` at `-O0` (`--checked`); `-O1` / `-O2` turn the checks off (`--unchecked`), except for division by zero, which is always checked

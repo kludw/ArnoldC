@@ -32,6 +32,15 @@
  * DON'T DISTURB MY FRIEND HE'S DEAD TIRED, the switch phrases, I WON'T BE
  * BACK.
  *
+ * M5: type declarations first (records with their member lines, anonymous
+ * members by their opener, the opaque I'M A FRIEND OF SARAH CONNOR line,
+ * enums with one utterance per member, typedefs), then globals and
+ * functions; a function type as FUNCTION TAKING / its parameter types /
+ * GIVING / its result; a composite literal as its type name then its
+ * elements (a named element's field name before its value); a call of any
+ * expression as DO IT NOW then the callee; @align_of / @offset_of as
+ * ALIGN OF / OFFSET OF with the type (and the field words).
+ *
  * The text is then spoken into a file next to the input, with the first tool
  * that works: `say -o <stem>.aiff -f text` (macOS), `espeak-ng -w <stem>.wav
  * -f text` (Linux; also plain `espeak`), else the text itself is written to
@@ -110,6 +119,14 @@ static void say_type(StrBuf *out, const TypeExpr *t) {
             if (t->qual.quals & TQ_VOLATILE) say(out, "volatile");
             t = t->qual.base;
             break;
+        case TYPEX_FN: { /* M5: parameter lists nest boundedly (MAX_EXPR_DEPTH) */
+            size_t i;
+            say(out, "FUNCTION TAKING");
+            for (i = 0; i < vec_len(t->fn.params); i++) say_type(out, t->fn.params[i]);
+            say(out, "GIVING");
+            t = t->fn.result;
+            break;
+        }
         }
     }
 }
@@ -172,7 +189,12 @@ static void say_expr(StrBuf *out, const Expr *e) {
     }
     case EXPR_CALL: {
         size_t i;
-        say2(out, phrase(TK_DO_IT_NOW), e->call.callee ? e->call.callee->name.name : "");
+        if (e->call.callee && e->call.callee->kind == EXPR_NAME) {
+            say2(out, phrase(TK_DO_IT_NOW), e->call.callee->name.name);
+        } else { /* M5: a call of any expression */
+            say(out, phrase(TK_DO_IT_NOW));
+            say_expr(out, e->call.callee);
+        }
         for (i = 0; i < vec_len(e->call.args); i++) say_expr(out, e->call.args[i]);
         break;
     }
@@ -207,8 +229,14 @@ static void say_expr(StrBuf *out, const Expr *e) {
         say_expr(out, e->cast.operand);
         break;
     case EXPR_INTRINSIC:
-        say(out, e->intrinsic.which == INTR_MIN ? "MIN" : e->intrinsic.which == INTR_MAX ? "MAX" : "INTRINSIC");
+        say(out, e->intrinsic.which == INTR_MIN        ? "MIN"
+                 : e->intrinsic.which == INTR_MAX      ? "MAX"
+                 : e->intrinsic.which == INTR_ALIGN_OF ? "ALIGN OF"
+                 : e->intrinsic.which == INTR_OFFSET_OF ? "OFFSET OF"
+                                                        : "INTRINSIC");
         say_type(out, e->intrinsic.type_arg);
+        for (i = 0; i < vec_len(e->intrinsic.path); i++)
+            if (e->intrinsic.path[i].name) say(out, e->intrinsic.path[i].name);
         break;
     case EXPR_CONV:
         say_expr(out, e->conv.operand);
@@ -233,7 +261,12 @@ static void say_expr(StrBuf *out, const Expr *e) {
         if (e->member.name.name) say(out, e->member.name.name);
         break;
     case EXPR_BRACE:
-        for (i = 0; i < vec_len(e->brace.elems); i++) say_expr(out, e->brace.elems[i]);
+        if (e->brace.type) say_type(out, e->brace.type); /* M5: `T{...}` */
+        for (i = 0; i < vec_len(e->brace.elems); i++) {
+            if (e->brace.names && i < vec_len(e->brace.names) && e->brace.names[i].name)
+                say(out, e->brace.names[i].name);
+            say_expr(out, e->brace.elems[i]);
+        }
         break;
     case EXPR_ZERO:
         say(out, phrase(TK_AT_PLAIN_ZERO));
@@ -420,9 +453,59 @@ static void say_block(StrBuf *out, const Block *b) {
     for (i = 0; i < vec_len(b->stmts); i++) say_stmt(out, b->stmts[i]);
 }
 
+/* M5: a record body, member lines in order (anonymous members recurse, at
+ * most MAX_ANON_DEPTH levels). */
+static void say_record_body(StrBuf *out, const RecordDecl *r) {
+    size_t i;
+    for (i = 0; i < vec_len(r->fields); i++) {
+        const FieldDecl *f = &r->fields[i];
+        if (f->anon) {
+            say(out, phrase(f->anon->opener));
+            say_record_body(out, f->anon);
+            say(out, phrase(f->anon->is_union ? TK_SEPARATED_AT_BIRTH : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
+            continue;
+        }
+        say2(out, phrase(TK_HEY_CHRISTMAS_TREE), f->name.name ? f->name.name : "");
+        say_type(out, f->type);
+    }
+}
+
+static void say_type_decl(StrBuf *out, const Decl *d) {
+    size_t i;
+    switch (d->kind) {
+    case DECL_RECORD:
+        if (d->record.opaque) say(out, phrase(TK_IM_A_FRIEND_OF_SARAH_CONNOR));
+        say2(out, phrase(d->record.opener), d->record.name.name ? d->record.name.name : "");
+        if (d->record.opaque) break;
+        say_record_body(out, &d->record);
+        say(out, phrase(d->record.is_union ? TK_SEPARATED_AT_BIRTH : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
+        break;
+    case DECL_ENUM:
+        say2(out, phrase(TK_CRUSH_YOUR_ENEMIES), d->enum_.name.name ? d->enum_.name.name : "");
+        say_type(out, d->enum_.base);
+        for (i = 0; i < vec_len(d->enum_.members); i++) {
+            const EnumMember *m = &d->enum_.members[i];
+            say(out, m->name.name ? m->name.name : "");
+            if (m->value) {
+                say(out, phrase(TK_YOU_SET_US_UP));
+                say_expr(out, m->value);
+            }
+        }
+        say(out, phrase(TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN));
+        break;
+    case DECL_TYPEDEF:
+        say2(out, phrase(TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I), d->typedef_.name.name ? d->typedef_.name.name : "");
+        say_type(out, d->typedef_.target);
+        break;
+    default:
+        break;
+    }
+}
+
 void declaim_text(Compiler *c, const AstModule *m, StrBuf *out) {
     size_t i, k;
     (void)c;
+    for (i = 0; i < vec_len(m->types); i++) say_type_decl(out, m->types[i]);
     for (i = 0; i < vec_len(m->globals); i++)
         if (m->globals[i]->kind == DECL_VAR) say_var(out, &m->globals[i]->var);
     for (i = 0; i < vec_len(m->decls); i++) {

@@ -70,8 +70,9 @@
  *     rest of the line as the comment text (Token.v.s) so comment text is
  *     never tokenised. Where the parser needs it re-split (a legacy atom
  *     list), it calls lexer_rescan_from() to lex the rest of the line.
- *   - Phrases of later milestones (I'M A CYBERNETIC ORGANISM, SEE YOU AT
- *     THE PARTY, ...) are deliberately NOT added before their milestone.
+ *   - Phrases of later milestones (SEE YOU AT THE PARTY, COME WITH ME IF
+ *     YOU WANT TO LIVE, ...) are deliberately NOT added before their
+ *     milestone (the M5 phrases are audited at the end of this file).
  *     THERE IS NO BATHROOM (void) is not a phrase at all: parse_type.c
  *     matches it word by word on identifiers (M3). The M4 phrases are
  *     audited below.
@@ -320,3 +321,116 @@ X(YOUVE_JUST_BEEN_ERASED,    "YOU'VE JUST BEEN ERASED",          KC_STMT,    SIN
 
 /* ---- M4 @-literal ----------------------------------------------------------------- */
 X(AT_PLAIN_ZERO,             "@PLAIN ZERO",                      KC_ATLIT,   SINCE_T2, CONF_P, "the zero value of the target type: null pointer, empty slice / str, all-zero array")
+
+/* ======================== M5 "I'M A CYBERNETIC ORGANISM" ===================== */
+
+/* ---- M5 type declarations (top level only; grammar in parse_expr.h "M5
+ * GRAMMAR"; audit in the M5 PHRASES comment below) ----------------------- */
+X(IM_A_CYBERNETIC_ORGANISM,  "I'M A CYBERNETIC ORGANISM",        KC_OPEN,    SINCE_T2, CONF_V, "struct: I'M A CYBERNETIC ORGANISM Name ... LIVING TISSUE OVER A METAL ENDOSKELETON (nameless inside a body: anonymous member)")
+X(IM_CYBERNETIC_ORGANISM,    "I'M CYBERNETIC ORGANISM",          KC_OPEN,    SINCE_T2, CONF_V, "struct (the film's exact words, without A; same as I'M A CYBERNETIC ORGANISM)")
+X(LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON, "LIVING TISSUE OVER A METAL ENDOSKELETON",
+                                                                 KC_CLOSE,   SINCE_T2, CONF_V, "end struct")
+X(WERE_TWINS,                "WE'RE TWINS",                      KC_OPEN,    SINCE_T2, CONF_P, "union: WE'RE TWINS Name ... SEPARATED AT BIRTH (nameless inside a body: anonymous member)")
+X(SEPARATED_AT_BIRTH,        "SEPARATED AT BIRTH",               KC_CLOSE,   SINCE_T2, CONF_I, "end union")
+X(CRUSH_YOUR_ENEMIES,        "CRUSH YOUR ENEMIES",               KC_OPEN,    SINCE_T2, CONF_V, "enum: CRUSH YOUR ENEMIES Name[: base] / one member per line: NAME [YOU SET US UP const] / HEAR THE LAMENTATION OF THEIR WOMEN")
+X(HEAR_THE_LAMENTATION_OF_THEIR_WOMEN, "HEAR THE LAMENTATION OF THEIR WOMEN",
+                                                                 KC_CLOSE,   SINCE_T2, CONF_V, "end enum")
+X(IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I, "IF I'M NOT ME THEN WHO THE HELL AM I",
+                                                                 KC_STMT,    SINCE_T2, CONF_V, "typedef (transparent alias): IF I'M NOT ME THEN WHO THE HELL AM I Name: T")
+/* M5 accepts exactly one form after it: the opaque record line
+ * `I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name` (or WE'RE
+ * TWINS Name). Every other form (extern functions and variables) is M6:
+ * E0199. */
+X(IM_A_FRIEND_OF_SARAH_CONNOR, "I'M A FRIEND OF SARAH CONNOR",   KC_STMT,    SINCE_T2, CONF_V, "extern prefix; M5: opaque record I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name (no body, no closer)")
+
+/* M5 PHRASES. Every M5 phrase was checked against every legacy, M2, M3 and
+ * M4 phrase for trie prefix conflicts, against the later planned phrases of
+ * §5.2, and against legacy identifier slots (tests/unit/test_lexer.c lexes
+ * every phrase alone and followed by a word):
+ *   - New first words: LIVING, WE'RE (an apostrophe word), SEPARATED,
+ *     CRUSH, HEAR. Nothing that lexed before changes unless the WHOLE new
+ *     phrase is on one line.
+ *   - Shared first words, disjoint after the shared prefix (longest match
+ *     unambiguous; a partial match backs off to identifiers as before):
+ *       I'M A CYBERNETIC ORGANISM   vs I'M A COP YOU IDIOT /
+ *         I'M A FRIEND OF SARAH CONNOR   (third word CYBERNETIC / COP /
+ *         FRIEND), I'M AN OBSOLETE DESIGN (AN is another word than A),
+ *         I'M OLD NOT OBSOLETE, I'M CYBERNETIC ORGANISM (second word A /
+ *         CYBERNETIC / AN / OLD)
+ *       IF I'M NOT ME THEN WHO THE HELL AM I vs IF IT BLEEDS (second word
+ *         I'M vs IT)
+ *     None of these is a prefix of another phrase, and no existing phrase
+ *     is a prefix of one of them, so no existing token can grow.
+ *   - I'M A FRIEND OF SARAH CONNOR contains SARAH CONNOR (M4 address-of),
+ *     but the trie is entered only at a phrase's FIRST word, so the M4 token
+ *     never forms inside it, and `SARAH CONNOR x` elsewhere is unchanged.
+ *     After CONNOR the extern phrase is complete (no longer phrase extends
+ *     it), so the opaque line `I'M A FRIEND OF SARAH CONNOR I'M A
+ *     CYBERNETIC ORGANISM Name` lexes as TWO phrase tokens and an IDENT.
+ *     M6's COME WITH ME IF YOU WANT TO LIVE contains IF, never a first
+ *     word there either.
+ *   - Apostrophe words: I'M and WE'RE are never identifiers (E0006 outside a
+ *     phrase), so no legacy program contains them outside a phrase; in a
+ *     legacy atom list (`DO IT NOW f WE'RE TWINS`) the re-split is E0011,
+ *     exactly as the apostrophe word was an error in 1.x. Phrases starting
+ *     with an identifier word (LIVING, SEPARATED, CRUSH, HEAR, IF) re-split
+ *     into identifiers with W0001 like every SINCE_T2 phrase.
+ *   - Legacy identifier slots: every M5 phrase has at least two words, so
+ *     there is no new soft keyword. None of their words is in gen_legacy's
+ *     upper_names list except ME (IF I'M NOT ME ..., never a first word), and
+ *     no line of tests/legacy (jar goldens included) contains an M5 phrase.
+ *   - Line starts: the openers and closers are KC_OPEN / KC_CLOSE and the
+ *     typedef and extern phrases KC_STMT, so each ends unclosed brackets
+ *     when it starts a line, like every statement and block phrase.
+ *   - Enum bodies (§4.1 soft keywords): a member line begins with a bare
+ *     name. The parser takes the FIRST word of whatever token starts the
+ *     line as the member name (TK_IDENT, a soft keyword such as CHILL or
+ *     BULLSHIT, or a multi-word phrase token re-split with lex_resplit and
+ *     the rest pushed back), except the closer HEAR THE LAMENTATION OF THEIR
+ *     WOMEN, so members named CHILL, BULLSHIT, GET or KNOCK work. After `.`
+ *     the same rule applies (Mood.CHILL, Mood.BULLSHIT; a multi-word phrase
+ *     token after `.` is re-split and its first word is the member name).
+ *
+ * TYPE-POSITION WORD fn (§4.1, M5): like const and volatile it is NOT a
+ * phrase. The lexer returns TK_IDENT; parse_type.c alone compares the
+ * spelling (exact, lowercase) at the start of a type, where `fn` followed
+ * by `(` begins a function type `fn(A, B) R`. Variables, parameters,
+ * functions and fields named fn keep working everywhere else; a USER TYPE
+ * named fn is an error (it could never be named in type position), like a
+ * user type named after a builtin type (E0220).
+ */
+
+/* ======================== INTRINSICS (§4.1) =================================
+ * `@` + lowercase name, lexed as TK_INTRINSIC (v.s = the name without `@`).
+ * They are NOT phrases and never reach the trie: their own namespace, so they
+ * never collide with user names. This section is the single list of every
+ * planned intrinsic; it is expanded only by code that defines INTRINSIC
+ * (code that includes this file for X alone skips it):
+ *
+ *   INTRINSIC(name, role, milestone, "doc")
+ *
+ * name       the spelling without `@` (an identifier, not a string)
+ * role       IR_EXPR  an expression (EXPR_INTRINSIC, ast.h IntrinsicKind)
+ *            IR_ATTR  an attribute line before a declaration (M5: @packed,
+ *                     @align; M6: @export, @link, @inline, @noreturn)
+ *            IR_COMPTIME  a compile-time value of the M6 top-level `if`
+ * milestone  the milestone that implements it (2 = M2 ... 9): earlier
+ *            milestones report E0199 "not supported yet" instead of E0009
+ */
+#ifdef INTRINSIC
+INTRINSIC(min,       IR_EXPR,     2, "@min(T): the smallest value of an integer or float type (a constant)")
+INTRINSIC(max,       IR_EXPR,     2, "@max(T): the largest value of an integer or float type (a constant)")
+INTRINSIC(align_of,  IR_EXPR,     5, "@align_of(T): alignment of T in bytes (usize constant, C _Alignof)")
+INTRINSIC(offset_of, IR_EXPR,     5, "@offset_of(T, field[.field...]): byte offset of a record field (usize constant, C offsetof)")
+INTRINSIC(packed,    IR_ATTR,     5, "@packed: the next record declaration is packed (alignment 1, no padding; AR_PACKED)")
+INTRINSIC(align,     IR_ATTR,     5, "@align(n): the next record, field, global or local is aligned to n (a power of two, 1..4096)")
+INTRINSIC(va_arg,    IR_EXPR,     6, "@va_arg(T): the next variadic argument")
+INTRINSIC(va_rest,   IR_EXPR,     6, "@va_rest(): the remaining variadic arguments, for a c_va_list parameter")
+INTRINSIC(os,        IR_COMPTIME, 6, "@os: the target operating system (compile-time if)")
+INTRINSIC(arch,      IR_COMPTIME, 6, "@arch: the target architecture (compile-time if)")
+INTRINSIC(debug,     IR_COMPTIME, 6, "@debug: true in debug builds (compile-time if)")
+INTRINSIC(export,    IR_ATTR,     6, "@export(\"name\"): export a function under a C name")
+INTRINSIC(link,      IR_ATTR,     6, "@link(\"lib\"): link a library")
+INTRINSIC(inline,    IR_ATTR,     6, "@inline: inline hint for the next function")
+INTRINSIC(noreturn,  IR_ATTR,     6, "@noreturn: the next function never returns")
+#endif

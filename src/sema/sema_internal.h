@@ -100,6 +100,32 @@
  *     root of a non-scalar global initialiser (an array global converted
  *     to a slice). Sema.const_place_ok carries that permission exactly one
  *     node down; sema_const_tree then accepts only the S36 shapes.
+ *
+ * M5 ADDITIONS (sema.h "M5")
+ *   resolve.c      type declarations into Sema.types and the module scope
+ *                  (E0214 / E0220 / E0317), then ONE dependency graph for
+ *                  globals, records (REC / RF), enums (ENM), typedefs (TD /
+ *                  TC / TR) and the signatures of functions used as values
+ *                  (deps_walk's modes say which node a mention needs); cycle
+ *                  reports E0213 / E0320 / E0314 (report_type_cycle)
+ *   check_decl.c   user type names, fn types, SHAPES (sema_shape: a field's
+ *                  type with pointer / slice / fn subtrees replaced by
+ *                  stand-ins of the same layout), record fields and layout
+ *                  (sema_layout_record / sema_finish_record), typedefs,
+ *                  enum members (sema_fold_enum: earlier members are SYM_CONSTs
+ *                  of the base type in a block scope of the body), @align
+ *                  (sema_fold_align), E0322 opaque, constant trees (S54)
+ *   check_expr.c   function values (value_func / function_value), E0219,
+ *                  enum members (check_enum_member) and fields (check_field:
+ *                  PL_UNALIGNED in @packed records), record literals
+ *                  (check_record_lit), `T{...}`, indirect calls
+ *                  (paren_callee / check_args), @align_of / @offset_of,
+ *                  E0323 (report_packed), E0322 on opaque pointees
+ *   check_stmt.c   E0217, @align on locals, enum switches, printing (S56)
+ *   consteval.c    enums fold as their base integers (casts 'K' / 'M',
+ *                  comparisons, ternaries)
+ *   Array lengths are evaluated once per TYPEX_ARRAY (Sema.arr_counts): a
+ *   field's type is looked at twice (shape and full type).
  */
 #ifndef ARNOLDC_SEMA_SEMA_INTERNAL_H
 #define ARNOLDC_SEMA_SEMA_INTERNAL_H
@@ -114,6 +140,7 @@
 #include "sema/sema.h"
 #include "sema/types.h"
 #include "util/map.h"
+#include "util/vec.h"
 
 typedef struct Sema {
     Compiler *c;
@@ -171,7 +198,35 @@ typedef struct Sema {
     bool array_len_ctx;     /* const context of an array length (sema_array_count):
                                "not a compile-time constant" is E0321 there (lead
                                decision (b)), E0316 in every other const context */
+    /* M5 (see "M5 ADDITIONS") */
+    Map types;              /* StrId -> Symbol* (SYM_TYPE): the FIRST declaration of
+                               each user type name (also when a clash kept it out
+                               of the module scope: type position still finds it) */
+    const Type **tshape;    /* per AstModule.types index: the SHAPE of a typedef's
+                               target (TC node), NULL until computed */
+    Map arr_counts;         /* TypeExpr* (TYPEX_ARRAY) -> ArrCount*: every array
+                               length is evaluated (and reported) once */
+    const Type *cur_enum;   /* the enum whose member values are being folded */
+    const EnumMemberInfo *enum_partial; /* its members folded so far */
+    uint32_t enum_npartial;
+    Map bad_enums;          /* enum Type* -> non-NULL: its members failed (a cycle):
+                               every member use is poison, silently */
+    Map unknown_types;      /* StrId -> non-NULL: names reported as unknown types
+                               (E0305); a later `Name.MEMBER` with no declaration
+                               of Name is poison, silently (one cause, one error) */
+    Map undeclared_bases;   /* StrId -> Expr*: the reverse: names reported E0202 as
+                               the base of `Name.MEMBER` with no declaration at
+                               all; a later type use of Name is poison, silently */
+    const Type *t_fnstub;   /* fn() void: the shape stand-in of a fn field */
+    const Type *t_voidptr;  /* *void: the shape stand-in of a pointer field */
+    const Type *t_u8slice;  /* []u8: the shape stand-in of a slice field */
 } Sema;
+
+/* M5: a cached array length (sema_array_count of one TYPEX_ARRAY). */
+typedef struct ArrCount {
+    bool ok;
+    uint64_t count;
+} ArrCount;
 
 /* The code of a "not a compile-time constant" error in the current const
  * context: E0321 inside an array length, E0316 elsewhere. */
@@ -270,6 +325,41 @@ bool sema_const_tree(Sema *s, Expr *e);
 const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t);
 /* M3: is t a value type of the language (bool, an integer, f32 / f64)? */
 static inline bool sema_value_t(const Type *t) { return type_is_bool(t) || type_is_integer(t) || type_is_float(t); }
+/* M5: a SCALAR constant type: sema_value_t or an enum (folded to cv.bits at
+ * its base; ICE TO SEE YOU, case labels and enum members accept it). */
+static inline bool sema_scalar_t(const Type *t) { return sema_value_t(t) || type_is_enum(t); }
+
+/* ---- M5 (check_decl.c / resolve.c) ------------------------------------------ */
+/* The user type named `name` (SYM_TYPE), or NULL. */
+Symbol *sema_lookup_type(const Sema *s, StrId name);
+/* The record / enum / typedef declaration of a SYM_TYPE. */
+static inline Decl *sema_type_decl(const Sema *s, const Symbol *sym) {
+    return sym && sym->kind == SYM_TYPE && sym->index < vec_len(s->m->types) ? s->m->types[sym->index] : NULL;
+}
+/* E0322 for a by-value use of the opaque record `t`: label at `at`, a note
+ * at its declaration. `what` names the use ("a variable of type"). */
+void sema_report_opaque(Sema *s, Span at, const Type *t, const char *what);
+/* The shape of a type expression (check_decl.c "SHAPES"): the type with
+ * every pointer / slice / fn subtree replaced by a stand-in of the same size
+ * and alignment, so a record can be laid out before the types its pointers
+ * name are resolved. NULL after an error (reported unless `silent`). */
+const Type *sema_shape(Sema *s, TypeExpr *te, bool silent);
+/* M5 graph nodes (resolve.c calls these in dependency order). */
+void sema_layout_record(Sema *s, Decl *d);     /* REC: fields (shapes) + layout */
+void sema_finish_record(Sema *s, Decl *d);     /* RF: every field's full type */
+void sema_resolve_typedef(Sema *s, Decl *d);   /* TD */
+void sema_shape_typedef(Sema *s, Decl *d, uint32_t index); /* TC */
+void sema_fold_enum(Sema *s, Decl *d);         /* ENM */
+/* Mark a record (and its anonymous members) REC_ERROR without a report. */
+void sema_poison_record(Sema *s, Decl *d);
+/* @align(n) of a declaration: a constant power of two 1..4096 (E0316 /
+ * E0342); sets attrs->align_value (0 when absent or invalid). `natural` is
+ * the alignment it must not undercut (0: no minimum); `what` names the
+ * declaration ("a field"). false after an error. */
+bool sema_fold_align(Sema *s, LayoutAttrs *attrs, uint32_t natural, const char *what);
+/* M5: a function's FuncSig (resolve.c), built on demand for function values
+ * named by global initialisers, else by sema_build_sigs. */
+void sema_build_sig(Sema *s, Decl *d);
 /* M3: an untyped int / bool / float (a pending tree's type). */
 static inline bool sema_pending_t(const Type *t) {
     return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL || t->kind == TY_UNTYPED_FLOAT);

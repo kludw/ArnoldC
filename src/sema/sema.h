@@ -735,6 +735,316 @@
  *   S7' (amends S7) a legacy chain whose target is a pointer or aggregate
  *       has no steps (init only, of the target's type).
  */
+/*
+ * ======================================================================
+ * M5 "I'M A CYBERNETIC ORGANISM": RECORDS, ENUMS, TYPEDEFS, FUNCTION TYPES
+ * AND VALUES, LAYOUT (P2: src/sema). Types: sema/types.h "M5" (nominal
+ * records and enums, hash-consed fn types, the LAYOUT CONTRACT). Conversions
+ * and operators: sema/conv.h "M5 USER-TYPE CONVERSIONS" (conv_ref_cell, the
+ * same reference table). Names: sema/scope.h "M5 TYPE NAMES" (SYM_TYPE).
+ *
+ * M5 PASSES (resolve.c / check_decl.c; every walk over user input
+ * ITERATIVE or bounded: typedef chains, by-value containment chains and
+ * member chains may be 10^4 long; anonymous members nest at most
+ * MAX_ANON_DEPTH, fn parameter lists at most MAX_EXPR_DEPTH)
+ *   1a. collect types: every AstModule.types entry gets a SYM_TYPE in the
+ *       module scope BEFORE globals, constants and functions are collected
+ *       (so their types and initialisers may name them in any order): E0214
+ *       for a second top-level declaration of the name (type, function,
+ *       global or constant, whichever comes second in source order; note at
+ *       the first), E0220 for a builtin type name or `fn`. A record gets its
+ *       nominal Type now (type_record_new; opaque ones too), an enum after
+ *       its base type resolves (builtin integer types only: E0317;
+ *       type_enum_new), a typedef when first needed (below).
+ *   1b. ONE dependency graph (resolve.c "pass 1b") orders everything at the
+ *       top level: per global its written type and its whole declaration
+ *       (M4), per record REC (laid out) and RF (every field's full type),
+ *       per enum ENM (members folded), per typedef TD (resolved), TC (its
+ *       SHAPE known) and TR (resolved, and every record it holds by value
+ *       RF), and per function used as a value in a global initialiser its
+ *       signature. Tarjan's algorithm, iteratively (10^4-long chains of
+ *       typedefs, records or constants cost no recursion); the post-order
+ *       processes each node after what it needs, otherwise types first in
+ *       source order, then globals as in M4. A record is laid out from the
+ *       SHAPES of its fields (check_decl.c): every pointer / slice / fn
+ *       subtree is replaced by a stand-in of the same layout (*void, []u8,
+ *       fn() void), so only by-value names make edges there and `Link:
+ *       *Node` with Node's field `next: Link`, or `kids: *Kids` with
+ *       `Kids: [4]Node`, is no cycle; RF then replaces every shape by the
+ *       full type, and every other use (globals, literals, signatures,
+ *       PUMPING IRON ...) depends on RF / TR, never sees a shape.
+ *       Typedefs: aliases are transparent, so a typedef whose resolution
+ *       reaches ITSELF again through typedef names alone - whatever
+ *       constructors lie in between: `T: *T`, `T: [2]U` with `U: fn(T)
+ *       void` - is E0314, once per cycle (label at the first typedef of the
+ *       cycle in source order, one note per alias on it); every typedef on
+ *       it resolves to poison. Only records (and enums) are nominal and
+ *       break a cycle.
+ *   1c. records: a cycle through REC / TC nodes (a field of R holding S by
+ *       value, possibly under arrays, typedefs and other records, or an
+ *       array size / @align of R folding PUMPING IRON / @align_of /
+ *       @offset_of of S) is E0320, reported ONCE at the first record of the
+ *       cycle in source order, with one note per step ("`A` contains `B` by
+ *       value (field `b`)", ...) and a help to use a pointer; every record
+ *       on it becomes REC_ERROR (values of it are poison: one cause, one
+ *       error). A cycle that also runs through a global, constant, enum or
+ *       function is E0213 ("declarations defined in terms of each other",
+ *       at the mention that closes it). Then type_record_layout: an empty
+ *       body (anonymous members included) E0321 ("a record needs at least
+ *       one member"), LAYOUT_DUP_FIELD E0215 (label at the second, note at
+ *       the first; anonymous members' fields count), LAYOUT_TOO_LARGE
+ *       E0330. Field type rules: a complete value type,
+ *       unqualified (a top-level const / volatile is E0340 with the help
+ *       "qualify the variable instead"), not void (E0307), not an opaque
+ *       record or an array of one (E0322); a field initialiser or missing
+ *       type was already E0123 in the parser. Attributes: @align(n) on the
+ *       record, a field, a global or a local is a const context (E0316),
+ *       folded to a power of two 1..4096 (E0342), and on a field or object
+ *       at least its type's alignment unless the field is in a packed
+ *       record (E0342, as C11 _Alignas); on a record at least the alignment
+ *       it would have without it (unless packed). LayoutAttrs.align_value
+ *       holds n; an invalid @align is reported and IGNORED (align_value 0:
+ *       the record is still laid out, so its uses report nothing more).
+ *   1d. enums: member values in order, each a const context folded exactly
+ *       (sema_const_expr) and converted to the BASE type (E0310 out of
+ *       range; E0302 for a non-integer); a member without a value is the
+ *       previous one + 1 (E0310 past the base's maximum; the first is 0);
+ *       duplicate member names E0216 (values may repeat, as in C); no
+ *       member E0321. Inside the enum body an EARLIER member may be named
+ *       unqualified in a later initialiser: it is a constant of the BASE
+ *       type there (so `B YOU SET US UP A GET UP 1` works); `Mood.A`
+ *       qualified is the enum value as everywhere else.
+ *   1e. constants, globals and function signatures as M4 (they may now use
+ *       record, enum and fn types: an enum constant `ICE TO SEE YOU K: Mood
+ *       YOU SET US UP Mood.ANGRY` is a scalar constant; a record or fn
+ *       constant stays E0199 as aggregates did in M4 - use a global);
+ *       FuncSig.fn_type = type_fn(unqualified params, ret) for every
+ *       DECL_FUNC.
+ *   2.  bodies as M4 with the rules below.
+ *
+ * M5 TYPING RULES
+ *   - Type names: TYPEX_NAME resolves builtin names first, then SYM_TYPE
+ *     (typedefs to their target). fn(A, B) R resolves the parameters (each
+ *     an unqualified value type: E0340 / E0307 / E0322 for an opaque record
+ *     by value) and R (a value type or void) and builds type_fn. A local,
+ *     parameter or loop variable named like a type is E0217; a type name
+ *     used as a value is E0219 (except `T.MEMBER` of an enum and `T{...}`).
+ *   - Opaque records (E0322): only as a pointee. By value anywhere -
+ *     variables, fields, parameters, results, array / slice elements,
+ *     @PLAIN ZERO, `*p` / `p[i]` / `p + n` / `p - q` on *Opaque, PUMPING
+ *     IRON, @align_of, @offset_of, REMEMBER IT FOR YOU WHOLESALE, field
+ *     access, composite literals, fn parameter or result types - is E0322
+ *     with a note at the opaque declaration.
+ *   - Member access `e.name`: e a record value or place, or exactly one
+ *     pointer to a record (auto-deref, as M4's .len / .ptr). Unknown field:
+ *     E0334 with a "did you mean `x`?" from the record's FieldHits
+ *     (suggest.c) and a note at the record. `pp.x` with pp: **R is E0334
+ *     with the help `(*pp).x`. Fields named len / ptr are ordinary fields.
+ *     A record VALUE's field (call result, composite literal) is a readable
+ *     rvalue (PL_NONE); its array fields may be indexed (the M4 rvalue-array
+ *     rule) but not sliced (E0335). `T.NAME` with T an enum type name is
+ *     MEMBER_ENUM (E0334 for an unknown member, with a suggestion).
+ *   - Read-only fields: the field of a PL_READONLY place (a const record
+ *     variable, a record reached through *const R or str ...) is
+ *     PL_READONLY: assignment, compound assignment, ++ / --, MARS and free
+ *     are E0325, and &x.f has type *const F.
+ *   - @packed fields: a field place of an @packed record, and anything
+ *     reached from it by member access or indexing, is PL_UNALIGNED; taking
+ *     its address in ANY form - &x.f / SARAH CONNOR, 'A' [N]T -> []T
+ *     (passing an array field where a slice is expected), slicing it - is
+ *     E0323 (label at the operator, note at the @packed line, help "copy the
+ *     field into a local first"). Reading, writing, compound assignment, ++
+ *     / -- and free through it are fine (lowering accesses it without a
+ *     typed pointer).
+ *   - Composite literals (EXPR_BRACE): `T{...}` resolves T (E0218 unknown,
+ *     E0346 not a record or array type, typedefs followed); an untyped
+ *     `{...}` takes its target type as in M4 (E0332 without one), now also
+ *     a record type. Record, positional: elements initialise the DIRECT
+ *     members in declaration order (an anonymous member takes one element,
+ *     itself a `{...}`); more elements than members E0331; fewer zero-fill.
+ *     Named: each name a field reachable without a dot (E0334 unknown, with
+ *     a suggestion; E0345 twice; two fields of one anonymous union E0344);
+ *     missing fields zero. Union: at most ONE element (E0344; `U{}` and
+ *     `U{e}` initialise the first member). Elements are converted as
+ *     initialisers to their field types (E0302; 'N' string literals,
+ *     nested braces and @PLAIN ZERO included). An array literal `A{...}`
+ *     with A an array typedef is the M4 brace literal. `I'M A COP YOU
+ *     IDIOT(T, T{...})` is an identity cast.
+ *   - Value semantics: records assign, initialise, pass and return by value
+ *     (conv '=' only between the SAME record; different records with equal
+ *     fields are E0302). == != < <= > >= on records or unions: E0336 (note:
+ *     compare the fields); printing one: E0337.
+ *   - Enums: conv.h "M5" (cast-only to / from integers, no implicit
+ *     conversion between enums, comparisons between values of one enum,
+ *     no arithmetic: E0303 with the help "cast to the base type: I'M A COP
+ *     YOU IDIOT(u8, m)"). Printing an enum prints its integer value. @PLAIN
+ *     ZERO of an enum is the value 0. A switch value may be an enum; its
+ *     case labels are constant expressions of that enum (members; casts of
+ *     constants) - no exhaustiveness check in M5. Enums are not truth-
+ *     testable (E0306).
+ *   - Function values: a function name used as an operand (not a call's
+ *     callee) is a value of its fn type (FuncSig.fn_type) when no value of
+ *     that name is in scope (scope.h); IT'S SHOWTIME has no name and is
+ *     never one. SARAH CONNOR f / &f on a function name is E0324 with the
+ *     help "a function name is already a value". fn values: == / != with
+ *     the same fn type or @PLAIN ZERO, truth tests (null is false),
+ *     assignment, passing, returning, fields and arrays of them; no
+ *     arithmetic, ordering, dereference or indexing (E0303 / E0336 / E0327
+ *     / E0328); printing one is E0337.
+ *   - Calls: CALL_PAREN with an EXPR_NAME callee: a value of that name in
+ *     scope with a fn type is an INDIRECT call; a value of another type is
+ *     E0208 (M3 wording kept); no value: the function namespace (direct
+ *     call, as M3). Any other callee expression must have a fn type (E0326
+ *     "not callable"; E0322 never: fn types cannot hold opaque values).
+ *     Arity E0207 (legacy wording, names the callee text), arguments E0318,
+ *     a void result used as a value E0308, as for direct calls. CALL_LEGACY
+ *     (`DO IT NOW f a b`) still looks in the function namespace first and
+ *     never calls a fn-typed variable (E0206, with a help to write `DO IT
+ *     NOW f(a, b)`).
+ *   - Casts: conv.h cells 'K' 'M' 'F' 'G'; fn -> a different fn type is
+ *     E0304 with the help "go through *void deliberately: I'M A COP YOU
+ *     IDIOT(fn(...) R, I'M A COP YOU IDIOT(*void, f))"; fn <-> integer
+ *     E0304.
+ *   - Layout constants: PUMPING IRON(T), @align_of(T) (complete value
+ *     types: E0322 opaque, E0307 void) and @offset_of(R, a.b.c) (R a
+ *     complete record, each path step a field reachable without a dot from
+ *     the previous step's record type, every step but the last a record
+ *     field by value: E0343; E0322 opaque) are usize constants, allowed in
+ *     every const context.
+ *   - --std=t1: every M5 form is E0109 in the parser (decision (a)); the
+ *     sema t1 guard rejects any that slipped through.
+ *
+ * M5 GUARANTEES TO LOWERING (in addition to G1-G8, S1-S41; when sema_check
+ * returns true):
+ *   S42 types: Expr.type may also be a COMPLETE record (REC_COMPLETE, never
+ *       opaque, never REC_ERROR), an enum or a fn type, still unqualified.
+ *       Every TypeExpr reachable from a declaration, statement or
+ *       expression has its type (typedef names: the target); every
+ *       RecordDecl / EnumDecl / TypedefDecl has sym and type; every
+ *       FieldDecl has field; every LayoutAttrs.align_value is folded.
+ *   S43 records: every record type reachable from the program is complete,
+ *       its Fields' types are complete unqualified value types and its
+ *       layout follows types.h; no by-value cycle exists.
+ *   S44 MEMBER_FIELD: base->type is a complete record R (auto_deref false)
+ *       or *Q R (auto_deref true, exactly one level); member.field is the
+ *       LEAF FieldHit field of R named member.name and member.offset its
+ *       offset from R's start; type = the field's type. place: auto_deref ->
+ *       PL_PLACE plus the pointee's qualifiers; otherwise the base's place
+ *       flags (PL_NONE for a record value: readable, never assigned or
+ *       addressed); plus PL_UNALIGNED when R is @packed or the base place
+ *       is PL_UNALIGNED (an auto-deref through a pointer clears it for the
+ *       pointee itself: *p is a properly aligned record).
+ *   S45 MEMBER_ENUM: base is an EXPR_NAME whose sym is the enum's SYM_TYPE
+ *       (never evaluated, never lowered); type = the enum; cv.known with
+ *       cv.bits = the member's value at the base type; member.enum_index.
+ *   S46 EXPR_BRACE of a record type R (brace.type NULL or resolved):
+ *       brace.fields is a vec parallel to elems; each fields[i] is a direct
+ *       member of R (positional) or a FieldHit leaf of R (named), no field
+ *       initialised twice (and at most one per union, anonymous ones
+ *       included); elems[i]->type == fields[i]->type exactly (an anonymous
+ *       member's element is an EXPR_BRACE of the anonymous record type);
+ *       union literals have at most one element. Array literals keep S34
+ *       (brace.fields NULL). Composite literals are never places (E0324)
+ *       but may be indexed / member-accessed as rvalues, passed, returned
+ *       and assigned. Where an untyped brace may appear (S34) extends to
+ *       record targets: initialisers, assignments to record places,
+ *       arguments, returns, record and array elements, global initialisers.
+ *   S47 function values: an EXPR_NAME whose sym is a SYM_FUNC outside a
+ *       call's callee position has type sym->sig->fn_type, place PL_NONE,
+ *       cv unknown (it is still a constant for S54).
+ *   S48 calls (S13 extended): call.indirect false: S13 unchanged (callee
+ *       EXPR_NAME, sym SYM_FUNC). call.indirect true: callee->type is a fn
+ *       type F (any expression, never an EXPR_NAME of a SYM_FUNC: a direct
+ *       call is never made indirect); vec_len(args) == F->nparams;
+ *       args[i]->type == F->params[i]; e->type == F->elem (TY_VOID for a
+ *       void result, then the call is only a statement). STMT_CALL with a
+ *       MARS target accepts indirect calls under the same rules.
+ *   S49 conversions (S27 extended): EXPR_CAST between an enum and an
+ *       integer (cells 'K', 'M'; an untyped constant cast to an enum is
+ *       materialised at the enum's base type, fits: E0310) and between a fn
+ *       type and *void / *const void ('F', 'G'); a fn value used as a
+ *       condition or logical operand is an EXPR_CONV to bool. @PLAIN ZERO
+ *       of a record, enum or fn type is an EXPR_ZERO of that type (S35:
+ *       also an operand of == / != next to a fn value). No other EXPR_CONV
+ *       or EXPR_CAST involves a record, enum or fn type except identity
+ *       casts (`I'M A COP YOU IDIOT(T, T{...})`, kept as EXPR_CAST with
+ *       operand->type == type).
+ *   S50 operators (S41 extended): comparisons with lhs->type == rhs->type
+ *       == an enum (result bool); == / != with lhs->type == rhs->type == a
+ *       fn type (result bool); && || NOT TO BE operands that were fn values
+ *       are EXPR_CONV to bool. No other operator has an enum, fn or record
+ *       operand. Compound assignment and ++ / -- never target an enum, fn or
+ *       record place.
+ *   S51 switch (S16 extended): the value may be an enum; every case value
+ *       then has that enum type, cv.known, bits pairwise distinct.
+ *   S52 EXPR_INTRINSIC INTR_ALIGN_OF / INTR_OFFSET_OF: cv.known, type
+ *       usize, type_arg->type a complete value type (a complete record for
+ *       @offset_of; the path resolved); allowed in const contexts.
+ *       EXPR_SIZEOF (S31) of records, enums and fn types likewise.
+ *   S53 places (S28 extended): no EXPR_UNARY UN_ADDR operand, no 'A'
+ *       EXPR_CONV operand and no EXPR_SLICE base is PL_UNALIGNED (E0323);
+ *       assignment / MARS / free targets may be PL_UNALIGNED (lowering
+ *       accesses them through the aligned base, lir.h "unaligned").
+ *   S54 globals (S36 extended): constant trees may also contain EXPR_BRACE
+ *       of a record type with constant elements, EXPR_NAME of a SYM_FUNC (a
+ *       fn value: dispatch tables), EXPR_ZERO of any value type, MEMBER_ENUM
+ *       and folded casts of constants to / from enums ('K', 'M'). 'F' / 'G'
+ *       casts are NOT constant (C has no integer-to-function-pointer
+ *       address constant): E0316 in a global initialiser.
+ *   S55 declarations: VarDecl.attrs.align_value of a global or local is 0
+ *       or a power of two >= the alignment of its declared type; Symbol.type
+ *       of any VAR / PARAM / GLOBAL is never opaque, never a record in
+ *       REC_ERROR.
+ *   S56 print (S39 extended): an argument may be an enum (printed as its
+ *       base integer value, LS_PRINT_INT of the base LType); never a record,
+ *       union or fn value (E0337).
+ *   S57 YOU'VE JUST BEEN ERASED (S38) and REMEMBER IT FOR YOU WHOLESALE
+ *       (S37): T may be a complete record (never opaque: E0322); the free
+ *       target may be a field place (`YOU'VE JUST BEEN ERASED t.next`).
+ *   S58 assignment order (S29): unchanged; a field place's address is
+ *       computed like any other place (base, derefs, indices left to right)
+ *       before the right-hand side; composite literal elements are
+ *       evaluated in SOURCE order (lir.h "literals").
+ *   Lowering still never consults the dialect (S12).
+ *
+ * M5 DECISIONS (P2; beyond the brief's (a)-(o), for docs/MIGRATION.md)
+ *   - Function values exist in the default dialect only: under --std=t1 an
+ *     operand naming a method stays E0202 VARIABLE NOT DECLARED (1.x). In
+ *     the default dialect `TALK TO THE HAND m` with a method m is now E0337
+ *     (a fn value is not printable) instead of M1's E0202, with a note "`m`
+ *     is a method"; assignment and MARS targets naming a method stay E0202.
+ *   - E0217: the local / parameter / loop variable named like a type is NOT
+ *     declared, so inside the function the name stays the type (its uses
+ *     are E0219), as scope.h says.
+ *   - E0214 between a type and a method: the type keeps type position and
+ *     `T{...}` / `T.X`, the method keeps calls; neither is a value. Between
+ *     a type and a global or constant: the second in source order is the
+ *     error; the value keeps the value namespace.
+ *   - Enum bases are builtin integer type names only (a typedef of an
+ *     integer is E0317). Inside the body an unqualified earlier member is a
+ *     constant of the BASE type, a qualified one (`E.A`) the enum value (so
+ *     `E.A GET UP 1` is E0303); a qualified LATER member is E0316 "used
+ *     before its value is known".
+ *   - A typedef's target may not be qualified at the top (E0340, "qualify
+ *     the variable instead"); `T: void` is allowed (usable as a result or a
+ *     pointee only, E0307 elsewhere).
+ *   - `T{...}` with an unknown T is E0218 (E0305 stays for type positions);
+ *     a T that is a scalar, pointer, enum or fn type is E0346. Named
+ *     elements for an array type are E0346 too. An element naming an
+ *     unknown field is not checked further (one error). A positional union
+ *     literal with two or more values is E0344.
+ *   - An untyped `{...}` operand of a cast takes the cast's type (an
+ *     identity cast), like `T{...}`.
+ *   - A failed cast to a fn, record or enum type is poison (E0304 is the one
+ *     error; printing or calling the result reports nothing more).
+ *   - fn types: a parameter cannot be qualified (E0340), void (E0307) or an
+ *     opaque record (E0322); the result can be void, not opaque (E0322) or
+ *     qualified (E0340).
+ *   - `b: Handle YOU SET US UP I'M A COP YOU IDIOT(Handle, x)` reports E0322
+ *     twice: the variable's type and the cast's are two causes.
+ *   - In a global initialiser a reference to a global record that has an
+ *     error is poison (no second E0316).
+ */
 #ifndef ARNOLDC_SEMA_SEMA_H
 #define ARNOLDC_SEMA_SEMA_H
 

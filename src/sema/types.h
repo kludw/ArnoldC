@@ -104,6 +104,61 @@
  * isize/usize are 64 bits (TYPE_PTR_BITS). The conversion rules in conv.h
  * nevertheless treat isize/usize as "at least 32, at most 64 bits", so
  * that code stays portable (i64 -> isize needs a cast).
+ *
+ * M5 KINDS ("I'M A CYBERNETIC ORGANISM"; constructors and layout below)
+ *   TY_STRUCT / TY_UNION  NOMINAL records: type_record_new creates a FRESH
+ *               Type for every declaration (two records with the same
+ *               fields are different types). Type.rec holds the fields and
+ *               the layout. A record is complete (usable by value, size >
+ *               0) only after type_record_layout; an OPAQUE record
+ *               (rec->opaque) never is: it can only be a pointee (E0322
+ *               elsewhere, sema). Anonymous members are nameless records
+ *               (rec->name NULL, rec->parent = the enclosing record) used
+ *               as the type of a nameless Field. Spelled by name ("Point");
+ *               an anonymous one "struct <anonymous in Outer>".
+ *   TY_ENUM     NOMINAL: type_enum_new creates a fresh Type; Type.elem is
+ *               the BASE integer type (i32 by default); size and align are
+ *               the base's (so PUMPING IRON(Mood) == PUMPING IRON(u8));
+ *               Type.enm holds the members and their values. Not an
+ *               integer type (type_is_integer is false): it converts to
+ *               and from integers only by cast (conv.h "M5"). Spelled by
+ *               name ("Mood").
+ *   TY_FN       STRUCTURAL and hash-consed (type_fn): Type.params /
+ *               Type.nparams are the parameter types (unqualified value
+ *               types; records by value allowed, incomplete ones included,
+ *               as in a C prototype), Type.elem is the RESULT (void
+ *               included). Size 8, align 8 (a C function pointer). Spelled
+ *               "fn(i32, *u8) void" (bounded like every structural name).
+ *   TY_C_INT    still a placeholder (M6).
+ * DEPENDENCY ORDER (amends M4): Type.id order is still a dependency order
+ * among structural types built over non-record types, but records are
+ * created BEFORE their field types (a record may point to itself), so
+ * emit_types.c orders records, arrays and fn types itself (emit.h "M5").
+ * type_array never builds an array over an incomplete element (size 0:
+ * NULL, as in M4), so sema completes records in by-value dependency order
+ * (sema.h "M5 PASSES") before it resolves `[N]Rec`.
+ *
+ * M5 LAYOUT CONTRACT (type_record_layout; exactly C's on LP64 with the
+ * gcc / clang rules, which tests/gen/gen_layout.c checks against sizeof /
+ * _Alignof / offsetof on arm64 and, by static assertions, x86-64):
+ *   placement alignment of a field f in record R:
+ *       R packed:     f.align_attr if set, else 1
+ *       otherwise:    max(align(f.type), f.align_attr)
+ *     (gcc / clang: `packed` gives every member alignment 1 unless the
+ *     member has its own aligned attribute; @align(n) on a field below
+ *     the natural alignment is E0342 outside packed records, sema)
+ *   struct: fields in declaration order, each at the next multiple of its
+ *       placement alignment after the previous field's end
+ *   union:  every field at offset 0
+ *   align(R) = max(1, every placement alignment, R.align_attr)
+ *   size(R)  = (struct: end of the last field; union: the largest field
+ *       size) rounded up to align(R)
+ *   an anonymous member is a nameless record laid out on its own (NOT
+ *       packed even inside a packed record: C does not propagate the
+ *       attribute; gen_layout confirms it) and placed like any field
+ *   a record with no field is never laid out (E0321, sema)
+ *   enums: the base's size and alignment; fn: 8 / 8; bool 1 / 1; slices
+ *   and str 16 / 8; arrays N * size / align of the element (M4).
  */
 #ifndef ARNOLDC_SEMA_TYPES_H
 #define ARNOLDC_SEMA_TYPES_H
@@ -164,10 +219,96 @@ typedef struct Type {
                             quals == 0; every Type has it set) */
     const struct Type *elem;   /* TY_PTR: the pointee (maybe qualified, maybe
                             void); TY_ARRAY / TY_SLICE: the element; NULL
-                            otherwise (TY_STR included) */
+                            otherwise (TY_STR included). M5: TY_ENUM: the
+                            base integer type; TY_FN: the result type */
     uint64_t count;      /* TY_ARRAY: N >= 1; 0 otherwise */
-    /* M5: fields, params, ... */
+    /* M5 */
+    struct RecordInfo *rec;    /* TY_STRUCT / TY_UNION: fields and layout
+                            (shared by the qualified versions); NULL
+                            otherwise. Mutable only through the
+                            type_record_* functions below. */
+    struct EnumInfo *enm;      /* TY_ENUM: members; NULL otherwise */
+    const struct Type *const *params; /* TY_FN: nparams parameter types */
+    uint32_t nparams;
 } Type;
+
+/* ---- M5: records ------------------------------------------------------------ */
+
+/* One member of a record. */
+typedef struct Field {
+    StrId name;          /* NULL: an anonymous member */
+    const Type *type;    /* an UNQUALIFIED value type (sema: E0340 for a
+                            qualifier, E0307 void, E0322 an opaque record);
+                            an anonymous member: its nameless record */
+    uint64_t offset;     /* [layout] from the start of the record that
+                            DIRECTLY contains this field (0 in a union) */
+    uint32_t align;      /* [layout] its placement alignment (LAYOUT
+                            CONTRACT above) */
+    uint32_t align_attr; /* @align(n) written on the field, 0: none */
+    uint32_t index;      /* position in RecordInfo.fields */
+    Span span;           /* the field name (anonymous: the opener phrase) */
+    const Type *record;  /* the record that directly contains it */
+} Field;
+
+/* A field reachable from a record without a dot: a direct named field, or
+ * (recursively) a field of an anonymous member. */
+typedef struct FieldHit {
+    const Field *field;  /* the leaf field (never anonymous) */
+    uint64_t offset;     /* from the start of the record looked in */
+    uint32_t depth;      /* anonymous members crossed (0: a direct field) */
+} FieldHit;
+
+typedef enum RecordState {
+    REC_DECLARED,        /* created; fields not set */
+    REC_FIELDS,          /* type_record_set_fields done; not laid out */
+    REC_VISITING,        /* sema's by-value cycle walk is inside it (free for
+                            sema to use; types.c never sets it) */
+    REC_COMPLETE,        /* laid out: size, align, offsets, by_name valid */
+    REC_ERROR            /* layout failed or the declaration is invalid
+                            (E0320 / E0321 / E0330 / E0215 reported): sema
+                            treats values of it as poison */
+} RecordState;
+
+typedef struct RecordInfo {
+    StrId name;          /* NULL: an anonymous member's record */
+    bool is_union;       /* TY_UNION */
+    bool opaque;         /* I'M A FRIEND OF SARAH CONNOR ...: never complete */
+    bool packed;         /* @packed */
+    uint32_t align_attr; /* @align(n) on the record, 0: none */
+    Field *fields;       /* nfields entries, declaration order */
+    uint32_t nfields;
+    RecordState state;
+    const Type *parent;  /* anonymous member: the record containing it */
+    Span span;           /* the declared name (anonymous: the opener phrase) */
+    const struct RecordDecl *decl; /* its AST declaration (sema sets it) */
+    /* [layout] */
+    FieldHit *flat;      /* every FieldHit in declaration order, anonymous
+                            members expanded in place */
+    uint32_t nflat;
+    Map by_name;         /* StrId -> FieldHit* (into flat) */
+} RecordInfo;
+
+/* ---- M5: enums -------------------------------------------------------------- */
+
+typedef struct EnumMemberInfo {
+    StrId name;
+    uint64_t bits;       /* the value at the base type (ExprConst.bits form) */
+    Span span;           /* the member name at its declaration */
+} EnumMemberInfo;
+
+typedef struct EnumInfo {
+    StrId name;
+    EnumMemberInfo *members; /* nmembers entries, declaration order */
+    uint32_t nmembers;
+    bool complete;       /* type_enum_set_members done */
+    Span span;
+    const struct EnumDecl *decl; /* its AST declaration (sema sets it) */
+    Map by_name;         /* StrId -> (uintptr_t)(index + 1) */
+} EnumInfo;
+
+/* M5: hard limit of @align(n) (E0342; MAX_ANON_DEPTH is the parser's, in
+ * parse_expr.h). */
+#define TYPE_MAX_ALIGN 4096u
 
 typedef struct TypeTable {
     Type scalars[TY_SCALAR_COUNT]; /* indexed by kind */
@@ -227,6 +368,67 @@ const Type *type_from_spelling(struct Compiler *c, const char *spelling);
  * parser (TypeExpr.name), so this is the only lookup sema needs. */
 const Type *type_lookup(const TypeTable *tt, StrId name);
 
+/* ---- M5 constructors (types.c) ------------------------------------------------
+ * Records and enums are NOMINAL: every call creates a new Type (fresh id). */
+
+/* A new record of kind TY_STRUCT or TY_UNION, state REC_DECLARED, size 0.
+ * name NULL for an anonymous member's record (then `parent` names the
+ * enclosing record for messages); opaque records stay incomplete forever.
+ * Type.name is `name`, or "struct <anonymous in P>" / "union <anonymous in
+ * P>" for an anonymous one. */
+Type *type_record_new(struct Compiler *c, TypeKind kind, StrId name, bool opaque, const Type *parent, Span span);
+/* Give rec its fields (an arena array of n Fields with name, type, span and
+ * align_attr filled in; index and record are set here) and its record
+ * attributes. state -> REC_FIELDS. n may be 0 (sema reports E0321 and never
+ * lays it out). */
+void type_record_set_fields(Type *rec, Field *fields, uint32_t n, bool packed, uint32_t align_attr);
+
+typedef enum LayoutResult {
+    LAYOUT_OK,           /* state REC_COMPLETE */
+    LAYOUT_EMPTY,        /* no field (E0321) */
+    LAYOUT_INCOMPLETE,   /* a field type has size 0 (an incomplete record: a
+                            sema ordering bug, or an opaque record: E0322) */
+    LAYOUT_TOO_LARGE,    /* size beyond TYPE_MAX_OBJECT_SIZE (E0330) */
+    LAYOUT_DUP_FIELD     /* two fields reachable without a dot have one name
+                            (E0215; *dup_first / *dup_second say which) */
+} LayoutResult;
+/* Compute offsets, size, align, flat and by_name per the LAYOUT CONTRACT
+ * (lays out anonymous member records first: their nesting is bounded by
+ * MAX_ANON_DEPTH, so the recursion is too). Precondition: every NAMED field
+ * type is complete (records in it laid out: sema's order). On failure the
+ * state is REC_ERROR. dup_first / dup_second may be NULL. */
+LayoutResult type_record_layout(struct Compiler *c, Type *rec, const Field **dup_first, const Field **dup_second);
+/* The field `name` reachable from record rec without a dot (anonymous
+ * members included), or NULL; requires REC_COMPLETE. */
+const FieldHit *type_record_lookup(const Type *rec, StrId name);
+
+/* A new enum with base integer type `base` (i8 ... usize), no members yet. */
+Type *type_enum_new(struct Compiler *c, StrId name, const Type *base, Span span);
+/* Give it its members (arena array, values folded by sema). Builds by_name
+ * keeping the FIRST of duplicate names (sema reports E0216). */
+void type_enum_set_members(Type *e, EnumMemberInfo *members, uint32_t n);
+/* M5: an enum's base type, set after every type name is known (sema: a
+ * base written through typedefs declared later); before its members. */
+void type_enum_set_base(Type *e, const Type *base);
+/* The member `name` of enum e (index in *index, may be NULL), or NULL. */
+const EnumMemberInfo *type_enum_lookup(const Type *e, StrId name, uint32_t *index);
+
+/* fn(params...) result, hash-consed: equal parameter and result types give
+ * the same Type. params are unqualified value types (records by value,
+ * incomplete ones included); result any of those or void. NULL if a
+ * pointer argument is NULL. */
+const Type *type_fn(struct Compiler *c, const Type *const *params, uint32_t nparams, const Type *result);
+
+/* "Name (aka T)" for a typedef name and its target (messages, §7); just T
+ * when alias is NULL. Arena string. */
+const char *type_name_aka(struct Compiler *c, StrId alias, const Type *t);
+
+/* M5 test and tool hook: type_from_spelling extended with "fn(A, B) R"
+ * (", " between parameters, exactly as type_name prints) and with user type
+ * names looked up in `user` (StrId -> const Type*; may be NULL). Used by
+ * test_conv.c with the conv.h fixtures (conv_ref_fixtures). */
+const Type *type_from_spelling_in(struct Compiler *c, const char *spelling, const Map *user);
+
 /* ---- queries (all accept NULL and return false / 0) ------------------------ */
 static inline bool type_is_bool(const Type *t) { return t && t->kind == TY_BOOL; }
 static inline bool type_is_signed(const Type *t) { return t && t->kind >= TY_I8 && t->kind <= TY_ISIZE; }
@@ -253,9 +455,23 @@ static inline bool type_is_str(const Type *t) { return t && t->kind == TY_STR; }
 static inline bool type_is_void_ptr(const Type *t) {
     return type_is_ptr(t) && t->elem && type_unqual(t->elem)->kind == TY_VOID;
 }
-/* Values passed and copied as C structs: [N]T, []T, str. */
+/* Values passed and copied as C structs: [N]T, []T, str; M5: records. */
 static inline bool type_is_aggregate(const Type *t) {
-    return t && (t->kind == TY_ARRAY || t->kind == TY_SLICE || t->kind == TY_STR);
+    return t && (t->kind == TY_ARRAY || t->kind == TY_SLICE || t->kind == TY_STR || t->kind == TY_STRUCT ||
+                 t->kind == TY_UNION);
+}
+/* ---- M5 queries ---- */
+static inline bool type_is_record(const Type *t) { return t && (t->kind == TY_STRUCT || t->kind == TY_UNION); }
+static inline bool type_is_struct(const Type *t) { return t && t->kind == TY_STRUCT; }
+static inline bool type_is_union(const Type *t) { return t && t->kind == TY_UNION; }
+static inline bool type_is_enum(const Type *t) { return t && t->kind == TY_ENUM; }
+static inline bool type_is_fn(const Type *t) { return t && t->kind == TY_FN; }
+static inline bool type_is_opaque(const Type *t) { return type_is_record(t) && t->rec && t->rec->opaque; }
+/* The base integer type of an enum, else NULL. */
+static inline const Type *type_enum_base(const Type *t) { return type_is_enum(t) ? t->elem : NULL; }
+/* A complete record (laid out). */
+static inline bool type_record_complete(const Type *t) {
+    return type_is_record(t) && t->rec && t->rec->state == REC_COMPLETE;
 }
 /* The pointee of a pointer (maybe qualified), else NULL. */
 static inline const Type *type_pointee(const Type *t) { return type_is_ptr(t) ? t->elem : NULL; }
@@ -264,10 +480,13 @@ static inline const Type *type_elem(const Type *t) {
     return t && (t->kind == TY_ARRAY || t->kind == TY_SLICE) ? t->elem : NULL;
 }
 /* A concrete value type: not void, not a pseudo type (bool, integers,
- * floats, pointers, arrays, slices, str; qualified or not). */
+ * floats, pointers, arrays, slices, str; qualified or not). M5: also
+ * records, enums and fn types, but NOT an opaque record (it has no values:
+ * E0322). An incomplete non-opaque record (during sema's ordering) still
+ * counts; use type_record_complete where the size matters. */
 static inline bool type_is_value(const Type *t) {
     const Type *u = type_unqual(t);
-    return u && u->kind != TY_VOID && (u->kind < TY_UNTYPED_INT || u->kind > TY_POISON);
+    return u && u->kind != TY_VOID && (u->kind < TY_UNTYPED_INT || u->kind > TY_POISON) && !type_is_opaque(u);
 }
 static inline bool type_is_poison(const Type *t) { return t && t->kind == TY_POISON; }
 /* bool, a concrete integer type, or an untyped int/bool constant (M2
@@ -324,8 +543,9 @@ uint64_t intconst_bits(IntConst v, const Type *t);
  * ExprConst.bits form). */
 uint64_t type_wrap_bits(const Type *t, uint64_t bits);
 
-/* ---- function signatures (M3; internal: NOT a user-visible fn type, which
- * arrives with function values in M5) ------------------------------------------
+/* ---- function signatures (M3; internal. M5: the user-visible fn type of a
+ * function is type_fn(c, sig->params (unqualified), sig->nparams, sig->ret),
+ * which sema stores in FuncSig.fn_type) ------------------------------------------
  * Built by sema's collection pass for every DECL_FUNC (and for main) after
  * its header types are resolved, and hung on Symbol.sig (SYM_FUNC) and
  * FuncDecl.sig. Arena-allocated, never hash-consed (no type equality on
@@ -345,6 +565,9 @@ typedef struct FuncSig {
                                    with W0502; any other function returning
                                    a value gets E0501 instead. Main without a
                                    GIVE THESE PEOPLE AIR line is legacy too. */
+    const Type *fn_type;        /* M5 [sema]: the TY_FN of this function's
+                                   values (parameter types unqualified); NULL
+                                   for main (never a value) */
 } FuncSig;
 
 /* "i32", "bool", "untyped integer constant", ... (for messages: callers add

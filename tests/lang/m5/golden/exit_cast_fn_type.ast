@@ -1,0 +1,9 @@
+(module "exit_cast_fn_type.arnoldc"
+  (func @5:1 show (params (n (type i32))) (returns (type void)) compact
+    (print @6:5 (string "show ") (name n)))
+  (main @9:1
+    (decl @10:1 x (ptr (type void)) (cast (ptr (type void)) (name show)))
+    (decl @11:1 f (fn ((type i32)) (type void)) (cast (fn ((type i32)) (type void)) (name x)))
+    (call-stmt @12:1 (call paren (name f) (int 42)))
+    (call-stmt @13:1 (call paren (paren (cast (fn ((type i32)) (type void)) (name x))) (int 7)))
+    (print @14:1 (binary eq (name f) (name show)))))

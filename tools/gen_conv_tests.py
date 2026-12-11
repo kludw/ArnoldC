@@ -125,8 +125,18 @@ plus truthiness_ptr.arnoldc (pointers in every condition and logical
 operand, null false) and truthiness_err_aggregate.arnoldc (arrays, slices
 and str there: E0306 / E0303).
 
+M5 (enums, fn types, records) writes tests/lang/m5/conv/*.arnoldc from the
+M5 rows of the same table (the rows naming the conv.h "M5 FIXTURES" Mood,
+Hue, Point, Pair, Bits, Handle or a fn type; they come last, so the M4 row
+numbers do not move). Each program starts with the fixture declarations,
+FIXTURE_SOURCE below, which must equal conv_ref_fixture_source() in
+src/sema/conv.c. Cells 'K' (enum -> integer), 'M' (integer -> enum),
+'F' (fn -> *void) and 'G' (*void -> fn) are cast-only; see the "M5" block
+below for the contexts of each cell and the extra truthiness and operator
+files.
+
 The output is committed; rerun after changing the matrix:
-    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/, m3/conv/, m4/conv/
+    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/ ... m5/conv/
     python3 tools/gen_conv_tests.py --check    # verify the committed files match
 The script also parses the table in src/sema/conv.c and stops if it disagrees
 with the rules here. Only the standard library is used.
@@ -142,6 +152,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO, "tests", "lang", "m2", "conv")
 OUT_DIR_M3 = os.path.join(REPO, "tests", "lang", "m3", "conv")
 OUT_DIR_M4 = os.path.join(REPO, "tests", "lang", "m4", "conv")
+OUT_DIR_M5 = os.path.join(REPO, "tests", "lang", "m5", "conv")
 CONV_C = os.path.join(REPO, "src", "sema", "conv.c")
 
 # name: (bits, signed, (min_bits, max_bits) for the implicit rules)
@@ -1068,8 +1079,22 @@ def m3_files():
 REF_ROW_RE = re.compile(r'^\s*\{\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*\'(.)\'\s*\}\s*,\s*$')
 
 
-def parse_ref_rows():
-    """conv_ref_rows of src/sema/conv.c (line format documented there)."""
+# M5 fixture type names (src/sema/conv.h "M5 FIXTURES"; their ArnoldC
+# declarations are conv_ref_fixture_source() in src/sema/conv.c). Rows that
+# name one, or a function type `fn(...) R`, are M5 rows.
+FIXTURES = ("Mood", "Hue", "Point", "Pair", "Bits", "Handle")
+FIXTURE_RE = re.compile(r"\b(%s)\b" % "|".join(FIXTURES))
+
+
+def uses_fixtures(frm, to):
+    return bool(FIXTURE_RE.search(frm) or FIXTURE_RE.search(to) or "fn(" in frm or "fn(" in to)
+
+
+def parse_ref_rows(include_m5=False):
+    """conv_ref_rows of src/sema/conv.c (line format documented there). The
+    M5 rows over the fixture types (enums, fn types, records) are left out
+    unless include_m5 (m4_files numbers every row and skips them; m5_files
+    writes their programs into tests/lang/m5/conv)."""
     try:
         with open(CONV_C, encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -1084,7 +1109,7 @@ def parse_ref_rows():
             break
         if inside:
             m = REF_ROW_RE.match(line)
-            if m:
+            if m and (include_m5 or not uses_fixtures(m.group(1), m.group(2))):
                 rows.append((m.group(1), m.group(2), m.group(3)))
     return rows
 
@@ -1149,7 +1174,22 @@ def parse_ref_type(s):
             j = s.index("]", i)
             inner, iq, i2 = build(j + 1)
             return ("arr", int(s[i + 1:j]), inner), frozenset(quals), i2
-        name = re.match(r"[a-z_0-9]+", s[i:]).group(0)
+        if s.startswith("fn(", i):
+            # M5: fn(A, B) R (", " between parameters, as type_name prints)
+            i += 3
+            params = []
+            while not s.startswith(")", i):
+                if params:
+                    assert s.startswith(", ", i), s
+                    i += 2
+                pt, pq, i = build(i)
+                params.append(pt)
+            assert s.startswith(") ", i), s
+            res, rq, i = build(i + 2)
+            return ("fn", tuple(params), res), frozenset(quals), i
+        name = re.match(r"[A-Za-z_0-9]+", s[i:]).group(0)
+        if name in FIXTURE_KINDS:
+            return (FIXTURE_KINDS[name], name), frozenset(quals), i + len(name)
         return (("str",) if name == "str" else ("scalar", name)), frozenset(quals), i + len(name)
 
     t, q, i = build(0)
@@ -1161,13 +1201,15 @@ def ref_cell(frm, to):
     """conv.h "M4 REFERENCE CONVERSIONS", recomputed independently."""
     a, _ = parse_ref_type(frm)
     b, _ = parse_ref_type(to)
-    refs = ("ptr", "arr", "slice", "str", "lit", "zero")
+    refs = ("ptr", "arr", "slice", "str", "lit", "zero") + M5_KINDS
     if a[0] not in refs and b[0] not in refs:
         return None
     if a == b:
         return "="
     if a[0] == "zero":
-        return "Z" if b != ("scalar", "void") else "-"
+        return "Z" if b != ("scalar", "void") and b[0] != "opaque" else "-"
+    if a[0] in M5_KINDS or b[0] in M5_KINDS:
+        return ref_cell_m5(a, b)
     if a[0] == "lit":
         if b[0] == "str":
             return "L"
@@ -1209,6 +1251,9 @@ def is_const_top(t):
 
 
 def slug(t):
+    if "fn(" in t:
+        # M5: fn(A, B) R -> fn_A_B_R (fn() void -> fn_void)
+        t = t.replace("fn() ", "fn_").replace("fn(", "fn_").replace(", ", "_").replace(") ", "_")
     for a, b in (("string literal", "lit"), ("@PLAIN ZERO", "zero"), ("untyped integer constant", "untyped_int"),
                  ("const ", "const_"), ("volatile ", "volatile_"), ("*", "p"), ("[]", "s")):
         t = t.replace(a, b)
@@ -1489,11 +1534,13 @@ def truthiness_err_aggregate():
 
 
 def m4_files():
-    rows = parse_ref_rows()
+    rows = parse_ref_rows(include_m5=True)
     if not rows:
         sys.exit("gen_conv_tests: cannot read conv_ref_rows from %s" % CONV_C)
     files = {}
     for idx, (frm, to, c) in enumerate(rows, 1):
+        if uses_fixtures(frm, to):
+            continue  # M5 rows: m5_files (the table lists them last, so M4 numbers are unchanged)
         mine = ref_cell(frm, to)
         if mine != c:
             sys.exit("gen_conv_tests: conv_ref_rows row %d %s -> %s is '%s' in src/sema/conv.c, the script's"
@@ -1510,6 +1557,470 @@ def m4_files():
     files["truthiness_ptr.arnoldc"] = truthiness_ptr()
     files["truthiness_err_aggregate.arnoldc"] = truthiness_err_aggregate()
     return {k: v.text() for k, v in files.items()}
+
+
+# ---- M5: user types (conv.h "M5 USER-TYPE CONVERSIONS") ----------------------
+#
+# The M5 rows of conv_ref_rows name the fixture types of conv.h "M5 FIXTURES"
+# (Mood: u8 {CALM = 0, ANGRY = 10}, Hue {RED, GREEN}, Point / Pair {x, y: i32},
+# Bits union {f: f32, u: u32}, opaque Handle) and fn types. Every program
+# starts with conv_ref_fixture_source() (FIXTURE_SOURCE below, checked
+# against src/sema/conv.c) and is written to tests/lang/m5/conv/ as
+#   ref_NN_<from>_to_<to>_ok.arnoldc / _err.arnoldc   (NN: the row number in
+#                                 the whole table, as for M4)
+# with the same contexts as M4: '=' and 'Z' are implicit (initialiser,
+# assignment, argument, return value, cast); 'K' (enum -> integer), 'M'
+# (integer / untyped constant -> enum), 'F' (fn -> *void / *const void) and
+# 'G' (*void / *const void -> fn) are casts only (implicitly E0302 / E0318);
+# '-' is E0302 / E0318 / E0304. The closest failing use of an identity cell
+# is the M4 one (assignment to a const object, E0325) plus the operator
+# rules of conv.h "M5 OPERATOR TYPING" for that kind (enum arithmetic E0303,
+# record comparison E0336, fn ordering E0336); of an untyped constant cast
+# to an enum, a constant outside the enum's base type (E0310); every use of
+# the opaque Handle by value is E0322. Plus, once:
+#   truthiness_fn.arnoldc          fn values in every condition and logical
+#                                  operand (null is false)
+#   truthiness_err_user.arnoldc    enums, records and unions there (E0306 /
+#                                  E0303)
+#   operand_user.arnoldc           comparisons between values of one enum,
+#                                  == / != between fn values and @PLAIN ZERO
+#   operand_err_user.arnoldc       every other operator on enums, fn values,
+#                                  records and unions (E0313 / E0303 /
+#                                  E0336 / E0327)
+
+FIXTURE_KINDS = {"Mood": "enum", "Hue": "enum", "Point": "rec", "Pair": "rec", "Bits": "rec", "Handle": "opaque"}
+M5_KINDS = ("enum", "rec", "opaque", "fn")
+
+FIXTURE_SOURCE = [
+    "CRUSH YOUR ENEMIES Mood: u8",
+    "    CALM",
+    "    ANGRY YOU SET US UP 10",
+    "HEAR THE LAMENTATION OF THEIR WOMEN",
+    "CRUSH YOUR ENEMIES Hue",
+    "    RED",
+    "    GREEN",
+    "HEAR THE LAMENTATION OF THEIR WOMEN",
+    "I'M A CYBERNETIC ORGANISM Point",
+    "    HEY CHRISTMAS TREE x: i32",
+    "    HEY CHRISTMAS TREE y: i32",
+    "LIVING TISSUE OVER A METAL ENDOSKELETON",
+    "I'M A CYBERNETIC ORGANISM Pair",
+    "    HEY CHRISTMAS TREE x: i32",
+    "    HEY CHRISTMAS TREE y: i32",
+    "LIVING TISSUE OVER A METAL ENDOSKELETON",
+    "WE'RE TWINS Bits",
+    "    HEY CHRISTMAS TREE f: f32",
+    "    HEY CHRISTMAS TREE u: u32",
+    "SEPARATED AT BIRTH",
+    "I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle",
+]
+
+
+def check_fixture_source():
+    """FIXTURE_SOURCE must be conv_ref_fixture_source() of src/sema/conv.c."""
+    try:
+        with open(CONV_C, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        sys.exit("gen_conv_tests: cannot read %s" % CONV_C)
+    m = re.search(r"const char \*conv_ref_fixture_source\(void\) \{\s*return((?:\s*\"(?:[^\"\\]|\\.)*\")+);", text)
+    if not m:
+        sys.exit("gen_conv_tests: cannot find conv_ref_fixture_source() in %s" % CONV_C)
+    src = "".join(re.findall(r"\"((?:[^\"\\]|\\.)*)\"", m.group(1))).replace("\\n", "\n").replace("\\'", "'")
+    if src != "".join(l + "\n" for l in FIXTURE_SOURCE):
+        sys.exit("gen_conv_tests: conv_ref_fixture_source() in src/sema/conv.c differs from FIXTURE_SOURCE here")
+
+
+def ref_cell_m5(a, b):
+    """conv.h "M5 USER-TYPE CONVERSIONS", recomputed independently (top-level
+    kinds; '=' and 'Z' are decided by ref_cell first)."""
+    def is_int(t):
+        return t[0] == "scalar" and t[1] in INTS
+
+    def is_void_ptr(t):
+        return t[0] == "ptr" and t[2] == ("scalar", "void")
+
+    if a[0] == "enum":
+        return "K" if is_int(b) else "-"
+    if b[0] == "enum":
+        return "M" if is_int(a) or a[0] == "uint" else "-"
+    if a[0] == "fn":
+        return "F" if is_void_ptr(b) else "-"
+    if b[0] == "fn":
+        return "G" if is_void_ptr(a) else "-"
+    return "-"
+
+
+FN_A = ["LISTEN TO ME VERY CAREFULLY fn_a(v: i32)", "    TALK TO THE HAND \"fn_a \", v", "HASTA LA VISTA, BABY"]
+FN_B = ["LISTEN TO ME VERY CAREFULLY fn_b()", "    TALK TO THE HAND \"fn_b\"", "HASTA LA VISTA, BABY"]
+FN_C = ["LISTEN TO ME VERY CAREFULLY fn_c(p: Point, b: *Bits) GIVE THESE PEOPLE AIR Point", "    I'LL BE BACK p",
+        "HASTA LA VISTA, BABY"]
+FN_HELPERS = (("fn_a", FN_A), ("fn_b", FN_B), ("fn_c", FN_C))
+VOID_FN_A = "I'M A COP YOU IDIOT(*void, fn_a)"
+
+# from spelling -> (setup lines, source expression, address or fn name or None)
+M5_SOURCES = {
+    "Mood": (["HEY CHRISTMAS TREE src: Mood YOU SET US UP Mood.ANGRY"], "src", None),
+    "Hue": (["HEY CHRISTMAS TREE src: Hue YOU SET US UP Hue.GREEN"], "src", None),
+    "u8": (["HEY CHRISTMAS TREE src: u8 YOU SET US UP 10"], "src", None),
+    "i64": (["HEY CHRISTMAS TREE src: i64 YOU SET US UP 10"], "src", None),
+    "untyped integer constant": ([], "10", None),
+    "bool": (["HEY CHRISTMAS TREE src: bool YOU SET US UP @NO PROBLEMO"], "src", None),
+    "f64": (["HEY CHRISTMAS TREE src: f64 YOU SET US UP 1.5"], "src", None),
+    "@PLAIN ZERO": ([], "@PLAIN ZERO", None),
+    "*Mood": (["HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY", "HEY CHRISTMAS TREE src: *Mood YOU SET US UP &m"],
+              "src", "&m"),
+    "fn(i32) void": (["HEY CHRISTMAS TREE src: fn(i32) void YOU SET US UP fn_a"], "src", "fn_a"),
+    "fn() void": (["HEY CHRISTMAS TREE src: fn() void YOU SET US UP fn_b"], "src", "fn_b"),
+    "fn(Point, *Bits) Point": (["HEY CHRISTMAS TREE src: fn(Point, *Bits) Point YOU SET US UP fn_c"], "src", "fn_c"),
+    "*void": (["HEY CHRISTMAS TREE src: *void YOU SET US UP " + VOID_FN_A], "src", VOID_FN_A),
+    "*const void": (["HEY CHRISTMAS TREE src: *const void YOU SET US UP I'M A COP YOU IDIOT(*const void, fn_a)"], "src",
+                    VOID_FN_A),
+    "*i32": ([X_DECL, "HEY CHRISTMAS TREE src: *i32 YOU SET US UP &x"], "src", "&x"),
+    "usize": ([X_DECL, "HEY CHRISTMAS TREE src: usize YOU SET US UP I'M A COP YOU IDIOT(usize, &x)"], "src", "&x"),
+    "Point": (["HEY CHRISTMAS TREE src: Point YOU SET US UP Point{x: 3, y: 4}"], "src", None),
+    "Bits": (["HEY CHRISTMAS TREE src: Bits YOU SET US UP Bits{u: 1065353216}"], "src", None),
+    "const Point": (["HEY CHRISTMAS TREE src: const Point YOU SET US UP Point{x: 3, y: 4}"], "src", None),
+    "*Point": (["HEY CHRISTMAS TREE pt: Point YOU SET US UP Point{x: 3, y: 4}",
+                "HEY CHRISTMAS TREE src: *Point YOU SET US UP &pt"], "src", "&pt"),
+    "*Handle": ([X_DECL, "HEY CHRISTMAS TREE src: *Handle YOU SET US UP I'M A COP YOU IDIOT(*Handle, &x)"], "src", "&x"),
+}
+
+M5_IMPLICIT = IMPLICIT_REF
+M5_CAST = CAST_REF + "KMFG"
+
+
+def m5_observe(frm, to, d):
+    """(print arguments, expected text) observing the converted value d."""
+    t = strip_top(to)
+    tt, _ = parse_ref_type(t)
+    _, src, addr = M5_SOURCES[frm]
+    zero = frm == "@PLAIN ZERO"
+    if tt[0] == "enum":
+        # printing an enum prints its integer value (decision (d))
+        return d, "0" if zero else "10"
+    if tt[0] == "scalar":
+        return d, "10" if frm == "Mood" else "1"
+    if tt[0] == "fn":
+        if zero:
+            return "%s == @PLAIN ZERO" % d, "1"
+        fn = addr if addr and addr.startswith("fn_") else "fn_a"
+        return "%s == %s" % (d, fn), "1"
+    if tt[0] == "ptr":
+        if zero:
+            return "%s == @PLAIN ZERO" % d, "1"
+        a = VOID_FN_A if addr and addr.startswith("fn_") else addr
+        return "I'M A COP YOU IDIOT(usize, %s) == I'M A COP YOU IDIOT(usize, %s)" % (d, a), "1"
+    if tt == ("rec", "Bits"):
+        return "%s.u" % d, "0" if zero else "1065353216"
+    if tt[0] == "rec":
+        return "%s.x, \" \", %s.y" % (d, d), "0 0" if zero else "3 4"
+    raise SystemExit("gen_conv_tests: no M5 observation for %s -> %s" % (frm, to))
+
+
+def m5_prog(idx, frm, to, cell, ok):
+    kind = "every context it allows" if ok else "every context it forbids"
+    title = ["M5 reference conversion row %d of src/sema/conv.c: %s -> %s, cell '%s' (conv.h" % (idx, frm, to, cell),
+             "\"M5 USER-TYPE CONVERSIONS\"): %s. The fixture types come first" % kind,
+             "(conv_ref_fixture_source)."]
+    p = Prog(title, flags=None if ok else "--error-limit=0")
+    p.helpers = []
+    for line in FIXTURE_SOURCE:
+        p.add(line)
+    p.add("")
+    p.add("IT'S SHOWTIME")
+    for line in M5_SOURCES[frm][0]:
+        p.add(line)
+    return p
+
+
+def m5_finish(p):
+    p.add("YOU HAVE BEEN TERMINATED")
+    for h in p.helpers:
+        p.add("")
+        for line in h:
+            p.add(line)
+    text = "".join(p.lines)
+    for name, h in FN_HELPERS:
+        if re.search(r"\b%s\b" % name, text):
+            p.add("")
+            for line in h:
+                p.add(line)
+
+
+def m5_ok(idx, frm, to, cell):
+    _, src, _ = M5_SOURCES[frm]
+    t = strip_top(to)
+    implicit_ok = cell in M5_IMPLICIT
+    if not implicit_ok and cell not in M5_CAST:
+        return None
+    p = m5_prog(idx, frm, to, cell, True)
+    if implicit_ok:
+        p.add("HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        args, want = m5_observe(frm, to, "d_init")
+        p.add("TALK TO THE HAND \"init \", %s" % args)
+        p.out.append("init " + want)
+        if cell == "=" and t == "fn(i32) void":
+            p.add("DO IT NOW d_init(7)")
+            p.out.append("fn_a 7")
+        if not is_const_top(to):
+            p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+            p.add("GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+            args, want = m5_observe(frm, to, "d_assign")
+            p.add("TALK TO THE HAND \"assign \", %s" % args)
+            p.out.append("assign " + want)
+        p.add("HEY CHRISTMAS TREE d_arg: %s YOU SET US UP pass(%s)" % (t, src))
+        args, want = m5_observe(frm, to, "d_arg")
+        p.add("TALK TO THE HAND \"argument \", %s" % args)
+        p.out.append("argument " + want)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY pass(v: %s) GIVE THESE PEOPLE AIR %s" % (to, t),
+                          "    I'LL BE BACK v", "HASTA LA VISTA, BABY"])
+        if M5_SOURCES[frm][0] == []:
+            p.add("HEY CHRISTMAS TREE d_ret: %s YOU SET US UP give()" % t)
+            args, want = m5_observe(frm, to, "d_ret")
+            p.add("TALK TO THE HAND \"return \", %s" % args)
+            p.out.append("return " + want)
+            p.helpers.append(["LISTEN TO ME VERY CAREFULLY give() GIVE THESE PEOPLE AIR %s" % t,
+                              "    I'LL BE BACK %s" % src, "HASTA LA VISTA, BABY"])
+    if cell in M5_CAST:
+        p.add("HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (t, t, src))
+        args, want = m5_observe(frm, to, "d_cast")
+        p.add("TALK TO THE HAND \"cast \", %s" % args)
+        p.out.append("cast " + want)
+        if cell == "G":
+            # the round trip calls the original function
+            p.add("DO IT NOW d_cast(5)")
+            p.out.append("fn_a 5")
+    m5_finish(p)
+    return p
+
+
+def m5_err(idx, frm, to, cell):
+    _, src, addr = M5_SOURCES[frm]
+    t = strip_top(to)
+    tt, _ = parse_ref_type(t)
+    ft, _ = parse_ref_type(strip_top(frm))
+    p = m5_prog(idx, frm, to, cell, False)
+
+    def expect(code, line):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+
+    if tt[0] == "opaque":
+        # an opaque record has no values: the declaration is E0322 (one
+        # cause, one error: the initialiser is not checked again)
+        expect("E0322", "HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        m5_finish(p)
+        return p
+    if cell not in M5_IMPLICIT:
+        expect("E0302", "HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        if not is_const_top(to):
+            p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+            expect("E0302", "GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+        expect("E0318", "DO IT NOW take(%s)" % src)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY take(v: %s)" % to, "HASTA LA VISTA, BABY"])
+    if cell not in M5_CAST:
+        expect("E0304", "HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (t, t, src))
+    if cell == "=":
+        p.add("HEY CHRISTMAS TREE d_const: const %s YOU SET US UP %s" % (t, src))
+        expect("E0325", "GET TO THE CHOPPER d_const HERE IS MY INVITATION %s" % src)
+        if ft[0] == "enum":
+            expect("E0303", "TALK TO THE HAND %s GET UP 1" % src)
+        elif ft[0] == "rec":
+            expect("E0336", "TALK TO THE HAND %s == %s" % (src, src))
+        elif ft[0] == "fn":
+            expect("E0336", "TALK TO THE HAND %s YOU HIT LIKE A VEGETARIAN %s" % (src, src))
+    elif cell == "M" and frm == "untyped integer constant":
+        # materialised at the base type (u8) first: must fit (E0310)
+        expect("E0310", "HEY CHRISTMAS TREE d_big: %s YOU SET US UP I'M A COP YOU IDIOT(%s, 300)" % (t, t))
+    elif cell == "Q":
+        p.add("HEY CHRISTMAS TREE d_q: %s YOU SET US UP %s" % (to, src))
+        expect("E0302", "HEY CHRISTMAS TREE d_back: %s YOU SET US UP d_q" % strip_top(frm))
+    elif cell == "V":
+        p.add("HEY CHRISTMAS TREE d_v: %s YOU SET US UP %s" % (to, src))
+        expect("E0327", "TALK TO THE HAND *d_v")
+    elif cell == "O":
+        expect("E0303", "TALK TO THE HAND %s GET UP 1" % src)
+    elif cell == "Z":
+        expect("E0332", "HEY CHRISTMAS TREE d_untyped YOU SET US UP %s" % src)
+    if not p.expects:
+        return None
+    m5_finish(p)
+    return p
+
+
+def m5_fixture_prog(title, flags=None):
+    p = Prog(title, flags=flags)
+    for line in FIXTURE_SOURCE:
+        p.add(line)
+    p.add("")
+    p.add("IT'S SHOWTIME")
+    return p
+
+
+def truthiness_fn():
+    p = m5_fixture_prog(["Function values are conditions and logical operands with C truthiness (conv.h",
+                         "\"M5 TRUTHINESS\"): the null function is false. Every fn kind, in if / else-if /",
+                         "while / ternary conditions and as operands of KNOCK KNOCK, CONSIDER THAT A DIVORCE,",
+                         "NOT TO BE."])
+    kinds = [("fn(i32) void", "fn_a"), ("fn() void", "fn_b"), ("fn(Point, *Bits) Point", "fn_c")]
+    for k, (t, f) in enumerate(kinds):
+        for set_ in (True, False):
+            n = "f%d_%s" % (k, "set" if set_ else "null")
+            p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %s" % (n, t, f if set_ else "@PLAIN ZERO"))
+            b = 1 if set_ else 0
+            tag = "%s %s" % (t, "set" if set_ else "null")
+            p.add("BECAUSE I'M GOING TO SAY PLEASE %s" % n)
+            p.add("TALK TO THE HAND \"if %s\"" % tag)
+            p.add("BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE %s" % n)
+            p.add("TALK TO THE HAND \"else-if %s\"" % tag)
+            p.add("YOU HAVE NO RESPECT FOR LOGIC")
+            p.out.append(("if " if b else "else-if ") + tag)
+            p.add("TALK TO THE HAND \"? %s \", IF IT BLEEDS %s WE CAN KILL IT 1 BULLSHIT 2" % (tag, n))
+            p.out.append("? %s %d" % (tag, 1 if b else 2))
+            p.add("TALK TO THE HAND \"&& %s \", %s KNOCK KNOCK @NO PROBLEMO, \" || \", @I LIED CONSIDER THAT A DIVORCE %s, \" ! \", NOT TO BE %s" % (tag, n, n, n))
+            p.out.append("&& %s %d || %d ! %d" % (tag, b, b, 1 - b))
+            p.add("STICK AROUND %s" % n)
+            p.add("TALK TO THE HAND \"while %s\"" % tag)
+            p.add("GET TO THE CHOPPER %s HERE IS MY INVITATION @PLAIN ZERO" % n)
+            p.add("CHILL")
+            if b:
+                p.out.append("while " + tag)
+    p.add("YOU HAVE BEEN TERMINATED")
+    for _, h in FN_HELPERS:
+        p.add("")
+        for line in h:
+            p.add(line)
+    return p
+
+
+def truthiness_err_user():
+    p = m5_fixture_prog(["Enums, records and unions are not conditions (E0306) nor logical operands (E0303)",
+                         "(conv.h \"M5 TRUTHINESS\": compare an enum with a member instead)."], flags="--error-limit=0")
+    p.add("HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY")
+    p.add("HEY CHRISTMAS TREE pt: Point YOU SET US UP Point{x: 1, y: 2}")
+    p.add("HEY CHRISTMAS TREE b: Bits YOU SET US UP Bits{u: 1}")
+    for n in ("m", "pt", "b"):
+        ln = p.add("BECAUSE I'M GOING TO SAY PLEASE %s" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        p.add("YOU HAVE NO RESPECT FOR LOGIC")
+        ln = p.add("STICK AROUND %s" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        p.add("CHILL")
+        ln = p.add("TALK TO THE HAND IF IT BLEEDS %s WE CAN KILL IT 1 BULLSHIT 2" % n)
+        p.expects.append("// EXPECT-ERROR E0306 @%d" % ln)
+        ln = p.add("TALK TO THE HAND @NO PROBLEMO KNOCK KNOCK %s" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+        ln = p.add("TALK TO THE HAND %s CONSIDER THAT A DIVORCE @I LIED" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+        ln = p.add("TALK TO THE HAND NOT TO BE %s" % n)
+        p.expects.append("// EXPECT-ERROR E0303 @%d" % ln)
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+CMP_OPS = [("==", "YOU ARE NOT YOU YOU ARE ME"), ("!=", "IT'S NOT A TUMOR"), ("<", "YOU HIT LIKE A VEGETARIAN"),
+           ("<=", "I'M AN OBSOLETE DESIGN"), (">", "LET OFF SOME STEAM BENNET"), (">=", "I'M OLD NOT OBSOLETE")]
+
+
+def operand_user():
+    p = m5_fixture_prog(["Operators on user types (conv.h \"M5 OPERATOR TYPING\"): every comparison between two",
+                         "values of ONE enum (ordered by the base values), == / != between two fn values of one",
+                         "fn type and between a fn value and @PLAIN ZERO (either side)."])
+    p.add("HEY CHRISTMAS TREE calm: Mood YOU SET US UP Mood.CALM")
+    p.add("HEY CHRISTMAS TREE angry: Mood YOU SET US UP Mood.ANGRY")
+    pairs = [("calm", "angry", 0, 10), ("angry", "calm", 10, 0), ("angry", "Mood.ANGRY", 10, 10)]
+    for sym, phrase in CMP_OPS:
+        for a, b, va, vb in pairs:
+            r = {"==": va == vb, "!=": va != vb, "<": va < vb, "<=": va <= vb, ">": va > vb, ">=": va >= vb}[sym]
+            p.add("TALK TO THE HAND \"%s %s %s \", %s %s %s, \" \", %s %s %s" % (a, sym, b, a, phrase, b, a, sym, b))
+            p.out.append("%s %s %s %d %d" % (a, sym, b, int(r), int(r)))
+    p.add("HEY CHRISTMAS TREE h: Hue YOU SET US UP Hue.GREEN")
+    p.add("TALK TO THE HAND \"hue \", h > Hue.RED, \" \", h == Hue.GREEN")
+    p.out.append("hue 1 1")
+    p.add("HEY CHRISTMAS TREE fa: fn(i32) void YOU SET US UP fn_a")
+    p.add("HEY CHRISTMAS TREE fz: fn(i32) void")
+    p.add("HEY CHRISTMAS TREE fo: fn(i32) void YOU SET US UP fn_o")
+    for a, b, r in (("fa", "fn_a", 1), ("fa", "fo", 0), ("fz", "@PLAIN ZERO", 1), ("@PLAIN ZERO", "fa", 0),
+                    ("fa", "fa", 1), ("fn_a", "fn_o", 0)):
+        p.add("TALK TO THE HAND \"%s == %s \", %s == %s, \" \", %s YOU ARE NOT YOU YOU ARE ME %s, \" != \", %s != %s, \" \", %s IT'S NOT A TUMOR %s"
+              % (a, b, a, b, a, b, a, b, a, b))
+        p.out.append("%s == %s %d %d != %d %d" % (a, b, r, r, 1 - r, 1 - r))
+    p.add("YOU HAVE BEEN TERMINATED")
+    p.add("")
+    for line in FN_A:
+        p.add(line)
+    p.add("")
+    p.add("LISTEN TO ME VERY CAREFULLY fn_o(v: i32)")
+    p.add("    TALK TO THE HAND \"fn_o \", v")
+    p.add("HASTA LA VISTA, BABY")
+    return p
+
+
+def operand_err_user():
+    p = m5_fixture_prog(["Operators that user types do not have (conv.h \"M5 OPERATOR TYPING\"): an enum next to",
+                         "an integer, an untyped constant or another enum (E0313); arithmetic, bitwise and",
+                         "logical operators on enums (E0303); ordering fn values (E0336), arithmetic on them",
+                         "(E0303) and dereferencing them (E0327); comparing records and unions (E0336) and",
+                         "arithmetic on them (E0303)."], flags="--error-limit=0")
+    p.add("HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY")
+    p.add("HEY CHRISTMAS TREE h: Hue YOU SET US UP Hue.GREEN")
+    p.add("HEY CHRISTMAS TREE u: u8 YOU SET US UP 10")
+    p.add("HEY CHRISTMAS TREE f: fn(i32) void YOU SET US UP fn_a")
+    p.add("HEY CHRISTMAS TREE g: fn(i64) void")
+    p.add("HEY CHRISTMAS TREE pt: Point YOU SET US UP Point{x: 1, y: 2}")
+    p.add("HEY CHRISTMAS TREE pr: Pair YOU SET US UP Pair{x: 1, y: 2}")
+    p.add("HEY CHRISTMAS TREE b: Bits YOU SET US UP Bits{u: 1}")
+    cases = [("E0313", "m == u"), ("E0313", "m == 10"), ("E0313", "10 YOU HIT LIKE A VEGETARIAN m"), ("E0313", "m == h"),
+             ("E0313", "Mood.CALM != Hue.RED"),
+             ("E0303", "m GET UP 1"), ("E0303", "m YOU'RE FIRED m"), ("E0303", "m THEY WERE ALL BAD m"),
+             ("E0303", "m WHAT A HOTHEAD 1"), ("E0303", "GET DOWN m"), ("E0303", "TONIGHT HELL FREEZES OVER m"),
+             ("E0303", "m KNOCK KNOCK @NO PROBLEMO"),
+             ("E0336", "f < f"), ("E0336", "f I'M OLD NOT OBSOLETE fn_a"), ("E0303", "f GET UP 1"),
+             ("E0303", "f GET DOWN f"), ("E0327", "*f"), ("E0313", "f == g"), ("E0313", "f == fn_b"),
+             ("E0336", "pt == pt"), ("E0336", "pt != pt"), ("E0336", "pt < pt"), ("E0336", "b == b"),
+             ("E0336", "pt == pr"), ("E0303", "pt GET UP pt"), ("E0303", "TONIGHT HELL FREEZES OVER b")]
+    for code, e in cases:
+        ln = p.add("TALK TO THE HAND %s" % e)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+    p.add("YOU HAVE BEEN TERMINATED")
+    for _, h in FN_HELPERS[:2]:
+        p.add("")
+        for line in h:
+            p.add(line)
+    return p
+
+
+def m5_files():
+    check_fixture_source()
+    rows = parse_ref_rows(include_m5=True)
+    files = {}
+    seen = 0
+    for idx, (frm, to, c) in enumerate(rows, 1):
+        if not uses_fixtures(frm, to):
+            continue
+        seen += 1
+        mine = ref_cell(frm, to)
+        if mine != c:
+            sys.exit("gen_conv_tests: conv_ref_rows row %d %s -> %s is '%s' in src/sema/conv.c, the script's"
+                     " rules give '%s'" % (idx, frm, to, c, mine))
+        if frm not in M5_SOURCES:
+            sys.exit("gen_conv_tests: no M5 source program for type %r (row %d): extend M5_SOURCES" % (frm, idx))
+        base = "ref_%02d_%s_to_%s" % (idx, slug(frm), slug(to))
+        ok = m5_ok(idx, frm, to, c)
+        if ok:
+            files[base + "_ok.arnoldc"] = ok
+        err = m5_err(idx, frm, to, c)
+        if err:
+            files[base + "_err.arnoldc"] = err
+    if not seen:
+        sys.exit("gen_conv_tests: no M5 rows in conv_ref_rows of %s" % CONV_C)
+    files["truthiness_fn.arnoldc"] = truthiness_fn()
+    files["truthiness_err_user.arnoldc"] = truthiness_err_user()
+    files["operand_user.arnoldc"] = operand_user()
+    files["operand_err_user.arnoldc"] = operand_err_user()
+    return {k: v.text() for k, v in files.items()}
+
 
 def check_rules():
     # the script's rules must reproduce the 13x13 table, and the table must be
@@ -1544,11 +2055,12 @@ def all_files():
     files["cast_err.arnoldc"] = cast_err()
     files["truthiness.arnoldc"] = truthiness()
     files["truthiness_err.arnoldc"] = truthiness_err()
-    return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files(), OUT_DIR_M4: m4_files()}
+    return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files(), OUT_DIR_M4: m4_files(),
+            OUT_DIR_M5: m5_files()}
 
 
 USAGE = """usage: gen_conv_tests.py [--check]
-  (no argument)  (re)write tests/lang/m2/conv/, m3/conv/ and m4/conv/
+  (no argument)  (re)write tests/lang/m2/conv/, m3/conv/, m4/conv/ and m5/conv/
                  (only files whose text changed)
   --check        verify the committed files match; exit 1 if any differ
   -h, --help     show this help"""

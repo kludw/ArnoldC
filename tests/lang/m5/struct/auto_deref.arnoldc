@@ -1,0 +1,32 @@
+// `.` dereferences exactly one pointer level (§4.7, M5 decision (f)), as
+// M4's .len / .ptr do: p.x with p: *T reads and writes through p; with
+// pp: **T it takes (*pp).x. &p.x is the field's address through p, and
+// every way of reaching the field names the same storage.
+I'M A CYBERNETIC ORGANISM Counter
+    HEY CHRISTMAS TREE hits: i32
+    HEY CHRISTMAS TREE label: str
+    HEY CHRISTMAS TREE history: [4]i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE c: Counter YOU SET US UP Counter{label: "kills"}
+HEY CHRISTMAS TREE p: *Counter YOU SET US UP &c
+HEY CHRISTMAS TREE pp: **Counter YOU SET US UP &p
+GET TO THE CHOPPER p.hits HERE IS MY INVITATION 5
+IT'S TURBO TIME (*pp).hits
+GET TO THE CHOPPER (OPEN YOUR MIND pp).hits YOU'RE FIRED 3
+GET TO THE CHOPPER p.history[1] HERE IS MY INVITATION p.hits
+HEY CHRISTMAS TREE ph: *i32 YOU SET US UP &p.hits
+GET TO THE CHOPPER *ph GET DOWN 1
+HEY CHRISTMAS TREE pe: *i32 YOU SET US UP SARAH CONNOR (*pp).history[3]
+GET TO THE CHOPPER *pe HERE IS MY INVITATION 7
+TALK TO THE HAND c.label, ": ", c.hits, " ", (*p).hits, " ", p.hits, " ", (**pp).hits, ", history ", c.history[1], " ", p.history[3]
+TALK TO THE HAND "same storage: ", &c.hits == ph, " ", &p.history[3] == pe, " ", &(*pp).label == &c.label
+TALK TO THE HAND "length of the label through two pointers: ", (*pp).label.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// kills: 17 17 17 17, history 18 7
+// same storage: 1 1 1
+// length of the label through two pointers: 5
+// EXPECT-STDOUT-END

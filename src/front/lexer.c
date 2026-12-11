@@ -133,7 +133,17 @@ enum {
     KW_NWORDS_PUMPING_IRON = 2,
     KW_NWORDS_REMEMBER_IT_FOR_YOU_WHOLESALE = 5,
     KW_NWORDS_YOUVE_JUST_BEEN_ERASED = 4,
-    KW_NWORDS_AT_PLAIN_ZERO = 2
+    KW_NWORDS_AT_PLAIN_ZERO = 2,
+    /* M5 */
+    KW_NWORDS_IM_A_CYBERNETIC_ORGANISM = 4,
+    KW_NWORDS_IM_CYBERNETIC_ORGANISM = 3,
+    KW_NWORDS_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON = 6,
+    KW_NWORDS_WERE_TWINS = 2,
+    KW_NWORDS_SEPARATED_AT_BIRTH = 3,
+    KW_NWORDS_CRUSH_YOUR_ENEMIES = 3,
+    KW_NWORDS_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN = 6,
+    KW_NWORDS_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I = 10,
+    KW_NWORDS_IM_A_FRIEND_OF_SARAH_CONNOR = 6
 };
 
 static const KeywordInfo keyword_table[] = {
@@ -160,6 +170,14 @@ const KeywordInfo *keyword_info(TokenKind k) {
 
 /* A single-word phrase is soft (BULLSHIT, CHILL). */
 bool keyword_is_soft(TokenKind k) { return tk_is_keyword(k) && keyword_entry(k)->nwords == 1; }
+
+bool keyword_word_is_soft(const char *word) {
+    size_t i;
+    if (!word) return false;
+    for (i = 0; i < sizeof keyword_table / sizeof keyword_table[0]; i++)
+        if (keyword_table[i].nwords == 1 && strcmp(keyword_table[i].phrase, word) == 0) return true;
+    return false;
+}
 
 const char *token_kind_name(TokenKind k) {
     switch (k) {

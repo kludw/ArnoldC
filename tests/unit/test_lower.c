@@ -40,6 +40,8 @@
  * float -> integer matrix against a 128-bit reference, and M3 sources run
  * end to end (calls with side effects, counting-loop edges, switch inside
  * every loop kind, floats). The runtime is linked with -lm (fmod).
+ * M4 and M5: see the sections below (M5: records, enums, fn values and
+ * layout, part of it on hand-built LIR, the rest through the front end).
  * The compile-and-run parts are skipped with a note when no cc works.
  */
 #if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
@@ -4245,7 +4247,7 @@ static void test_m4_c_shape(TestState *ts) {
         CHECK(ts, strstr(s, "ar_chk_null(v_p, __FILE__, 4, 44);") != NULL);
         CHECK(ts, strstr(s, "ar_free((void *)(v_t.ptr));") != NULL);
         CHECK(ts, strstr(s, "ar_write_ptr(AR_STREAM_STDOUT, v_h);") != NULL);
-        CHECK(ts, strstr(s, "a_t1 = (int64_t *)ar_alloc(1u, sizeof(int64_t), __FILE__, 10, 42);") != NULL);
+        CHECK(ts, strstr(s, "a_t1 = (int64_t *)ar_alloc(1u, sizeof(int64_t), _Alignof(int64_t), __FILE__, 10, 42);") != NULL);
         CHECK(ts, strstr(s, "ar_write_bytes(AR_STREAM_STDERR, a_sv.ptr, a_sv.len); }") != NULL);
         CHECK(ts, strstr(s, "= {{{(const uint8_t *)\"ab\", 2u}}};") != NULL); /* @tab, its zero element left out */
         CHECK(ts, strstr(s, "static AR_UNUSED ar_str * a_g__4ptab = (((&a_g__3tab)->a) + ((size_t)1ULL));") != NULL);
@@ -4328,6 +4330,1052 @@ static void test_m4_pipeline(TestState *ts, Env *env) {
     test_m4_c_shape(ts);
     for (i = 0; i < sizeof M4_RUNS / sizeof M4_RUNS[0]; i++) m4_run(ts, env, &M4_RUNS[i]);
     test_m4_deep(ts, env);
+}
+
+/* ==== M5: records, unions, enums, function values, layout =========================
+ * (lir.h "M5 LOWERING CONTRACT", emit.h "M5")
+ *   - hand-built LIR (independent of the front end): the four-phase typedef
+ *     section (forward typedefs, enum / fn typedefs, bodies in by-value
+ *     order whatever the creation order, anonymous members inline,
+ *     AR_PACKED / AR_ALIGNED, sizeof / _Alignof / offsetof assertions), C
+ *     lvalue paths for fields (never the address of an @packed member),
+ *     record literals, union literals by an anonymous leaf, zero records,
+ *     fn values in locals, fields, a global dispatch table and a global
+ *     record, fn <-> *void through uintptr_t, fn comparisons and truth
+ *     tests, the null-function check; compiled strictly, run under UBSan;
+ *   - emit_c_type of records, enums and fn types;
+ *   - through the real front end: LIR goldens of the evaluation order of
+ *     field targets (address, its checks, then the right-hand side),
+ *     indirect calls (callee, arguments, check, call) and composite
+ *     literals (source order), in both check modes; runs of records (copy,
+ *     pass, return, nested, arrays of records, heap lists, free of a
+ *     field), @packed / unions / anonymous members / @align, enums
+ *     (CHILL / BULLSHIT members, switch, casts), fn values (dispatch
+ *     tables, fields, call results, typedefs, *void round trips), the
+ *     checked panics (null function call at the `(`, null field access at
+ *     the `.`, before the right-hand side), and a 120-deep chain of records
+ *     nested by value inside a @packed one (iterative paths and type
+ *     ordering). Each runs in both modes; --checked minus `check` lines ==
+ *     --unchecked. */
+
+typedef struct M5H {
+    Compiler c;
+    Arena *a;
+    LProgram *p;
+} M5H;
+
+static StrId m5h_nm(M5H *h, const char *s) { return compiler_intern(&h->c, s, strlen(s)); }
+static const Type *m5h_t(M5H *h, TypeKind k) { return type_scalar(types_get(&h->c), k); }
+
+static Field m5h_field(M5H *h, const char *name, const Type *t, uint32_t align_attr) {
+    Field f;
+    memset(&f, 0, sizeof f);
+    f.name = name ? m5h_nm(h, name) : NULL;
+    f.type = t;
+    f.align_attr = align_attr;
+    f.span = span_none();
+    return f;
+}
+
+/* Set the fields of a record created earlier and lay it out. */
+static bool m5h_fields(M5H *h, Type *r, const Field *fs, uint32_t n, bool packed, uint32_t align) {
+    Field *copy = ARENA_NEW_ARRAY(h->a, Field, n);
+    memcpy(copy, fs, n * sizeof *fs);
+    type_record_set_fields(r, copy, n, packed, align);
+    return type_record_layout(&h->c, r, NULL, NULL) == LAYOUT_OK;
+}
+
+static Type *m5h_rec(M5H *h, TypeKind k, const char *name, const Type *parent) {
+    return type_record_new(&h->c, k, name ? m5h_nm(h, name) : NULL, false, parent, span_none());
+}
+
+static const Field *m5h_f(const Type *r, M5H *h, const char *n) {
+    const FieldHit *hit = type_record_lookup(r, m5h_nm(h, n));
+    return hit ? hit->field : NULL;
+}
+
+static LExpr *m5h_fa(M5H *h, LExpr *p, const Type *r, const char *n, bool unal) {
+    const FieldHit *hit = type_record_lookup(r, m5h_nm(h, n));
+    return lir_field_addr(h->a, p, hit->field, hit->offset, type_ptr(&h->c, hit->field->type), unal);
+}
+
+static LFunc *m5h_func(M5H *h, const char *name, LType ret, const Type *ret_sty) {
+    LFunc *f = ARENA_NEW(h->a, LFunc);
+    f->name = name ? m5h_nm(h, name) : NULL;
+    f->is_main = name == NULL;
+    f->ret = ret;
+    f->ret_sty = ret_sty;
+    f->span = span_none();
+    vec_push(h->a, h->p->funcs, f);
+    return f;
+}
+
+static LLocalId m5h_local(M5H *h, LFunc *f, const char *name, const Type *t, bool param) {
+    LLocalId id = lir_add_local(h->a, f, m5h_nm(h, name), ltype_of(t), span_none(), param);
+    f->locals[id].sty = t;
+    if (param) f->nparams++;
+    return id;
+}
+
+static LStmt *m5h_st(M5H *h, LFunc *f, LStmtKind k) { return lir_stmt(h->a, f, k, span_none()); }
+
+static LExpr *m5h_addr(M5H *h, LFunc *f, LLocalId id) {
+    return lir_addr(h->a, LADDR_LOCAL, id, type_ptr(&h->c, f->locals[id].sty));
+}
+
+static LExpr *m5h_load(M5H *h, LExpr *p, const Type *t, bool unal) {
+    LExpr *e = lir_load(h->a, p, ltype_of(t), ltype_of(t) == LT_PTR || ltype_of(t) == LT_AGG || ltype_of(t) == LT_FN ? t : NULL, false);
+    e->load.unaligned = unal;
+    return e;
+}
+
+static void m5h_store(M5H *h, LFunc *f, LExpr *p, LExpr *v, bool unal) {
+    LStmt *s = m5h_st(h, f, LS_STORE);
+    s->store.ptr = p;
+    s->store.value = v;
+    s->store.unaligned = unal;
+}
+
+static void m5h_print(M5H *h, LFunc *f, LExpr *v) {
+    m5h_st(h, f, LS_PRINT_INT)->print_int.value = v;
+    m5h_st(h, f, LS_PRINT_NEWLINE);
+}
+
+static LExpr *m5h_elem(M5H *h, LExpr *arr_addr, const Type *at, uint64_t i) {
+    return lir_ptr_add(h->a, lir_array_elems(h->a, arr_addr, type_ptr(&h->c, at->elem)), lir_int(h->a, LT_USIZE, i),
+                       false);
+}
+
+static void m5h_set_local(M5H *h, LFunc *f, LLocalId id, LExpr *v) {
+    LStmt *s = m5h_st(h, f, LS_SET_LOCAL);
+    s->set_local.dst = id;
+    s->set_local.value = v;
+}
+
+/* Hand-built LIR over records created in "wrong" orders: Node's fn field
+ * names Node by value, Outer (created last) contains Packed by value, the
+ * union U has an anonymous struct and @align(16), Packed has a field
+ * @align(8). */
+static void test_m5_handbuilt(TestState *ts, Env *env) {
+    M5H *h = calloc(1, sizeof *h);
+    Options o;
+    const Type *i32, *u16, *fn_ii, *fn_node, *pts2, *arr3, *disp, *pnode, *vptr, *pmood;
+    Type *Point, *Node, *Packed, *U, *anon, *Mood, *Outer;
+    LFunc *dbl, *inc, *mk, *m;
+    LLocalId n, k, u, fv, pm, oo, vp, x;
+    bool ok = true;
+    options_init(&o);
+    compiler_init(&h->c, &o);
+    h->a = &h->c.arena;
+    h->p = ARENA_NEW(h->a, LProgram);
+    h->p->module_path = "";
+    i32 = m5h_t(h, TY_I32);
+    u16 = m5h_t(h, TY_U16);
+    fn_ii = type_fn(&h->c, &i32, 1, i32);
+    Point = m5h_rec(h, TY_STRUCT, "Point", NULL);
+    {
+        Field fs[2];
+        fs[0] = m5h_field(h, "x", i32, 0);
+        fs[1] = m5h_field(h, "y", i32, 0);
+        ok = ok && m5h_fields(h, Point, fs, 2, false, 0);
+    }
+    pts2 = type_array(&h->c, Point, 2);
+    Node = m5h_rec(h, TY_STRUCT, "Node", NULL);
+    pnode = type_ptr(&h->c, Node);
+    {
+        const Type *np = Node;
+        Field fs[5];
+        fn_node = type_fn(&h->c, &np, 1, m5h_t(h, TY_VOID));
+        fs[0] = m5h_field(h, "val", i32, 0);
+        fs[1] = m5h_field(h, "next", pnode, 0);
+        fs[2] = m5h_field(h, "pts", pts2, 0);
+        fs[3] = m5h_field(h, "cb", fn_ii, 0);
+        fs[4] = m5h_field(h, "visit", fn_node, 0);
+        ok = ok && m5h_fields(h, Node, fs, 5, false, 0);
+    }
+    arr3 = type_array(&h->c, i32, 3);
+    Packed = m5h_rec(h, TY_STRUCT, "Packed", NULL);
+    {
+        Field fs[5];
+        fs[0] = m5h_field(h, "a", m5h_t(h, TY_U8), 0);
+        fs[1] = m5h_field(h, "b", i32, 0);
+        fs[2] = m5h_field(h, "arr", arr3, 0);
+        fs[3] = m5h_field(h, "inner", Point, 0);
+        fs[4] = m5h_field(h, "w", m5h_t(h, TY_I64), 8);
+        ok = ok && m5h_fields(h, Packed, fs, 5, true, 0);
+    }
+    U = m5h_rec(h, TY_UNION, "U", NULL);
+    anon = m5h_rec(h, TY_STRUCT, NULL, U);
+    {
+        Field as[2], us[3];
+        as[0] = m5h_field(h, "lo", u16, 0);
+        as[1] = m5h_field(h, "hi", u16, 0);
+        type_record_set_fields(anon, ARENA_NEW_ARRAY(h->a, Field, 2), 2, false, 0);
+        memcpy(anon->rec->fields, as, sizeof as);
+        type_record_set_fields(anon, anon->rec->fields, 2, false, 0);
+        us[0] = m5h_field(h, "i", i32, 0);
+        us[1] = m5h_field(h, "f", m5h_t(h, TY_F32), 0);
+        us[2] = m5h_field(h, NULL, anon, 0);
+        ok = ok && m5h_fields(h, U, us, 3, false, 16);
+    }
+    Mood = type_enum_new(&h->c, m5h_nm(h, "Mood"), m5h_t(h, TY_U8), span_none());
+    pmood = type_ptr(&h->c, Mood);
+    disp = type_array(&h->c, fn_ii, 2);
+    vptr = type_ptr(&h->c, m5h_t(h, TY_VOID));
+    Outer = m5h_rec(h, TY_STRUCT, "Outer", NULL);
+    {
+        Field fs[2];
+        fs[0] = m5h_field(h, "k", Packed, 0);
+        fs[1] = m5h_field(h, "n", Node, 0);
+        ok = ok && m5h_fields(h, Outer, fs, 2, false, 0);
+    }
+    CHECK(ts, ok);
+    if (!ok) goto done;
+    CHECK(ts, Packed->size == 40 && Packed->align == 8 && U->size == 16 && U->align == 16 && Outer->size == 88);
+    vec_push(h->a, h->p->layout_types, (const Type *)Mood);
+    vec_push(h->a, h->p->layout_types, (const Type *)Outer);
+
+    dbl = m5h_func(h, "dbl", LT_I32, NULL);
+    x = m5h_local(h, dbl, "x", i32, true);
+    m5h_st(h, dbl, LS_RETURN)->ret.value = lir_binary(h->a, BIN_ADD, LT_I32, lir_local(h->a, dbl, x), lir_local(h->a, dbl, x));
+    inc = m5h_func(h, "inc", LT_I32, NULL);
+    x = m5h_local(h, inc, "x", i32, true);
+    m5h_st(h, inc, LS_RETURN)->ret.value = lir_binary(h->a, BIN_ADD, LT_I32, lir_local(h->a, inc, x), lir_int(h->a, LT_I32, 1));
+    mk = m5h_func(h, "mk", LT_AGG, Point);
+    x = m5h_local(h, mk, "v", i32, true);
+    {
+        LRecordInit *ri = NULL, r;
+        r.field = m5h_f(Point, h, "y");
+        r.value = lir_local(h->a, mk, x);
+        vec_push(h->a, ri, r);
+        m5h_st(h, mk, LS_RETURN)->ret.value = lir_record_lit(h->a, Point, ri);
+    }
+    {
+        /* globals: a dispatch table (@align(32)), a record holding a fn
+         * value and its own address, a fn value */
+        LGlobal g;
+        LExpr **el = NULL;
+        LRecordInit *ri = NULL, r;
+        memset(&g, 0, sizeof g);
+        g.name = m5h_nm(h, "table");
+        g.type = LT_AGG;
+        g.sty = disp;
+        vec_push(h->a, el, lir_func(h->a, dbl, fn_ii));
+        vec_push(h->a, el, lir_func(h->a, inc, fn_ii));
+        g.init = lir_array_lit(h->a, disp, el);
+        g.align = 32;
+        vec_push(h->a, h->p->globals, g);
+        memset(&g, 0, sizeof g);
+        g.name = m5h_nm(h, "gn");
+        g.type = LT_AGG;
+        g.sty = Node;
+        r.field = m5h_f(Node, h, "cb");
+        r.value = lir_func(h->a, inc, fn_ii);
+        vec_push(h->a, ri, r);
+        r.field = m5h_f(Node, h, "val");
+        r.value = lir_int(h->a, LT_I32, 0);
+        vec_push(h->a, ri, r);
+        r.field = m5h_f(Node, h, "next");
+        r.value = lir_addr(h->a, LADDR_GLOBAL, 1, pnode);
+        vec_push(h->a, ri, r);
+        g.init = lir_record_lit(h->a, Node, ri);
+        vec_push(h->a, h->p->globals, g);
+        memset(&g, 0, sizeof g);
+        g.name = m5h_nm(h, "gfn");
+        g.type = LT_FN;
+        g.sty = fn_ii;
+        g.init = lir_func(h->a, dbl, fn_ii);
+        vec_push(h->a, h->p->globals, g);
+    }
+    m = m5h_func(h, NULL, LT_VOID, NULL);
+    h->p->main = m;
+    n = m5h_local(h, m, "n", Node, false);
+    k = m5h_local(h, m, "k", Packed, false);
+    u = m5h_local(h, m, "u", U, false);
+    fv = m5h_local(h, m, "f", fn_ii, false);
+    pm = m5h_local(h, m, "pm", pmood, false);
+    oo = m5h_local(h, m, "o", Outer, false);
+    vp = m5h_local(h, m, "vp", vptr, false);
+    m->locals[fv].align = 16;
+    m5h_set_local(h, m, fv, lir_func(h->a, dbl, fn_ii));
+    m5h_store(h, m, m5h_fa(h, m5h_addr(h, m, n), Node, "val", false), lir_int(h->a, LT_I32, 5), false);
+    m5h_store(h, m, m5h_fa(h, m5h_addr(h, m, n), Node, "cb", false), lir_local(h->a, m, fv), false);
+    {
+        /* n.cb(21) through a temp, with its check */
+        LTempId t = lir_new_temp_sty(h->a, m, LT_FN, fn_ii);
+        LTempId r = lir_new_temp(h->a, m, LT_I32);
+        LStmt *s = m5h_st(h, m, LS_SET_TEMP);
+        s->set_temp.dst = t;
+        s->set_temp.value = m5h_load(h, m5h_fa(h, m5h_addr(h, m, n), Node, "cb", false), fn_ii, false);
+        s = m5h_st(h, m, LS_CHECK);
+        s->check.kind = LCHK_FN;
+        s->check.a = lir_temp(h->a, m, t);
+        s = m5h_st(h, m, LS_CALL);
+        s->call.dst = r;
+        s->call.callee_value = lir_temp(h->a, m, t);
+        vec_push(h->a, s->call.args, lir_int(h->a, LT_I32, 21));
+        m5h_print(h, m, lir_temp(h->a, m, r)); /* 42 */
+    }
+    /* @packed: k.b = 7; k.arr[2] = 9; k.inner.y = 11; k.w = 100 */
+    m5h_store(h, m, m5h_fa(h, m5h_addr(h, m, k), Packed, "b", true), lir_int(h->a, LT_I32, 7), true);
+    m5h_store(h, m, m5h_elem(h, m5h_fa(h, m5h_addr(h, m, k), Packed, "arr", true), arr3, 2), lir_int(h->a, LT_I32, 9), true);
+    m5h_store(h, m, m5h_fa(h, m5h_fa(h, m5h_addr(h, m, k), Packed, "inner", true), Point, "y", true),
+              lir_int(h->a, LT_I32, 11), true);
+    m5h_store(h, m, m5h_fa(h, m5h_addr(h, m, k), Packed, "w", true), lir_int(h->a, LT_I64, 100), true);
+    m5h_print(h, m,
+              lir_binary(h->a, BIN_ADD, LT_I32,
+                         lir_binary(h->a, BIN_ADD, LT_I32, m5h_load(h, m5h_fa(h, m5h_addr(h, m, k), Packed, "b", true), i32, true),
+                                    m5h_load(h, m5h_elem(h, m5h_fa(h, m5h_addr(h, m, k), Packed, "arr", true), arr3, 2), i32, true)),
+                         m5h_load(h, m5h_fa(h, m5h_fa(h, m5h_addr(h, m, k), Packed, "inner", true), Point, "y", true), i32, true))); /* 27 */
+    /* o.k.inner.x (aligned record, packed inside) */
+    m5h_store(h, m, m5h_fa(h, m5h_fa(h, m5h_fa(h, m5h_addr(h, m, oo), Outer, "k", false), Packed, "inner", true), Point, "x", true),
+              lir_int(h->a, LT_I32, 3), true);
+    m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_fa(h, m5h_fa(h, m5h_addr(h, m, oo), Outer, "k", false), Packed, "inner", true), Point, "x", true), i32, true)); /* 3 */
+    /* n.pts[1].y = 8 */
+    m5h_store(h, m, m5h_fa(h, m5h_elem(h, m5h_fa(h, m5h_addr(h, m, n), Node, "pts", false), pts2, 1), Point, "y", false),
+              lir_int(h->a, LT_I32, 8), false);
+    m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_elem(h, m5h_fa(h, m5h_addr(h, m, n), Node, "pts", false), pts2, 1), Point, "y", false), i32, false));
+    /* the union: u.i = 0x20001 -> lo 1, hi 2 */
+    m5h_store(h, m, m5h_fa(h, m5h_addr(h, m, u), U, "i", false), lir_int(h->a, LT_I32, 0x20001), false);
+    m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_addr(h, m, u), U, "lo", false), u16, false));
+    m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_addr(h, m, u), U, "hi", false), u16, false));
+    {
+        /* fields of a record value: mk(6).y, .x */
+        LTempId t = lir_new_temp_sty(h->a, m, LT_AGG, Point);
+        LStmt *s = m5h_st(h, m, LS_CALL);
+        s->call.dst = t;
+        s->call.callee = mk;
+        vec_push(h->a, s->call.args, lir_int(h->a, LT_I32, 6));
+        m5h_print(h, m, lir_record_field(h->a, lir_temp(h->a, m, t), m5h_f(Point, h, "y"), LT_I32, NULL));
+        m5h_print(h, m, lir_record_field(h->a, lir_temp(h->a, m, t), m5h_f(Point, h, "x"), LT_I32, NULL));
+    }
+    m5h_set_local(h, m, n, lir_zero(h->a, LT_AGG, Node));
+    {
+        /* U{hi: 3}: a leaf of the anonymous member, the rest zero */
+        LRecordInit *ri = NULL, r;
+        r.field = m5h_f(U, h, "hi");
+        r.value = lir_int(h->a, LT_U16, 3);
+        vec_push(h->a, ri, r);
+        m5h_set_local(h, m, u, lir_record_lit(h->a, U, ri));
+        m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_addr(h, m, u), U, "i", false), i32, false)); /* 196608 */
+    }
+    m5h_print(h, m, m5h_load(h, m5h_fa(h, m5h_addr(h, m, n), Node, "val", false), i32, false)); /* 0 */
+    {
+        /* fn -> *void -> fn, comparisons, truth */
+        LExpr *to = lir_conv(h->a, LT_PTR, lir_local(h->a, m, fv)), *back;
+        to->sty = vptr;
+        m5h_set_local(h, m, vp, to);
+        back = lir_conv(h->a, LT_FN, lir_local(h->a, m, vp));
+        back->sty = fn_ii;
+        m5h_set_local(h, m, fv, back);
+        m5h_print(h, m, lir_binary(h->a, BIN_EQ, LT_BOOL, lir_local(h->a, m, fv), lir_func(h->a, dbl, fn_ii)));
+        m5h_print(h, m, lir_binary(h->a, BIN_NE, LT_BOOL, lir_func(h->a, dbl, fn_ii), lir_zero(h->a, LT_FN, fn_ii)));
+        m5h_print(h, m, lir_conv(h->a, LT_BOOL, lir_func(h->a, inc, fn_ii)));
+    }
+    {
+        /* table[1](41), gn.cb(1) */
+        LTempId r = lir_new_temp(h->a, m, LT_I32);
+        LStmt *s = m5h_st(h, m, LS_CALL);
+        s->call.dst = r;
+        s->call.callee_value =
+            m5h_load(h, m5h_elem(h, lir_addr(h->a, LADDR_GLOBAL, 0, type_ptr(&h->c, disp)), disp, 1), fn_ii, false);
+        vec_push(h->a, s->call.args, lir_int(h->a, LT_I32, 41));
+        m5h_print(h, m, lir_temp(h->a, m, r)); /* 42 */
+        r = lir_new_temp(h->a, m, LT_I32);
+        s = m5h_st(h, m, LS_CALL);
+        s->call.dst = r;
+        s->call.callee_value = m5h_load(h, m5h_fa(h, lir_addr(h->a, LADDR_GLOBAL, 1, pnode), Node, "cb", false), fn_ii, false);
+        vec_push(h->a, s->call.args, lir_int(h->a, LT_I32, 1));
+        m5h_print(h, m, lir_temp(h->a, m, r)); /* 2 */
+    }
+    m5h_set_local(h, m, pm, lir_zero(h->a, LT_PTR, pmood));
+    m5h_st(h, m, LS_RETURN);
+    {
+        Exe exe;
+        const char *s = build(ts, env, &h->c, h->p, "m5_handbuilt", &exe);
+        const char *pt = arena_printf(h->a, "t_A%u", (unsigned)pts2->id);
+        const char *spt = arena_printf(h->a, "typedef struct %s { t___5Point a[2]; } %s;", pt, pt);
+        const char *body_node = strstr(s, "struct t___4Node {");
+        const char *body_point = strstr(s, "struct t___5Point {");
+        const char *body_pts = strstr(s, spt);
+        const char *body_packed = strstr(s, "struct AR_PACKED t___6Packed {");
+        const char *body_outer = strstr(s, "struct t___5Outer {");
+        /* phases: forward typedefs, enum and fn typedefs, bodies (by value
+         * first), assertions */
+        CHECK(ts, strstr(s, "typedef struct t___4Node t___4Node;\n") != NULL);
+        CHECK(ts, strstr(s, "typedef union t___1U t___1U;\n") != NULL);
+        CHECK(ts, strstr(s, "typedef uint8_t t___4Mood;\n") != NULL);
+        CHECK(ts, strstr(s, arena_printf(h->a, "typedef int32_t (*t_F%u)(int32_t);\n", (unsigned)fn_ii->id)) != NULL);
+        CHECK(ts, strstr(s, arena_printf(h->a, "typedef void (*t_F%u)(t___4Node);\n", (unsigned)fn_node->id)) != NULL);
+        CHECK(ts, body_node && body_point && body_pts && body_packed && body_outer);
+        if (body_node && body_point && body_pts && body_packed && body_outer)
+            CHECK(ts, body_point < body_pts && body_pts < body_node && body_packed < body_outer && body_node < body_outer);
+        CHECK(ts, strstr(s, "    AR_ALIGNED(8) int64_t f_w;\n") != NULL);
+        CHECK(ts, strstr(s, "union AR_ALIGNED(16) t___1U {\n    int32_t f_i;\n    float f_f;\n    struct {\n"
+                            "        uint16_t f_lo;\n        uint16_t f_hi;\n    };\n};\n") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(offsetof(t___6Packed, f_inner) == 17u, \"Packed.inner\");") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(offsetof(t___1U, f_hi) == 2u, \"U.hi\");") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(_Alignof(t___5Outer) == 8u, \"Outer\");") != NULL);
+        CHECK(ts, strstr(s, "_Static_assert(_Alignof(t___4Mood) == 1u, \"@align_of Mood\");") != NULL);
+        /* paths: no `&` of a packed member, no a_dp */
+        CHECK(ts, strstr(s, "    v_k.f_arr.a[((size_t)2ULL)] = ((int32_t)9LL);\n") != NULL);
+        CHECK(ts, strstr(s, "    v_o.f_k.f_inner.f_x = ((int32_t)3LL);\n") != NULL);
+        CHECK(ts, strstr(s, "&v_k") == NULL);
+        CHECK(ts, strstr(s, "    v_n.f_pts.a[((size_t)1ULL)].f_y = ((int32_t)8LL);\n") != NULL);
+        CHECK(ts, strstr(s, "    v_n = ((t___4Node){ .f_val = 0 });\n") != NULL);
+        CHECK(ts, strstr(s, "    v_u = ((t___1U){ .f_hi = ((uint16_t)3ULL) });\n") != NULL);
+        CHECK(ts, strstr(s, "_Alignas(16) t_F") != NULL && strstr(s, "_Alignas(32) t_A") != NULL);
+        CHECK(ts, strstr(s, "ar_chk_fn(ar_nz((uint64_t)(uintptr_t)(a_t1)), ") != NULL);
+        CHECK(ts, strstr(s, "    a_t2 = (a_t1)(((int32_t)21LL));\n") != NULL);
+        CHECK(ts, strstr(s, "v_vp = ((void *)(uintptr_t)(v_f));") != NULL);
+        CHECK(ts, strstr(s, "(uintptr_t)(a___3dbl)") != NULL && strstr(s, "a___3dbl != 0") == NULL);
+        CHECK(ts, strstr(s, "= { .f_cb = a___3inc, .f_next = (&a_g__2gn) };") != NULL);
+        CHECK(ts, strstr(s, "a_g__3gfn = a___3dbl;") != NULL);
+        /* prototypes before the globals that name functions */
+        CHECK(ts, strstr(s, "a___3dbl(int32_t v_x);") && strstr(s, "a_g__5table") &&
+                      strstr(s, "a___3dbl(int32_t v_x);") < strstr(s, "a_g__5table"));
+        run_expect(ts, env, &exe, "m5_handbuilt", "", "42\n27\n3\n8\n1\n2\n6\n0\n196608\n0\n1\n1\n1\n42\n2\n", 0, NULL);
+        CHECK_STR(ts, lir_text(&h->c, h->p),
+                  "global [2]fn(i32) i32 @table = (array [2]fn(i32) i32 (func @dbl) (func @inc))\n"
+                  "global Node @gn = (record Node .cb=(func @inc) .val=(i32 0) .next=(addr @gn))\n"
+                  "global fn(i32) i32 @gfn = (func @dbl)\n"
+                  "\n"
+                  "func dbl(i32 $x) i32\n"
+                  "  return (add i32 $x $x)\n"
+                  "\n"
+                  "func inc(i32 $x) i32\n"
+                  "  return (add i32 $x (i32 1))\n"
+                  "\n"
+                  "func mk(i32 $v) Point\n"
+                  "  return (record Point .y=$v)\n"
+                  "\n"
+                  "func main() void\n"
+                  "  local Node $n\n"
+                  "  local Packed $k\n"
+                  "  local U $u\n"
+                  "  local fn(i32) i32 $f\n"
+                  "  local *Mood $pm\n"
+                  "  local Outer $o\n"
+                  "  local *void $vp\n"
+                  "  temp %t1 fn(i32) i32\n"
+                  "  temp %t2 i32\n"
+                  "  temp %t3 Point\n"
+                  "  temp %t4 i32\n"
+                  "  temp %t5 i32\n"
+                  "  set $f = (func @dbl)\n"
+                  "  store (fieldaddr (addr $n) .val +0) = (i32 5)\n"
+                  "  store (fieldaddr (addr $n) .cb +32) = $f\n"
+                  "  set %t1 = (load (fieldaddr (addr $n) .cb +32))\n"
+                  "  check fn %t1\n"
+                  "  call %t2 = *(%t1)((i32 21))\n"
+                  "  print_int %t2\n"
+                  "  print_newline\n"
+                  "  store unaligned (fieldaddr (addr $k) .b +1 unaligned) = (i32 7)\n"
+                  "  store unaligned (ptradd (elems (fieldaddr (addr $k) .arr +5 unaligned)) (usize 2)) = (i32 9)\n"
+                  "  store unaligned (fieldaddr (fieldaddr (addr $k) .inner +17 unaligned) .y +4 unaligned) = (i32 11)\n"
+                  "  store unaligned (fieldaddr (addr $k) .w +32 unaligned) = (i64 100)\n"
+                  "  print_int (add i32 (add i32 (load unaligned (fieldaddr (addr $k) .b +1 unaligned)) (load unaligned "
+                  "(ptradd (elems (fieldaddr (addr $k) .arr +5 unaligned)) (usize 2)))) (load unaligned (fieldaddr "
+                  "(fieldaddr (addr $k) .inner +17 unaligned) .y +4 unaligned)))\n"
+                  "  print_newline\n"
+                  "  store unaligned (fieldaddr (fieldaddr (fieldaddr (addr $o) .k +0) .inner +17 unaligned) .x +0 "
+                  "unaligned) = (i32 3)\n"
+                  "  print_int (load unaligned (fieldaddr (fieldaddr (fieldaddr (addr $o) .k +0) .inner +17 unaligned) "
+                  ".x +0 unaligned))\n"
+                  "  print_newline\n"
+                  "  store (fieldaddr (ptradd (elems (fieldaddr (addr $n) .pts +16)) (usize 1)) .y +4) = (i32 8)\n"
+                  "  print_int (load (fieldaddr (ptradd (elems (fieldaddr (addr $n) .pts +16)) (usize 1)) .y +4))\n"
+                  "  print_newline\n"
+                  "  store (fieldaddr (addr $u) .i +0) = (i32 131073)\n"
+                  "  print_int (load (fieldaddr (addr $u) .lo +0))\n"
+                  "  print_newline\n"
+                  "  print_int (load (fieldaddr (addr $u) .hi +2))\n"
+                  "  print_newline\n"
+                  "  call %t3 = mk((i32 6))\n"
+                  "  print_int (field %t3 .y)\n"
+                  "  print_newline\n"
+                  "  print_int (field %t3 .x)\n"
+                  "  print_newline\n"
+                  "  set $n = (zero Node)\n"
+                  "  set $u = (record U .hi=(u16 3))\n"
+                  "  print_int (load (fieldaddr (addr $u) .i +0))\n"
+                  "  print_newline\n"
+                  "  print_int (load (fieldaddr (addr $n) .val +0))\n"
+                  "  print_newline\n"
+                  "  set $vp = (conv *void $f)\n"
+                  "  set $f = (conv fn(i32) i32 $vp)\n"
+                  "  print_int (eq bool $f (func @dbl))\n"
+                  "  print_newline\n"
+                  "  print_int (ne bool (func @dbl) (zero fn(i32) i32))\n"
+                  "  print_newline\n"
+                  "  print_int (conv bool (func @inc))\n"
+                  "  print_newline\n"
+                  "  call %t4 = *((load (ptradd (elems (addr @table)) (usize 1))))((i32 41))\n"
+                  "  print_int %t4\n"
+                  "  print_newline\n"
+                  "  call %t5 = *((load (fieldaddr (addr @gn) .cb +32)))((i32 1))\n"
+                  "  print_int %t5\n"
+                  "  print_newline\n"
+                  "  set $pm = (zero *Mood)\n"
+                  "  return\n");
+    }
+done:
+    compiler_free(&h->c);
+    free(h);
+}
+
+/* emit_c_type of user and fn types. */
+static void test_m5_ctypes(TestState *ts) {
+    Compiler c;
+    Options o;
+    Map user;
+    Type *pt, *mood;
+    options_init(&o);
+    compiler_init(&c, &o);
+    map_init(&user, &c.arena);
+    pt = type_record_new(&c, TY_STRUCT, compiler_intern(&c, "Point", 5), false, NULL, span_none());
+    mood = type_enum_new(&c, compiler_intern(&c, "my_Mood", 7), type_scalar(types_get(&c), TY_U8), span_none());
+    map_put(&user, compiler_intern(&c, "Point", 5), pt);
+    map_put(&user, compiler_intern(&c, "my_Mood", 7), mood);
+    {
+        static const struct { const char *spelling, *want; } rows[] = {
+            {"Point", "t___5Point"},
+            {"*Point", "t___5Point *"},
+            {"*const Point", "t___5Point const *"},
+            {"my_Mood", "t___8my__Mood"},
+            {"**my_Mood", "t___8my__Mood * *"},
+        };
+        size_t i;
+        for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+            const Type *t = type_from_spelling_in(&c, rows[i].spelling, &user);
+            CHECK(ts, t != NULL);
+            if (t) CHECK_STR(ts, emit_c_type(&c, t), rows[i].want);
+        }
+    }
+    {
+        const Type *f = type_from_spelling_in(&c, "fn(Point, *u8) i32", &user);
+        const Type *pf = f ? type_ptr(&c, f) : NULL;
+        CHECK(ts, f && pf);
+        if (f && pf) {
+            CHECK_STR(ts, emit_c_type(&c, f), arena_printf(&c.arena, "t_F%u", (unsigned)f->id));
+            CHECK_STR(ts, emit_c_type(&c, pf), arena_printf(&c.arena, "t_F%u *", (unsigned)f->id));
+        }
+    }
+    compiler_free(&c);
+}
+
+/* ---- M5 through the front end ---------------------------------------------------- */
+
+static const M4Run M5_RUNS[] = {
+    {"records",
+     "I'M A CYBERNETIC ORGANISM Point\n"
+     "HEY CHRISTMAS TREE x: i32\n"
+     "HEY CHRISTMAS TREE y: i32\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "I'M A CYBERNETIC ORGANISM Rect\n"
+     "HEY CHRISTMAS TREE lo: Point\n"
+     "HEY CHRISTMAS TREE hi: Point\n"
+     "HEY CHRISTMAS TREE tag: str\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "I'M CYBERNETIC ORGANISM Link\n"
+     "HEY CHRISTMAS TREE v: i32\n"
+     "HEY CHRISTMAS TREE next: *Link\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "LISTEN TO ME VERY CAREFULLY area(r: Rect) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK (r.hi.x - r.lo.x) * (r.hi.y - r.lo.y)\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY grow(r: Rect, d: i32) GIVE THESE PEOPLE AIR Rect\n"
+     "HEY CHRISTMAS TREE q: Rect YOU SET US UP r\n"
+     "GET TO THE CHOPPER q.hi.x GET UP d\n"
+     "GET TO THE CHOPPER q.hi.y GET UP d\n"
+     "I'LL BE BACK q\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE a: Rect YOU SET US UP Rect{Point{1, 2}, {x: 4, y: 6}, \"a\"}\n"
+     "HEY CHRISTMAS TREE b: Rect YOU SET US UP a\n"
+     "GET TO THE CHOPPER b.lo.x HERE IS MY INVITATION 0\n"
+     "GET TO THE CHOPPER b.tag HERE IS MY INVITATION \"b\"\n"
+     "TALK TO THE HAND area(a), \" \", area(b), \" \", area(grow(a, 2)), \" \", a.hi.x, \" \", grow(b, 1).hi.y, \" \", a.tag, b.tag\n"
+     "HEY CHRISTMAS TREE ps: [3]Point\n"
+     "TWO WEEKS i FROM 0 UNTIL 3\n"
+     "GET TO THE CHOPPER ps[i].x HERE IS MY INVITATION i\n"
+     "GET TO THE CHOPPER ps[i].y HERE IS MY INVITATION i * i\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE pp: *Point YOU SET US UP &ps[2]\n"
+     "IT'S TURBO TIME pp.x\n"
+     "TALK TO THE HAND ps[1].y, \" \", ps[2].x, \" \", pp.y, \" \", (pp - 1).x\n"
+     "HEY CHRISTMAS TREE head: *Link\n"
+     "TWO WEEKS i FROM 1 UNTIL 5\n"
+     "HEY CHRISTMAS TREE n: *Link YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(Link)\n"
+     "GET TO THE CHOPPER n.v HERE IS MY INVITATION i\n"
+     "GET TO THE CHOPPER n.next HERE IS MY INVITATION head\n"
+     "GET TO THE CHOPPER head HERE IS MY INVITATION n\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE sum: i32\n"
+     "HEY CHRISTMAS TREE c: *Link YOU SET US UP head\n"
+     "STICK AROUND c != @PLAIN ZERO\n"
+     "WHISPER TO THE HAND c.v, \" \"\n"
+     "GET TO THE CHOPPER sum HERE IS MY INVITATION sum + c.v\n"
+     "GET TO THE CHOPPER c HERE IS MY INVITATION c.next\n"
+     "CHILL\n"
+     "TALK TO THE HAND sum\n"
+     "YOU'VE JUST BEEN ERASED head.next.next\n"
+     "TALK TO THE HAND head.next.next == @PLAIN ZERO\n"
+     "STICK AROUND head != @PLAIN ZERO\n"
+     "HEY CHRISTMAS TREE nx: *Link YOU SET US UP head.next\n"
+     "YOU'VE JUST BEEN ERASED head\n"
+     "GET TO THE CHOPPER head HERE IS MY INVITATION nx\n"
+     "CHILL\n"
+     "TALK TO THE HAND PUMPING IRON(Rect), \" \", @align_of(Rect), \" \", @offset_of(Rect, hi.y), \" \", "
+     "@offset_of(Rect, tag), \" \", PUMPING IRON(Link)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "12 16 30 4 7 ab\n"
+     "1 3 4 1\n"
+     "4 3 2 1 10\n"
+     "1\n"
+     "32 8 12 16 16\n",
+     0, 0, NULL, M4_BOTH},
+    {"packed_unions",
+     "I'M A CYBERNETIC ORGANISM Point\n"
+     "HEY CHRISTMAS TREE x: i32\n"
+     "HEY CHRISTMAS TREE y: i32\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "@packed\n"
+     "I'M A CYBERNETIC ORGANISM Hdr\n"
+     "HEY CHRISTMAS TREE kind: u8\n"
+     "HEY CHRISTMAS TREE len: u32\n"
+     "HEY CHRISTMAS TREE data: [3]u16\n"
+     "HEY CHRISTMAS TREE at: Point\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "WE'RE TWINS Word\n"
+     "HEY CHRISTMAS TREE u: u32\n"
+     "HEY CHRISTMAS TREE f: f32\n"
+     "I'M A CYBERNETIC ORGANISM\n"
+     "HEY CHRISTMAS TREE lo: u16\n"
+     "HEY CHRISTMAS TREE hi: u16\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "SEPARATED AT BIRTH\n"
+     "@align(16)\n"
+     "I'M A CYBERNETIC ORGANISM Vec\n"
+     "HEY CHRISTMAS TREE x: f32\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "HEY CHRISTMAS TREE calls: i32\n"
+     "LISTEN TO ME VERY CAREFULLY five() GIVE THESE PEOPLE AIR u32\n"
+     "IT'S TURBO TIME calls\n"
+     "I'LL BE BACK 5\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE h: Hdr\n"
+     "GET TO THE CHOPPER h.len HERE IS MY INVITATION 70000\n"
+     "GET TO THE CHOPPER h.data[2] HERE IS MY INVITATION 7\n"
+     "GET TO THE CHOPPER h.at.y HERE IS MY INVITATION 9\n"
+     "GET TO THE CHOPPER h.len GET UP five()\n"
+     "IT'S TURBO TIME h.data[2]\n"
+     "GET TO THE CHOPPER h.at.x HERE IS MY INVITATION h.at.y * 2\n"
+     "HEY CHRISTMAS TREE hp: *Hdr YOU SET US UP &h\n"
+     "GET TO THE CHOPPER hp.len GET UP 1\n"
+     "GET TO THE CHOPPER hp.data[I'M A COP YOU IDIOT(usize, five()) - 5] HERE IS MY INVITATION I'M A COP YOU IDIOT(u16, five())\n"
+     "TALK TO THE HAND PUMPING IRON(Hdr), \" \", @align_of(Hdr), \" \", @offset_of(Hdr, at.y), \" \", h.len, \" \", "
+     "h.data[2], \" \", h.at.x, \" \", hp.at.y, \" \", hp.data[0], \" \", calls\n"
+     "HEY CHRISTMAS TREE copy: Hdr YOU SET US UP *hp\n"
+     "GET TO THE CHOPPER h HERE IS MY INVITATION Hdr{1, 2, {3, 4, 5}, Point{6, 7}}\n"
+     "TALK TO THE HAND copy.len, \" \", h.len, \" \", h.data[1], \" \", h.at.y\n"
+     "HEY CHRISTMAS TREE w: Word YOU SET US UP Word{u: 327683}\n"
+     "TALK TO THE HAND w.lo, \" \", w.hi, \" \", PUMPING IRON(Word)\n"
+     "GET TO THE CHOPPER w.hi HERE IS MY INVITATION 1\n"
+     "TALK TO THE HAND w.u\n"
+     "HEY CHRISTMAS TREE w2: Word YOU SET US UP {lo: 2}\n"
+     "TALK TO THE HAND w2.u, \" \", Word{}.u\n"
+     "@align(64)\n"
+     "HEY CHRISTMAS TREE big: i32 YOU SET US UP 5\n"
+     "TALK TO THE HAND I'M A COP YOU IDIOT(usize, &big) % 64, \" \", @align_of(Vec), \" \", PUMPING IRON(Vec)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "19 1 15 70006 8 18 9 5 3\n"
+     "70006 2 4 7\n"
+     "3 5 4\n"
+     "65539\n"
+     "2 0\n"
+     "0 16 16\n",
+     0, 0, NULL, M4_BOTH},
+    {"enums",
+     "CRUSH YOUR ENEMIES Mood: u8\n"
+     "CALM\n"
+     "CHILL\n"
+     "ANGRY YOU SET US UP 10\n"
+     "BULLSHIT\n"
+     "HEAR THE LAMENTATION OF THEIR WOMEN\n"
+     "CRUSH YOUR ENEMIES Big: i64\n"
+     "LO YOU SET US UP -5\n"
+     "HI\n"
+     "HEAR THE LAMENTATION OF THEIR WOMEN\n"
+     "LISTEN TO ME VERY CAREFULLY name(m: Mood) GIVE THESE PEOPLE AIR str\n"
+     "WHO IS YOUR DADDY AND WHAT DOES HE DO m\n"
+     "MY DADDY IS Mood.CALM\n"
+     "I'LL BE BACK \"calm\"\n"
+     "MY DADDY IS Mood.CHILL, Mood.BULLSHIT\n"
+     "I'LL BE BACK \"meh\"\n"
+     "YOU LACK DISCIPLINE\n"
+     "I'LL BE BACK \"angry\"\n"
+     "STOP WHINING\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY\n"
+     "TALK TO THE HAND m, \" \", Mood.BULLSHIT, \" \", name(m), \" \", name(Mood.CHILL), \" \", PUMPING IRON(Mood), "
+     "\" \", Big.LO, \" \", Big.HI\n"
+     "TALK TO THE HAND m == Mood.ANGRY, \" \", Mood.CALM < Mood.CHILL, \" \", I'M A COP YOU IDIOT(u8, m) + 1, \" \", "
+     "name(I'M A COP YOU IDIOT(Mood, 0))\n"
+     "HEY CHRISTMAS TREE z: Mood YOU SET US UP @PLAIN ZERO\n"
+     "HEY CHRISTMAS TREE ms: [2]Mood YOU SET US UP {Mood.CHILL, m}\n"
+     "TALK TO THE HAND z, \" \", ms[1], \" \", name(ms[0])\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "10 11 angry meh 1 -5 -4\n"
+     "1 1 11 calm\n"
+     "0 10 meh\n",
+     0, 0, NULL, M4_BOTH},
+    {"fn_values",
+     "I'M A CYBERNETIC ORGANISM Op\n"
+     "HEY CHRISTMAS TREE name: str\n"
+     "HEY CHRISTMAS TREE f: fn(i32, i32) i32\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "IF I'M NOT ME THEN WHO THE HELL AM I Bin: fn(i32, i32) i32\n"
+     "HEY CHRISTMAS TREE ops: [3]Op YOU SET US UP {{\"add\", add}, {\"sub\", sub}, Op{name: \"mul\", f: mul}}\n"
+     "HEY CHRISTMAS TREE dflt: Bin YOU SET US UP add\n"
+     "LISTEN TO ME VERY CAREFULLY add(a: i32, b: i32) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK a + b\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY sub(a: i32, b: i32) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK a - b\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY mul(a: i32, b: i32) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK a * b\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY twice(f: Bin, x: i32) GIVE THESE PEOPLE AIR i32\n"
+     "I'LL BE BACK f(f(x, x), x)\n"
+     "HASTA LA VISTA, BABY\n"
+     "LISTEN TO ME VERY CAREFULLY choose(i: i32) GIVE THESE PEOPLE AIR Bin\n"
+     "BECAUSE I'M GOING TO SAY PLEASE i < 0\n"
+     "I'LL BE BACK @PLAIN ZERO\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "I'LL BE BACK ops[i].f\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "TWO WEEKS i FROM 0 UNTIL 3\n"
+     "TALK TO THE HAND ops[i].name, \" \", ops[i].f(7, 3), \" \", choose(i)(2, 5), \" \", twice(ops[i].f, 3)\n"
+     "CHILL\n"
+     "HEY CHRISTMAS TREE g: Bin YOU SET US UP dflt\n"
+     "HEY CHRISTMAS TREE v: *void YOU SET US UP I'M A COP YOU IDIOT(*void, g)\n"
+     "HEY CHRISTMAS TREE h: Bin YOU SET US UP I'M A COP YOU IDIOT(Bin, v)\n"
+     "TALK TO THE HAND h(1, 2), \" \", h == add, \" \", h != sub, \" \", choose(-1) == @PLAIN ZERO\n"
+     "BECAUSE I'M GOING TO SAY PLEASE g\n"
+     "TALK TO THE HAND \"g set\"\n"
+     "YOU HAVE NO RESPECT FOR LOGIC\n"
+     "DO IT NOW ops[1].f(1, 1)\n"
+     "HEY CHRISTMAS TREE r: i32\n"
+     "GET YOUR ASS TO MARS r\n"
+     "DO IT NOW g(20, 22)\n"
+     "GET TO THE CHOPPER ops[0].f HERE IS MY INVITATION sub\n"
+     "TALK TO THE HAND r, \" \", ops[0].f(r, 2), \" \", I'M A COP YOU IDIOT(fn(i32, i32) i32, mul)(3, 4)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "add 10 7 9\n"
+     "sub 4 -3 -3\n"
+     "mul 21 10 27\n"
+     "3 1 1 1\n"
+     "g set\n"
+     "42 40 12\n",
+     0, 0, NULL, M4_BOTH},
+    {"panic_null_fn",
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE f: fn(i32) i32\n"
+     "TALK TO THE HAND \"x\"\n"
+     "TALK TO THE HAND f(1)\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "x\n",
+     2, 1, "WHAT THE FUCK DID I DO WRONG: null function call (prog.arnoldc:4:19)\n", M4_CHECKED},
+    {"panic_null_field",
+     "I'M A CYBERNETIC ORGANISM P\n"
+     "HEY CHRISTMAS TREE x: i32\n"
+     "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+     "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32\n"
+     "TALK TO THE HAND \"rhs\"\n"
+     "I'LL BE BACK 1\n"
+     "HASTA LA VISTA, BABY\n"
+     "IT'S SHOWTIME\n"
+     "HEY CHRISTMAS TREE p: *P\n"
+     "TALK TO THE HAND \"x\"\n"
+     "GET TO THE CHOPPER p.x HERE IS MY INVITATION f()\n"
+     "YOU HAVE BEEN TERMINATED\n",
+     NULL,
+     "x\n",
+     2, 1, "WHAT THE FUCK DID I DO WRONG: null dereference (prog.arnoldc:11:21)\n", M4_CHECKED},
+};
+
+/* GET TO THE CHOPPER s[f(1)].a[f(2)] HERE IS MY INVITATION f(3): the index
+ * calls and checks, the field address, then f(3); p.x GET UP f(1): the
+ * address (null check of p), the load, f(1), the store; an indirect call
+ * whose callee is a call: pick(3) (which logs 3) before f(4); a record
+ * literal's elements in SOURCE order (a: f(1), f(2) before x: f(3)). */
+static const char M5_ORDER_SRC[] =
+    "HEY CHRISTMAS TREE log: i32\n"
+    "LISTEN TO ME VERY CAREFULLY f(v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "GET TO THE CHOPPER log HERE IS MY INVITATION log YOU'RE FIRED 10 GET UP v\n"
+    "I'LL BE BACK v\n"
+    "HASTA LA VISTA, BABY\n"
+    "I'M A CYBERNETIC ORGANISM P\n"
+    "HEY CHRISTMAS TREE x: i32\n"
+    "HEY CHRISTMAS TREE a: [4]i32\n"
+    "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
+    "LISTEN TO ME VERY CAREFULLY id(v: i32) GIVE THESE PEOPLE AIR i32\n"
+    "I'LL BE BACK v\n"
+    "HASTA LA VISTA, BABY\n"
+    "LISTEN TO ME VERY CAREFULLY pick(v: i32) GIVE THESE PEOPLE AIR fn(i32) i32\n"
+    "DO IT NOW f(v)\n"
+    "I'LL BE BACK id\n"
+    "HASTA LA VISTA, BABY\n"
+    "IT'S SHOWTIME\n"
+    "HEY CHRISTMAS TREE s: [2]P\n"
+    "HEY CHRISTMAS TREE p: *P YOU SET US UP &s[1]\n"
+    "GET TO THE CHOPPER s[f(1)].a[f(2)] HERE IS MY INVITATION f(3)\n"
+    "GET TO THE CHOPPER p.x GET UP f(1)\n"
+    "GET TO THE CHOPPER p.a[f(2)] HERE IS MY INVITATION pick(3)(f(4))\n"
+    "HEY CHRISTMAS TREE q: P YOU SET US UP P{a: {f(1), f(2)}, x: f(3)}\n"
+    "TALK TO THE HAND log, \" \", s[1].a[2], \" \", p.x, \" \", q.x, \" \", q.a[1]\n"
+    "YOU HAVE BEEN TERMINATED\n";
+
+static const M4Run M5_ORDER_RUN = {"m5_order", M5_ORDER_SRC, NULL, "1231234123 4 1 3 2\n", 0, 0, NULL, M4_BOTH};
+
+/* (m5_dump prints the LIR when a golden is empty, to fill one in) */
+static const char M5_ORDER_CHECKED_LIR[] =
+    "global i32 @log                         ; 1:1\n"
+    "\n"
+    "func f(i32 $v) i32                      ; 2:1\n"
+    "  set @log = (add i32 (mul i32 @log (i32 10)) $v) ; 3:1\n"
+    "  return $v                             ; 4:1\n"
+    "  return (i32 0)                        ; 5:1\n"
+    "\n"
+    "func id(i32 $v) i32                     ; 10:1\n"
+    "  return $v                             ; 11:1\n"
+    "  return (i32 0)                        ; 12:1\n"
+    "\n"
+    "func pick(i32 $v) fn(i32) i32           ; 13:1\n"
+    "  call f($v)                            ; 14:1\n"
+    "  return (func @id)                     ; 15:1\n"
+    "  return (zero fn(i32) i32)             ; 16:1\n"
+    "\n"
+    "func main() void                        ; 17:1\n"
+    "  local [2]P $s                         ; 18:20\n"
+    "  local *P $p                           ; 19:20\n"
+    "  local P $q                            ; 23:20\n"
+    "  temp %t1 i32\n"
+    "  temp %t2 *[4]i32\n"
+    "  temp %t3 i32\n"
+    "  temp %t4 *i32\n"
+    "  temp %t5 i32\n"
+    "  temp %t6 *i32\n"
+    "  temp %t7 i32\n"
+    "  temp %t8 i32\n"
+    "  temp %t9 *[4]i32\n"
+    "  temp %t10 i32\n"
+    "  temp %t11 *i32\n"
+    "  temp %t12 fn(i32) i32\n"
+    "  temp %t13 i32\n"
+    "  temp %t14 i32\n"
+    "  temp %t15 i32\n"
+    "  temp %t16 i32\n"
+    "  temp %t17 [4]i32\n"
+    "  temp %t18 i32\n"
+    "  temp %t19 i32\n"
+    "  temp %t20 i32\n"
+    "  set $s = (zero [2]P)                  ; 18:1\n"
+    "  set $p = (ptradd (elems (addr $s)) (i64 1)) ; 19:1\n"
+    "  call %t1 = f((i32 1))                 ; 20:1\n"
+    "  check index %t1 (usize 2)             ; 20:21\n"
+    "  set %t2 = (fieldaddr (ptradd (elems (addr $s)) %t1) .a +4) ; 20:1\n"
+    "  call %t3 = f((i32 2))                 ; 20:1\n"
+    "  check index %t3 (usize 4)             ; 20:29\n"
+    "  set %t4 = (ptradd (elems %t2) %t3)    ; 20:1\n"
+    "  call %t5 = f((i32 3))                 ; 20:1\n"
+    "  store %t4 = %t5                       ; 20:1\n"
+    "  check null $p                         ; 21:21\n"
+    "  set %t6 = (fieldaddr $p .x +0)        ; 21:1\n"
+    "  set %t7 = (load %t6)                  ; 21:1\n"
+    "  call %t8 = f((i32 1))                 ; 21:1\n"
+    "  store %t6 = (add i32 %t7 %t8)         ; 21:1\n"
+    "  check null $p                         ; 22:21\n"
+    "  set %t9 = (fieldaddr $p .a +4)        ; 22:1\n"
+    "  call %t10 = f((i32 2))                ; 22:1\n"
+    "  check index %t10 (usize 4)            ; 22:23\n"
+    "  set %t11 = (ptradd (elems %t9) %t10)  ; 22:1\n"
+    "  call %t12 = pick((i32 3))             ; 22:1\n"
+    "  call %t13 = f((i32 4))                ; 22:1\n"
+    "  check fn %t12                         ; 22:59\n"
+    "  call %t14 = *(%t12)(%t13)             ; 22:1\n"
+    "  store %t11 = %t14                     ; 22:1\n"
+    "  call %t15 = f((i32 1))                ; 23:1\n"
+    "  call %t16 = f((i32 2))                ; 23:1\n"
+    "  set %t17 = (array [4]i32 %t15 %t16)   ; 23:1\n"
+    "  call %t18 = f((i32 3))                ; 23:1\n"
+    "  set $q = (record P .x=%t18 .a=%t17)   ; 23:1\n"
+    "  set %t19 = @log                       ; 24:1\n"
+    "  set %t20 = (load (ptradd (elems (fieldaddr (ptradd (elems (addr $s)) (i64 1)) .a +4)) (i64 2))) ; 24:1\n"
+    "  check null $p                         ; 24:45\n"
+    "  print_int %t19                        ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int %t20                        ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (fieldaddr $p .x +0)) ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (fieldaddr (addr $q) .x +0)) ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (ptradd (elems (fieldaddr (addr $q) .a +4)) (i64 1))) ; 24:1\n"
+    "  print_newline                         ; 24:1\n"
+    "  return                                ; 25:1\n";
+
+static const char M5_ORDER_UNCHECKED_LIR[] =
+    "global i32 @log                         ; 1:1\n"
+    "\n"
+    "func f(i32 $v) i32                      ; 2:1\n"
+    "  set @log = (add i32 (mul i32 @log (i32 10)) $v) ; 3:1\n"
+    "  return $v                             ; 4:1\n"
+    "  return (i32 0)                        ; 5:1\n"
+    "\n"
+    "func id(i32 $v) i32                     ; 10:1\n"
+    "  return $v                             ; 11:1\n"
+    "  return (i32 0)                        ; 12:1\n"
+    "\n"
+    "func pick(i32 $v) fn(i32) i32           ; 13:1\n"
+    "  call f($v)                            ; 14:1\n"
+    "  return (func @id)                     ; 15:1\n"
+    "  return (zero fn(i32) i32)             ; 16:1\n"
+    "\n"
+    "func main() void                        ; 17:1\n"
+    "  local [2]P $s                         ; 18:20\n"
+    "  local *P $p                           ; 19:20\n"
+    "  local P $q                            ; 23:20\n"
+    "  temp %t1 i32\n"
+    "  temp %t2 *[4]i32\n"
+    "  temp %t3 i32\n"
+    "  temp %t4 *i32\n"
+    "  temp %t5 i32\n"
+    "  temp %t6 *i32\n"
+    "  temp %t7 i32\n"
+    "  temp %t8 i32\n"
+    "  temp %t9 *[4]i32\n"
+    "  temp %t10 i32\n"
+    "  temp %t11 *i32\n"
+    "  temp %t12 fn(i32) i32\n"
+    "  temp %t13 i32\n"
+    "  temp %t14 i32\n"
+    "  temp %t15 i32\n"
+    "  temp %t16 i32\n"
+    "  temp %t17 [4]i32\n"
+    "  temp %t18 i32\n"
+    "  temp %t19 i32\n"
+    "  temp %t20 i32\n"
+    "  set $s = (zero [2]P)                  ; 18:1\n"
+    "  set $p = (ptradd (elems (addr $s)) (i64 1)) ; 19:1\n"
+    "  call %t1 = f((i32 1))                 ; 20:1\n"
+    "  set %t2 = (fieldaddr (ptradd (elems (addr $s)) %t1) .a +4) ; 20:1\n"
+    "  call %t3 = f((i32 2))                 ; 20:1\n"
+    "  set %t4 = (ptradd (elems %t2) %t3)    ; 20:1\n"
+    "  call %t5 = f((i32 3))                 ; 20:1\n"
+    "  store %t4 = %t5                       ; 20:1\n"
+    "  set %t6 = (fieldaddr $p .x +0)        ; 21:1\n"
+    "  set %t7 = (load %t6)                  ; 21:1\n"
+    "  call %t8 = f((i32 1))                 ; 21:1\n"
+    "  store %t6 = (add i32 %t7 %t8)         ; 21:1\n"
+    "  set %t9 = (fieldaddr $p .a +4)        ; 22:1\n"
+    "  call %t10 = f((i32 2))                ; 22:1\n"
+    "  set %t11 = (ptradd (elems %t9) %t10)  ; 22:1\n"
+    "  call %t12 = pick((i32 3))             ; 22:1\n"
+    "  call %t13 = f((i32 4))                ; 22:1\n"
+    "  call %t14 = *(%t12)(%t13)             ; 22:1\n"
+    "  store %t11 = %t14                     ; 22:1\n"
+    "  call %t15 = f((i32 1))                ; 23:1\n"
+    "  call %t16 = f((i32 2))                ; 23:1\n"
+    "  set %t17 = (array [4]i32 %t15 %t16)   ; 23:1\n"
+    "  call %t18 = f((i32 3))                ; 23:1\n"
+    "  set $q = (record P .x=%t18 .a=%t17)   ; 23:1\n"
+    "  set %t19 = @log                       ; 24:1\n"
+    "  set %t20 = (load (ptradd (elems (fieldaddr (ptradd (elems (addr $s)) (i64 1)) .a +4)) (i64 2))) ; 24:1\n"
+    "  print_int %t19                        ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int %t20                        ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (fieldaddr $p .x +0)) ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (fieldaddr (addr $q) .x +0)) ; 24:1\n"
+    "  print_str \" \"                         ; 24:1\n"
+    "  print_int (load (ptradd (elems (fieldaddr (addr $q) .a +4)) (i64 1))) ; 24:1\n"
+    "  print_newline                         ; 24:1\n"
+    "  return                                ; 25:1\n";
+
+static void m5_dump(TestState *ts, const char *name, const char *src, CheckMode mode, const char *want) {
+    Compiler *c = calloc(1, sizeof *c);
+    LProgram *p = m4_lower(ts, c, name, src, mode);
+    if (p) {
+        const char *got = lir_text(c, p);
+        if (!*want) fprintf(stderr, "m5 %s (mode %d): LIR golden missing:\n%s---\n", name, (int)mode, got);
+        CHECK_STR(ts, got, want);
+    }
+    compiler_free(c);
+    free(c);
+}
+
+/* A chain of N records nested by value, declared innermost LAST (the C
+ * bodies must come out innermost first), wrapped in a @packed record:
+ * `o.r.r. ... .r.v` is an N + 1 step member chain written as one C path,
+ * assigned (with a right-hand side that calls) and read. */
+static void test_m5_deep(TestState *ts, Env *env) {
+    enum { N = 120 };
+    StrBuf sb;
+    M4Run r;
+    unsigned i;
+    strbuf_init(&sb, &env->a);
+    strbuf_puts(&sb, "@packed\nI'M A CYBERNETIC ORGANISM Top\nHEY CHRISTMAS TREE pad: u8\nHEY CHRISTMAS TREE r: R0\n"
+                     "LIVING TISSUE OVER A METAL ENDOSKELETON\n");
+    for (i = 0; i < N; i++) {
+        strbuf_printf(&sb, "I'M A CYBERNETIC ORGANISM R%u\n", i);
+        if (i + 1 < N) strbuf_printf(&sb, "HEY CHRISTMAS TREE r: R%u\n", i + 1);
+        strbuf_puts(&sb, "HEY CHRISTMAS TREE v: i32\nLIVING TISSUE OVER A METAL ENDOSKELETON\n");
+    }
+    strbuf_puts(&sb, "LISTEN TO ME VERY CAREFULLY seven() GIVE THESE PEOPLE AIR i32\nI'LL BE BACK 7\nHASTA LA VISTA, BABY\n"
+                     "IT'S SHOWTIME\nHEY CHRISTMAS TREE t: Top\nGET TO THE CHOPPER t");
+    for (i = 0; i < N; i++) strbuf_puts(&sb, ".r");
+    strbuf_puts(&sb, ".v HERE IS MY INVITATION seven()\nGET TO THE CHOPPER t");
+    for (i = 0; i < N; i++) strbuf_puts(&sb, ".r");
+    strbuf_puts(&sb, ".v GET UP seven()\nHEY CHRISTMAS TREE p: *Top YOU SET US UP &t\nTALK TO THE HAND p");
+    for (i = 0; i < N; i++) strbuf_puts(&sb, ".r");
+    strbuf_printf(&sb, ".v, \" \", PUMPING IRON(Top), \" \", @offset_of(Top, r");
+    for (i = 1; i < N; i++) strbuf_puts(&sb, ".r");
+    strbuf_puts(&sb, ".v)\nYOU HAVE BEEN TERMINATED\n");
+    memset(&r, 0, sizeof r);
+    r.name = "m5_deep";
+    r.text = strbuf_cstr(&sb);
+    r.want_out = arena_printf(&env->a, "14 %u 1\n", 1u + 4u * N);
+    r.want_len = strlen(r.want_out);
+    r.modes = M4_BOTH;
+    m4_run(ts, env, &r);
+}
+
+/* m4_run with want_len 0 meaning strlen(want_out). */
+static void m5_run(TestState *ts, Env *env, const M4Run *r) {
+    M4Run x = *r;
+    if (!x.want_len && x.want_out) x.want_len = strlen(x.want_out);
+    m4_run(ts, env, &x);
+}
+
+static void test_m5_pipeline(TestState *ts, Env *env) {
+    size_t i;
+    m5_dump(ts, "m5_order", M5_ORDER_SRC, CHECKS_ON, M5_ORDER_CHECKED_LIR);
+    m5_dump(ts, "m5_order", M5_ORDER_SRC, CHECKS_OFF, M5_ORDER_UNCHECKED_LIR);
+    m5_run(ts, env, &M5_ORDER_RUN);
+    for (i = 0; i < sizeof M5_RUNS / sizeof M5_RUNS[0]; i++) m5_run(ts, env, &M5_RUNS[i]);
+    test_m5_deep(ts, env);
 }
 
 /* ==== test drivers ==================================================================== */
@@ -4694,6 +5742,9 @@ int main(int argc, char **argv) {
     if (pipeline && !getenv("TEST_LOWER_NO_M3_PIPELINE")) test_m3_pipeline(&ts, &env);
     test_m4_ctypes(&ts);
     if (pipeline && !getenv("TEST_LOWER_NO_M4_PIPELINE")) test_m4_pipeline(&ts, &env);
+    test_m5_ctypes(&ts);
+    test_m5_handbuilt(&ts, &env);
+    if (pipeline && !getenv("TEST_LOWER_NO_M5_PIPELINE")) test_m5_pipeline(&ts, &env);
     if (ts.failures || getenv("TEST_LOWER_KEEP")) fprintf(stderr, "test_lower: test files kept in %s\n", env.dir);
     env_free(&env, ts.failures != 0 || getenv("TEST_LOWER_KEEP") != NULL);
     printf("test_lower: %d checks, %d failures\n", ts.checks, ts.failures);

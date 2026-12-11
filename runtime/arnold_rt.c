@@ -99,6 +99,7 @@ static const char *ar_panic_text(int kind) {
     case AR_PANIC_LEGACY_LOAD: return "ArnoldC 1.x could not run this program";
     case AR_PANIC_SLICE: return "slice bounds out of range";
     case AR_PANIC_STACK_OVERFLOW: return "stack overflow";
+    case AR_PANIC_NULL_FN: return "null function call"; /* M5 */
     default: return "runtime error";
     }
 }
@@ -601,29 +602,42 @@ int32_t ar_read_int(const char *file, int line, int col) {
 
 /* ---- heap ------------------------------------------------------------------------- */
 /* Objects stay below PTRDIFF_MAX bytes, so a pointer difference within one
- * is always representable (isize). */
-void *ar_alloc(size_t count, size_t size, const char *file, int line, int col) {
+ * is always representable (isize). M5: `align` is _Alignof the element
+ * type; malloc's own alignment (16 on every LP64 target the driver
+ * supports) covers everything up to AR_RT_MALLOC_ALIGN, an @align(n)
+ * record above it goes through posix_memalign (zeroed by hand; free still
+ * releases it). */
+#define AR_RT_MALLOC_ALIGN 16u
+void *ar_alloc(size_t count, size_t size, size_t align, const char *file, int line, int col) {
     void *p;
     if (size != 0 && count > (size_t)PTRDIFF_MAX / size)
         ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
     if (count == 0 || size == 0) count = size = 1;
-    p = calloc(count, size);
+    if (align > AR_RT_MALLOC_ALIGN) {
+        /* align is a power of two (a C type's alignment), so a multiple of
+         * sizeof(void *) as posix_memalign wants */
+        p = NULL;
+        if (posix_memalign(&p, align, count * size) != 0) p = NULL;
+        if (p) memset(p, 0, count * size);
+    } else {
+        p = calloc(count, size);
+    }
     if (!p) ar_panic(AR_PANIC_OOM, file, line, col, (const char *)0);
     return p;
 }
 
 /* M4: REMEMBER IT FOR YOU WHOLESALE(T, n): n == 0 is the empty slice (NULL,
  * nothing allocated, so nothing to free or leak). */
-void *ar_alloc_u(uint64_t n, size_t size, const char *file, int line, int col) {
+void *ar_alloc_u(uint64_t n, size_t size, size_t align, const char *file, int line, int col) {
     if (n == 0) return NULL;
     if (n > (uint64_t)SIZE_MAX || (size != 0 && (size_t)n > (size_t)PTRDIFF_MAX / size))
         ar_panic(AR_PANIC_OOM, file, line, col, "allocation size overflows");
-    return ar_alloc((size_t)n, size, file, line, col);
+    return ar_alloc((size_t)n, size, align, file, line, col);
 }
 
-void *ar_alloc_s(int64_t n, size_t size, const char *file, int line, int col) {
+void *ar_alloc_s(int64_t n, size_t size, size_t align, const char *file, int line, int col) {
     if (n < 0) ar_panic(AR_PANIC_OOM, file, line, col, "negative length");
-    return ar_alloc_u((uint64_t)n, size, file, line, col);
+    return ar_alloc_u((uint64_t)n, size, align, file, line, col);
 }
 
 void ar_free(void *p) { free(p); }

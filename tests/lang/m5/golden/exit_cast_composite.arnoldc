@@ -1,0 +1,13 @@
+// AST golden of the M5 exit (§8): `I'M A COP YOU IDIOT(T, T{...})`, an
+// identity cast of a composite literal (positional and named), and member
+// access on the result.
+I'M A CYBERNETIC ORGANISM T
+    HEY CHRISTMAS TREE a: i32
+    HEY CHRISTMAS TREE b: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: T YOU SET US UP I'M A COP YOU IDIOT(T, T{1, 2})
+TALK TO THE HAND t.a, " ", t.b, " ", I'M A COP YOU IDIOT(T, T{b: 7}).b, " ", I'M A COP YOU IDIOT(T, T{b: 7}).a
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 1 2 7 0

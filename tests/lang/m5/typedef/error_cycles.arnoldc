@@ -1,0 +1,28 @@
+// A typedef that reaches itself through typedef names alone is E0314
+// (M5 decision (e), sema.h 1b), whatever type constructors lie in between
+// (`T: *T`, `[2]U` with `U: fn(T) void`): only a record or an enum, being
+// nominal, breaks a cycle. Reported once per cycle at its first typedef
+// in source order; every alias on it is poisoned (no further errors).
+// FLAGS: --error-limit=0
+IF I'M NOT ME THEN WHO THE HELL AM I Self: Self
+IF I'M NOT ME THEN WHO THE HELL AM I Ping: Pong
+IF I'M NOT ME THEN WHO THE HELL AM I Pong: Ping
+IF I'M NOT ME THEN WHO THE HELL AM I Chain: *Chain
+IF I'M NOT ME THEN WHO THE HELL AM I Arr: [2]Fun
+IF I'M NOT ME THEN WHO THE HELL AM I Fun: fn(Arr) void
+IF I'M NOT ME THEN WHO THE HELL AM I Ok: *Rec
+
+I'M A CYBERNETIC ORGANISM Rec
+    HEY CHRISTMAS TREE next: Ok
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: Self
+HEY CHRISTMAS TREE c: Chain
+HEY CHRISTMAS TREE r: Rec
+TALK TO THE HAND r.next == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0314 @7
+// EXPECT-ERROR E0314 @8
+// EXPECT-ERROR E0314 @10
+// EXPECT-ERROR E0314 @11

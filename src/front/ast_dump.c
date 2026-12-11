@@ -45,6 +45,24 @@
  *   (free @l:c TARGET)
  *   (main @l:c (params (args (slice (type str)))) (returns (type i32)) ...)
  *
+ * M5 forms (type declarations are printed among the functions and globals
+ * in source order; their members one per line):
+ *   (struct @l:c Point packed (align E)        `packed` / `(align E)`: the
+ *     (field @l:c x (type i32))                attribute lines before it
+ *     (field @l:c y (align E) (type i32))
+ *     (anon union @l:c                         a nameless member
+ *       (field @l:c a (type u8))))
+ *   (union @l:c U ...)  (opaque struct @l:c FILE)  (opaque union @l:c H)
+ *   (enum @l:c Mood (type u8)                  the base, when written
+ *     (member @l:c CHILL)
+ *     (member @l:c BULLSHIT (int 3)))
+ *   (typedef @l:c Cb (fn ((type i32)) (type void)))
+ *   (fn (P1 P2 ...) R)                         a function type
+ *   (global @l:c g (align E) (type i64))  (decl @l:c x (align E) (type i32))
+ *   (brace Point E ...)  (brace Point (named x E) (named y E))  (brace (named x E))
+ *   (call paren CALLEE A ...)                  CALLEE any expression
+ *   (@align_of (type T))  (@offset_of (type T) inner.x)
+ *
  * Declarations and statements get one line each, indented by two spaces per
  * level and tagged with "@line:col" of their span start; expressions are
  * printed inline after their statement. The module is named by the basename
@@ -143,6 +161,18 @@ static void dump_type(Dumper *d, const TypeExpr *t) {
                           : t->qual.quals == TQ_VOLATILE            ? "volatile"
                                                                     : "const");
             break;
+        case TYPEX_FN: {
+            /* M5: (fn (P1 P2 ...) R); parameter lists nest at most
+             * MAX_EXPR_DEPTH deep (the parser), the result is the loop */
+            size_t i;
+            strbuf_puts(d->out, "(fn (");
+            for (i = 0; i < vec_len(t->fn.params); i++) {
+                if (i) strbuf_push(d->out, ' ');
+                dump_type(d, t->fn.params[i]); /* nesting bounded by the parser */
+            }
+            strbuf_puts(d->out, ") ");
+            break;
+        }
         case TYPEX_NAME:
             break;
         }
@@ -162,6 +192,9 @@ static void dump_type(Dumper *d, const TypeExpr *t) {
             break;
         case TYPEX_QUAL:
             t = t->qual.base;
+            break;
+        case TYPEX_FN:
+            t = t->fn.result;
             break;
         case TYPEX_NAME:
             break;
@@ -302,6 +335,10 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
             strbuf_push(d->out, ' ');
             dump_type(d, e->intrinsic.type_arg);
         }
+        for (i = 0; i < vec_len(e->intrinsic.path); i++) { /* M5: @offset_of */
+            strbuf_push(d->out, i ? '.' : ' ');
+            ident(d, e->intrinsic.path[i]);
+        }
         for (i = 0; i < vec_len(e->intrinsic.args); i++) {
             strbuf_push(d->out, ' ');
             dump_expr(d, e->intrinsic.args[i]);
@@ -341,9 +378,22 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
         break;
     case EXPR_BRACE:
         strbuf_puts(d->out, "(brace");
+        if (e->brace.type) { /* M5: `T{...}` */
+            strbuf_push(d->out, ' ');
+            if (e->brace.type->kind == TYPEX_NAME) ident(d, e->brace.type->name);
+            else dump_type(d, e->brace.type);
+        }
         for (i = 0; i < vec_len(e->brace.elems); i++) {
             strbuf_push(d->out, ' ');
-            dump_expr(d, e->brace.elems[i]);
+            if (e->brace.names && i < vec_len(e->brace.names)) { /* M5: named element */
+                strbuf_puts(d->out, "(named ");
+                ident(d, e->brace.names[i]);
+                strbuf_push(d->out, ' ');
+                dump_expr(d, e->brace.elems[i]);
+                strbuf_push(d->out, ')');
+            } else {
+                dump_expr(d, e->brace.elems[i]);
+            }
         }
         strbuf_push(d->out, ')');
         break;
@@ -369,6 +419,17 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
 
 static void dump_stmt(Dumper *d, const Stmt *s, int depth);
 
+/* M5: the layout attributes written before a declaration (" packed",
+ * " (align E)"). */
+static void dump_attrs(Dumper *d, const LayoutAttrs *a) {
+    if (a->packed) strbuf_puts(d->out, " packed");
+    if (a->align) {
+        strbuf_puts(d->out, " (align ");
+        dump_expr(d, a->align);
+        strbuf_push(d->out, ')');
+    }
+}
+
 /* Children of a block, each on its own line at depth. */
 static void dump_block_stmts(Dumper *d, const Block *b, int depth) {
     size_t i;
@@ -391,6 +452,7 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
         pos(d, s->span);
         strbuf_push(d->out, ' ');
         ident(d, s->decl.name);
+        dump_attrs(d, &s->decl.attrs);
         if (s->decl.type) {
             strbuf_push(d->out, ' ');
             dump_type(d, s->decl.type);
@@ -600,6 +662,40 @@ static void dump_params(Dumper *d, const FuncDecl *f) {
     strbuf_push(d->out, ')');
 }
 
+/* M5: a record body, one member per line at `depth` (anonymous members
+ * recurse: at most MAX_ANON_DEPTH levels, parse_expr.h). */
+static void dump_record(Dumper *d, const RecordDecl *r, int depth) {
+    size_t i;
+    if (r->opaque) strbuf_puts(d->out, "opaque ");
+    strbuf_puts(d->out, r->is_union ? "union" : "struct");
+    if (r->name.name) {
+        pos(d, r->open_span);
+        strbuf_push(d->out, ' ');
+        ident(d, r->name);
+    } else {
+        pos(d, r->open_span);
+    }
+    dump_attrs(d, &r->attrs);
+    for (i = 0; i < vec_len(r->fields); i++) {
+        const FieldDecl *f = &r->fields[i];
+        newline_indent(d, depth + 1);
+        if (f->anon) {
+            strbuf_puts(d->out, "(anon ");
+            dump_record(d, f->anon, depth + 1);
+            strbuf_push(d->out, ')');
+            continue;
+        }
+        strbuf_puts(d->out, "(field");
+        pos(d, f->span);
+        strbuf_push(d->out, ' ');
+        ident(d, f->name);
+        dump_attrs(d, &f->attrs);
+        strbuf_push(d->out, ' ');
+        dump_type(d, f->type);
+        strbuf_push(d->out, ')');
+    }
+}
+
 static void dump_decl(Dumper *d, const Decl *decl, int depth) {
     const FuncDecl *f = &decl->func;
     switch (decl->kind) {
@@ -633,6 +729,56 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         if (f->legacy_header) strbuf_puts(d->out, " legacy");
         if (f->header == FUNC_HEADER_COMPACT) strbuf_puts(d->out, " compact");
         break;
+    case DECL_RECORD:
+        strbuf_push(d->out, '(');
+        if (decl->record.opaque) {
+            /* (opaque struct @l:c FILE): the position of the extern phrase */
+            strbuf_puts(d->out, "opaque ");
+            strbuf_puts(d->out, decl->record.is_union ? "union" : "struct");
+            pos(d, decl->span);
+            strbuf_push(d->out, ' ');
+            ident(d, decl->record.name);
+        } else {
+            dump_record(d, &decl->record, depth);
+        }
+        strbuf_push(d->out, ')');
+        return;
+    case DECL_ENUM: {
+        const EnumDecl *en = &decl->enum_;
+        size_t i;
+        strbuf_puts(d->out, "(enum");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        ident(d, en->name);
+        if (en->base) {
+            strbuf_push(d->out, ' ');
+            dump_type(d, en->base);
+        }
+        for (i = 0; i < vec_len(en->members); i++) {
+            const EnumMember *m = &en->members[i];
+            newline_indent(d, depth + 1);
+            strbuf_puts(d->out, "(member");
+            pos(d, m->span);
+            strbuf_push(d->out, ' ');
+            ident(d, m->name);
+            if (m->value) {
+                strbuf_push(d->out, ' ');
+                dump_expr(d, m->value);
+            }
+            strbuf_push(d->out, ')');
+        }
+        strbuf_push(d->out, ')');
+        return;
+    }
+    case DECL_TYPEDEF:
+        strbuf_puts(d->out, "(typedef");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        ident(d, decl->typedef_.name);
+        strbuf_push(d->out, ' ');
+        dump_type(d, decl->typedef_.target);
+        strbuf_push(d->out, ')');
+        return;
     case DECL_VAR: {
         /* M3: a top-level HEY CHRISTMAS TREE / ICE TO SEE YOU (from
          * AstModule.globals, merged into source order by ast_dump) */
@@ -641,6 +787,7 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         pos(d, decl->span);
         strbuf_push(d->out, ' ');
         ident(d, v->name);
+        dump_attrs(d, &v->attrs);
         if (v->type) {
             strbuf_push(d->out, ' ');
             dump_type(d, v->type);
@@ -659,7 +806,6 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
 
 void ast_dump(const AstModule *m, StrBuf *out) {
     Dumper d;
-    size_t i;
     d.src = m->src;
     d.out = out;
     strbuf_puts(out, "(module ");
@@ -670,17 +816,25 @@ void ast_dump(const AstModule *m, StrBuf *out) {
         strbuf_puts(out, "\"<input>\"");
     }
     {
-        /* functions and (M3) globals / constants, merged by source position */
-        size_t j = 0, nd = vec_len(m->decls), ng = vec_len(m->globals);
-        i = 0;
-        while (i < nd || j < ng) {
-            const Decl *next;
-            if (j >= ng || (i < nd && m->decls[i]->span.lo <= m->globals[j]->span.lo))
-                next = m->decls[i++];
-            else
-                next = m->globals[j++];
+        /* functions, (M3) globals / constants and (M5) type declarations,
+         * merged by source position */
+        const Decl *const *vecs[3];
+        size_t pos_[3] = {0, 0, 0}, len[3];
+        vecs[0] = (const Decl *const *)m->decls;
+        vecs[1] = (const Decl *const *)m->globals;
+        vecs[2] = (const Decl *const *)m->types;
+        len[0] = vec_len(m->decls);
+        len[1] = vec_len(m->globals);
+        len[2] = vec_len(m->types);
+        for (;;) {
+            int best = -1, k;
+            for (k = 0; k < 3; k++) {
+                if (pos_[k] >= len[k]) continue;
+                if (best < 0 || vecs[k][pos_[k]]->span.lo < vecs[best][pos_[best]]->span.lo) best = k;
+            }
+            if (best < 0) break;
             newline_indent(&d, 1);
-            dump_decl(&d, next, 1);
+            dump_decl(&d, vecs[best][pos_[best]++], 1);
         }
     }
     strbuf_puts(out, ")\n");

@@ -1,0 +1,53 @@
+// Opaque records (M5 decision (c)): `I'M A FRIEND OF SARAH CONNOR I'M A
+// CYBERNETIC ORGANISM Name` (or WE'RE TWINS for an opaque union) is ONE
+// line with no body and no closer - the line right after it is a new
+// top-level declaration (here a global, the M5 exit golden shape). Usable
+// only behind pointers: *Name, **Name, slices and arrays of *Name, fn
+// parameters and results of *Name, record fields of *Name, casts through
+// *void, comparisons and null.
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+HEY CHRISTMAS TREE current: *Handle
+I'M A FRIEND OF SARAH CONNOR WE'RE TWINS Blob
+I'M A FRIEND OF SARAH CONNOR I'M CYBERNETIC ORGANISM Socket
+
+I'M A CYBERNETIC ORGANISM Registry
+    HEY CHRISTMAS TREE handles: [3]*Handle
+    HEY CHRISTMAS TREE blob: *Blob
+    HEY CHRISTMAS TREE open: fn(i32) *Handle
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE backing: [4]u64 YOU SET US UP {10, 20, 30, 40}
+HEY CHRISTMAS TREE r: Registry YOU SET US UP Registry{open: fake_open}
+TWO WEEKS i FROM 0 UNTIL 3
+    GET TO THE CHOPPER r.handles[i] HERE IS MY INVITATION r.open(I'M A COP YOU IDIOT(i32, i))
+CHILL
+GET TO THE CHOPPER current HERE IS MY INVITATION r.handles[1]
+HEY CHRISTMAS TREE pp: **Handle YOU SET US UP &current
+HEY CHRISTMAS TREE all: []*Handle YOU SET US UP r.handles
+HEY CHRISTMAS TREE raw: *void YOU SET US UP current
+HEY CHRISTMAS TREE back: *Handle YOU SET US UP raw
+HEY CHRISTMAS TREE s: *Socket YOU SET US UP I'M A COP YOU IDIOT(*Socket, &backing[3])
+TALK TO THE HAND "handles: ", all.len, ", same: ", *pp == r.handles[1], " ", back == current, ", null blob: ", r.blob == @PLAIN ZERO
+TALK TO THE HAND "through *void: ", peek(current), " ", peek(r.handles[2]), " ", peek(I'M A COP YOU IDIOT(*Handle, s))
+TALK TO THE HAND "pointer size ", PUMPING IRON(*Handle), " ", PUMPING IRON(**Blob), " ", PUMPING IRON([]*Socket)
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY fake_open(n: i32) GIVE THESE PEOPLE AIR *Handle
+    I'LL BE BACK I'M A COP YOU IDIOT(*Handle, I'M A COP YOU IDIOT(usize, 4096 * (n + 1)))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY peek(h: *Handle) GIVE THESE PEOPLE AIR u64
+    HEY CHRISTMAS TREE addr: usize YOU SET US UP I'M A COP YOU IDIOT(usize, h)
+    BECAUSE I'M GOING TO SAY PLEASE addr < 65536
+        I'LL BE BACK addr
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE v: *u64 YOU SET US UP I'M A COP YOU IDIOT(*void, h)
+    I'LL BE BACK *v
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// handles: 3, same: 1 1, null blob: 1
+// through *void: 8192 12288 40
+// pointer size 8 8 16
+// EXPECT-STDOUT-END

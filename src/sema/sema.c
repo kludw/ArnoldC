@@ -6,6 +6,9 @@
  *   1b. globals (resolve.c)    M3: constants in dependency order, then
  *                              global initialisers; M4: global types first
  *                              where declared (two nodes per global)
+ *                              M5: one graph with the records, enums and
+ *                              typedefs (and the signatures of functions
+ *                              used as values): sema.h "M5 PASSES"
  *   1c. signatures (resolve.c) M4: every FuncSig, after the constants
  *   2. bodies (check_stmt.c)   per function in decl order
  *   3. flow (flow.c)           implicit `return 1` + W0502, M3: E0501 and
@@ -55,6 +58,11 @@ bool sema_check(Compiler *c, AstModule *m) {
     s.next_scope_id = 1;
     s.next_block_id = 1;
     map_init(&s.labels, &c->arena);
+    map_init(&s.types, &c->arena);      /* M5 */
+    map_init(&s.arr_counts, &c->arena);
+    map_init(&s.bad_enums, &c->arena);
+    map_init(&s.unknown_types, &c->arena);
+    map_init(&s.undeclared_bases, &c->arena);
 
     sema_collect(&s);
     if (!sema_stop(&s)) sema_check_globals(&s);

@@ -33,6 +33,13 @@
  *     check null p    alloc %t = T [n]    free p    print_ptr [stderr] p
  *     print_bytes [stderr] s
  * A ptradd that may meet a null slice buffer prints as (ptradd? p i).
+ *
+ * M5: (fieldaddr p .x +8) and (fieldaddr p .x +8 unaligned) (the field's
+ * offset from the record p points to), (field v .x) for a field of a
+ * record value, (record T .x=e1 .y=e2) in field order, (func @f) for a
+ * function used as a value, (load unaligned p) / store unaligned p = v
+ * inside an @packed record, call %t = *(e)(args) through a function value,
+ * check fn e; fn values print their type (temp %t3 fn(i32) i32).
  */
 #include "lir/lir.h"
 #include "sema/types.h" /* M4: type_name of sty */
@@ -62,6 +69,7 @@ const char *ltype_name(LType t) {
     case LT_F64: return "f64";
     case LT_PTR: return "ptr";
     case LT_AGG: return "agg"; /* M4: the dump prints sty where it matters */
+    case LT_FN: return "fn";   /* M5 */
     case LT_COUNT_: break;
     }
     return "?";
@@ -75,7 +83,7 @@ typedef struct LDumper {
 /* M4: the name of a value's type: the sema type of a pointer / aggregate,
  * else the LType. */
 static const char *vt_name(LType t, const struct Type *sty) {
-    if ((t == LT_PTR || t == LT_AGG) && sty) return type_name(sty);
+    if ((t == LT_PTR || t == LT_AGG || t == LT_FN) && sty) return type_name(sty);
     return ltype_name(t);
 }
 
@@ -210,10 +218,17 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         break;
     case LE_LOAD:
         strbuf_puts(d->out, e->load.volatile_ ? "(load volatile " : "(load ");
+        if (e->load.unaligned) strbuf_puts(d->out, "unaligned "); /* M5 */
         dump_expr(d, f, e->load.p);
         strbuf_push(d->out, ')');
         break;
     case LE_FIELD:
+        if (e->field.which == LFIELD_RECORD) { /* M5: (field %t .x) */
+            strbuf_puts(d->out, "(field ");
+            dump_expr(d, f, e->field.agg);
+            strbuf_printf(d->out, " .%s)", e->field.rfield && e->field.rfield->name ? e->field.rfield->name : "?");
+            break;
+        }
         strbuf_puts(d->out, e->field.which == LFIELD_PTR ? "(field ptr " : "(field len ");
         dump_expr(d, f, e->field.agg);
         strbuf_push(d->out, ')');
@@ -243,6 +258,27 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         strbuf_push(d->out, ')');
         break;
     }
+    /* M5 */
+    case LE_FIELD_ADDR:
+        strbuf_puts(d->out, "(fieldaddr ");
+        dump_expr(d, f, e->field_addr.p);
+        strbuf_printf(d->out, " .%s +%llu%s)", e->field_addr.field && e->field_addr.field->name ? e->field_addr.field->name : "?",
+                      (unsigned long long)e->field_addr.offset, e->field_addr.unaligned ? " unaligned" : "");
+        break;
+    case LE_RECORD_LIT: {
+        size_t i;
+        strbuf_printf(d->out, "(record %s", type_name(e->sty));
+        for (i = 0; i < vec_len(e->record_lit.inits); i++) {
+            const Field *fl = e->record_lit.inits[i].field;
+            strbuf_printf(d->out, " .%s=", fl && fl->name ? fl->name : "_");
+            dump_expr(d, f, e->record_lit.inits[i].value);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    }
+    case LE_FUNC:
+        strbuf_printf(d->out, "(func @%s)", e->func.fn && e->func.fn->name ? e->func.fn->name : "?");
+        break;
     }
 }
 
@@ -250,7 +286,7 @@ static const char *panic_kind_name(int kind) {
     static const char *const names[] = {"explicit", "div_zero",  "bad_input", "bounds",
                                         "null",     "assert",    "oom",       "zero_step",
                                         "signal",   "mod_zero",  "legacy_load", "slice",
-                                        "stack_overflow"};
+                                        "stack_overflow", "null_fn"};
     if (kind >= 0 && (size_t)kind < sizeof names / sizeof names[0]) return names[kind];
     return "?";
 }
@@ -309,7 +345,13 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
     case LS_CALL:
         strbuf_puts(d->out, "call ");
         if (s->call.dst) strbuf_printf(d->out, "%%t%u = ", (unsigned)s->call.dst);
-        strbuf_puts(d->out, s->call.callee ? func_display_name(s->call.callee) : "?");
+        if (s->call.callee_value) { /* M5: call %t = *(callee)(args) */
+            strbuf_puts(d->out, "*(");
+            dump_expr(d, f, s->call.callee_value);
+            strbuf_push(d->out, ')');
+        } else {
+            strbuf_puts(d->out, s->call.callee ? func_display_name(s->call.callee) : "?");
+        }
         strbuf_push(d->out, '(');
         for (i = 0; i < vec_len(s->call.args); i++) {
             if (i) strbuf_puts(d->out, ", ");
@@ -375,13 +417,16 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
     /* M4 */
     case LS_STORE:
         strbuf_puts(d->out, s->store.volatile_ ? "store volatile " : "store ");
+        if (s->store.unaligned) strbuf_puts(d->out, "unaligned "); /* M5 */
         dump_expr(d, f, s->store.ptr);
         strbuf_puts(d->out, " = ");
         dump_expr(d, f, s->store.value);
         break;
     case LS_CHECK:
-        strbuf_puts(d->out, s->check.kind == LCHK_INDEX ? "check index " : s->check.kind == LCHK_SLICE ? "check slice "
-                                                                                                    : "check null ");
+        strbuf_puts(d->out, s->check.kind == LCHK_INDEX   ? "check index "
+                            : s->check.kind == LCHK_SLICE ? "check slice "
+                            : s->check.kind == LCHK_FN    ? "check fn "
+                                                          : "check null ");
         dump_expr(d, f, s->check.a);
         if (s->check.b) {
             strbuf_push(d->out, ' ');

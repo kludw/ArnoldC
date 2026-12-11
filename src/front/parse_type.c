@@ -20,6 +20,11 @@
  *             | THERE IS NO BATHROOM  void (four identifier words, not a
  *                                     keyword phrase: TypeExpr{name "void",
  *                                     alias TK_NONE})
+ *             | `fn` '(' [type (',' type)*] ')' type     M5: TYPEX_FN (the
+ *                                     lowercase IDENT fn followed by `(`;
+ *                                     the result is mandatory, E0129, and is
+ *                                     the chain child; `...` E0199 (M6); a
+ *                                     parameter name E0101; fn_head)
  *
  * An alias phrase becomes TypeExpr{name = its keywords.def doc ("i64"),
  * alias = the phrase token}, so keywords.def stays the only place that maps
@@ -29,7 +34,10 @@
  *
  * ITERATIVE: the loop below links each constructor to the slot of the
  * previous one and ends at the base, so `[2][2]...[2]i32` or `**...*i32`
- * 10^4 deep never recurses (ast.h: a type chain is a list). The size of an
+ * 10^4 deep never recurses (ast.h: a type chain is a list; M5: so does `fn()
+ * fn() ... i32`, the result being the chain child, while each `fn(`
+ * parameter list nests through this function and counts towards
+ * MAX_EXPR_DEPTH like a `(`). The size of an
  * array is a full expression (parse_expr.c's Pratt parser: its nesting
  * counts towards MAX_EXPR_DEPTH and its height is reported to the caller
  * through `size_depth`, so a type inside a cast keeps the expression bound
@@ -44,8 +52,8 @@
  *
  * Errors: a missing `]` / WATT RANGE is E0122 (label at the opening token);
  * a constructor or qualifier run not followed by a type, or no type at all,
- * is E0114. Hooks for later milestones report E0199: function types `fn(A)
- * R` (M5) and the reserved names of the C interop types (c_*, M6). A
+ * is E0114. Hooks for later milestones report E0199: the reserved names of
+ * the C interop types (c_*, M6) and variadic fn types (M6). A
  * misspelt alias or constructor phrase (`BIG MISTEAK`, `POINT BLNK`) gets
  * E0110 with a suggestion and is parsed as the phrase.
  */
@@ -85,6 +93,14 @@ static const struct {
     {"c_double", "C interop types (`c_int`, `c_char`, ...)", "M6"},
     {"c_va_list", "variadic argument lists (`c_va_list`)", "M6"},
 };
+
+const char *parse_type_name_is_later(const char *name) {
+    size_t i;
+    if (!name) return NULL;
+    for (i = 0; i < sizeof later_names / sizeof later_names[0]; i++)
+        if (strcmp(later_names[i].name, name) == 0) return later_names[i].what;
+    return NULL;
+}
 
 /* The number of identifier tokens from the cursor that spell `words`, or 0. */
 static unsigned match_words(Parser *p, const char *const *words) {
@@ -137,6 +153,7 @@ static TypeExpr **child_slot(TypeExpr *t) {
     case TYPEX_ARRAY: return &t->array.elem;
     case TYPEX_SLICE: return &t->slice.elem;
     case TYPEX_QUAL: return &t->qual.base;
+    case TYPEX_FN: return &t->fn.result; /* M5: the result is the chain child */
     case TYPEX_NAME: break;
     }
     return NULL;
@@ -149,6 +166,7 @@ static const char *ctor_text(Parser *p, const TypeExpr *t) {
     case TYPEX_SLICE: return "`[]`";
     case TYPEX_ARRAY: return t->alias != TK_NONE ? "`WATT RANGE`" : "`]`";
     case TYPEX_QUAL: return arena_printf(&p->c->arena, "`%s`", p_span_str_short(p, t->op_span));
+    case TYPEX_FN: return "the function type's `)`"; /* M5 */
     case TYPEX_NAME: break;
     }
     return "the type constructor";
@@ -172,10 +190,10 @@ static TypeExpr *expected_type(Parser *p, const TypeExpr *prev) {
         diag_note(de, d, span_none(), "a qualifier applies to the type written after it: `const i32`, `*const u8`");
     diag_help(de, d,
               "the types of this milestone are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int, bool, f32, f64, str, "
-              "(as a return type) void, and from them `*T`, `[N]T`, `[]T`, qualified by `const` / `volatile` "
-              "(aliases: `MILK IS FOR BABIES`, `YOU'RE ONE UGLY MOTHERFUCKER`, `BIG MISTAKE`, `TRUE LIES`, "
-              "`THE ICE AGE`, `THERE IS NO BATHROOM`, `POINT BLANK T`, `EVERYTHING FREEZES T`, `PHASED PLASMA "
-              "RIFLE IN THE N WATT RANGE T`)");
+              "the names of records, unions, enums and typedefs, function types `fn(A, B) R`, (as a return type) "
+              "void, and from them `*T`, `[N]T`, `[]T`, qualified by `const` / `volatile` (aliases: `MILK IS FOR "
+              "BABIES`, `YOU'RE ONE UGLY MOTHERFUCKER`, `BIG MISTAKE`, `TRUE LIES`, `THE ICE AGE`, `THERE IS NO "
+              "BATHROOM`, `POINT BLANK T`, `EVERYTHING FREEZES T`, `PHASED PLASMA RIFLE IN THE N WATT RANGE T`)");
     return NULL;
 }
 
@@ -262,9 +280,6 @@ static TypeExpr *parse_base(Parser *p, const TypeExpr *prev, bool *retry) {
             }
             if (t->kind != TK_IDENT) return parse_base(p, prev, retry); /* a KC_TYPE phrase: depth 1 */
         }
-        t = p_peek(p);
-        name = t->v.s;
-        if (strcmp(name, "fn") == 0) return later_type(p, t->span, "function types (`fn(A, B) R`)", "M5");
         {
             Token nt = p_advance(p);
             return name_type(p, nt.span, nt.v.s, TK_NONE);
@@ -276,6 +291,116 @@ static TypeExpr *parse_base(Parser *p, const TypeExpr *prev, bool *retry) {
         return name_type(p, at.span, compiler_intern(p->c, ki->doc, strlen(ki->doc)), at.kind);
     }
     return expected_type(p, prev);
+}
+
+/* Can `t` start a type (the mandatory result of a fn type)? A qualifier
+ * word, a constructor, a name or an alias phrase. */
+static bool can_start_type(const Token *t) {
+    switch (t->kind) {
+    case TK_IDENT:
+    case TK_STAR:
+    case TK_POINT_BLANK:
+    case TK_LBRACKET:
+    case TK_PHASED_PLASMA_RIFLE_IN_THE:
+    case TK_EVERYTHING_FREEZES:
+        return true;
+    default:
+        return tk_is_keyword(t->kind) && keyword_info(t->kind)->cls == KC_TYPE;
+    }
+}
+
+/* M5: `fn` '(' [type (',' type)*] ')' at the cursor (`fn` directly followed
+ * by `(`): a TYPEX_FN node whose result (the chain child) the caller's loop
+ * parses next. Each `fn(` counts towards MAX_EXPR_DEPTH like a `(` (the
+ * parameter types recurse through p_parse_type_in_expr; result chains are
+ * loops), and *size_depth receives the deepest array size inside the
+ * parameters plus one per fn nesting level (0 without array sizes). Errors:
+ * `...` E0199 (variadics, M6); a parameter name E0101 (reported, then the
+ * name and its `:` are skipped and the type is parsed); a missing `,` / `)`
+ * E0113; no result type E0129 (fix-it ` void`); NULL after reporting. */
+static TypeExpr *fn_head(Parser *p, unsigned *size_depth) {
+    DiagEngine *de = &p->c->diag;
+    Token fnt = p_advance(p), lp = p_advance(p), rp;
+    TypeExpr *node = new_type(p, TYPEX_FN, fnt.span, TK_NONE);
+    const Token *t;
+    Diagnostic *d;
+    *size_depth = 0;
+    if (p->expr_nesting >= MAX_EXPR_DEPTH) {
+        p_type_too_deep(p, fnt.span);
+        return NULL;
+    }
+    p->expr_nesting++;
+    p->hdr_brackets++;
+    if (p_kind(p) != TK_RPAREN) {
+        for (;;) {
+            TypeExpr *pt;
+            unsigned dp = 0;
+            t = p_peek(p);
+            if (t->kind == TK_ELLIPSIS) {
+                p_unsupported(p, t->span, "variadic function types (`...` in `fn(...)`)", "M6");
+                goto fail;
+            }
+            if ((t->kind == TK_IDENT || keyword_is_soft(t->kind)) && p_peek_at(p, 1)->kind == TK_COLON) {
+                /* `fn(x: i32) void`: reported once, then read as `fn(i32)` */
+                Token nt = p_advance(p), colon = p_advance(p);
+                d = diag_report(de, DIAG_E0101, span_join(nt.span, colon.span),
+                                "function types have no parameter names");
+                diag_primary_label(de, d, "a parameter name");
+                diag_help(de, d, "write only the parameter types: `fn(i32, i32) i32`");
+                diag_fixit(de, d, span_make(nt.span.file, nt.span.lo, p_peek(p)->span.lo), "");
+            }
+            pt = p_parse_type_in_expr(p, &dp);
+            if (!pt) goto fail;
+            if (dp && dp + 1 > *size_depth) *size_depth = dp + 1;
+            vec_push(&p->c->arena, node->fn.params, pt);
+            t = p_peek(p);
+            if (t->kind == TK_COMMA) {
+                p_advance(p);
+                continue;
+            }
+            if (t->kind == TK_RPAREN) break;
+            t = p_peek_bracket_recover(p);
+            if (t->kind == TK_ELLIPSIS) {
+                p_unsupported(p, t->span, "variadic function types (`...` in `fn(...)`)", "M6");
+                goto fail;
+            }
+            if (!already_reported_tok(t)) {
+                LineCol lc = p_line_col(p, lp.span);
+                d = diag_report(de, DIAG_E0113, p_kind_at_eol(t->kind) ? p_after(p->last_span) : t->span,
+                                "expected `,` or `)` in the parameter list of the function type (opened at %u:%u), "
+                                "found %s",
+                                (unsigned)lc.line, (unsigned)lc.col, p_describe(p, t));
+                diag_primary_label(de, d, "expected `,` or `)`");
+                diag_label(de, d, lp.span, "`(` opened here");
+                if (p_kind_at_eol(t->kind) || (t->flags & TF_NL_BEFORE))
+                    diag_fixit(de, d, p_after(pt->span), ")");
+            }
+            goto fail;
+        }
+    }
+    rp = p_advance(p);
+    p->expr_nesting--;
+    p->hdr_brackets--;
+    node->fn.params_span = span_join(lp.span, rp.span);
+    node->op_span = span_join(fnt.span, rp.span);
+    node->span = node->op_span;
+    t = p_peek(p);
+    if (!can_start_type(t)) {
+        if (already_reported_tok(t)) return NULL;
+        d = diag_report(de, DIAG_E0129, p_after(rp.span), "the function type `%s` has no result type",
+                        p_span_str_short(p, node->op_span));
+        diag_primary_label(de, d, "expected the result type here");
+        if (!p_kind_at_eol(t->kind)) diag_label(de, d, t->span, "found %s", p_describe(p, t));
+        diag_help(de, d, "a function type always spells its result: `fn(i32) i64`, or `fn(i32) void` when it "
+                         "returns nothing");
+        diag_fixit(de, d, p_after(rp.span), " void");
+        return NULL;
+    }
+    return node;
+fail:
+    p->expr_nesting--;
+    p->hdr_brackets--;
+    return NULL;
 }
 
 TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth) {
@@ -321,6 +446,13 @@ TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth) {
                             bracket ? TK_NONE : TK_PHASED_PLASMA_RIFLE_IN_THE);
             node->array.size = size;
             node->array.close_span = close.span;
+        } else if (p_ident_is(t, "fn") && p_peek_at(p, 1)->kind == TK_LPAREN) {
+            /* M5: `fn(A, B) R`; the result is the chain child, parsed by
+             * the next round of this loop */
+            unsigned d = 0;
+            node = fn_head(p, &d);
+            if (!node) return NULL;
+            if (d > *size_depth) *size_depth = d;
         } else {
             bool retry = false;
             base = parse_base(p, prev, &retry);

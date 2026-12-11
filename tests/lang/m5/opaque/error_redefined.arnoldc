@@ -1,0 +1,14 @@
+// An opaque record cannot be completed later in M5 (decision (c)): a full
+// definition with the same name is a duplicate top-level name (E0214, note
+// at the opaque line); every other I'M A FRIEND OF SARAH CONNOR form
+// (extern functions and variables) is M6: E0199.
+// FLAGS: --error-limit=0
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+
+I'M A CYBERNETIC ORGANISM Handle
+    HEY CHRISTMAS TREE fd: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0214 @8

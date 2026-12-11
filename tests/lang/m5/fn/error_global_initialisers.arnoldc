@@ -1,0 +1,22 @@
+// Function names are constants in global initialisers, but a cast between a
+// fn type and *void is not (C has no integer-to-function-pointer address
+// constant: contract decision 4), and neither is a call (E0316).
+// FLAGS: --error-limit=0
+HEY CHRISTMAS TREE ok: fn() i32 YOU SET US UP one
+HEY CHRISTMAS TREE raw: *void YOU SET US UP I'M A COP YOU IDIOT(*void, one)
+HEY CHRISTMAS TREE back: fn() i32 YOU SET US UP I'M A COP YOU IDIOT(fn() i32, @PLAIN ZERO)
+HEY CHRISTMAS TREE picked: fn() i32 YOU SET US UP pick()
+
+IT'S SHOWTIME
+TALK TO THE HAND ok()
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY one() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pick() GIVE THESE PEOPLE AIR fn() i32
+    I'LL BE BACK one
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0316 @6
+// EXPECT-ERROR E0316 @8

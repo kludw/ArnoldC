@@ -1,0 +1,55 @@
+// PUMPING IRON, @align_of and @offset_of are usize constants usable in
+// every const context (M5 decision (k)): ICE TO SEE YOU, global and local
+// array lengths, case labels, global initialisers, enum member values
+// (through a cast) and field array lengths of another record (a by-value
+// dependency on that record's layout, in any declaration order).
+I'M A CYBERNETIC ORGANISM Header
+    HEY CHRISTMAS TREE magic: u32
+    HEY CHRISTMAS TREE version: u16
+    HEY CHRISTMAS TREE flags: u8
+    HEY CHRISTMAS TREE body: [3]u64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Frame
+    HEY CHRISTMAS TREE raw: [PUMPING IRON(Header)]u8
+    HEY CHRISTMAS TREE tail: [@offset_of(Header, body) - @offset_of(Header, flags)]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+ICE TO SEE YOU HEADER_SIZE: usize YOU SET US UP PUMPING IRON(Header)
+ICE TO SEE YOU BODY_AT: usize YOU SET US UP @offset_of(Header, body)
+HEY CHRISTMAS TREE scratch: [HEADER_SIZE + @align_of(Header)]u8
+HEY CHRISTMAS TREE table: [2]usize YOU SET US UP {@offset_of(Header, version), @offset_of(Header, flags) * 10}
+
+CRUSH YOUR ENEMIES Field: u8
+    MAGIC YOU SET US UP I'M A COP YOU IDIOT(u8, @offset_of(Header, magic))
+    VERSION YOU SET US UP I'M A COP YOU IDIOT(u8, @offset_of(Header, version))
+    BODY YOU SET US UP I'M A COP YOU IDIOT(u8, BODY_AT)
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE local: [@align_of(u64) * 2]bool
+TALK TO THE HAND HEADER_SIZE, " ", BODY_AT, " ", scratch.len, " ", table[0], " ", table[1], " ", local.len
+TALK TO THE HAND "frame ", PUMPING IRON(Frame), " ", @offset_of(Frame, tail), " ", Frame{}.tail.len
+TALK TO THE HAND "enum ", Field.MAGIC, " ", Field.VERSION, " ", Field.BODY
+TWO WEEKS at: usize FROM 0 UNTIL HEADER_SIZE BY 4
+    WHO IS YOUR DADDY AND WHAT DOES HE DO at
+    MY DADDY IS @offset_of(Header, magic)
+        TALK TO THE HAND at, ": magic"
+    MY DADDY IS @offset_of(Header, version)
+        TALK TO THE HAND at, ": version and flags"
+    MY DADDY IS BODY_AT, BODY_AT + 8, BODY_AT + PUMPING IRON(u64) * 2
+        TALK TO THE HAND at, ": body"
+    STOP WHINING
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 32 8 40 4 60 16
+// frame 34 32 2
+// enum 0 4 8
+// 0: magic
+// 4: version and flags
+// 8: body
+// 16: body
+// 24: body
+// EXPECT-STDOUT-END

@@ -1,0 +1,29 @@
+// Only one pointer level is dereferenced automatically (M5 decision (f)):
+// pp.x with pp: **T is E0334 with the help `(*pp).x`; a field that does
+// not exist is E0334 with a "did you mean" suggestion and a note at the
+// record; a member of a scalar or of a pointer to a scalar is E0334 too.
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE threat: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: Target
+HEY CHRISTMAS TREE p: *Target YOU SET US UP &t
+HEY CHRISTMAS TREE pp: **Target YOU SET US UP &p
+TALK TO THE HAND pp.threat
+TALK TO THE HAND t.thraet
+TALK TO THE HAND p.nmae
+GET TO THE CHOPPER pp.name HERE IS MY INVITATION "x"
+HEY CHRISTMAS TREE n: i32
+TALK TO THE HAND n.threat
+TALK TO THE HAND (&n).threat
+TALK TO THE HAND (*pp).threat, (**pp).name
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0334 @15
+// EXPECT-ERROR E0334 @16
+// EXPECT-ERROR E0334 @17
+// EXPECT-ERROR E0334 @18
+// EXPECT-ERROR E0334 @20
+// EXPECT-ERROR E0334 @21

@@ -620,10 +620,14 @@ typedef struct Folder {
 } Folder;
 
 static bool concrete(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
+/* M5: an enum value IS its base integer (cv.bits at the base, S45): casts
+ * 'K' / 'M', comparisons and ternaries of enums fold like integers. */
+static bool intlike(const Type *t) { return concrete(t) || type_is_enum(t); }
+static const Type *ibase(const Type *t) { return type_is_enum(t) ? t->elem : t; }
 
 static void set_known(Expr *e, uint64_t bits) {
     e->cv.known = true;
-    e->cv.bits = type_wrap_bits(e->type, bits);
+    e->cv.bits = type_wrap_bits(ibase(e->type), bits);
 }
 
 /* The narrowest integer type strictly wider than `t` that holds `exact`
@@ -979,13 +983,13 @@ static void fold(Folder *f, Expr *e) {
         return;
     case EXPR_CONV:
         fold(f, e->conv.operand);
-        if (concrete(e->type) && e->conv.operand && e->conv.operand->cv.known && concrete(e->conv.operand->type))
-            set_known(e, fold_conv(e->conv.operand->type, e->conv.operand->cv.bits, e->type));
+        if (intlike(e->type) && e->conv.operand && e->conv.operand->cv.known && intlike(e->conv.operand->type))
+            set_known(e, fold_conv(ibase(e->conv.operand->type), e->conv.operand->cv.bits, ibase(e->type)));
         return;
     case EXPR_CAST:
         fold(f, e->cast.operand);
-        if (concrete(e->type) && e->cast.operand && e->cast.operand->cv.known && concrete(e->cast.operand->type))
-            set_known(e, fold_conv(e->cast.operand->type, e->cast.operand->cv.bits, e->type));
+        if (intlike(e->type) && e->cast.operand && e->cast.operand->cv.known && intlike(e->cast.operand->type))
+            set_known(e, fold_conv(ibase(e->cast.operand->type), e->cast.operand->cv.bits, ibase(e->type)));
         return;
     case EXPR_UNARY: {
         Expr *o = e->unary.operand;
@@ -1001,12 +1005,14 @@ static void fold(Folder *f, Expr *e) {
         Expr *l = e->binary.lhs, *r = e->binary.rhs;
         fold(f, l);
         fold(f, r);
-        if (!concrete(e->type) || !l || !r || !l->cv.known || !r->cv.known || !concrete(l->type) ||
-            !concrete(r->type)) {
-            if (l && !l->cv.known) masked_count(f, e->span, sema_span_text(f->s, e->span), e->binary.op, l->type, r);
+        if (!concrete(e->type) || !l || !r || !l->cv.known || !r->cv.known || !intlike(l->type) ||
+            !intlike(r->type)) {
+            if (l && !l->cv.known && concrete(l->type))
+                masked_count(f, e->span, sema_span_text(f->s, e->span), e->binary.op, l->type, r);
             return;
         }
-        if (fold_binary(e->binary.op, l->type, l->cv.bits, r->type, r->cv.bits, e->type, &v, &wraps, &ex)) {
+        if (fold_binary(e->binary.op, ibase(l->type), l->cv.bits, ibase(r->type), r->cv.bits, e->type, &v, &wraps,
+                        &ex)) {
             set_known(e, v);
             if (wraps) report_wrap(f, e, ex, v);
         }
@@ -1017,7 +1023,7 @@ static void fold(Folder *f, Expr *e) {
         fold(f, c);
         fold(f, t);
         fold(f, el);
-        if (!concrete(e->type) || !c || !c->cv.known) return;
+        if (!intlike(e->type) || !c || !c->cv.known) return;
         if (c->cv.bits) {
             if (t && t->cv.known) set_known(e, t->cv.bits);
         } else if (el && el->cv.known) {

@@ -1,0 +1,53 @@
+// @packed / @align(n) are attribute LINES directly before what they apply
+// to (E0127 otherwise, label at the attribute; the declaration itself is
+// still parsed): @packed applies to records only, @align(n) to records,
+// member lines, globals and locals; an attribute before a function, an
+// enum, a typedef, an opaque record, an anonymous member or a statement,
+// the same attribute twice, and an attribute inside an expression are all
+// E0127; `@align` without `(n)` is E0101.
+// FLAGS: --error-limit=0
+@packed
+LISTEN TO ME VERY CAREFULLY f()
+HASTA LA VISTA, BABY
+
+@align(8)
+CRUSH YOUR ENEMIES Mood
+    CALM
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+@packed
+IF I'M NOT ME THEN WHO THE HELL AM I Byte: u8
+
+@packed
+HEY CHRISTMAS TREE g: i32
+
+@packed
+@packed
+I'M A CYBERNETIC ORGANISM Twice
+    HEY CHRISTMAS TREE a: i8
+    @align(4)
+    WE'RE TWINS
+        HEY CHRISTMAS TREE b: i8
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(4)
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+
+IT'S SHOWTIME
+@align(16)
+TALK TO THE HAND "statement"
+TALK TO THE HAND @packed
+@align
+HEY CHRISTMAS TREE x: i32
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0127 @9
+// EXPECT-ERROR E0127 @13
+// EXPECT-ERROR E0127 @18
+// EXPECT-ERROR E0127 @21
+// EXPECT-ERROR E0127 @25
+// EXPECT-ERROR E0127 @28
+// EXPECT-ERROR E0127 @34
+// EXPECT-ERROR E0127 @38
+// EXPECT-ERROR E0127 @40
+// EXPECT-ERROR E0101 @41

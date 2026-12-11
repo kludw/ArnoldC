@@ -278,6 +278,9 @@ typedef struct KeywordInfo {
 const KeywordInfo *keyword_info(TokenKind k);
 /* Single-word phrase (BULLSHIT, CHILL): keyword only at statement start. */
 bool keyword_is_soft(TokenKind k);
+/* M5: is `word` the spelling of a soft keyword (a type cannot be named so:
+ * type position reads the keyword token, never a name)? */
+bool keyword_word_is_soft(const char *word);
 /* "IDENT", "INT", "NEWLINE", "ITS_SHOWTIME", ... (stable; used by --emit=tokens). */
 const char *token_kind_name(TokenKind k);
 /* Human spelling for messages: "`IT'S SHOWTIME`", "identifier", "end of line",

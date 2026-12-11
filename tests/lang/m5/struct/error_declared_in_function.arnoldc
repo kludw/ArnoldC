@@ -1,0 +1,35 @@
+// Records, enums and typedefs are declared at the top level only (M5
+// decision (b), E0126 once per declaration; the body is skipped with its
+// closer, so the function goes on parsing); a NAMED opener inside a record
+// body is E0126 too (drop the name for an anonymous member).
+// FLAGS: --error-limit=0
+I'M A CYBERNETIC ORGANISM Outer
+    HEY CHRISTMAS TREE a: i32
+    WE'RE TWINS Inner
+        HEY CHRISTMAS TREE b: i32
+    SEPARATED AT BIRTH
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+I'M A CYBERNETIC ORGANISM Local
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+CRUSH YOUR ENEMIES Color
+    RED
+HEAR THE LAMENTATION OF THEIR WOMEN
+IF I'M NOT ME THEN WHO THE HELL AM I Byte: u8
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+TALK TO THE HAND "still parsed"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f()
+    WE'RE TWINS U
+        HEY CHRISTMAS TREE u: u8
+    SEPARATED AT BIRTH
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0126 @8
+// EXPECT-ERROR E0126 @14
+// EXPECT-ERROR E0126 @17
+// EXPECT-ERROR E0126 @20
+// EXPECT-ERROR E0126 @21
+// EXPECT-ERROR E0126 @26

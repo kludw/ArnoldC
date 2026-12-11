@@ -1,0 +1,46 @@
+// What fn values cannot do (M5 decision (j)): take their address (`&f` /
+// SARAH CONNOR f is E0324 with the help "a function name is already a
+// value"), be printed (E0337), ordered (E0336), used in arithmetic (E0303),
+// dereferenced (E0327) or indexed (E0328); be converted to another fn type
+// (E0304, help: go through *void deliberately), to or from an integer or a
+// non-void pointer (E0304), or implicitly at all (E0302). A different fn
+// type is a mismatch in == (E0313). The address of a fn VARIABLE is an
+// ordinary pointer (q below).
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE f: fn(i32) i32 YOU SET US UP id
+HEY CHRISTMAS TREE g: fn(i64) i64
+HEY CHRISTMAS TREE p: *void YOU SET US UP &id
+HEY CHRISTMAS TREE q: *void YOU SET US UP SARAH CONNOR f
+TALK TO THE HAND f
+TALK TO THE HAND id
+TALK TO THE HAND f < f
+TALK TO THE HAND f GET UP 1
+TALK TO THE HAND *f
+TALK TO THE HAND f[0]
+HEY CHRISTMAS TREE h: fn(i64) i64 YOU SET US UP I'M A COP YOU IDIOT(fn(i64) i64, f)
+HEY CHRISTMAS TREE n: usize YOU SET US UP I'M A COP YOU IDIOT(usize, f)
+HEY CHRISTMAS TREE k: fn(i32) i32 YOU SET US UP I'M A COP YOU IDIOT(fn(i32) i32, 4096)
+HEY CHRISTMAS TREE ip: *i32 YOU SET US UP I'M A COP YOU IDIOT(*i32, f)
+HEY CHRISTMAS TREE v: *void YOU SET US UP f
+GET TO THE CHOPPER g HERE IS MY INVITATION id
+TALK TO THE HAND f == g
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY id(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+// EXPECT-ERROR E0324 @13
+// EXPECT-ERROR E0337 @15
+// EXPECT-ERROR E0337 @16
+// EXPECT-ERROR E0336 @17
+// EXPECT-ERROR E0303 @18
+// EXPECT-ERROR E0327 @19
+// EXPECT-ERROR E0328 @20
+// EXPECT-ERROR E0304 @21
+// EXPECT-ERROR E0304 @22
+// EXPECT-ERROR E0304 @23
+// EXPECT-ERROR E0304 @24
+// EXPECT-ERROR E0302 @25
+// EXPECT-ERROR E0302 @26
+// EXPECT-ERROR E0313 @27
