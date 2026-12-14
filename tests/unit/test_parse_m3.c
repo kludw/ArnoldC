@@ -16,10 +16,10 @@
  *   - STICK AROUND ... ONE MORE REP with every tail form and its errors;
  *   - TWO WEEKS with variables named FROM / UNTIL / BY / IN everywhere the
  *     contextual-word rule allows, E0117 with its fix-it, missing FROM /
- *     UNTIL, for-in (E0199);
+ *     UNTIL (M7: for-in parses, test_parse_m7.c);
  *   - COME ON DO IT ... DO IT AGAIN, GET OUT / DON'T DISTURB ... with and
- *     without labels, LET'S PARTY (comment lines allowed in between, E0199
- *     when no loop follows);
+ *     without labels, LET'S PARTY (comment lines allowed in between; M7: a
+ *     STMT_LABEL when no loop follows);
  *   - switch shapes (no arm, several values, default anywhere, nested), E0118,
  *     E0416, I WON'T BE BACK;
  *   - block-stack recovery for the new openers and closers (E0103 naming the
@@ -697,24 +697,25 @@ static void test_for(TestState *ts) {
         CHECK(ts, main_stmt(&fx, 6) && main_stmt(&fx, 6)->kind == STMT_PRINT);
     }
     compiler_free(&fx.c);
-    /* header shape errors; for-in is a later milestone */
+    /* header shape errors (M7: for-in parses; its header errors are in
+     * test_parse_m7.c, two of them here) */
     body_ast(&fx,
              "TWO WEEKS i TO 10\nCHILL\n"                  /* 2: E0101 expected FROM */
              "TWO WEEKS i FROM 0 TO 10\nCHILL\n"           /* 4: E0101 expected UNTIL */
              "TWO WEEKS i FROM 0\nCHILL\n"                 /* 6: E0101 at end of line */
              "TWO WEEKS i FROM 0 UNTIL 9 BY 1 2\nCHILL\n"  /* 8: E0102 */
-             "TWO WEEKS x IN xs\nCHILL\n"                  /* 10: E0199 */
-             "TWO WEEKS i, x IN xs\nCHILL\n"               /* 12: E0199 */
+             "TWO WEEKS x IN\nCHILL\n"                     /* 10: E0112 (M7: no source) */
+             "TWO WEEKS i, x FROM 0 UNTIL 3\nCHILL\n"      /* 12: E0101 (M7: expected IN) */
              "TWO WEEKS GET UP FROM 0 UNTIL 1\nCHILL\n"    /* 14: E0107 */
              "TWO WEEKS i: FROM 0 UNTIL 1\nCHILL\n"        /* 16: E0114 missing type */
              "TALK TO THE HAND 1",
              STD_T2);
     {
         static const WantDiag want[] = {{DIAG_E0101, 2, 13}, {DIAG_E0101, 4, 20}, {DIAG_E0101, 6, 19},
-                                        {DIAG_E0102, 8, 33}, {DIAG_E0199, 10, 13}, {DIAG_E0199, 12, 12},
+                                        {DIAG_E0102, 8, 33}, {DIAG_E0112, 10, 15}, {DIAG_E0101, 12, 16},
                                         {DIAG_E0107, 14, 11}, {DIAG_E0114, 16, 14}};
         expect_diags(ts, &fx, want, 8, "for header errors");
-        if (ndiags(&fx) == 8) CHECK(ts, any_text_has(fx.c.diag.diags[4], "M7"));
+        if (ndiags(&fx) == 8) CHECK(ts, any_text_has(fx.c.diag.diags[0], "`FROM` or `IN`"));
         CHECK(ts, main_stmt(&fx, 8) && main_stmt(&fx, 8)->kind == STMT_PRINT);
     }
     compiler_free(&fx.c);
@@ -777,21 +778,21 @@ static void test_do_jumps_labels(TestState *ts) {
     compiler_free(&fx.c);
     /* errors */
     body_ast(&fx,
-             "LET'S PARTY lonely\nTALK TO THE HAND 1\n"     /* 2: E0199, the print is parsed */
-             "LET'S PARTY a\nLET'S PARTY b\nSTICK AROUND x\nCHILL\n" /* 4: E0199 for `a`; `b` names the loop */
+             "LET'S PARTY lonely\nTALK TO THE HAND 1\n"     /* 2: M7: a goto target (STMT_LABEL) */
+             "LET'S PARTY a\nLET'S PARTY b\nSTICK AROUND x\nCHILL\n" /* 4: M7: `a` a STMT_LABEL; `b` names the loop */
              "GET OUT GET UP\n"                             /* 8: E0107 */
              "GET OUT a b\n"                                /* 9: E0102 */
              "COME ON DO IT x\nDO IT AGAIN\n"               /* 10: E0102, 11: E0112 */
              "LET'S PARTY\n",                               /* 12: E0107 */
              STD_T2);
     {
-        static const WantDiag want[] = {{DIAG_E0199, 2, 1},   {DIAG_E0199, 4, 1},   {DIAG_E0107, 8, 9},
-                                        {DIAG_E0102, 9, 11},  {DIAG_E0102, 10, 15}, {DIAG_E0112, 11, 12},
-                                        {DIAG_E0107, 12, 12}};
-        expect_diags(ts, &fx, want, 7, "jump and label errors");
-        if (ndiags(&fx) >= 1) CHECK(ts, any_text_has(fx.c.diag.diags[0], "M7"));
-        CHECK(ts, main_stmt(&fx, 0) && main_stmt(&fx, 0)->kind == STMT_PRINT);
-        s = main_stmt(&fx, 1);
+        static const WantDiag want[] = {{DIAG_E0107, 8, 9}, {DIAG_E0102, 9, 11}, {DIAG_E0102, 10, 15},
+                                        {DIAG_E0112, 11, 12}, {DIAG_E0107, 12, 12}};
+        expect_diags(ts, &fx, want, 5, "jump and label errors");
+        CHECK(ts, main_stmt(&fx, 0) && main_stmt(&fx, 0)->kind == STMT_LABEL);
+        CHECK(ts, main_stmt(&fx, 1) && main_stmt(&fx, 1)->kind == STMT_PRINT);
+        CHECK(ts, main_stmt(&fx, 2) && main_stmt(&fx, 2)->kind == STMT_LABEL);
+        s = main_stmt(&fx, 3);
         CHECK(ts, s && s->kind == STMT_WHILE && s->while_.loop.label.name && strcmp(s->while_.loop.label.name, "b") == 0);
     }
     compiler_free(&fx.c);

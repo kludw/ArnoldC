@@ -1,0 +1,21 @@
+// std/os.exit ends the process with its code after flushing stdout, from
+// inside a nested call; pending defers do NOT run (like I WON'T BE BACK).
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+LISTEN TO ME VERY CAREFULLY deep(n: i32)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "defer in deep must not run"
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        WHISPER TO THE HAND "exiting without a newline"
+        DO IT NOW os.exit(42)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW deep(n - 1)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "defer in main must not run"
+DO IT NOW deep(3)
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-NO-EOL: exiting without a newline
+// EXPECT-EXIT 42

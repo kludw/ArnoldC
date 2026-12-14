@@ -1,0 +1,24 @@
+// A STAY HERE initialiser follows the global-initialiser rules (decision
+// (e)): a parameter, the address of a local and a call are not constant
+// (E0316 each); the address of a global or of an earlier static is.
+HEY CHRISTMAS TREE g: i32
+
+LISTEN TO ME VERY CAREFULLY one() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY f(n: i32)
+    STAY HERE HEY CHRISTMAS TREE a: i32 YOU SET US UP n
+    HEY CHRISTMAS TREE local: i32 YOU SET US UP 2
+    STAY HERE HEY CHRISTMAS TREE b: *i32 YOU SET US UP &local
+    STAY HERE HEY CHRISTMAS TREE c: i32 YOU SET US UP one()
+    STAY HERE HEY CHRISTMAS TREE ok1: *i32 YOU SET US UP &g
+    STAY HERE HEY CHRISTMAS TREE ok2: **i32 YOU SET US UP &ok1
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0316 @11
+// EXPECT-ERROR E0316 @13
+// EXPECT-ERROR E0316 @14

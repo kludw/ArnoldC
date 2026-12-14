@@ -47,6 +47,13 @@
  * and fn values flow through the M4 paths (records are LT_AGG, enums their
  * base integer, fn values LT_FN with their sema type); @align(n) on locals
  * and globals becomes LVar.align / LGlobal.align.
+ * M7 additions (lir.h "M7 LOWERING CONTRACT"): every Block is a defer
+ * scope (lower_block -> lower_defer.c); I'LL BE BACK, GET OUT / DON'T
+ * DISTURB and SEE YOU AT THE PARTY run the defers of the scopes they
+ * leave; TWO WEEKS x IN xs, TRUST ME (always emitted), the panic statement
+ * (LS_PANIC with a str value) and STAY HERE statics (LVar.is_static /
+ * init; the declaration lowers to nothing); a targeted labelled loop gets
+ * its goto label before its header.
  */
 #include <string.h>
 
@@ -206,6 +213,9 @@ static void lower_decl(Lowerer *L, const Stmt *s) {
     LType t;
     LExpr *v;
     if (s->decl.is_const) return; /* ICE TO SEE YOU: every use is folded (S17) */
+    /* M7: a STAY HERE static is initialised once, before main (its LVar's
+     * constant init, lower_body): nothing happens at the declaration */
+    if (s->decl.is_static) return;
     if (!sym || sym->kind != SYM_VAR || sym->index >= vec_len(L->fn->locals) ||
         L->fn->locals[sym->index].name != sym->name) {
         lower_ice(L, s->span, "declaration without its local (sema guarantee G2)");
@@ -497,6 +507,12 @@ static void lower_return(Lowerer *L, const Stmt *s) {
         return;
     }
     if (s->ret.value) v = coerce(L, L->fn->ret, lower_expr(L, s->ret.value));
+    /* M7: the value is computed BEFORE the defers run (they may change
+     * what it reads), then every open scope's defers, innermost first */
+    if (lower_defers_pending(L, 0)) {
+        if (v) v = lower_spill(L, v);
+        lower_run_defers(L, 0);
+    }
     /* M6: a variadic function ends its va_list on every return (the
      * value is pure here: anything @va_arg read is already in a temp) */
     if (L->fn->uses_va) lir_stmt(arena(L), L->fn, LS_VA_END, s->span);
@@ -538,6 +554,7 @@ static void push_loop(Lowerer *L, const Stmt *loop, LLabelId brk, LLabelId cont)
     ctx.loop = loop;
     ctx.brk = brk;
     ctx.cont = cont;
+    ctx.scope_base = vec_len(L->scopes); /* M7: the body is pushed next */
     vec_push(arena(L), L->loops, ctx);
 }
 
@@ -574,6 +591,7 @@ static void lower_while(Lowerer *L, const Stmt *s) {
     LLabelId lstep;
     Span end = or_span(s->while_.end_span, s->span);
     const Stmt *step = s->while_.step;
+    lower_loop_goto_label(L, &s->while_.loop, s->span); /* M7 */
     lower_emit_label(L, s->span, lhead);
     /* the condition's statements (if any) run on every iteration */
     lower_emit_branch(L, s->span, lower_cond(L, s->while_.cond), lbody, lend);
@@ -599,6 +617,7 @@ static void lower_do_while(Lowerer *L, const Stmt *s) {
     LLabelId lcond;
     Span cs = or_span(s->do_.cond_span, s->span);
     LExpr *c;
+    lower_loop_goto_label(L, &s->do_.loop, s->span); /* M7 */
     lower_emit_label(L, s->span, lbody);
     push_loop(L, s, lend, 0);
     lower_block(L, &s->do_.body);
@@ -660,6 +679,7 @@ static void lower_for(Lowerer *L, const Stmt *s) {
         return;
     }
     T = f->locals[sym->index].type;
+    lower_loop_goto_label(L, &s->for_.loop, sp); /* M7: before a, b, s */
     /* a, b, s: evaluated once, left to right, each saved before the next */
     ea = once(L, sp, lower_coerce(L, T, lower_expr(L, s->for_.from)));
     L->stmt_span = sp;
@@ -819,12 +839,199 @@ static void lower_jump_stmt(Lowerer *L, const Stmt *s) {
         lower_ice(L, s->span, "break / continue without an enclosing target loop (sema guarantee S15)");
         return;
     }
+    /* M7: leave every scope up to and including the loop's body */
+    lower_run_defers(L, L->loops[i - 1].scope_base);
     if (s->kind == STMT_BREAK) {
         lower_emit_jump(L, s->span, L->loops[i - 1].brk);
         return;
     }
     if (!L->loops[i - 1].cont) L->loops[i - 1].cont = lir_new_label(L->fn);
     lower_emit_jump(L, s->span, L->loops[i - 1].cont);
+}
+
+/* ---- M7 statements (lir.h "M7 LOWERING CONTRACT") ------------------------------- */
+
+/* A str message (panic statement, TRUST ME) as a value that stays valid
+ * until the LS_PANIC: a temp, or a constant (a string literal, a zero
+ * str). */
+static LExpr *panic_message(Lowerer *L, const Expr *msg) {
+    LExpr *v = lower_expr(L, msg);
+    if (v->type != LT_AGG || !type_is_str(type_unqual(v->sty))) {
+        lower_ice(L, msg->span, "panic message is not a str (sema guarantees S67 / S69)");
+        return NULL;
+    }
+    return lower_spill(L, v);
+}
+
+static void emit_panic(Lowerer *L, Span span, int kind, StrId msg, LExpr *value) {
+    LStmt *p = lir_stmt(arena(L), L->fn, LS_PANIC, span);
+    p->panic.kind = kind;
+    p->panic.msg = msg;
+    p->panic.value = value;
+}
+
+/* TRUST ME c [, m]: ALWAYS checked, whatever -O / --checked (it is not an
+ * LS_CHECK); m is evaluated only when c is false.
+ *     branch c Lok Lfail ; Lfail: [m] ; panic assert "<c as written>" [m] ;
+ *     Lok:
+ * The panic's position is the condition's (§7). */
+static void lower_assert(Lowerer *L, const Stmt *s) {
+    const AssertInfo *ai = &s->assert_;
+    LLabelId lok, lfail;
+    LExpr *c, *v = NULL;
+    if (!ai->cond || !ai->cond_text) {
+        lower_ice(L, s->span, "assertion without a condition or its text (sema guarantee S67)");
+        return;
+    }
+    c = lower_cond(L, ai->cond);
+    lok = lir_new_label(L->fn);
+    lfail = lir_new_label(L->fn);
+    lower_emit_branch(L, s->span, c, lok, lfail);
+    lower_emit_label(L, s->span, lfail);
+    if (ai->msg) {
+        L->stmt_span = s->span;
+        v = panic_message(L, ai->msg);
+    }
+    emit_panic(L, or_span(ai->cond_span, s->span), LIR_PANIC_ASSERT, ai->cond_text, v);
+    lower_emit_label(L, s->span, lok);
+}
+
+/* WHAT THE FUCK DID I DO WRONG [m]: flushes stdout and exits 1; pending
+ * defers do not run. */
+static void lower_panic(Lowerer *L, const Stmt *s) {
+    LExpr *v = s->panic.msg ? panic_message(L, s->panic.msg) : NULL;
+    emit_panic(L, s->span, LIR_PANIC_EXPLICIT, NULL, v);
+}
+
+/* Is sym the local `name` of the function being lowered (sema G2)? */
+static bool local_ok(Lowerer *L, const Symbol *sym) {
+    return sym && sym->kind == SYM_VAR && sym->index < vec_len(L->fn->locals) &&
+           L->fn->locals[sym->index].name == sym->name;
+}
+
+static const Type *ptr_to(Lowerer *L, const Type *t, unsigned q) {
+    return type_ptr(L->c, q ? type_qualified(L->c, t, q) : t);
+}
+
+/* TWO WEEKS [i,] [&]x[: T] IN xs (S72; lir.h "for-in"): xs evaluated once
+ * and its (ptr, len) snapshot, then
+ *     %k := 0
+ *     Lhead: branch (%k < %n) Lbody Lend
+ *     Lbody: [i := %k] ; x := elem_init ; body ; [Lcont:] %k := %k + 1 ;
+ *            jump Lhead
+ *     Lend:
+ * where the element is (load (%p + %k)), or the pointer (%p + %k) when
+ * binding by pointer: in range by construction, so no check. */
+static void lower_for_in(Lowerer *L, const Stmt *s) {
+    Arena *a = arena(L);
+    LFunc *f = L->fn;
+    const Expr *src = s->for_in.source;
+    const Type *E = s->for_in.elem_type;
+    const Type *st = src ? type_unqual(src->type) : NULL;
+    const Symbol *es = s->for_in.elem_sym, *is = s->for_in.index_sym;
+    Span sp = s->span;
+    Span end = or_span(s->for_in.end_span, sp);
+    const Type *pe;
+    LExpr *p = NULL, *n = NULL, *k;
+    LTempId tp, tk;
+    LLabelId lhead, lbody, lend, lcont;
+    if (!src || !E || !local_ok(L, es) || (is && !local_ok(L, is)) || !s->for_in.elem_init) {
+        lower_ice(L, sp, "for-in loop without its source, element type or variables (sema guarantee S72)");
+        return;
+    }
+    E = type_unqual(E);
+    pe = ptr_to(L, E, s->for_in.elem_quals);
+    lower_loop_goto_label(L, &s->for_in.loop, sp); /* before the source */
+    L->stmt_span = sp;
+    switch (s->for_in.src) {
+    case FORIN_ARRAY_PLACE: {
+        /* in place: the address of the array once (with the checks of
+         * the pointers it goes through) */
+        LPlace pl;
+        if (!type_is_array(st) || !lower_place(L, src, true, &pl)) {
+            if (!type_is_array(st)) lower_ice(L, src->span, "for-in over a non-array place (sema guarantee S72)");
+            return;
+        }
+        p = lir_array_elems(a, lower_place_addr(L, &pl), pe);
+        n = lir_int(a, LT_USIZE, st->count);
+        break;
+    }
+    case FORIN_ARRAY_VALUE: {
+        /* materialised into a temp, then iterated in place there */
+        LTempId tv;
+        LExpr *v;
+        if (!type_is_array(st)) break;
+        v = lower_expr(L, src);
+        if (v->kind == LE_TEMP && v->sty == st) {
+            tv = v->temp; /* a call result: already a temp of its own */
+        } else {
+            tv = lir_new_temp_sty(a, f, LT_AGG, st);
+            set_temp_id(L, sp, tv, v);
+        }
+        p = lir_array_elems(a, lir_addr(a, LADDR_TEMP, tv, type_ptr(L->c, st)), pe);
+        n = lir_int(a, LT_USIZE, st->count);
+        break;
+    }
+    case FORIN_ARRAY_PTR: {
+        const Type *at = type_unqual(type_pointee(st));
+        LExpr *q;
+        if (!type_is_array(at)) break;
+        q = once(L, sp, lower_expr(L, src));
+        lower_check_null(L, q, src->span); /* --checked only */
+        p = lir_array_elems(a, q, pe);
+        n = lir_int(a, LT_USIZE, at->count);
+        break;
+    }
+    case FORIN_SLICE:
+    case FORIN_STR: {
+        LExpr *v;
+        if (!type_is_slice(st) && !type_is_str(st)) break;
+        v = once(L, sp, lower_expr(L, src));
+        if (v->kind != LE_TEMP) v = lower_spill(L, v);
+        p = lir_field(a, v, LFIELD_PTR, pe);
+        n = lir_field(a, v, LFIELD_LEN, NULL);
+        break;
+    }
+    case FORIN_NONE: break;
+    }
+    if (!p || !n) {
+        lower_ice(L, src->span, "for-in source of an unexpected type (sema guarantee S72)");
+        return;
+    }
+    tp = lir_new_temp_sty(a, f, LT_PTR, pe);
+    set_temp_id(L, sp, tp, p);
+    p = lir_temp(a, f, tp);
+    if (n->kind != LE_INT) n = once(L, sp, n);
+    tk = lir_new_temp(a, f, LT_USIZE);
+    set_temp_id(L, sp, tk, lir_int(a, LT_USIZE, 0));
+    k = lir_temp(a, f, tk);
+    lhead = lir_new_label(f);
+    lbody = lir_new_label(f);
+    lend = lir_new_label(f);
+    lower_emit_label(L, sp, lhead);
+    lower_emit_branch(L, sp, lir_binary(a, BIN_LT, LT_BOOL, k, n), lbody, lend);
+    lower_emit_label(L, sp, lbody);
+    if (is) set_local_id(L, (LLocalId)is->index, lir_temp(a, f, tk), sp);
+    {
+        LExpr *at = lir_ptr_add(a, lir_temp(a, f, tp), lir_temp(a, f, tk), false);
+        LExpr *v;
+        L->forin_elem = s->for_in.by_ptr
+                            ? at
+                            : lir_load(a, at, ltype_of(E), E, (s->for_in.elem_quals & TQ_VOLATILE) != 0);
+        L->forin_loop = s;
+        L->stmt_span = sp;
+        v = lower_expr(L, s->for_in.elem_init);
+        L->forin_elem = NULL;
+        L->forin_loop = NULL;
+        set_local_id(L, (LLocalId)es->index, v, sp);
+    }
+    push_loop(L, s, lend, 0);
+    lower_block(L, &s->for_in.body);
+    lcont = pop_loop(L);
+    if (lcont) lower_emit_label(L, end, lcont);
+    set_temp_id(L, end, tk, lir_binary(a, BIN_ADD, LT_USIZE, lir_temp(a, f, tk), lir_int(a, LT_USIZE, 1)));
+    lower_emit_jump(L, end, lhead);
+    lower_emit_label(L, end, lend);
 }
 
 static void lower_exit(Lowerer *L, const Stmt *s) {
@@ -851,15 +1058,26 @@ void lower_stmt(Lowerer *L, const Stmt *s) {
     case STMT_SWITCH: lower_switch(L, s); return;
     case STMT_EXIT: lower_exit(L, s); return;
     case STMT_FREE: lower_free(L, s); return; /* M4 */
+    /* M7 (lir.h "M7 LOWERING CONTRACT"; defers and gotos in lower_defer.c) */
+    case STMT_DEFER: lower_defer_stmt(L, s); return;
+    case STMT_ASSERT: lower_assert(L, s); return;
+    case STMT_PANIC: lower_panic(L, s); return;
+    case STMT_GOTO: lower_goto(L, s); return;
+    case STMT_LABEL: lower_label_stmt(L, s); return;
+    case STMT_FOR_IN: lower_for_in(L, s); return;
     }
 }
 
+/* M7: every block is a scope for its defers (lower_defer.c): falling off
+ * its end runs them. */
 void lower_block(Lowerer *L, const Block *b) {
     size_t i;
+    lower_scope_push(L, b);
     for (i = 0; i < vec_len(b->stmts); i++) {
-        if (diag_should_stop(&L->c->diag)) return;
+        if (diag_should_stop(&L->c->diag)) break;
         lower_stmt(L, b->stmts[i]);
     }
+    lower_scope_pop(L);
 }
 
 /* The LIR return type of a function: from its signature (M3: sema.h S14;
@@ -931,6 +1149,8 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
             f->locals[id].quals = (uint8_t)type_quals(sym->type);
             /* M5: @align(n) on a HEY CHRISTMAS TREE local (S55) */
             f->locals[id].align = sym->kind == SYM_VAR && sym->var ? sym->var->attrs.align_value : 0;
+            /* M7: STAY HERE (S68; its init is lowered with the body) */
+            f->locals[id].is_static = sym->kind == SYM_VAR && sym->is_static;
         }
     }
     f->nparams = vec_len(fd->params);
@@ -981,6 +1201,20 @@ static LExpr *fall_off_value(Lowerer *L, const FuncDecl *fd, const LFunc *f) {
     return lir_int(a, f->ret, 0);
 }
 
+/* M7 (S68): the constant initialisers of the function's STAY HERE statics
+ * (forms of LGlobal.init; `&` of an earlier static is LADDR_LOCAL). Lowered
+ * when every function and global exists, as a global's is. */
+static void lower_static_inits(Lowerer *L, const FuncDecl *fd, LFunc *f) {
+    size_t i;
+    for (i = 0; i < vec_len(fd->locals) && i < vec_len(f->locals); i++) {
+        const Symbol *sym = fd->locals[i];
+        LVar *v = &f->locals[i];
+        if (!v->is_static || !sym || !sym->var || !sym->var->init) continue;
+        L->stmt_span = sym->decl_span;
+        v->init = lower_global_init(L, sym->var->init, type_unqual(sym->type));
+    }
+}
+
 static void lower_body(Lowerer *L, const Decl *d, LFunc *f) {
     const FuncDecl *fd = &d->func;
     Span end = span_is_none(fd->close_span) ? fd->open_span : fd->close_span;
@@ -988,6 +1222,14 @@ static void lower_body(Lowerer *L, const Decl *d, LFunc *f) {
     L->fn = f;
     L->decl = d;
     L->loops = NULL;
+    /* M7: per-function scope, defer and label state */
+    L->scopes = NULL;
+    L->ndefers = 0;
+    memset(&L->labels, 0, sizeof L->labels);
+    memset(&L->defer_temps, 0, sizeof L->defer_temps);
+    L->forin_elem = NULL;
+    L->forin_loop = NULL;
+    lower_static_inits(L, fd, f);
     /* M6: a variadic definition that reads its extra arguments starts its
      * va_list first (lir.h "variadic bodies") */
     if (f->uses_va) lir_stmt(&L->c->arena, f, LS_VA_START, fd->open_span);

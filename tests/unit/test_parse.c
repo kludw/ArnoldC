@@ -11,7 +11,7 @@
  *   - §4.1: soft BULLSHIT / CHILL, atom-list re-splitting with W0001 and its
  *     fix-it (default dialect only), negative-literal atoms, E0011, E0107,
  *     E0008, and the --std=t1 rejections (E0109);
- *   - M7+ syntax: exactly one E0199 per construct, with recovery (the M2
+ *   - M8+ syntax: exactly one E0199 per construct, with recovery (the M2
  *     syntax is tested in test_parse_expr.c, which also checks that every
  *     ArnoldC 2 form is one E0109 under --std=t1);
  *   - block-stack errors (E0103 naming the opener and what was found,
@@ -692,7 +692,7 @@ static void test_resplit(TestState *ts) {
     compiler_free(&fx.c);
 }
 
-/* ---- M7+ syntax: one E0199 each, with recovery ------------------------------------------ */
+/* ---- M8+ syntax: one E0199 each, with recovery (and M7 syntax errors) ------------------------------------------ */
 
 static size_t count_prints(const Block *b) {
     size_t i, n = 0;
@@ -731,12 +731,14 @@ static void test_unsupported(TestState *ts) {
         {"IT'S SHOWTIME\n@inline\nHEY CHRISTMAS TREE args: []*c_char\nTALK TO THE HAND \"a\"\n"
          "YOU HAVE BEEN TERMINATED\n",
          DIAG_E0199, 2, 1, 1},
-        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 13,
-         1},
-        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 1, 1},
-        /* the 2.0 panic statement */
-        {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
-         DIAG_E0199, 2, 1, 1},
+        /* M7 parses for-in, labels, goto, defer and the panic statement
+         * (the former E0199 cases): their syntax errors recover the same way */
+        {"IT'S SHOWTIME\nTWO WEEKS x IN\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 15, 1},
+        {"IT'S SHOWTIME\nSEE YOU AT THE PARTY\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0107, 2, 21, 1},
+        {"IT'S SHOWTIME\nREMEMBER WHEN I SAID I'D KILL YOU LAST\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
+         DIAG_E0131, 2, 1, 1},
+        {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\" \"y\" 1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n",
+         DIAG_E0102, 2, 38, 1},
     };
     size_t i;
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {

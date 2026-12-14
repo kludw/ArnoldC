@@ -1,0 +1,22 @@
+// A deferred panic statement and a deferred failing TRUST ME panic when
+// their scope exits; later-registered defers have run, the rest do not.
+// The panic is positioned at the deferred statement.
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main's defer"
+BECAUSE I'M GOING TO SAY PLEASE args.len == 1
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: registered first"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TRUST ME args.len == 2, "deferred check"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "deferred print"
+    TALK TO THE HAND "block body"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "never: after the block"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// block body
+// deferred print
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: args.len == 2: deferred check (
+// EXPECT-STDERR-CONTAINS: deferred_panic.arnoldc:9:53)

@@ -1,0 +1,29 @@
+// A defer is registered when control passes it and covers the rest of its
+// block (decision (b)): an early return before it skips it, a defer in an
+// untaken branch never runs, a defer after a loop runs once.
+LISTEN TO ME VERY CAREFULLY f(early: bool)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  first defer"
+    BECAUSE I'M GOING TO SAY PLEASE early
+        TALK TO THE HAND "  returning early"
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  second defer"
+    TALK TO THE HAND "  end of body"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND "f(early)"
+DO IT NOW f(@NO PROBLEMO)
+TALK TO THE HAND "f(late)"
+DO IT NOW f(@I LIED)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// f(early)
+//   returning early
+//   first defer
+// f(late)
+//   end of body
+//   second defer
+//   first defer
+// EXPECT-STDOUT-END

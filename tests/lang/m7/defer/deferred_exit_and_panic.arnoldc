@@ -1,0 +1,22 @@
+// A deferred I WON'T BE BACK ends the process when its scope exits: the
+// defers registered after it have run, the ones registered before it (and
+// every enclosing scope's) do NOT run (exit skips pending defers), and the
+// exit status is its code.
+LISTEN TO ME VERY CAREFULLY inner()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: registered before the exit"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST I WON'T BE BACK 5
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "runs first"
+    TALK TO THE HAND "inner body"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main's defer"
+DO IT NOW inner()
+TALK TO THE HAND "never: after the call"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// inner body
+// runs first
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 5

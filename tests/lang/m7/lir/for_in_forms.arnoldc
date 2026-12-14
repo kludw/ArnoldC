@@ -1,0 +1,46 @@
+// LIR golden (lir.h "M7", for-in) under --checked: the source is evaluated
+// once and its (ptr, len) snapshot into temps; a usize counter; at the start
+// of every iteration the index is set and the element copied from
+// (ptr + k), or its address bound with &x. An array place is iterated in
+// place (so &x writes g), an rvalue array (a call result) is materialised
+// into a temp first, a *[N]T is null-checked once (the only check: element
+// accesses are in range by construction), a slice and a str by (ptr, len) -
+// reassigning s in the body changes nothing.
+// FLAGS: --checked
+HEY CHRISTMAS TREE g: [3]i32 YOU SET US UP {1, 2, 3}
+IT'S SHOWTIME
+TWO WEEKS &x IN g
+    GET TO THE CHOPPER *x YOU'RE FIRED 10
+CHILL
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP g[1:]
+TWO WEEKS i, x IN s
+    GET TO THE CHOPPER s HERE IS MY INVITATION g[0:1]
+    TALK TO THE HAND i, " ", x
+CHILL
+HEY CHRISTMAS TREE p: *[3]i32 YOU SET US UP &g
+TWO WEEKS x IN p
+    TALK TO THE HAND x
+CHILL
+TWO WEEKS x IN three()
+    TALK TO THE HAND x
+CHILL
+TWO WEEKS b IN "hi"
+    TALK TO THE HAND b
+CHILL
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY three() GIVE THESE PEOPLE AIR [3]u8
+    I'LL BE BACK {7, 8, 9}
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// 0 20
+// 1 30
+// 10
+// 20
+// 30
+// 7
+// 8
+// 9
+// 104
+// 105
+// EXPECT-STDOUT-END

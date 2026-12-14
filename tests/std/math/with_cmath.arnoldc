@@ -1,0 +1,11 @@
+// std/math next to std/libc/math: the qualifiers clash (E0602) unless one
+// import says AS; both then work side by side.
+COME WITH ME IF YOU WANT TO LIVE "std/math"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math" AS cmath
+
+IT'S SHOWTIME
+TRUST ME math.sqrt(81.0) == cmath.sqrt(81.0) KNOCK KNOCK math.PI == cmath.PI
+TALK TO THE HAND math.floor(cmath.cbrt(27.5))
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 3

@@ -1,0 +1,189 @@
+// std/fs - whole files: read, write, append, lines, exists, remove (ArnoldC
+// 2 standard library, M7 "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/fs"
+//   HEY CHRISTMAS TREE ls: []str
+//   BECAUSE I'M GOING TO SAY PLEASE fs.lines("targets.txt", &ls)
+//       REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.free_lines(ls)
+//       TWO WEEKS i, line IN ls
+//           TALK TO THE HAND i + 1, ": ", line
+//       CHILL
+//   BULLSHIT
+//       DILLON! YOU SON OF A BITCH "cannot read targets.txt"
+//   YOU HAVE NO RESPECT FOR LOGIC
+//
+// Paths are `str` (not NUL-terminated): std makes the C string itself, and
+// a path containing a NUL byte fails (false). Every failure - a missing or
+// unreadable file, a directory where a file is wanted, a short write, a
+// failing close - is a false result, never a panic. Files are opened in
+// binary mode and read / written in 64 KiB blocks; bytes pass unchanged
+// ("\r\n" stays two bytes).
+//
+// FUNCTIONS (docs/STD.md "std/fs")
+//   read_all(path: str, out: *[]u8) bool
+//       the whole file as a HEAP []u8 (len 0, no allocation, for an empty
+//       file): true; false (*out unchanged) when it cannot be opened or read
+//       (a directory included). Erase it with YOU'VE JUST BEEN ERASED. O(n)
+//   write_all(path: str, data: []u8) bool
+//       create or truncate, write every byte, close: true iff all of it was
+//       written and the close succeeded (writes back what read_all /
+//       io.read_all returned)
+//   append(path: str, data: []u8) bool
+//       create if missing, append, close (as write_all)
+//   write_str(path: str, s: str) bool
+//   append_str(path: str, s: str) bool
+//       the same for the bytes of a str (string literals included)
+//   exists(path: str) bool
+//       the path names an existing file or directory (access F_OK)
+//   remove(path: str) bool
+//       delete a file (C remove; an empty directory too); false on failure
+//   lines(path: str, out: *[]str) bool
+//       the file split on "\n" into a HEAP []str of VIEWS into ONE heap copy
+//       of the file: empty lines kept, a final line without "\n" counts, a
+//       final "\n" does not start an extra empty line, "\r" kept; an empty
+//       file gives 0 lines. false as read_all. Release with free_lines. O(n)
+//   free_lines(ls: []str)
+//       release what lines returned (the copy and the slice); an empty slice
+//       is a no-op
+
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/posix"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+
+// fopen(path, mode), or null (also for a path with a NUL byte)
+LISTEN TO ME VERY CAREFULLY _open(path: str, mode: *const c_char) GIVE THESE PEOPLE AIR *stdio.FILE
+    BECAUSE I'M GOING TO SAY PLEASE str.find_byte(path, 0) >= 0
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE cpath: *c_char YOU SET US UP str.to_c(path)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED cpath
+    I'LL BE BACK stdio.fopen(cpath, mode)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY read_all(path: str, out: *[]u8) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE f: *stdio.FILE YOU SET US UP _open(path, "rb")
+    BECAUSE I'M GOING TO SAY PLEASE f == @PLAIN ZERO
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW stdio.fclose(f)
+    HEY CHRISTMAS TREE buf: *u8
+    HEY CHRISTMAS TREE size: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE cap: usize YOU SET US UP 0
+    STICK AROUND @NO PROBLEMO
+        BECAUSE I'M GOING TO SAY PLEASE cap - size < 65536
+            HEY CHRISTMAS TREE grown: usize YOU SET US UP cap * 2
+            BECAUSE I'M GOING TO SAY PLEASE grown < size + 65536
+                GET TO THE CHOPPER grown HERE IS MY INVITATION size + 65536
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER buf HERE IS MY INVITATION I'M A COP YOU IDIOT(*u8, mem.resize(buf, cap, grown))
+            GET TO THE CHOPPER cap HERE IS MY INVITATION grown
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE got: c_size YOU SET US UP stdio.fread(buf + size, 1, cap - size, f)
+        GET TO THE CHOPPER size GET UP got
+        BECAUSE I'M GOING TO SAY PLEASE got == 0
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE failed: bool YOU SET US UP stdio.ferror(f) != 0
+    BECAUSE I'M GOING TO SAY PLEASE failed CONSIDER THAT A DIVORCE size == 0
+        DO IT NOW mem.free(buf)
+        BECAUSE I'M GOING TO SAY PLEASE failed
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION @PLAIN ZERO
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION buf[0:size]
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _write(path: str, mode: *const c_char, data: str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE f: *stdio.FILE YOU SET US UP _open(path, mode)
+    BECAUSE I'M GOING TO SAY PLEASE f == @PLAIN ZERO
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE ok: bool YOU SET US UP @NO PROBLEMO
+    BECAUSE I'M GOING TO SAY PLEASE data.len > 0
+        GET TO THE CHOPPER ok HERE IS MY INVITATION stdio.fwrite(data.ptr, 1, data.len, f) == data.len
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE closed: bool YOU SET US UP stdio.fclose(f) == 0
+    I'LL BE BACK ok KNOCK KNOCK closed
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY write_all(path: str, data: []u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK _write(path, "wb", I'M A COP YOU IDIOT(str, data))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY append(path: str, data: []u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK _write(path, "ab", I'M A COP YOU IDIOT(str, data))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY write_str(path: str, s: str) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK _write(path, "wb", s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY append_str(path: str, s: str) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK _write(path, "ab", s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY exists(path: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE str.find_byte(path, 0) >= 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE cpath: *c_char YOU SET US UP str.to_c(path)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED cpath
+    I'LL BE BACK posix.access(cpath, posix.F_OK) == 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY remove(path: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE str.find_byte(path, 0) >= 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE cpath: *c_char YOU SET US UP str.to_c(path)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED cpath
+    I'LL BE BACK stdio.remove(cpath) == 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY lines(path: str, out: *[]str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE data: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE read_all(path, &data)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE data.len == 0
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION @PLAIN ZERO
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE text: str YOU SET US UP I'M A COP YOU IDIOT(str, data)
+    // count: one line per "\n", plus a last line without one
+    HEY CHRISTMAS TREE n: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE at: usize YOU SET US UP 0
+    STICK AROUND at < text.len
+        HEY CHRISTMAS TREE nl: isize YOU SET US UP str.find_byte(text[at:text.len], '\n')
+        IT'S TURBO TIME n
+        BECAUSE I'M GOING TO SAY PLEASE nl < 0
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER at GET UP I'M A COP YOU IDIOT(usize, nl) + 1
+    CHILL
+    HEY CHRISTMAS TREE ls: []str YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(str, n)
+    GET TO THE CHOPPER at HERE IS MY INVITATION 0
+    TWO WEEKS k: usize FROM 0 UNTIL n
+        HEY CHRISTMAS TREE nl: isize YOU SET US UP str.find_byte(text[at:text.len], '\n')
+        HEY CHRISTMAS TREE end: usize YOU SET US UP IF IT BLEEDS nl < 0 WE CAN KILL IT text.len BULLSHIT at + I'M A COP YOU IDIOT(usize, nl)
+        GET TO THE CHOPPER ls[k] HERE IS MY INVITATION text[at:end]
+        GET TO THE CHOPPER at HERE IS MY INVITATION end + 1
+    CHILL
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ls
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free_lines(ls: []str)
+    BECAUSE I'M GOING TO SAY PLEASE ls.len == 0
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    // every line is a view into one copy, which starts at the first line
+    DO IT NOW mem.free(I'M A COP YOU IDIOT(*void, ls[0].ptr))
+    HEY CHRISTMAS TREE s: []str YOU SET US UP ls
+    YOU'VE JUST BEEN ERASED s
+HASTA LA VISTA, BABY

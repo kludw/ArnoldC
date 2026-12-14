@@ -1,0 +1,29 @@
+// Labels share one namespace per function (decision (g)): a duplicate is
+// E0211 (a plain label and a loop label alike), a labelled GET OUT naming a
+// label that is not a loop is E0212; the same name in two functions is
+// fine.
+LISTEN TO ME VERY CAREFULLY f()
+    LET'S PARTY here
+    TALK TO THE HAND "one"
+    LET'S PARTY here
+    TALK TO THE HAND "two"
+    LET'S PARTY loop
+    STICK AROUND @NO PROBLEMO
+        GET OUT here
+    CHILL
+    LET'S PARTY loop
+    TALK TO THE HAND "three"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY g()
+    LET'S PARTY here
+    TALK TO THE HAND "g"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f()
+DO IT NOW g()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0211 @8
+// EXPECT-ERROR E0212 @12
+// EXPECT-ERROR E0211 @14

@@ -185,6 +185,39 @@
  * Every Decl the parser creates has Decl.module set (the module being
  * parsed; ast_program_index fills it for hand-made modules).
  *
+ * M7 shapes -> node (parser: P1; grammar in parse_expr.h "M7 GRAMMAR";
+ * guarantees in sema.h "M7"; lowering in lir.h "M7 LOWERING CONTRACT"):
+ *   REMEMBER WHEN I SAID I'D KILL YOU LAST <stmt>        STMT_DEFER defer (body: ONE
+ *                                                         simple statement of the same
+ *                                                         line, never a block, a
+ *                                                         declaration, a label, a jump
+ *                                                         or another defer: E0510 /
+ *                                                         E0131 from the parser)
+ *   TRUST ME cond [, msg]          (in a body)           STMT_ASSERT assert_ (AssertInfo)
+ *   TRUST ME cond [, "msg"]        (top level, also in
+ *                                   a compile-time if)    DECL_STATIC_ASSERT assert_, in
+ *                                                         AstModule.static_asserts
+ *   WHAT THE FUCK DID I DO WRONG [msg]  (in a body)      STMT_PANIC panic
+ *   STAY HERE HEY CHRISTMAS TREE x[: T] [YOU SET US UP e]
+ *     (also the two-line initialiser form)               STMT_DECL with decl.is_static,
+ *                                                         decl.static_span
+ *   TWO WEEKS [i,] [&|SARAH CONNOR] x[: T] IN xs / ... /
+ *     CHILL                                              STMT_FOR_IN for_in
+ *   SEE YOU AT THE PARTY name                            STMT_GOTO goto_
+ *   LET'S PARTY name   (NOT on the line before a loop:
+ *     before any other statement, or last in a block)    STMT_LABEL label
+ *   LET'S PARTY name / <loop>                            unchanged from M3: the loop's
+ *                                                         LoopInfo.label (no node); it is
+ *                                                         a goto target as well
+ *                                                         (LoopInfo.target)
+ *   [sema only] the current element of a for-in          EXPR_FORIN_ELEM forin_elem (in
+ *                                                         for_in.elem_init only)
+ *
+ * M7 NESTING: a defer's body is one simple statement, so STMT_DEFER never
+ * nests (a defer inside a defer is E0510); every other M7 statement with a
+ * body (STMT_FOR_IN) nests through Block like every loop, bounded by the
+ * parser's MAX_BLOCK_DEPTH as before. Labels and gotos are flat statements.
+ *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
  *   LISTEN TO ME VERY CAREFULLY f / I NEED YOUR ... x /
@@ -413,7 +446,15 @@ typedef enum ExprKind {
     EXPR_BRACE,     /* brace: {e1, e2, ...} composite array literal */
     EXPR_ZERO,      /* @PLAIN ZERO (no payload; [sema] typed by its target) */
     EXPR_SIZEOF,    /* sizeof_: PUMPING IRON(T) */
-    EXPR_ALLOC      /* alloc: REMEMBER IT FOR YOU WHOLESALE(T) / (T, n) */
+    EXPR_ALLOC,     /* alloc: REMEMBER IT FOR YOU WHOLESALE(T) / (T, n) */
+    /* M7 */
+    EXPR_FORIN_ELEM /* forin_elem: [sema only, never from the parser] the
+                       CURRENT element of a TWO WEEKS ... IN loop (its value,
+                       or its address when for_in.by_ptr); appears only as
+                       the leaf of that loop's for_in.elem_init. Type: the
+                       element type E (by value) or a pointer to E carrying
+                       the elements' qualifiers (by_ptr); never a place;
+                       cv unknown */
 } ExprKind;
 
 /* M4: which run-time check an index or slice expression needs ([sema],
@@ -787,6 +828,10 @@ struct Expr {
                                    []T of length n */
             Span kw_span;       /* REMEMBER IT FOR YOU WHOLESALE */
         } alloc;
+        /* ---- M7 ---- */
+        struct {
+            struct Stmt *loop;  /* the STMT_FOR_IN whose current element this is */
+        } forin_elem;
     };
 };
 
@@ -841,11 +886,41 @@ typedef struct VarDecl {
     LayoutAttrs attrs;  /* M5: `@align(n)` on the line before a global or local
                            HEY CHRISTMAS TREE (packed is never set: E0127; on
                            an ICE TO SEE YOU: E0127) */
+    /* M7 */
+    bool is_static;     /* STAY HERE HEY CHRISTMAS TREE (a STMT_DECL inside a
+                           function body only: at the top level E0515, before
+                           ICE TO SEE YOU or anything but HEY CHRISTMAS TREE
+                           E0132, inside a defer E0510 - all from the parser).
+                           [sema] init, when present, is a constant
+                           expression by the GLOBAL initialiser rules (E0316);
+                           the object lives for the whole program and is
+                           initialised once, before main (sema.h S68) */
+    Span static_span;   /* the STAY HERE phrase (none unless is_static) */
 } VarDecl;
 
 /* ---- M3: loops ---------------------------------------------------------------- */
 
-/* Shared by every loop statement (STMT_WHILE, STMT_FOR, STMT_DO_WHILE). */
+/* M7: a goto target ([sema]; embedded in STMT_LABEL and in LoopInfo, since a
+ * label written before a loop names the loop AND is a goto target that
+ * jumps to the loop's start, before its header is evaluated). */
+typedef struct LabelTarget {
+    uint32_t label_id;     /* [sema] >= 1, unique within the function, in
+                              source order of the LET'S PARTY lines (labelled
+                              loops and STMT_LABELs share the numbering); 0
+                              for an unlabelled loop */
+    bool targeted;         /* [sema] some SEE YOU AT THE PARTY jumps here
+                              (lowering creates an LS_LABEL only then: an
+                              unused C label breaks -Wall -Werror) */
+    uint32_t defers_before;/* [sema] number of STMT_DEFERs that precede the
+                              label (the labelled statement) in its OWN block
+                              (not counting defers of nested blocks) */
+    const struct Block *block; /* [sema] the block whose stmts holds the label
+                              (for a labelled loop: the block holding the
+                              loop statement) */
+} LabelTarget;
+
+/* Shared by every loop statement (STMT_WHILE, STMT_FOR, STMT_DO_WHILE; M7:
+ * STMT_FOR_IN). */
 typedef struct LoopInfo {
     Ident label;        /* LET'S PARTY name on the line(s) just before the loop
                            (only blank and comment lines may come between);
@@ -854,7 +929,60 @@ typedef struct LoopInfo {
     uint32_t loop_id;   /* [sema] >= 1, unique within the function, in source
                            order of the loop openers (lowering may key its
                            break / continue labels by it or by the Stmt*) */
+    LabelTarget target; /* M7 [sema]: the label as a goto target (label_id 0
+                           when unlabelled) */
 } LoopInfo;
+
+/* M7: TRUST ME cond [, msg] - the statement (STMT_ASSERT) and the top-level
+ * static assertion (DECL_STATIC_ASSERT) share this payload. */
+typedef struct AssertInfo {
+    Expr *cond;         /* the condition ([sema] bool / integer / pointer by
+                           the condition rules of the default dialect, E0306;
+                           converted to bool like an if condition) */
+    StrId cond_text;    /* parser: the condition's SOURCE TEXT as written,
+                           for the panic message and E0418: the bytes of the
+                           tokens from cond_span.lo to cond_span.hi, where
+                           any run of blanks, newlines and comments between
+                           two tokens becomes ONE space and nothing is added
+                           between adjacent tokens (`(a  GET UP b)` ->
+                           "(a GET UP b)"; `x>0` -> "x>0"); string and char
+                           literals keep their source spelling (escapes as
+                           written). Interned; never NULL after a successful
+                           parse */
+    Span cond_span;     /* the condition including its outermost parentheses
+                           (paren_span when cond->parens > 0, else
+                           cond->span) */
+    Expr *msg;          /* `, msg`: NULL when absent. Statement: any
+                           expression ([sema] str; evaluated ONLY when the
+                           assertion fails). Top level: [sema] must be a
+                           string literal (EXPR_STRING, adjacent literals
+                           joined; anything else E0419) */
+    Span comma_span;    /* the `,` (none without msg) */
+    Span kw_span;       /* the TRUST ME phrase */
+    /* [sema] DECL_STATIC_ASSERT only */
+    bool evaluated;     /* the condition folded (true even when it failed:
+                           E0418 reported) */
+    bool holds;         /* its value (meaningful when evaluated) */
+} AssertInfo;
+
+/* M7 [sema]: what a TWO WEEKS ... IN loop iterates (for_in.src). */
+typedef enum ForInSource {
+    FORIN_NONE = 0,     /* before sema / after an error */
+    FORIN_ARRAY_PLACE,  /* xs is an [N]T PLACE: iterated in place (its address
+                           is taken once; element i is read at iteration i,
+                           so a body that writes later elements is seen) */
+    FORIN_ARRAY_VALUE,  /* xs is an [N]T that is not a place (a call result,
+                           a brace literal, a field of a call result), or an
+                           [N]T place lying in an @packed record
+                           (PL_UNALIGNED: its address may not be taken):
+                           materialised into a temporary first */
+    FORIN_ARRAY_PTR,    /* xs is a *[N]T (one pointer level, auto-deref): the
+                           array it points to, in place (--checked: null-
+                           checked once before the loop) */
+    FORIN_SLICE,        /* xs is a []T: (ptr, len) snapshot before the loop */
+    FORIN_STR           /* xs is a str (string literals convert first):
+                           (ptr, len) snapshot; elements u8, read-only */
+} ForInSource;
 
 typedef enum StmtKind {
     STMT_ERROR,       /* placeholder after a reported error */
@@ -873,7 +1001,14 @@ typedef enum StmtKind {
     STMT_SWITCH,      /* switch_: WHO IS YOUR DADDY AND WHAT DOES HE DO */
     STMT_EXIT,        /* exit_: I WON'T BE BACK [code] */
     /* M4 */
-    STMT_FREE         /* free_: YOU'VE JUST BEEN ERASED lv */
+    STMT_FREE,        /* free_: YOU'VE JUST BEEN ERASED lv */
+    /* M7 */
+    STMT_DEFER,       /* defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <stmt> */
+    STMT_ASSERT,      /* assert_: TRUST ME cond [, msg] (run time) */
+    STMT_PANIC,       /* panic: WHAT THE FUCK DID I DO WRONG [msg] */
+    STMT_GOTO,        /* goto_: SEE YOU AT THE PARTY name */
+    STMT_LABEL,       /* label: LET'S PARTY name (not naming a loop) */
+    STMT_FOR_IN       /* for_in: TWO WEEKS [i,] x IN xs */
 } StmtKind;
 
 /* M3: one arm of a switch. */
@@ -1032,6 +1167,85 @@ struct Stmt {
                                    grammar); [sema] an assignable place of pointer
                                    or slice type (E0338 / E0324 / E0325) */
         } free_;
+        /* ---- M7 ---- */
+        struct {
+            Stmt *body;         /* the deferred statement, parsed from the rest of
+                                   the SAME line (its Stmt.span starts after the
+                                   phrase): STMT_CALL (DO IT NOW f(...), a one-line
+                                   GET YOUR ASS TO MARS form), STMT_ASSIGN of form
+                                   ONE_LINE / COMPOUND / INC / DEC (never CHAIN),
+                                   STMT_PRINT, STMT_FREE, STMT_ASSERT, STMT_PANIC or
+                                   STMT_EXIT; never NULL after a successful parse
+                                   (nothing after the phrase: E0131; anything
+                                   else: E0510) */
+            Span kw_span;       /* the REMEMBER WHEN ... phrase */
+            uint32_t defer_id;  /* [sema] >= 1, unique within the function, in
+                                   source order (dumps; lowering may tag
+                                   expansions with it) */
+        } defer;
+        AssertInfo assert_;     /* STMT_ASSERT */
+        struct {
+            Expr *msg;          /* NULL: no message ("panic"); else any expression
+                                   ([sema] str, string literals converted) */
+            Span kw_span;       /* WHAT THE FUCK DID I DO WRONG */
+        } panic;
+        struct {
+            Ident label;        /* the target name (a single-name slot) */
+            Span kw_span;       /* SEE YOU AT THE PARTY */
+            Stmt *target;       /* [sema] the STMT_LABEL, or the labelled loop
+                                   statement (STMT_WHILE / STMT_FOR /
+                                   STMT_DO_WHILE / STMT_FOR_IN), of the SAME
+                                   function, in the goto's own block or in an
+                                   enclosing one (sema.h S70) */
+            const LabelTarget *target_info; /* [sema] &target->label.target or
+                                   &target-><loop>.loop.target */
+            bool backward;      /* [sema] the label precedes the goto in source
+                                   order */
+        } goto_;
+        struct {
+            Ident name;         /* LET'S PARTY name */
+            Span kw_span;       /* LET'S PARTY */
+            LabelTarget target; /* [sema] */
+        } label;
+        struct {
+            /* TWO WEEKS [index ','] [('&' | SARAH CONNOR)] elem [':' type] IN
+             * source EOL / body / CHILL (§4.5; grammar parse_expr.h "M7"). The
+             * source is evaluated ONCE before the loop and its (ptr, len)
+             * snapshot; index and elem are fresh per iteration. */
+            Ident index;        /* `i,` (name NULL when absent): [sema] a usize
+                                   variable counting 0 .. len-1 */
+            Ident elem;         /* x: a fresh variable per iteration (assigning
+                                   it does not write the source) */
+            bool by_ptr;        /* `&x` / `SARAH CONNOR x`: x is a POINTER to the
+                                   element */
+            Span ptr_span;      /* the `&` / SARAH CONNOR (none unless by_ptr) */
+            TypeExpr *type;     /* `x: T` (NULL: inferred: E, or *E / *const E
+                                   when by_ptr); [sema] must accept the element
+                                   (by_ptr: the element's address) by implicit
+                                   conversion (E0302) */
+            Span colon_span;
+            Span in_span;       /* the contextual word IN */
+            Expr *source;       /* xs (parsed like a TWO WEEKS header expression:
+                                   stops before nothing in particular; any
+                                   expression) */
+            Block body;         /* its own scope, inside the loop's scope that
+                                   holds index and elem */
+            Span end_span;      /* CHILL */
+            LoopInfo loop;
+            /* [sema] */
+            ForInSource src;
+            struct Symbol *index_sym; /* SYM_VAR of type usize, or NULL */
+            struct Symbol *elem_sym;  /* SYM_VAR (in FuncDecl.locals) */
+            const struct Type *elem_type; /* E: the element type, UNQUALIFIED
+                                   (u8 for str) */
+            uint8_t elem_quals; /* TQ_* of the elements as places (TQ_CONST for
+                                   str, []const T, a const array place, *[N]
+                                   const T, ...) */
+            Expr *elem_init;    /* the value assigned to elem at the start of
+                                   every iteration: an EXPR_FORIN_ELEM of type E
+                                   (by_ptr: pointer to E with elem_quals), possibly
+                                   wrapped in the EXPR_CONV to elem_sym's type */
+        } for_in;
     };
 };
 
@@ -1258,8 +1472,12 @@ typedef enum DeclKind {
     DECL_IMPORT,          /* import_ (AstModule.imports) */
     DECL_EXTERN_FUNC,     /* func (no body) + ext (AstModule.externs) */
     DECL_EXTERN_VAR,      /* var (no init) + ext (AstModule.externs) */
-    DECL_COMPTIME_IF      /* comptime_if (AstModule.comptime_ifs, or an arm's
+    DECL_COMPTIME_IF,     /* comptime_if (AstModule.comptime_ifs, or an arm's
                              items when nested) */
+    /* M7 */
+    DECL_STATIC_ASSERT    /* assert_: a top-level TRUST ME (AstModule.
+                             static_asserts, or an arm's items; comptime.c
+                             merges a taken arm's ones like every other kind) */
 } DeclKind;
 
 struct Decl {
@@ -1273,6 +1491,7 @@ struct Decl {
         TypedefDecl typedef_;/* DECL_TYPEDEF (M5) */
         ImportDecl import_;  /* DECL_IMPORT (M6) */
         ComptimeIf comptime_if; /* DECL_COMPTIME_IF (M6) */
+        AssertInfo assert_;  /* DECL_STATIC_ASSERT (M7) */
     };
     /* M6 */
     struct AstModule *module; /* the module whose file declares it (parser) */
@@ -1316,6 +1535,11 @@ typedef struct AstModule {
                              DECL_EXTERN_VAR (same merging rule) */
     Decl **comptime_ifs;  /* vec, source order: the top-level DECL_COMPTIME_IF
                              nodes (their arms hold the declarations) */
+    /* ---- M7 ---- */
+    Decl **static_asserts; /* vec, source order: every DECL_STATIC_ASSERT outside
+                             a compile-time if (parser), plus those of taken
+                             arms merged by comptime_apply (kept sorted by
+                             span like the other vecs) */
     /* [loader] identity (driver/loader.h "MODULE IDENTITY") */
     const char *canon_path; /* identity key: the canonical real path, or the
                              virtual "std/..." path of a std module; NULL for
@@ -1351,6 +1575,7 @@ typedef struct AstProgram {
     Decl **globals;       /* DECL_VAR (AstModule.globals) */
     Decl **types;         /* DECL_RECORD / DECL_ENUM / DECL_TYPEDEF */
     Decl **externs;       /* DECL_EXTERN_FUNC / DECL_EXTERN_VAR */
+    Decl **static_asserts;/* M7: DECL_STATIC_ASSERT (AstModule.static_asserts) */
 } AstProgram;
 
 /* ---- constructors (zeroed, arena-allocated) -------------------------------- */

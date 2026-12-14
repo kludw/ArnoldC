@@ -3014,6 +3014,9 @@ const Type *sema_expr(Sema *s, Expr *e) {
     case EXPR_ALLOC:
         t = check_alloc(s, e);
         break;
+    case EXPR_FORIN_ELEM: /* M7: created by sema already typed (never re-checked) */
+        t = e->type ? e->type : s->t_poison;
+        break;
     }
     e->type = t;
     return t;

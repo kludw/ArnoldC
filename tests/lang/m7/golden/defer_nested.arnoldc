@@ -1,0 +1,40 @@
+// AST golden (M7): defers in nested blocks - a function body, a counting
+// loop body (they run at the end of every iteration), both branches of an
+// if and a case of a switch (every one is a scope): innermost scope first.
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main end"
+DO IT NOW f(2)
+TALK TO THE HAND "after f"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY f(n: i32)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "f end"
+    TWO WEEKS i FROM 0 UNTIL n
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "iteration ", i
+        BECAUSE I'M GOING TO SAY PLEASE i == 0
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "then"
+            TALK TO THE HAND "in then"
+        BULLSHIT
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "else"
+            WHO IS YOUR DADDY AND WHAT DOES HE DO i
+            MY DADDY IS 1
+                REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "case 1"
+                TALK TO THE HAND "in case"
+            YOU LACK DISCIPLINE
+                TALK TO THE HAND "other"
+            STOP WHINING
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// in then
+// then
+// iteration 0
+// in case
+// case 1
+// else
+// iteration 1
+// f end
+// after f
+// main end
+// EXPECT-STDOUT-END

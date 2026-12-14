@@ -42,6 +42,8 @@
  * every loop kind, floats). The runtime is linked with -lm (fmod).
  * M4 and M5: see the sections below (M5: records, enums, fn values and
  * layout, part of it on hand-built LIR, the rest through the front end).
+ * M7: statics and run-time str panics on hand-built LIR, defers, gotos,
+ * for-in and the expansion bounds through the front end (section "M7").
  * The compile-and-run parts are skipped with a note when no cc works.
  */
 #if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200809L
@@ -58,6 +60,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "compiler.h"
@@ -503,7 +506,16 @@ typedef struct Exe {
 
 /* Emit C for p, write <name>.c, compile it strictly (+ sanitizer) against the
  * runtime. Returns the C text (arena of c). */
+static const char *build_opt(TestState *ts, Env *env, Compiler *c, const LProgram *p, const char *name, Exe *exe,
+                             const char *opt);
+
 static const char *build(TestState *ts, Env *env, Compiler *c, const LProgram *p, const char *name, Exe *exe) {
+    return build_opt(ts, env, c, p, name, exe, "-O2");
+}
+
+/* M7: the same at another -O level (opt). */
+static const char *build_opt(TestState *ts, Env *env, Compiler *c, const LProgram *p, const char *name, Exe *exe,
+                             const char *opt) {
     StrBuf out;
     const char *c_path, *cmd;
     size_t ndiags = vec_len(c->diag.diags); /* earlier warnings are the caller's business */
@@ -516,8 +528,8 @@ static const char *build(TestState *ts, Env *env, Compiler *c, const LProgram *p
     if (!env->have_cc) return strbuf_cstr(&out);
     c_path = arena_printf(&env->a, "%s/%s.c", env->dir, name);
     CHECK(ts, write_file(c_path, out.data, out.len));
-    cmd = arena_printf(&env->a, "cd '%s' && %s -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 %s -o '%s.exe' '%s.c' arnold_rt.o -lm",
-                       env->dir, env->cc, env->san, name, name);
+    cmd = arena_printf(&env->a, "cd '%s' && %s -std=c11 -Wall -Wextra -Wpedantic -Werror %s %s -o '%s.exe' '%s.c' arnold_rt.o -lm",
+                       env->dir, env->cc, opt, env->san, name, name);
     rc = run_cmd(cmd);
     if (rc != 0) fprintf(stderr, "%s: cc failed (C kept at %s)\n", name, c_path);
     CHECK(ts, rc == 0);
@@ -6056,6 +6068,470 @@ static void test_m6_pipeline(TestState *ts, Env *env) {
     compiler_free(&c);
 }
 
+/* ==== M7: statics, run-time str panics, defers, gotos, for-in ================
+ * Hand-built LIR (no front end): STAY HERE statics are C block-scope statics
+ * with constant initialisers (also `&` of an earlier static), never
+ * re-zeroed, one object across calls; LS_PANIC with a run-time str message
+ * (ar_panic_str, API 7: a str is NOT NUL-terminated, embedded NULs are
+ * written) and the exact §7 texts of the panic statement and of a failed
+ * TRUST ME (condition text escaped exactly, a long one through a_s<k>),
+ * stdout flushed first. Through the front end (test_m7_pipeline): defer
+ * ordering at every exit kind, gotos, for-in, and the expansion bounds:
+ * 200 defers x 200 exits, 990 nested scopes with a defer each, 10^4
+ * sequential blocks with defers and a chain of 5000 labels. */
+
+/* Run exe; *out / *err get its stdout / stderr. Returns the exit status
+ * (-1 when it did not run). */
+static int run_capture(Env *env, const Exe *exe, const char **out, const char **err) {
+    const char *o = arena_printf(&env->a, "%s/stdout.txt", env->dir);
+    const char *e = arena_printf(&env->a, "%s/stderr.txt", env->dir);
+    int st;
+    *out = *err = NULL;
+    if (!exe->path) return -1;
+    st = run_cmd(arena_printf(&env->a, "'%s' < /dev/null > '%s' 2> '%s'", exe->path, o, e));
+    *out = read_file(&env->a, o);
+    *err = read_file(&env->a, e);
+    return st;
+}
+
+/* The bytes of a file (with embedded NULs) and their count. */
+static const char *read_bytes(Env *env, const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    StrBuf sb;
+    char buf[4096];
+    size_t n;
+    *len = 0;
+    if (!f) return NULL;
+    strbuf_init(&sb, &env->a);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) strbuf_append(&sb, buf, n);
+    fclose(f);
+    *len = sb.len;
+    return sb.data ? sb.data : "";
+}
+
+static LExpr *m7_str(Compiler *c, const char *s, size_t n) {
+    return lir_strlit(&c->arena, LT_AGG, type_str(c), compiler_intern(c, s, n), n);
+}
+
+static void m7_print_local(Compiler *c, LFunc *f, LLocalId id) {
+    LStmt *st = lir_stmt(&c->arena, f, LS_PRINT_INT, span_none());
+    st->print_int.value = lir_local(&c->arena, f, id);
+    lir_stmt(&c->arena, f, LS_PRINT_NEWLINE, span_none());
+}
+
+static void test_m7_statics(TestState *ts, Env *env) {
+    Compiler cc;
+    Compiler *c = &cc;
+    Options o;
+    LProgram *p;
+    LFunc *bump, *m;
+    LLocalId cnt, pc, arr, big;
+    const Type *i32, *pi32, *a2, *deep;
+    LStmt *st;
+    const char *csrc, *dump;
+    Exe exe;
+    int k;
+    options_init(&o);
+    compiler_init(c, &o);
+    p = ARENA_NEW(&c->arena, LProgram);
+    p->module_path = "";
+    i32 = type_scalar(types_get(c), TY_I32);
+    pi32 = type_ptr(c, i32);
+    a2 = type_array(c, i32, 2);
+    deep = i32;
+    for (k = 0; k < 70; k++) deep = type_array(c, deep, 1); /* agg_nesting >= DEEP_ARRAY_NESTING */
+    /* bump(): STAY HERE count = 41, p = &count, arr = {5, 0}, big (deep, zero);
+     * count += 1 through p; arr[1] += 1; print count, arr[1] */
+    bump = m6_func(c, p, "prog", "bump", LT_VOID, NULL);
+    cnt = lir_add_local(&c->arena, bump, compiler_intern(c, "count", 5), LT_I32, span_none(), false);
+    bump->locals[cnt].sty = i32;
+    bump->locals[cnt].is_static = true;
+    bump->locals[cnt].init = lir_int(&c->arena, LT_I32, 41);
+    pc = lir_add_local(&c->arena, bump, compiler_intern(c, "pc", 2), LT_PTR, span_none(), false);
+    bump->locals[pc].sty = pi32;
+    bump->locals[pc].is_static = true;
+    bump->locals[pc].init = lir_addr(&c->arena, LADDR_LOCAL, cnt, pi32);
+    arr = lir_add_local(&c->arena, bump, compiler_intern(c, "arr", 3), LT_AGG, span_none(), false);
+    bump->locals[arr].sty = a2;
+    bump->locals[arr].is_static = true;
+    {
+        LExpr **el = NULL;
+        vec_push(&c->arena, el, lir_int(&c->arena, LT_I32, 5));
+        vec_push(&c->arena, el, lir_int(&c->arena, LT_I32, 0));
+        bump->locals[arr].init = lir_array_lit(&c->arena, a2, el);
+    }
+    big = lir_add_local(&c->arena, bump, compiler_intern(c, "big", 3), LT_AGG, span_none(), false);
+    bump->locals[big].sty = deep;
+    bump->locals[big].is_static = true;
+    {
+        LExpr *pv = lir_local(&c->arena, bump, pc);
+        st = lir_stmt(&c->arena, bump, LS_STORE, span_none());
+        st->store.ptr = pv;
+        st->store.value = lir_binary(&c->arena, BIN_ADD, LT_I32, lir_load(&c->arena, pv, LT_I32, i32, false),
+                                     lir_int(&c->arena, LT_I32, 1));
+    }
+    {
+        LExpr *e1 = lir_ptr_add(&c->arena,
+                                lir_array_elems(&c->arena, lir_addr(&c->arena, LADDR_LOCAL, arr, type_ptr(c, a2)), pi32),
+                                lir_int(&c->arena, LT_USIZE, 1), false);
+        st = lir_stmt(&c->arena, bump, LS_STORE, span_none());
+        st->store.ptr = e1;
+        st->store.value = lir_binary(&c->arena, BIN_ADD, LT_I32, lir_load(&c->arena, e1, LT_I32, i32, false),
+                                     lir_int(&c->arena, LT_I32, 1));
+        m7_print_local(c, bump, cnt);
+        st = lir_stmt(&c->arena, bump, LS_PRINT_INT, span_none());
+        st->print_int.value = lir_load(&c->arena, e1, LT_I32, i32, false);
+        lir_stmt(&c->arena, bump, LS_PRINT_NEWLINE, span_none());
+    }
+    lir_stmt(&c->arena, bump, LS_RETURN, span_none());
+    m = m6_func(c, p, "prog", NULL, LT_VOID, NULL);
+    m6_call(c, m, bump, 0, 0);
+    m6_call(c, m, bump, 0, 0);
+    m6_call(c, m, bump, 0, 0);
+    lir_stmt(&c->arena, m, LS_RETURN, span_none());
+    dump = lir_text(c, p);
+    CHECK(ts, strstr(dump, "  local static i32 $count = (i32 41)\n") != NULL);
+    CHECK(ts, strstr(dump, "  local static *i32 $pc = (addr $count)\n") != NULL);
+    CHECK(ts, strstr(dump, "  local static [2]i32 $arr = (array [2]i32 (i32 5) (i32 0))\n") != NULL);
+    csrc = build(ts, env, c, p, "m7_statics", &exe);
+    CHECK(ts, strstr(csrc, "    static int32_t v_count = ((int32_t)41LL);\n") != NULL);
+    CHECK(ts, strstr(csrc, "    static int32_t * v_pc = (&v_count);\n") != NULL);
+    /* zero statics have no initialiser and are never re-zeroed on entry */
+    CHECK(ts, strstr(csrc, "ar_zero_bytes(&v_big") == NULL);
+    CHECK(ts, strstr(csrc, " v_big;\n") != NULL);
+    if (exe.path) run_expect(ts, env, &exe, "m7_statics", "", "42\n1\n43\n2\n44\n3\n", 0, NULL);
+    compiler_free(c);
+}
+
+/* One LS_PANIC case: stdout "out\n" first (flushed by the panic), then the
+ * panic; `want_err` is the stderr prefix up to " (" and the position. */
+typedef struct M7Panic {
+    const char *name;
+    int kind;
+    const char *msg;      /* LStmt.panic.msg (NULL: none) */
+    size_t msg_len;
+    const char *value;    /* the str message (NULL: none) */
+    size_t value_len;
+    bool value_in_temp;   /* through an LS_SET_TEMP (else a string literal) */
+    const char *want_err; /* exact stderr before " (<file>:<line>)\n" */
+    size_t want_len;
+} M7Panic;
+
+static void m7_panic_case(TestState *ts, Env *env, const M7Panic *pc) {
+    Compiler cc;
+    Compiler *c = &cc;
+    Options o;
+    LProgram *p;
+    LFunc *m;
+    LStmt *st;
+    const char *csrc, *out, *err;
+    Exe exe;
+    options_init(&o);
+    compiler_init(c, &o);
+    p = ARENA_NEW(&c->arena, LProgram);
+    p->module_path = "";
+    m = m6_func(c, p, "prog", NULL, LT_VOID, NULL);
+    st = lir_stmt(&c->arena, m, LS_PRINT_STR, span_none());
+    st->print_str.bytes = compiler_intern(c, "out", 3);
+    st->print_str.len = 3;
+    lir_stmt(&c->arena, m, LS_PRINT_NEWLINE, span_none());
+    st = lir_stmt(&c->arena, m, LS_PANIC, span_none());
+    st->panic.kind = pc->kind;
+    st->panic.msg = pc->msg ? compiler_intern(c, pc->msg, pc->msg_len) : NULL;
+    if (pc->value) {
+        LExpr *v = m7_str(c, pc->value, pc->value_len);
+        if (pc->value_in_temp) {
+            LTempId t = lir_new_temp_sty(&c->arena, m, LT_AGG, type_str(c));
+            LStmt *set;
+            /* the LS_PANIC was appended first: move it after the set */
+            vec_truncate(m->body, vec_len(m->body) - 1);
+            set = lir_stmt(&c->arena, m, LS_SET_TEMP, span_none());
+            set->set_temp.dst = t;
+            set->set_temp.value = v;
+            vec_push(&c->arena, m->body, st);
+            v = lir_temp(&c->arena, m, t);
+        }
+        st->panic.value = v;
+    }
+    lir_stmt(&c->arena, m, LS_RETURN, span_none());
+    csrc = build(ts, env, c, p, pc->name, &exe);
+    CHECK(ts, strstr(csrc, pc->value ? "ar_panic_str(" : "ar_panic(") != NULL);
+    if (exe.path) {
+        size_t elen = 0;
+        int stt = run_capture(env, &exe, &out, &err);
+        const char *eb = read_bytes(env, arena_printf(&env->a, "%s/stderr.txt", env->dir), &elen);
+        bool ok = stt == 1 && out && strcmp(out, "out\n") == 0 && eb && elen > pc->want_len + 2 &&
+                  memcmp(eb, pc->want_err, pc->want_len) == 0 && eb[pc->want_len] == ' ' &&
+                  eb[pc->want_len + 1] == '(' && eb[elen - 1] == '\n';
+        if (!ok)
+            fprintf(stderr, "m7 panic %s: status %d, stdout [%s], stderr (%zu bytes) [%s]\n", pc->name, stt,
+                    out ? out : "", elen, err ? err : "");
+        CHECK(ts, ok);
+    }
+    compiler_free(c);
+}
+
+static void test_m7_panics(TestState *ts, Env *env) {
+    static const char nul_msg[] = "boom\0x";
+    static const char nul_want[] = "WHAT THE FUCK DID I DO WRONG: boom\0x";
+    static const char cond[] = "s == \"a\\\"b\" ?" "?= x";
+    static const char cond_want[] = "WHAT THE FUCK DID I DO WRONG: assertion failed: s == \"a\\\"b\" ?" "?= x: m";
+    static const char cond2_want[] = "WHAT THE FUCK DID I DO WRONG: assertion failed: s == \"a\\\"b\" ?" "?= x";
+    M7Panic cases[7];
+    StrBuf longc, longw;
+    Arena *a = &env->a;
+    size_t i;
+    memset(cases, 0, sizeof cases);
+    /* the panic statement: str literal with an embedded NUL, a temp, none */
+    cases[0].name = "m7_panic_nul";
+    cases[0].kind = LIR_PANIC_EXPLICIT;
+    cases[0].value = nul_msg;
+    cases[0].value_len = sizeof nul_msg - 1;
+    cases[0].want_err = nul_want;
+    cases[0].want_len = sizeof nul_want - 1;
+    cases[1].name = "m7_panic_temp";
+    cases[1].kind = LIR_PANIC_EXPLICIT;
+    cases[1].value = "dynamic";
+    cases[1].value_len = 7;
+    cases[1].value_in_temp = true;
+    cases[1].want_err = "WHAT THE FUCK DID I DO WRONG: dynamic";
+    cases[2].name = "m7_panic_plain";
+    cases[2].kind = LIR_PANIC_EXPLICIT;
+    cases[2].want_err = "WHAT THE FUCK DID I DO WRONG: panic";
+    /* a failed TRUST ME: condition text escaped exactly (quotes, backslash,
+     * a would-be trigraph), with and without a message */
+    cases[3].name = "m7_assert_msg";
+    cases[3].kind = LIR_PANIC_ASSERT;
+    cases[3].msg = cond;
+    cases[3].msg_len = sizeof cond - 1;
+    cases[3].value = "m";
+    cases[3].value_len = 1;
+    cases[3].value_in_temp = true;
+    cases[3].want_err = cond_want;
+    cases[4].name = "m7_assert_plain";
+    cases[4].kind = LIR_PANIC_ASSERT;
+    cases[4].msg = cond;
+    cases[4].msg_len = sizeof cond - 1;
+    cases[4].want_err = cond2_want;
+    /* an empty str message */
+    cases[5].name = "m7_panic_empty";
+    cases[5].kind = LIR_PANIC_EXPLICIT;
+    cases[5].value = "";
+    cases[5].value_len = 0;
+    cases[5].want_err = "WHAT THE FUCK DID I DO WRONG: ";
+    /* a condition longer than a C string literal may be (a_s<k>) */
+    strbuf_init(&longc, a);
+    for (i = 0; i < 1200; i++) strbuf_puts(&longc, "x + ");
+    strbuf_puts(&longc, "1 == 0");
+    strbuf_init(&longw, a);
+    strbuf_puts(&longw, "WHAT THE FUCK DID I DO WRONG: assertion failed: ");
+    strbuf_append(&longw, longc.data, longc.len);
+    cases[6].name = "m7_assert_long";
+    cases[6].kind = LIR_PANIC_ASSERT;
+    cases[6].msg = strbuf_cstr(&longc);
+    cases[6].msg_len = longc.len;
+    cases[6].want_err = strbuf_cstr(&longw);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        if (!cases[i].want_len) cases[i].want_len = strlen(cases[i].want_err);
+        m7_panic_case(ts, env, &cases[i]);
+    }
+    CHECK(ts, LIR_PANIC_EXPLICIT == AR_PANIC_EXPLICIT);
+    CHECK(ts, LIR_PANIC_ASSERT == AR_PANIC_ASSERT);
+}
+
+/* ---- M7 through the front end ---------------------------------------------- */
+
+/* Parse, check and lower src (one module "prog"; --checked or
+ * --unchecked); NULL after front-end errors (reported). */
+static LProgram *m7_front(TestState *ts, Compiler *c, const char *label, const char *src, bool checked) {
+    Options o;
+    AstModule *m;
+    AstProgram *prog;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    o.checks = checked ? CHECKS_ON : CHECKS_OFF;
+    compiler_init(c, &o);
+    m = parse_module(c, source_add(&c->sources, arena_printf(&c->arena, "%s.arnoldc", label), src, strlen(src)));
+    (void)comptime_apply(c, m, compiler_build_config(c));
+    prog = ast_program_single(&c->arena, m);
+    m->mangle_path = "prog";
+    if (diag_has_errors(&c->diag) || !sema_check_program(c, prog) || diag_has_errors(&c->diag)) {
+        fprintf(stderr, "m7 %s: front-end errors:\n%s\n", label, all_diags(c));
+        CHECK(ts, !"m7 front end");
+        return NULL;
+    }
+    return lower_program_ast(c, prog);
+}
+
+/* Count the LIR statements of kind k in f. */
+static size_t m7_count(const LFunc *f, LStmtKind k) {
+    size_t i, n = 0;
+    for (i = 0; i < vec_len(f->body); i++)
+        if (f->body[i]->kind == k) n++;
+    return n;
+}
+
+static const LFunc *m7_func(const LProgram *p, const char *name) {
+    size_t i;
+    for (i = 0; i < vec_len(p->funcs); i++)
+        if (p->funcs[i]->name && strcmp(p->funcs[i]->name, name) == 0) return p->funcs[i];
+    return NULL;
+}
+
+static void m7_run_src(TestState *ts, Env *env, const char *label, const char *src, bool checked,
+                       const char *want_out, int want_status, const char *err_part) {
+    Compiler c;
+    LProgram *p = m7_front(ts, &c, label, src, checked);
+    Exe exe;
+    const char *out, *err;
+    if (p) {
+        CHECK(ts, !diag_has_errors(&c.diag));
+        (void)build(ts, env, &c, p, label, &exe);
+        if (exe.path) {
+            int st = run_capture(env, &exe, &out, &err);
+            bool ok = st == want_status && out && strcmp(out, want_out) == 0 &&
+                      (err_part ? err && strstr(err, err_part) != NULL : err && !*err);
+            if (!ok)
+                fprintf(stderr, "m7 %s: status %d (want %d)\n--- stdout ---\n%s--- want ---\n%s--- stderr ---\n%s---\n",
+                        label, st, want_status, out ? out : "", want_out, err ? err : "");
+            CHECK(ts, ok);
+        }
+    }
+    compiler_free(&c);
+}
+
+static const char M7_EXITS_SRC[] =
+    "HEY CHRISTMAS TREE g: i32\n"
+    "IT'S SHOWTIME\n"
+    "TALK TO THE HAND ret(2)\n"
+    "DO IT NOW loops()\n"
+    "DO IT NOW gotos()\n"
+    "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"never\"\n"
+    "BECAUSE I'M GOING TO SAY PLEASE g == 0\n"
+    "    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"never either\"\n"
+    "    TALK TO THE HAND \"exiting\"\n"
+    "    I WON'T BE BACK 3\n"
+    "YOU HAVE NO RESPECT FOR LOGIC\n"
+    "YOU HAVE BEEN TERMINATED\n"
+    "\n"
+    "LISTEN TO ME VERY CAREFULLY ret(n: i32) GIVE THESE PEOPLE AIR i32\n"
+    "    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"r1 \", n\n"
+    "    BECAUSE I'M GOING TO SAY PLEASE n > 1\n"
+    "        REMEMBER WHEN I SAID I'D KILL YOU LAST GET TO THE CHOPPER n YOU'RE FIRED 10\n"
+    "        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"r2 \", n\n"
+    "        I'LL BE BACK n GET UP 1\n"
+    "    YOU HAVE NO RESPECT FOR LOGIC\n"
+    "    I'LL BE BACK 0\n"
+    "HASTA LA VISTA, BABY\n"
+    "\n"
+    "LISTEN TO ME VERY CAREFULLY loops()\n"
+    "    HEY CHRISTMAS TREE xs: [3]i32 YOU SET US UP {1, 2, 3}\n"
+    "    LET'S PARTY outer\n"
+    "    TWO WEEKS x IN xs\n"
+    "        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"x\", x\n"
+    "        TWO WEEKS j FROM 0 UNTIL 3\n"
+    "            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"j\", j\n"
+    "            BECAUSE I'M GOING TO SAY PLEASE j == 1\n"
+    "                DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer\n"
+    "            YOU HAVE NO RESPECT FOR LOGIC\n"
+    "        CHILL\n"
+    "    CHILL\n"
+    "HASTA LA VISTA, BABY\n"
+    "\n"
+    "LISTEN TO ME VERY CAREFULLY gotos()\n"
+    "    HEY CHRISTMAS TREE k: i32\n"
+    "    LET'S PARTY top\n"
+    "    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"t\", k\n"
+    "    IT'S TURBO TIME k\n"
+    "    WHO IS YOUR DADDY AND WHAT DOES HE DO k\n"
+    "    MY DADDY IS 1\n"
+    "        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"c\", k\n"
+    "        SEE YOU AT THE PARTY top\n"
+    "    STOP WHINING\n"
+    "HASTA LA VISTA, BABY\n";
+
+static const char M7_EXITS_OUT[] = "r2 2\nr1 20\n3\n"          /* ret(2): value 3 computed before the defers */
+                                   "j0\nj1\nx1\nj0\nj1\nx2\nj0\nj1\nx3\n" /* continue outer leaves two bodies */
+                                   "c1\nt1\nt2\n"               /* backward goto from a case: case, then t */
+                                   "exiting\n";                 /* I WON'T BE BACK: no defers */
+
+static void test_m7_pipeline(TestState *ts, Env *env) {
+    Compiler c;
+    LProgram *p;
+    StrBuf src, want;
+    int i, j;
+    clock_t t0;
+    m7_run_src(ts, env, "m7_exits", M7_EXITS_SRC, false, M7_EXITS_OUT, 3, NULL);
+    m7_run_src(ts, env, "m7_exits_checked", M7_EXITS_SRC, true, M7_EXITS_OUT, 3, NULL);
+    /* a panic skips the pending defers; stdout is flushed */
+    m7_run_src(ts, env, "m7_panic_skips",
+               "IT'S SHOWTIME\n"
+               "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"no\"\n"
+               "HEY CHRISTMAS TREE s: str YOU SET US UP \"bad\"\n"
+               "TALK TO THE HAND \"before\"\n"
+               "TRUST ME s.len == 4, s\n"
+               "YOU HAVE BEEN TERMINATED\n",
+               false, "before\n", 1, "assertion failed: s.len == 4: bad (m7_panic_skips.arnoldc:5:10)");
+    /* 200 defers x 200 exits: 40,200 copies, lowered in well under a
+     * second; the C is compiled at -O2 like every test here */
+    strbuf_init(&src, &env->a);
+    strbuf_puts(&src, "HEY CHRISTMAS TREE g: i32\nIT'S SHOWTIME\nTALK TO THE HAND f(150), \" \", g\n"
+                      "YOU HAVE BEEN TERMINATED\n"
+                      "LISTEN TO ME VERY CAREFULLY f(n: i32) GIVE THESE PEOPLE AIR i32\n");
+    for (i = 0; i < 200; i++) strbuf_puts(&src, "    REMEMBER WHEN I SAID I'D KILL YOU LAST IT'S TURBO TIME g\n");
+    for (i = 0; i < 200; i++)
+        strbuf_printf(&src, "    BECAUSE I'M GOING TO SAY PLEASE n == %d\n        I'LL BE BACK %d\n"
+                            "    YOU HAVE NO RESPECT FOR LOGIC\n", i, i);
+    strbuf_puts(&src, "    I'LL BE BACK -1\nHASTA LA VISTA, BABY\n");
+    t0 = clock();
+    p = m7_front(ts, &c, "m7_stress", strbuf_cstr(&src), false);
+    if (p) {
+        const LFunc *f = m7_func(p, "f");
+        double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
+        Exe exe;
+        CHECK(ts, f != NULL);
+        /* every return copies all 200 (the body's end is unreachable);
+         * the copies of one defer share its first copy's temp, so the C
+         * function has 200 temps, not 40,200 (clang's SROA is quadratic
+         * in function-wide locals: minutes at -O2 otherwise) */
+        if (f) CHECK(ts, m7_count(f, LS_SET_GLOBAL) == 201u * 200u);
+        if (f) CHECK(ts, vec_len(f->temp_types) == 201u);
+        if (secs > 5.0) fprintf(stderr, "m7 stress: front end + lowering took %.2fs\n", secs);
+        CHECK(ts, secs < 5.0);
+        (void)build(ts, env, &c, p, "m7_stress", &exe);
+        if (exe.path) run_expect(ts, env, &exe, "m7_stress", "", "150 200\n", 0, NULL);
+    }
+    compiler_free(&c);
+    /* 990 nested scopes (near MAX_BLOCK_DEPTH) with a defer each and a
+     * return innermost: 990 copies, innermost first */
+    strbuf_init(&src, &env->a);
+    strbuf_init(&want, &env->a);
+    strbuf_puts(&src, "IT'S SHOWTIME\nDO IT NOW deep()\nYOU HAVE BEEN TERMINATED\nLISTEN TO ME VERY CAREFULLY deep()\n");
+    for (i = 0; i < 990; i++) {
+        strbuf_printf(&src, "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND %d\n", i);
+        strbuf_puts(&src, "BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO\n");
+    }
+    strbuf_puts(&src, "I'LL BE BACK\n");
+    for (i = 0; i < 990; i++) strbuf_puts(&src, "YOU HAVE NO RESPECT FOR LOGIC\n");
+    strbuf_puts(&src, "HASTA LA VISTA, BABY\n");
+    for (i = 989; i >= 0; i--) strbuf_printf(&want, "%d\n", i);
+    m7_run_src(ts, env, "m7_deep", strbuf_cstr(&src), false, strbuf_cstr(&want), 0, NULL);
+    /* 10^4 sequential blocks with a defer each, and a chain of 5000 labels
+     * (forward gotos, each to the next label) */
+    strbuf_init(&src, &env->a);
+    strbuf_puts(&src, "HEY CHRISTMAS TREE g: i32\nIT'S SHOWTIME\n");
+    for (i = 0; i < 10000; i++)
+        strbuf_puts(&src, "BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO\n"
+                          "    REMEMBER WHEN I SAID I'D KILL YOU LAST IT'S TURBO TIME g\n"
+                          "YOU HAVE NO RESPECT FOR LOGIC\n");
+    strbuf_puts(&src, "SEE YOU AT THE PARTY l0\n");
+    for (j = 0; j < 5000; j++)
+        strbuf_printf(&src, "LET'S PARTY l%d\nIT'S TURBO TIME g\nSEE YOU AT THE PARTY l%d\n", j, j + 1);
+    strbuf_puts(&src, "LET'S PARTY l5000\nTALK TO THE HAND g\nYOU HAVE BEEN TERMINATED\n");
+    m7_run_src(ts, env, "m7_wide", strbuf_cstr(&src), false, "15000\n", 0, NULL);
+}
+
 int main(int argc, char **argv) {
     TestState ts = {0, 0, 0};
     Env env;
@@ -6090,6 +6566,9 @@ int main(int argc, char **argv) {
     test_m6_handbuilt(&ts, &env);
     if (pipeline && !getenv("TEST_LOWER_NO_M6_PIPELINE")) test_m6_pipeline(&ts, &env);
     if (pipeline && !getenv("TEST_LOWER_NO_M5_PIPELINE")) test_m5_pipeline(&ts, &env);
+    test_m7_statics(&ts, &env);
+    test_m7_panics(&ts, &env);
+    if (pipeline && !getenv("TEST_LOWER_NO_M7_PIPELINE")) test_m7_pipeline(&ts, &env);
     if (ts.failures || getenv("TEST_LOWER_KEEP")) fprintf(stderr, "test_lower: test files kept in %s\n", env.dir);
     env_free(&env, ts.failures != 0 || getenv("TEST_LOWER_KEEP") != NULL);
     printf("test_lower: %d checks, %d failures\n", ts.checks, ts.failures);

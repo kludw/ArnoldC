@@ -1,0 +1,28 @@
+// std/io.read_all: the whole of stdin (larger than one 64 KiB block, with
+// NUL bytes) as one heap []u8; afterwards stdin is at end of input, so a
+// second read_all is empty (len 0, nothing allocated).
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE data: []u8 YOU SET US UP io.read_all()
+TALK TO THE HAND data.len, " bytes"
+HEY CHRISTMAS TREE sum: u64 YOU SET US UP 0
+HEY CHRISTMAS TREE zeros: usize YOU SET US UP 0
+TWO WEEKS i FROM 0 UNTIL data.len
+    GET TO THE CHOPPER sum GET UP data[i]
+    BECAUSE I'M GOING TO SAY PLEASE data[i] == 0
+        IT'S TURBO TIME zeros
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND "sum ", sum, ", zeros ", zeros
+DO IT NOW io.write_bytes(data[data.len - 8:data.len])
+YOU'VE JUST BEEN ERASED data
+HEY CHRISTMAS TREE again: []u8 YOU SET US UP io.read_all()
+TRUST ME again.len == 0 KNOCK KNOCK again.ptr == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 200008 bytes
+// sum 19500482, zeros 100000
+// THE END
+// EXPECT-STDOUT-END

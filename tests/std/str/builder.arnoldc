@@ -1,0 +1,75 @@
+// std/str.Builder: new / @PLAIN ZERO are empty, append / append_byte /
+// append_int, to_str views, clear keeps capacity, take moves the buffer
+// out (and leaves the builder empty and reusable), free, init, and 10^6
+// appends (amortised O(1): this would time out if every append copied).
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+TRUST ME str.len(&b) == 0 KNOCK KNOCK str.to_str(&b).len == 0
+DO IT NOW str.append(&b, "")
+TRUST ME str.len(&b) == 0, "appending nothing allocates nothing"
+DO IT NOW str.append(&b, "T-")
+DO IT NOW str.append_int(&b, 800)
+DO IT NOW str.append_byte(&b, ' ')
+DO IT NOW str.append_int(&b, -1)
+DO IT NOW str.append_byte(&b, ' ')
+DO IT NOW str.append_int(&b, @min(i64))
+DO IT NOW str.append(&b, " äö")
+TALK TO THE HAND str.to_str(&b), " (", str.len(&b), " bytes)"
+DO IT NOW str.clear(&b)
+TRUST ME str.len(&b) == 0
+DO IT NOW str.append(&b, "again")
+TRUST ME str.eq(str.to_str(&b), "again")
+HEY CHRISTMAS TREE t: str YOU SET US UP str.take(&b)
+TRUST ME str.eq(t, "again") KNOCK KNOCK str.len(&b) == 0
+DO IT NOW str.append(&b, "reused")
+TRUST ME str.eq(str.to_str(&b), "reused") KNOCK KNOCK str.eq(t, "again"), "take moved the buffer out"
+DO IT NOW str.free_str(t)
+DO IT NOW str.free(&b)
+TRUST ME str.len(&b) == 0
+HEY CHRISTMAS TREE e: str YOU SET US UP str.take(&b)
+TRUST ME e.len == 0, "take of an empty builder"
+DO IT NOW str.free_str(e)
+DO IT NOW str.append_byte(&b, 'x')
+DO IT NOW str.clear(&b)
+HEY CHRISTMAS TREE e2: str YOU SET US UP str.take(&b)
+TRUST ME e2.len == 0, "take after clear releases the buffer"
+
+HEY CHRISTMAS TREE z: str.Builder YOU SET US UP @PLAIN ZERO
+DO IT NOW str.append(&z, "zero is empty")
+TRUST ME str.eq(str.to_str(&z), "zero is empty")
+DO IT NOW str.free(&z)
+
+HEY CHRISTMAS TREE raw: str.Builder
+DO IT NOW str.init(&raw)
+DO IT NOW str.append_int(&raw, 0)
+TRUST ME str.eq(str.to_str(&raw), "0")
+DO IT NOW str.free(&raw)
+
+// a million appends of each kind
+HEY CHRISTMAS TREE big: str.Builder YOU SET US UP str.new()
+TWO WEEKS i FROM 0 UNTIL 1000000
+    DO IT NOW str.append_byte(&big, 'a' + I'M A COP YOU IDIOT(u8, i % 26))
+CHILL
+TRUST ME str.len(&big) == 1000000
+HEY CHRISTMAS TREE s: str YOU SET US UP str.to_str(&big)
+TRUST ME s[0] == 'a' KNOCK KNOCK s[25] == 'z' KNOCK KNOCK s[999999] == 'n'
+DO IT NOW str.clear(&big)
+TWO WEEKS i FROM 0 UNTIL 1000000
+    DO IT NOW str.append(&big, "ab")
+CHILL
+TRUST ME str.len(&big) == 2000000 KNOCK KNOCK str.ends_with(str.to_str(&big), "abab")
+DO IT NOW str.clear(&big)
+TWO WEEKS i: i64 FROM 0 UNTIL 1000000
+    DO IT NOW str.append_int(&big, i)
+CHILL
+TRUST ME str.len(&big) == 5888890, "the digits of 0..999999"
+DO IT NOW str.free(&big)
+TALK TO THE HAND "built"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// T-800 -1 -9223372036854775808 äö (34 bytes)
+// built
+// EXPECT-STDOUT-END

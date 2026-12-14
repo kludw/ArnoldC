@@ -150,6 +150,28 @@
  *                  E0619 E0620 E0621), the c_char literal rule
  *   check_stmt.c   E0603 for locals and parameters, W0409 for *c_char,
  *                  build constants in print arguments
+ *
+ * M7 ADDITIONS (sema.h "M7")
+ *   check_stmt.c   defers (defer_id, the permitted kinds), TRUST ME / panic
+ *                  messages, STAY HERE statics (initialisers by the global
+ *                  rules: sema_const_expr, and check_decl.c's addr_const
+ *                  accepts the address of a static), for-in loops, labels
+ *                  and gotos. Every block being checked has a BlockFrame
+ *                  (Sema.bframes) holding its BlockInfo (parent, depth, the
+ *                  index of the statement of the parent that contains it)
+ *                  and the defers registered in it so far; labels
+ *                  (LabelRec: Sema.labels / label_list) and gotos (GotoRec:
+ *                  Sema.gotos) remember their BlockInfo and index, and the
+ *                  gotos are resolved after the body (E0511 E0512 E0513
+ *                  E0514): O(depth) per goto, next-declaration tables built
+ *                  once per target block.
+ *   flow.c         M7 terminators and W0507 rules, E0501 / implicit_return
+ *                  by a monotone reachability graph over blocks, statements
+ *                  and gotos (worklist propagation: linear, no recursion),
+ *                  E0516 (sema_defer_copies: one iterative walk, O(1) per
+ *                  exit with a difference array over the frame stack)
+ *   consteval.c    pass 1x: static assertions (E0418 E0419 E0306)
+ *   module.c       pass 1q also walks static assertions and M7 statements
  */
 #ifndef ARNOLDC_SEMA_SEMA_INTERNAL_H
 #define ARNOLDC_SEMA_SEMA_INTERNAL_H
@@ -206,7 +228,9 @@ typedef struct Sema {
                                being checked, outermost first (current function) */
     uint32_t switch_depth;  /* switches enclosing it (E0508 help) */
     uint32_t next_loop_id;  /* LoopInfo.loop_id counter of the current function */
-    Map labels;             /* current function: label StrId -> loop Stmt* (E0211) */
+    Map labels;             /* current function: label StrId -> LabelRec* (M7:
+                               every label, loop labels and STMT_LABELs alike;
+                               E0211) */
     /* M4 */
     const Type *t_usize;
     const Type *t_isize;
@@ -268,6 +292,13 @@ typedef struct Sema {
     const Type *t_clong;    /* c_long */
     const Type *t_cchar;    /* c_char */
     const Type *t_vlist;    /* c_va_list */
+    /* M7 (see "M7 ADDITIONS"; check_stmt.c owns the record types) */
+    uint32_t next_defer_id; /* defer.defer_id counter of the current function */
+    uint32_t next_label_id; /* LabelTarget.label_id counter (loops and labels) */
+    struct BlockFrame *bframes; /* vec: the blocks being checked, outermost first */
+    struct LabelRec **label_list; /* vec: the current function's labels, source order */
+    struct GotoRec *gotos;  /* vec: its SEE YOU AT THE PARTY statements (resolved
+                               after the body: labels may follow the goto) */
 } Sema;
 
 /* M6: sema's tables of one module (Sema.mods[AstModule.index]). The scope
@@ -589,6 +620,29 @@ uint64_t fold_conv(const Type *from, uint64_t bits, const Type *to);
 /* ---- flow.c --------------------------------------------------------------------- */
 bool sema_block_terminates(const Block *b);
 void sema_flow_func(Sema *s, Decl *d);
+/* M7: the size budget of one function's defer expansion (sema.h "M7
+ * FLOW", E0516): at most SEMA_MAX_DEFER_COPIES deferred-statement copies,
+ * and at most SEMA_MAX_DEFER_BYTES copied source bytes (the sum over the
+ * copies of the deferred statement's length in source bytes, from the end
+ * of the REMEMBER WHEN phrase to the end of the line), so neither many
+ * small defers nor one wide statement copied often can blow lowering and
+ * the C compiler up. Measured with clang on Apple arm64: 100,000 copies of
+ * a one-line print are ~22 MB of C and ~6 s at -O0; 3,000,000 copied bytes
+ * of wide expressions ~42 MB of C and ~8 s; 200 defers x 200 exits (the
+ * stress test) is 40,200 copies and ~1.3 MB copied, ~2.5 s. */
+#define SEMA_MAX_DEFER_COPIES 100000u
+#define SEMA_MAX_DEFER_BYTES 3000000u
+/* M7 (flow.c): the number of deferred-statement copies lowering makes for
+ * the body of `f` (lir.h "M7": every exit copies the pending defers of the
+ * scopes it leaves; every block end its own), saturating at UINT64_MAX;
+ * *most (may be NULL) gets the defer copied most often (NULL without
+ * defers); *bytes (may be NULL) the copied source bytes (above), *most_bytes
+ * (may be NULL) the defer whose copies weigh most. Exposed for
+ * test_sema_m7.c. */
+uint64_t sema_defer_copies(Sema *s, const FuncDecl *f, const Stmt **most, uint64_t *bytes, const Stmt **most_bytes);
+/* M7 (consteval.c, pass 1x): every top-level TRUST ME of the program
+ * (AstProgram.static_asserts), after layout and before the bodies. */
+void sema_check_static_asserts(Sema *s);
 /* --std=t1, after every body checked without errors: replay 1.x's code
  * generation and the JVM verifier; on a predicted class-load failure set
  * m->load_failure and report W0506. */

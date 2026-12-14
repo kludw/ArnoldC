@@ -1,0 +1,75 @@
+// std/vec: init (no allocation), push / get / set / pop of i64 and of a
+// record, pop of an empty vector and into null, clear keeps the capacity,
+// reserve (exact, never shrinks), free leaves a reusable empty vector of
+// the same element size, 10^6 pushes (amortised O(1)) checked back.
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE threat: u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE v: vec.Vec YOU SET US UP vec.init(PUMPING IRON(i64))
+TRUST ME vec.len(&v) == 0 KNOCK KNOCK v.cap == 0 KNOCK KNOCK v.data == @PLAIN ZERO
+HEY CHRISTMAS TREE x: i64 YOU SET US UP 800
+DO IT NOW vec.push(&v, &x)
+GET TO THE CHOPPER x HERE IS MY INVITATION -1000
+DO IT NOW vec.push(&v, &x)
+HEY CHRISTMAS TREE p: *i64 YOU SET US UP vec.get(&v, 0)
+TRUST ME OPEN YOUR MIND p == 800 KNOCK KNOCK v.len == 2
+GET TO THE CHOPPER x HERE IS MY INVITATION 101
+DO IT NOW vec.set(&v, 0, &x)
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, vec.get(&v, 0)) == 101
+HEY CHRISTMAS TREE out: i64
+TRUST ME vec.pop(&v, &out) KNOCK KNOCK out == -1000 KNOCK KNOCK v.len == 1
+TRUST ME vec.pop(&v, @PLAIN ZERO) KNOCK KNOCK v.len == 0, "pop into null discards"
+GET TO THE CHOPPER out HERE IS MY INVITATION 7
+TRUST ME NOT TO BE vec.pop(&v, &out) KNOCK KNOCK out == 7, "pop of an empty vector"
+
+HEY CHRISTMAS TREE ts: vec.Vec YOU SET US UP vec.init(PUMPING IRON(Target))
+HEY CHRISTMAS TREE t: Target YOU SET US UP Target{name: "Sarah Connor", threat: 9}
+DO IT NOW vec.push(&ts, &t)
+GET TO THE CHOPPER t HERE IS MY INVITATION Target{name: "John Connor", threat: 10}
+DO IT NOW vec.push(&ts, &t)
+HEY CHRISTMAS TREE first: *Target YOU SET US UP vec.get(&ts, 0)
+GET TO THE CHOPPER first.threat GET UP 1
+TWO WEEKS i FROM 0 UNTIL vec.len(&ts)
+    HEY CHRISTMAS TREE e: *Target YOU SET US UP vec.get(&ts, i)
+    TALK TO THE HAND e.name, " ", e.threat
+CHILL
+DO IT NOW vec.free(&ts)
+TRUST ME ts.len == 0 KNOCK KNOCK ts.elem == PUMPING IRON(Target), "free keeps elem"
+DO IT NOW vec.push(&ts, &t)
+TRUST ME ts.len == 1, "reusable after free"
+DO IT NOW vec.free(&ts)
+
+DO IT NOW vec.reserve(&v, 100)
+TRUST ME v.cap == 100 KNOCK KNOCK v.len == 0
+DO IT NOW vec.reserve(&v, 10)
+TRUST ME v.cap == 100, "reserve never shrinks"
+TWO WEEKS i: i64 FROM 0 UNTIL 1000000
+    DO IT NOW vec.push(&v, &i)
+CHILL
+TRUST ME v.len == 1000000 KNOCK KNOCK v.cap >= 1000000
+HEY CHRISTMAS TREE ok: bool YOU SET US UP @NO PROBLEMO
+TWO WEEKS i: usize FROM 0 UNTIL v.len
+    HEY CHRISTMAS TREE e: *i64 YOU SET US UP vec.get(&v, i)
+    BECAUSE I'M GOING TO SAY PLEASE OPEN YOUR MIND e != I'M A COP YOU IDIOT(i64, i)
+        GET TO THE CHOPPER ok HERE IS MY INVITATION @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TRUST ME ok, "every element survived the growth"
+HEY CHRISTMAS TREE cap: usize YOU SET US UP v.cap
+DO IT NOW vec.clear(&v)
+TRUST ME v.len == 0 KNOCK KNOCK v.cap == cap, "clear keeps the capacity"
+DO IT NOW vec.free(&v)
+TRUST ME v.cap == 0 KNOCK KNOCK v.data == @PLAIN ZERO
+TALK TO THE HAND "vec ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// Sarah Connor 10
+// John Connor 10
+// vec ok
+// EXPECT-STDOUT-END

@@ -138,19 +138,6 @@ static const char *std_virtual(Compiler *c, const char *p) {
     return starts_with(n, STD_PREFIX) && n[strlen(STD_PREFIX)] ? n : NULL;
 }
 
-/* A standard-library module planned for M7 (§3.2 lib/std: io str mem math
- * os fs vec map arena), as a normalised "std/...arnoldc" path. */
-static bool is_m7_std(const char *vpath) {
-    static const char *const m7[] = {"io", "str", "mem", "math", "os", "fs", "vec", "map", "arena"};
-    size_t i, n;
-    const char *name = vpath + strlen(STD_PREFIX);
-    n = strlen(name);
-    if (n > strlen(MODULE_EXT) && strcmp(name + n - strlen(MODULE_EXT), MODULE_EXT) == 0) n -= strlen(MODULE_EXT);
-    for (i = 0; i < sizeof m7 / sizeof m7[0]; i++)
-        if (strlen(m7[i]) == n && strncmp(name, m7[i], n) == 0) return true;
-    return false;
-}
-
 static void note_tried(Compiler *c, StrBuf *sb, const char *what) {
     if (sb->len) strbuf_puts(sb, ", ");
     strbuf_printf(sb, "`%s`", what);
@@ -257,16 +244,6 @@ static bool resolve(Loader *ld, const AstModule *m, const ImportDecl *imp, Hit *
     }
 #undef TRY_RESULT
 not_found:
-    if (starts_with(f, STD_PREFIX) && std_virtual(c, f) && is_m7_std(std_virtual(c, f))) {
-        /* the planned standard library (§8 M7): not a typo, not yet there */
-        d = diag_report(&c->diag, DIAG_E0199, imp->path_span, "module `%s` is not supported yet (milestone M7)", p);
-        diag_primary_label(&c->diag, d, "the standard library beyond std/libc arrives in M7");
-        diag_note(&c->diag, d, span_none(), "M6 ships std/libc/stdio, std/libc/stdlib, std/libc/string, "
-                                            "std/libc/math and std/libc/errno");
-        diag_help(&c->diag, d, "use the C library through std/libc for now, e.g. COME WITH ME IF YOU WANT TO LIVE "
-                               "\"std/libc/stdio\"");
-        return false;
-    }
     d = diag_report(&c->diag, DIAG_E0600, imp->path_span, "module `%s` not found", p);
     diag_primary_label(&c->diag, d, "no such module");
     diag_note(&c->diag, d, span_none(), "searched, in order: %s", tried.len ? strbuf_cstr(&tried) : "nothing");

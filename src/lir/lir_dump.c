@@ -40,6 +40,12 @@
  * function used as a value, (load unaligned p) / store unaligned p = v
  * inside an @packed record, call %t = *(e)(args) through a function value,
  * check fn e; fn values print their type (temp %t3 fn(i32) i32).
+ *
+ * M7: a STAY HERE static is `local static i32 $calls = (i32 5)` (no "= ..."
+ * when zero), a panic with a run-time message prints it after the kind and
+ * the constant text: `panic assert "x > 0" %t5`, `panic explicit %t2`.
+ * Defer copies, gotos (jump), labels and for-in loops are ordinary
+ * instructions.
  */
 #include "lir/lir.h"
 #include "sema/types.h" /* M4: type_name of sty */
@@ -393,6 +399,10 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
             strbuf_append_escaped(d->out, s->panic.msg, intern_len(s->panic.msg), ESC_SHOW);
             strbuf_push(d->out, '"');
         }
+        if (s->panic.value) { /* M7: the run-time str message */
+            strbuf_push(d->out, ' ');
+            dump_expr(d, f, s->panic.value);
+        }
         break;
     case LS_PRINT_FLOAT:
         strbuf_puts(d->out, s->print_float.stream == LPRINT_STDERR ? "print_float stderr " : "print_float ");
@@ -516,9 +526,13 @@ static void dump_func(LDumper *d, const LFunc *f) {
     strbuf_push(d->out, '\n');
     for (i = f->nparams; i < vec_len(f->locals); i++) {
         line_start = d->out->len;
-        strbuf_printf(d->out, "  local %s%s ", (f->locals[i].quals & TQ_VOLATILE) ? "volatile " : "",
-                      vt_name(f->locals[i].type, f->locals[i].sty));
+        strbuf_printf(d->out, "  local %s%s%s ", f->locals[i].is_static ? "static " : "",
+                      (f->locals[i].quals & TQ_VOLATILE) ? "volatile " : "", vt_name(f->locals[i].type, f->locals[i].sty));
         dump_local_name(d, f, (LLocalId)i);
+        if (f->locals[i].is_static && f->locals[i].init) { /* M7: STAY HERE */
+            strbuf_puts(d->out, " = ");
+            dump_expr(d, f, f->locals[i].init);
+        }
         comment_pos(d, line_start, f->locals[i].span);
         strbuf_push(d->out, '\n');
     }

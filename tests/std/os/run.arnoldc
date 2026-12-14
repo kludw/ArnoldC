@@ -1,0 +1,37 @@
+// std/os.run: `true` and `false` (exit status 0 / 1), a status above 1, a
+// missing program (-1; some libcs report 127), an empty argv and a NUL in
+// an argument (-1), a program reading its arguments that writes to the
+// inherited stdout (std flushes ours first, so the order is kept), PATH
+// search, and a program killed by SIGKILL (-(256 + 9)). No shell is
+// involved: the arguments arrive as given (`$HOME` stays text).
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: [1]str YOU SET US UP {"true"}
+HEY CHRISTMAS TREE f: [1]str YOU SET US UP {"false"}
+TRUST ME os.run(t) == 0
+TRUST ME os.run(f) == 1
+HEY CHRISTMAS TREE seven: [3]str YOU SET US UP {"sh", "-c", "exit 7"}
+TRUST ME os.run(seven) == 7
+HEY CHRISTMAS TREE big: [3]str YOU SET US UP {"sh", "-c", "exit 255"}
+TRUST ME os.run(big) == 255
+HEY CHRISTMAS TREE missing: [2]str YOU SET US UP {"no-such-program-for-arnoldc-std", "x"}
+HEY CHRISTMAS TREE r: i32 YOU SET US UP os.run(missing)
+TRUST ME r == -1 CONSIDER THAT A DIVORCE r == 127, "could not be started"
+HEY CHRISTMAS TREE none: []str
+TRUST ME os.run(none) == -1
+HEY CHRISTMAS TREE nul: [2]str YOU SET US UP {"echo", "a\0b"}
+TRUST ME os.run(nul) == -1
+WHISPER TO THE HAND "before: "
+HEY CHRISTMAS TREE pr: [5]str YOU SET US UP {"printf", "[%s] ", "I'll be", "$HOME", "äö"}
+TRUST ME os.run(pr) == 0
+TALK TO THE HAND "after"
+HEY CHRISTMAS TREE kill: [3]str YOU SET US UP {"sh", "-c", "kill -9 $$"}
+TRUST ME os.run(kill) == -265, "killed by signal 9"
+HEY CHRISTMAS TREE test: [4]str YOU SET US UP {"test", "abc", "=", "abc"}
+TRUST ME os.run(test) == 0
+GET TO THE CHOPPER test[3] HERE IS MY INVITATION "abd"
+TRUST ME os.run(test) == 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: before: [I'll be] [$HOME] [äö] after

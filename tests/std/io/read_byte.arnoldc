@@ -1,0 +1,22 @@
+// std/io.read_byte: every byte value comes back as 0..255 (here 0x00, 0x80
+// and 0xff), -1 at end of input and again after it; mixing with the
+// legacy read-int statement, which leaves its delimiter unread.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: int
+GET YOUR ASS TO MARS n
+DO IT NOW
+I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY
+TALK TO THE HAND "read-int: ", n
+HEY CHRISTMAS TREE c: i32 YOU SET US UP io.read_byte()
+STICK AROUND c >= 0
+    WHISPER TO THE HAND c, " "
+    GET TO THE CHOPPER c HERE IS MY INVITATION io.read_byte()
+CHILL
+TALK TO THE HAND c
+TRUST ME io.read_byte() == -1
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: read-int: 800
+// EXPECT-STDOUT: 10 0 128 255 65 -1

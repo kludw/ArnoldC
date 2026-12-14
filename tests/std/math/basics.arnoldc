@@ -1,0 +1,48 @@
+// std/math: the constants, inf / nan and their predicates, the libm
+// functions (exact values where libm guarantees them, a tolerance
+// elsewhere), round half away from zero, min_f / max_f with NaN operands,
+// clamp_f, and the i64 helpers including abs(@min(i64)) wrapping.
+COME WITH ME IF YOU WANT TO LIVE "std/math"
+
+LISTEN TO ME VERY CAREFULLY near(a: f64, b: f64) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK math.fabs(a - b) <= 1e-12 * math.max_f(1.0, math.fabs(b))
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND math.PI, " ", math.E, " ", math.TAU
+TRUST ME math.TAU == 2.0 * math.PI
+TRUST ME math.is_inf(math.inf()) KNOCK KNOCK math.is_inf(GET DOWN math.inf()) KNOCK KNOCK math.inf() > 1e308
+TRUST ME math.is_nan(math.nan()) KNOCK KNOCK NOT TO BE math.is_nan(1.0) KNOCK KNOCK NOT TO BE math.is_inf(1e308)
+TRUST ME NOT TO BE math.is_inf(math.nan()) KNOCK KNOCK NOT TO BE math.is_nan(math.inf())
+TRUST ME math.nan() != math.nan(), "NaN is not equal to itself"
+TALK TO THE HAND math.inf(), " ", GET DOWN math.inf(), " ", math.nan()
+
+TRUST ME math.sqrt(16.0) == 4.0 KNOCK KNOCK math.is_nan(math.sqrt(-1.0))
+TRUST ME math.pow(2.0, 10.0) == 1024.0 KNOCK KNOCK math.pow(5.0, 0.0) == 1.0
+TRUST ME near(math.sin(math.PI / 2.0), 1.0) KNOCK KNOCK near(math.cos(0.0), 1.0) KNOCK KNOCK near(math.tan(math.PI / 4.0), 1.0)
+TRUST ME near(math.atan2(1.0, 1.0), math.PI / 4.0) KNOCK KNOCK near(math.atan2(0.0, -1.0), math.PI)
+TRUST ME near(math.exp(1.0), math.E) KNOCK KNOCK math.log(1.0) == 0.0 KNOCK KNOCK near(math.log(math.E), 1.0)
+TRUST ME math.floor(-1.5) == -2.0 KNOCK KNOCK math.ceil(-1.5) == -1.0 KNOCK KNOCK math.trunc(-1.5) == -1.0
+TRUST ME math.round(2.5) == 3.0 KNOCK KNOCK math.round(-2.5) == -3.0 KNOCK KNOCK math.round(0.49999999999999994) == 0.0, "half away from zero"
+TRUST ME math.fmod(7.5, 2.0) == 1.5 KNOCK KNOCK math.fmod(-7.5, 2.0) == -1.5
+TRUST ME math.hypot(3.0, 4.0) == 5.0 KNOCK KNOCK math.is_inf(math.hypot(math.inf(), math.nan()))
+TRUST ME math.fabs(-3.5) == 3.5 KNOCK KNOCK math.abs_f(-3.5) == 3.5 KNOCK KNOCK math.abs_f(3.5) == 3.5
+
+TRUST ME math.min_f(1.0, 2.0) == 1.0 KNOCK KNOCK math.max_f(1.0, 2.0) == 2.0
+TRUST ME math.min_f(math.nan(), 2.0) == 2.0 KNOCK KNOCK math.min_f(2.0, math.nan()) == 2.0, "a NaN operand yields the other"
+TRUST ME math.max_f(math.nan(), 2.0) == 2.0 KNOCK KNOCK math.max_f(2.0, math.nan()) == 2.0
+TRUST ME math.is_nan(math.min_f(math.nan(), math.nan()))
+TRUST ME math.clamp_f(5.0, 0.0, 1.0) == 1.0 KNOCK KNOCK math.clamp_f(-5.0, 0.0, 1.0) == 0.0 KNOCK KNOCK math.clamp_f(0.25, 0.0, 1.0) == 0.25
+
+TRUST ME math.abs(-800) == 800 KNOCK KNOCK math.abs(800) == 800 KNOCK KNOCK math.abs(0) == 0
+TRUST ME math.abs(@min(i64)) == @min(i64), "wraps, documented"
+TRUST ME math.min(3, -4) == -4 KNOCK KNOCK math.max(3, -4) == 3 KNOCK KNOCK math.min(@min(i64), @max(i64)) == @min(i64)
+TRUST ME math.clamp(900, 0, 800) == 800 KNOCK KNOCK math.clamp(-1, 0, 800) == 0 KNOCK KNOCK math.clamp(42, 0, 800) == 42
+TALK TO THE HAND math.sqrt(2.0), " ", math.clamp(900, 0, 800)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 3.141592653589793 2.718281828459045 6.283185307179586
+// inf -inf nan
+// 1.4142135623730951 800
+// EXPECT-STDOUT-END

@@ -1250,6 +1250,236 @@
  *       arms were merged; untaken ones are unchecked and never lowered).
  *   S65 W0409 extended; c_* print arguments are LS_PRINT_INT values.
  */
+/*
+ * ======================================================================
+ * M7 "STANDARD ISSUE": DEFER, ASSERTIONS, PANIC, STATICS, FOR-IN, GOTO
+ * (P2: src/sema). Inputs: the M7 AST shapes of ast.h; docs/MIGRATION.md
+ * "M7" decisions (a)-(l). Every walk over user input stays iterative or
+ * bounded (blocks nest up to MAX_BLOCK_DEPTH; a function may hold 10^5
+ * labels, gotos or defers: use maps / vecs keyed by name or by Stmt*,
+ * never a quadratic scan over all pairs).
+ *
+ * M7 PASSES
+ *   1q. qualified references (module.c sema_qualify_program) also walk
+ *       AstModule.static_asserts (a static assert may name q.K).
+ *   1x. static asserts (consteval.c, after every layout and every constant
+ *       is known, i.e. after pass 1e and before bodies): every
+ *       DECL_STATIC_ASSERT of AstProgram.static_asserts in order (only
+ *       those of taken compile-time arms are there). The condition is a
+ *       constant expression by the const-context rules (literals, consts,
+ *       qualified consts, PUMPING IRON, @offset_of, @align_of, @min /
+ *       @max, the build intrinsics @os @arch @debug @flag @has_flag -
+ *       comptime_rewrite_intrinsic first - and operators over those; a
+ *       string comparison `@os == "macos"` is allowed HERE as in a
+ *       compile-time if); it must be bool or an integer (E0306). Not
+ *       constant: E0419 (label at the first non-constant operand, help
+ *       "only constants, PUMPING IRON, @offset_of, @align_of and the
+ *       build intrinsics"). msg not a string literal: E0419 at msg. False
+ *       (zero): E0418 at kw_span through cond_span, message "static
+ *       assertion failed: <cond_text>[: <msg>]"; for every comparison
+ *       that makes the condition fail (the condition itself, the NOT TO BE
+ *       of one, or one reached through KNOCK KNOCK / CONSIDER THAT A
+ *       DIVORCE / NOT TO BE: the false conjuncts of an AND, every disjunct
+ *       of an OR; 16 at most, then one note counting the rest), one note
+ *       per operand that is not a literal: "`<operand text>` is <value>" (values in
+ *       decimal; e.g. "`PUMPING IRON(Hdr)` is 12, expected 16" may be
+ *       written as two notes or one: P2 fixes the text, tests match the
+ *       code and the values). AssertInfo.evaluated / holds are set.
+ *   2.  bodies (check_stmt.c), the new statements below.
+ *   3.  flow (flow.c): goto / label / defer rules, terminators, E0516.
+ *
+ * M7 STATEMENT RULES
+ *   - STMT_DEFER: the body (a permitted kind, ast.h; the parser already
+ *     rejected everything else with E0510 / E0131) is checked ONCE as an
+ *     ordinary statement at the defer's position (names resolve there:
+ *     `REMEMBER ... TALK TO THE HAND x` names the x visible at the defer,
+ *     even if a later declaration in the block shadows it). defer_id set.
+ *     Its value expressions are evaluated at EXIT time (lowering), so no
+ *     snapshot is taken. A STMT_ASSERT / STMT_PANIC / STMT_EXIT body is
+ *     fine. W0507 never applies inside the body.
+ *   - STMT_ASSERT: cond by the if-condition rules (bool, integer, pointer;
+ *     E0306 otherwise; converted to bool like an if condition, S4); msg
+ *     NULL or str (string literals materialised to str, E0302 for any
+ *     other type, with a help for *const c_char: `str.from_c(p)`). NOT a
+ *     run-time check: never depends on -O / --checked. A constant-true
+ *     condition is fine (no warning); a constant-false one is fine too (a
+ *     deliberate "unreachable" marker) and is a terminator for flow.
+ *   - STMT_PANIC: msg NULL or str (as above). A terminator.
+ *   - STAY HERE statics (decl.is_static): checked like a local declaration
+ *     (type inferred like a local; E0201 / W0209 / E0217 / E0603 as for
+ *     locals), but the initialiser, when present, must be a constant tree
+ *     by the GLOBAL initialiser rules S36 / S54 (E0316), where `&s` of
+ *     another static of the same function declared EARLIER, and `&s[k]`,
+ *     count as address constants like a global's. Without an initialiser it
+ *     is zero. sym->is_static. Its address may escape (W0509 is NOT
+ *     reported for returning the address of a static).
+ *   - STMT_FOR_IN (decision (f)): the source is checked as an expression in
+ *     the ENCLOSING scope; its type picks src (ast.h ForInSource): [N]T
+ *     place (PL_UNALIGNED: FORIN_ARRAY_VALUE), [N]T value, *[N]T (exactly
+ *     one pointer level), []T, str (a string literal materialised to str
+ *     first). Anything else: E0347 at the source with a help (an integer:
+ *     "count with `TWO WEEKS i FROM 0 UNTIL n`"; a *T that is not *[N]T:
+ *     "slice it first: `p[0:n]`"; a record: "iterate one of its fields").
+ *     Then a loop scope (like a counting loop's) holds index (usize SYM_VAR,
+ *     optional) and elem (SYM_VAR), both in FuncDecl.locals, in that order
+ *     (index first); E0201 if they have the same name; W0209 / E0217 /
+ *     E0603 as for counting-loop variables; then the body as a block scope.
+ *     elem's type: without `: T`, E (unqualified; by_ptr: a pointer to E
+ *     with the elements' qualifiers, so `*const u8` for str and *const T
+ *     for []const T / a const array place); with `: T`, T must accept
+ *     EXPR_FORIN_ELEM by implicit conversion (E0302 with both types). by_ptr
+ *     with a FORIN_ARRAY_VALUE source: E0324 (help: store it in a variable
+ *     first); a declared `*E` over read-only elements: E0325 (the
+ *     existing "non-const pointer through const" rule). elem_init is built
+ *     by sema (EXPR_FORIN_ELEM, then the EXPR_CONV if needed: S3 / S27
+ *     hold for it). The loop gets loop.loop_id like every loop (S15:
+ *     break / continue may target it; a switch inside it as M3).
+ *   - Labels and gotos (decision (g)): per function, one label namespace for
+ *     STMT_LABEL names and loop labels (LoopInfo.label): a duplicate is
+ *     E0211 (label at the second, note at the first), unchanged code from
+ *     M3 now covering every label. GET OUT name / DON'T DISTURB name naming
+ *     a STMT_LABEL (not a loop): E0212 as before. SEE YOU AT THE PARTY
+ *     name: no label of that name in the function: E0511 with a
+ *     did-you-mean (suggest.c over the function's labels). The label must
+ *     lie in the goto's own block or in an ENCLOSING block (any depth),
+ *     forward or backward; otherwise (a label inside a nested block, a
+ *     sibling block, a loop body, a case, an if branch, a deeper block of
+ *     an enclosing statement) E0512 "jumps into a block", label at the
+ *     goto, note at the label and a note at the opener of the block that
+ *     would be entered. A FORWARD goto (label later in source order) whose
+ *     path in the TARGET block passes a local variable declaration
+ *     (STMT_DECL that is not is_const and not is_static) between the
+ *     statement containing the goto and the label: E0513, notes at the
+ *     declaration and at the label; passing a STMT_DEFER there: E0514,
+ *     notes at the defer and at the label (one error per goto: the first
+ *     declaration or defer passed). Backward gotos may pass both (the
+ *     declaration runs again and zeroes the variable; the defers
+ *     registered after the label run before the jump, lir.h "M7").
+ *     goto_.target / target_info / backward set; target_info->targeted.
+ *
+ * M7 FLOW (flow.c)
+ *   - Terminators ("cannot complete normally", W0507 after them): I'LL BE
+ *     BACK, I WON'T BE BACK, GET OUT, DON'T DISTURB, SEE YOU AT THE PARTY,
+ *     the panic statement, and TRUST ME of a constant-false condition.
+ *     A STMT_LABEL is never reported as unreachable and makes the code
+ *     after it reachable (the next statement after a terminator that is a
+ *     label gets no W0507).
+ *   - E0501 (missing return) with gotos: reachability is computed over the
+ *     function's goto graph, iteratively (worklist over labels, never by
+ *     recursion over gotos): a statement is reachable iff it is the first
+ *     of the body, or follows a statement that can complete normally, or
+ *     is a label (or labelled loop) targeted by a reachable goto; a loop
+ *     whose body is entered is analysed as M3. The end of the body is
+ *     reachable iff its last statement is reachable and can complete
+ *     normally. So `LET'S PARTY top / ... / SEE YOU AT THE PARTY top` at
+ *     the end of a typed function is NOT E0501 (an infinite loop built
+ *     from gotos), and a forward goto to a final label is.
+ *   - E0516 "the defers of this function expand to too many statements":
+ *     flow counts, per function, the deferred-statement copies lowering
+ *     will make (lir.h "M7": at every exit, the pending defers of every
+ *     scope it leaves, plus every block's own defers at its reachable
+ *     end); more than SEMA_MAX_DEFER_COPIES (100,000) copies, or more
+ *     than SEMA_MAX_DEFER_BYTES (3,000,000) copied source bytes (each copy
+ *     weighs the deferred statement's length on its line), is E0516 at the
+ *     function's opener with a note at the defer that is copied most
+ *     often and the help "move the cleanup into a function and defer one
+ *     call, or merge exits". 200 defers x 200 exits = 40,000 copies is
+ *     well inside.
+ *   - --std=t1 never sees an M7 statement (the parser's E0109).
+ *
+ * M7 GUARANTEES TO LOWERING (in addition to G1-G8, S1-S65; when
+ * sema_check_program returns true):
+ *   S66 defers: every STMT_DEFER has defer.body of a permitted kind (ast.h),
+ *       itself satisfying every guarantee for its kind, and defer_id >= 1
+ *       unique in its function; no STMT_DEFER body contains a STMT_RETURN,
+ *       STMT_BREAK, STMT_CONTINUE, STMT_GOTO, STMT_LABEL, STMT_DEFER,
+ *       STMT_DECL or block statement. The per-function copy count is at
+ *       most SEMA_MAX_DEFER_COPIES and the copied source bytes at most
+ *       SEMA_MAX_DEFER_BYTES.
+ *   S67 assertions: STMT_ASSERT cond is bool (S4 extended: an EXPR_CONV to
+ *       bool where needed, which lowering may drop as for if conditions),
+ *       cond_text non-NULL, msg NULL or type str. Every DECL_STATIC_ASSERT
+ *       of the program held (lowering ignores them).
+ *   S68 statics: a STMT_DECL with decl.is_static has decl.sym SYM_VAR with
+ *       is_static, in FuncDecl.locals (index == LLocalId); init NULL (zero)
+ *       or a constant tree by S36 / S54 whose address constants may also
+ *       name EARLIER statics of the same function; init->type ==
+ *       unqual(sym->type). Every EXPR_NAME of a static is an ordinary
+ *       local place (S28).
+ *   S69 panic: STMT_PANIC msg NULL or of type str.
+ *   S70 gotos: every STMT_GOTO has target (a STMT_LABEL or a labelled loop
+ *       of the same function, lying in a block that encloses or is the
+ *       goto's block), target_info (== its LabelTarget, targeted true) and
+ *       backward; no forward goto passes a non-const, non-static local
+ *       declaration or a STMT_DEFER of the target block.
+ *   S71 labels: every STMT_LABEL and every labelled loop has target.label_id
+ *       >= 1 (unique per function, shared numbering), defers_before and
+ *       block set; labels are unique per function.
+ *   S72 for-in: every STMT_FOR_IN has src != FORIN_NONE, elem_sym (SYM_VAR
+ *       in FuncDecl.locals), index_sym NULL iff index.name is NULL (else a
+ *       usize SYM_VAR, before elem_sym in locals), elem_type (unqualified,
+ *       a complete value type), elem_quals, elem_init (type ==
+ *       unqual(elem_sym->type); its EXPR_FORIN_ELEM leaf has forin_elem.loop
+ *       == this statement), loop.loop_id; source->type is [N]T, *[N]T, []T
+ *       or str as src says (FORIN_ARRAY_PLACE: source->place has PL_PLACE).
+ *   S73 flow: FuncDecl.implicit_return as M3 (a legacy function with a
+ *       defer still returns 1 at a reachable end, after running the
+ *       body's defers); E0501 uses the goto-graph reachability above.
+ *   S74 W0409 (printing a *c_char / *const c_char / *u8 / *const u8 as a
+ *       pointer): the help names std/str.from_c (`str.from_c(p)` with the
+ *       qualifier the file imports std/str under, as a fix-it wrapping the
+ *       argument; without such an import a help showing the line
+ *       `COME WITH ME IF YOU WANT TO LIVE "std/str"`) and keeps the
+ *       `printf("%s", p)` alternative. No code change for lowering.
+ * SEMA_MAX_DEFER_COPIES (sema_internal.h, P2) = 100000; SEMA_MAX_DEFER_BYTES
+ * = 3000000 (the copied source bytes).
+ *
+ * M7 DECISIONS OF THE IMPLEMENTATION (P2; tests/unit/test_sema_m7.c)
+ *   - Diagnostic texts: E0418 "static assertion failed: <cond_text>[:
+ *     <msg>]" at TRUST ME through the condition; its notes are "`<operand>`
+ *     is <value>" and, when the other operand is a literal, "`<operand>` is
+ *     <value>, expected [<op> ]<literal>" (`8 < @offset_of(T, f)` mirrors
+ *     to "expected > 8"); a string operand of a folded `@os == "..."` shows
+ *     its quoted value; `TRUST ME @I LIED` gets a help instead. E0419 is
+ *     reported at the first non-constant operand, found by an explicit-
+ *     stack walk BEFORE typing (a global, an extern variable, a function, a
+ *     call, an index or slice, & / *, a field of a variable, a brace
+ *     literal, @PLAIN ZERO, @va_*), so the const-context E0316 never fires
+ *     for those; an unknown name stays E0202 and an undefined -D flag
+ *     E0625. A static assertion's condition may also be an enum (its base
+ *     integer).
+ *   - The message of TRUST ME / the panic statement that is not a str is
+ *     E0302 "the message of `TRUST ME` must be a `str`, not ..." with a
+ *     help: `str.from_c(p)` / `str.from_c_u8(p)` for C strings and byte
+ *     pointers, `I'M A COP YOU IDIOT(str, b)` for []u8, `str.from_int(n)`
+ *     for integers.
+ *   - For-in: by pointer over an @packed record's array is E0323 (the
+ *     element addresses may be misaligned), not E0324; over @PLAIN ZERO
+ *     E0347. The declared type is read before the source (source order).
+ *     Element types: Expr.type of the source is never qualified, so the
+ *     qualifiers of an array PLACE come from Expr.place (a `const [N]T`
+ *     variable gives `*const T`); a `*const [N]T` gives `*const T`.
+ *   - Gotos: the target is resolved after the body (labels may follow
+ *     their gotos). An unresolved goto (E0511 - E0514) is no W0507
+ *     terminator (one cause, one diagnostic), but still never completes
+ *     for E0501. E0512 has two notes: the label, and the opener of the
+ *     outermost block the jump would enter (the `MY DADDY IS` line of a
+ *     case, the arm of an else-if, the first line of a loop or if). E0513 /
+ *     E0514 note the skipped declaration / defer and the label. E0511's
+ *     did-you-mean is a fix-it replacing the label word.
+ *   - Legacy methods (implicit_return): the panic statement and a goto end
+ *     a block too (body_end_reachable in legacy mode); 1.x programs keep
+ *     exactly their M1 W0502s.
+ *   - E0516 counts every block end's defers whether or not the end is
+ *     reachable (an upper bound of lowering's copies; exact for every
+ *     function whose block ends are reachable); the note points at the
+ *     defer counted most often (the first such in walk order).
+ *   - W0409: the from_c help comes first ("to print the C string as text,
+ *     wrap it: `q.from_c(p)`" plus the fix-it, or the import line), then
+ *     "or call printf: ...", then the *void cast. Byte pointers get
+ *     `from_c_u8`. An import of std/str counts when it is active and not
+ *     redundant (W0612 / W0613), whatever its AS name.
+ */
 #ifndef ARNOLDC_SEMA_SEMA_H
 #define ARNOLDC_SEMA_SEMA_H
 

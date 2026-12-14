@@ -1,0 +1,18 @@
+// std/os.args() in a -c object linked into a C host that never runs the
+// generated main (so the runtime never saw argv): the empty slice, not a
+// crash. env and the clocks work there too.
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+// HOST-C: args_in_object_host.c
+// ARGS: ignored by the object
+
+@export("arnold_arg_count")
+LISTEN TO ME VERY CAREFULLY arg_count() GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE a: []str YOU SET US UP os.args()
+    HEY CHRISTMAS TREE v: str
+    TALK TO THE HAND "env PATH set: ", os.env("PATH", &v), ", clock ok: ", os.now_ns() > 0
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, a.len)
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// env PATH set: 1, clock ok: 1
+// args in the object: 0
+// EXPECT-STDOUT-END

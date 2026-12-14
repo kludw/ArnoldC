@@ -1,0 +1,23 @@
+(module "defer_kinds.arnoldc"
+  (main @9:1
+    (decl @10:1 n (type i32) (int 1))
+    (decl @11:1 p (ptr (type i32)) (alloc (type i32)))
+    (defer @12:1 (panic @12:40 (string "not reached")))
+    (defer @13:1 (exit @13:40 (int 3)))
+    (defer @14:1 (assert @14:40 "n == 8" (binary eq (name n) (int 8)) (string "n is 8")))
+    (defer @15:1 (free @15:40 (name p)))
+    (defer @16:1 (print @16:40 (name n)))
+    (defer @17:1 (print @17:40 no-newline (string "n=")))
+    (defer @18:1 (print @18:40 stderr (string "stderr ") (name n)))
+    (defer @19:1 (assign @19:40 dec (name n)))
+    (defer @20:1 (assign @20:40 inc (name n)))
+    (defer @21:1 (assign @21:40 compound-mul (name n) (int 2)))
+    (defer @22:1 (assign @22:40 one-line (name n) (binary add (name n) (int 2))))
+    (defer @23:1 (call-stmt @23:40 (call legacy (name bump) (name n))))
+    (defer @24:1 (call-stmt @24:40 (call paren (name show) (name n))))
+    (print @25:1 (string "body"))
+    (assign @26:1 one-line (name n) (int 2)))
+  (func @29:1 show (params (v (type i32))) compact
+    (print @30:5 (string "show ") (name v)))
+  (func @33:1 bump (params v) legacy
+    (print @35:5 (string "bump ") (name v))))

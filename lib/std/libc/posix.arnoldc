@@ -1,0 +1,66 @@
+// std/libc/posix - bindings for the POSIX subset std/os and std/fs need
+// (ArnoldC 2, M7 "STANDARD ISSUE"): <spawn.h> posix_spawnp, <sys/wait.h>
+// waitpid, environ, <time.h> clock_gettime with timespec and the clock ids,
+// <unistd.h> getpid / access / unlink. Every prototype matches the C
+// declaration of macOS and of glibc exactly; `make test-headers`
+// (tests/ffi/headers/check_headers.sh) proves it against the real headers
+// and compares the constants.
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/posix"
+//   HEY CHRISTMAS TREE ts: posix.timespec
+//   DO IT NOW posix.clock_gettime(posix.CLOCK_MONOTONIC, &ts)
+//   TALK TO THE HAND ts.tv_sec, "s ", ts.tv_nsec, "ns"
+//
+// Where the libcs spell a type differently, the binding picks its ArnoldC
+// spelling with a compile-time if on @os, so only the names below the
+// qualifier `posix.` are fixed:
+//   - posix_spawn_file_actions_t / posix_spawnattr_t are `void *` on macOS
+//     and (opaque here) structs on glibc: use them only behind a pointer
+//     (std/os passes null for both: default file actions and attributes);
+//   - clockid is C's clockid_t: an enum (compatible with unsigned int) on
+//     macOS, int on glibc; CLOCK_MONOTONIC is 6 on macOS, 1 on Linux;
+//   - pid_t is int on both (c_int here); time_t and the tv_nsec field are
+//     long on both supported targets (macOS arm64 / x86-64, Linux glibc
+//     arm64 / x86-64), so timespec is {tv_sec: c_long, tv_nsec: c_long}.
+// `environ` is declared by no macOS header (and by glibc's <unistd.h> only
+// with _GNU_SOURCE), but both C libraries define it for programs.
+
+BECAUSE I'M GOING TO SAY PLEASE @os YOU ARE NOT YOU YOU ARE ME "macos"
+    IF I'M NOT ME THEN WHO THE HELL AM I posix_spawn_file_actions_t: *void
+    IF I'M NOT ME THEN WHO THE HELL AM I posix_spawnattr_t: *void
+    IF I'M NOT ME THEN WHO THE HELL AM I clockid: c_uint
+    ICE TO SEE YOU CLOCK_REALTIME: clockid YOU SET US UP 0
+    ICE TO SEE YOU CLOCK_MONOTONIC: clockid YOU SET US UP 6
+BULLSHIT
+    I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM posix_spawn_file_actions_t
+    I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM posix_spawnattr_t
+    IF I'M NOT ME THEN WHO THE HELL AM I clockid: c_int
+    ICE TO SEE YOU CLOCK_REALTIME: clockid YOU SET US UP 0
+    ICE TO SEE YOU CLOCK_MONOTONIC: clockid YOU SET US UP 1
+YOU HAVE NO RESPECT FOR LOGIC
+
+I'M A CYBERNETIC ORGANISM timespec
+    HEY CHRISTMAS TREE tv_sec: c_long
+    HEY CHRISTMAS TREE tv_nsec: c_long
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// <unistd.h> access() modes
+ICE TO SEE YOU F_OK: c_int YOU SET US UP 0
+ICE TO SEE YOU X_OK: c_int YOU SET US UP 1
+ICE TO SEE YOU W_OK: c_int YOU SET US UP 2
+ICE TO SEE YOU R_OK: c_int YOU SET US UP 4
+// <sys/wait.h> waitpid() options
+ICE TO SEE YOU WNOHANG: c_int YOU SET US UP 1
+
+// <spawn.h>
+I'M A FRIEND OF SARAH CONNOR posix_spawnp(pid: *c_int, file: *const c_char, file_actions: *const posix_spawn_file_actions_t, attrp: *const posix_spawnattr_t, argv: *const *c_char, envp: *const *c_char) GIVE THESE PEOPLE AIR c_int
+// <sys/wait.h>
+I'M A FRIEND OF SARAH CONNOR waitpid(pid: c_int, status: *c_int, options: c_int) GIVE THESE PEOPLE AIR c_int
+// the environment (NULL-terminated array of "NAME=value" strings)
+I'M A FRIEND OF SARAH CONNOR environ: **c_char
+// <time.h>
+I'M A FRIEND OF SARAH CONNOR clock_gettime(clk: clockid, ts: *timespec) GIVE THESE PEOPLE AIR c_int
+// <unistd.h>
+I'M A FRIEND OF SARAH CONNOR getpid() GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR access(path: *const c_char, mode: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR unlink(path: *const c_char) GIVE THESE PEOPLE AIR c_int

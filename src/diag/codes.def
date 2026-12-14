@@ -65,6 +65,9 @@ X(E0127, ERROR,   1, "",                   "`@packed` / `@align(n)` must be on i
 X(E0128, ERROR,   1, "",                   "a composite literal is either positional or named (`T{1, 2}` / `T{x: 1, y: 2}`), not both")
 X(E0129, ERROR,   1, "",                   "a function type spells its result type: `fn(A, B) R` (`fn() void` when nothing is returned)")
 X(E0130, ERROR,   1, "",                   "only a record or a union can be opaque (`I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name`), not an enum or a typedef")
+/* M7 (parser, P1; grammar in parse_expr.h "M7 GRAMMAR") */
+X(E0131, ERROR,   1, "",                   "`REMEMBER WHEN I SAID I'D KILL YOU LAST` needs the statement to defer on the same line")
+X(E0132, ERROR,   1, "",                   "`STAY HERE` declares a static local: it must be followed by `HEY CHRISTMAS TREE` (constants are already static)")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -79,7 +82,8 @@ X(E0208, ERROR,   1, "",                   "a parenthesised call names a variabl
 X(W0209, WARNING, 1, "shadow",             "a declaration shadows a variable or parameter of an enclosing block")
 /* M3 */
 X(E0210, ERROR,   1, "",                   "cannot assign to a constant (`ICE TO SEE YOU`)")
-X(E0211, ERROR,   1, "",                   "duplicate loop label in one function")
+/* M7: every label (goto targets and loop labels share one namespace per function) */
+X(E0211, ERROR,   1, "",                   "duplicate label (`LET'S PARTY`) in one function")
 X(E0212, ERROR,   1, "",                   "the label does not name an enclosing loop")
 X(E0213, ERROR,   1, "",                   "constant defined in terms of itself (cycle between constants)")
 /* M5 */
@@ -153,6 +157,8 @@ X(E0343, ERROR,   1, "",                   "invalid `@offset_of(T, field)`: T mu
 X(E0344, ERROR,   1, "",                   "a union composite literal initialises exactly one member")
 X(E0345, ERROR,   1, "",                   "a composite literal initialises a field twice (an unknown field name is E0334)")
 X(E0346, ERROR,   1, "",                   "a composite literal `T{...}` needs a record or array type T")
+/* M7 (sema, P2) */
+X(E0347, ERROR,   1, "",                   "`TWO WEEKS x IN xs` iterates an array, a pointer to an array, a slice or a `str` (count with `TWO WEEKS i FROM 0 UNTIL n`)")
 
 /* ---- 04xx operators and expressions -------------------------------------- */
 X(E0402, ERROR,   1, "",                   "comparisons cannot be chained (`a < b < c`)")
@@ -163,8 +169,8 @@ X(W0407, WARNING, 1, "chain-step-mix",     "legacy chain step mixes operators: t
 X(E0408, ERROR,   1, "",                   "a ternary used as an operand must be parenthesised")
 /* M4 */
 /* M6 extends W0409 to `*c_char` / `*const c_char` (help: printf("%s", p)
- * through std/libc/stdio; std/str.from_c arrives in M7). */
-X(W0409, WARNING, 1, "print-byte-pointer", "printing a `*u8` / `*const u8` / `*const c_char` prints its address in hex, not text (slice it to a `str`, or printf(\"%s\") through std/libc/stdio)")
+ * through std/libc/stdio); M7's help names std/str.from_c first. */
+X(W0409, WARNING, 1, "print-byte-pointer", "printing a `*u8` / `*const u8` / `*const c_char` prints its address in hex, not text (wrap it with std/str.from_c, slice it to a `str`, or printf(\"%s\") through std/libc/stdio)")
 X(E0410, ERROR,   1, "",                   "`TWO WEEKS ... BY 0`: the step of a counting loop is the constant zero")
 X(W0411, WARNING, 1, "compound-precedence","compound assignment right-hand side contains a lower-precedence operator")
 /* M6 (§4.5): sema/comptime.c */
@@ -175,6 +181,9 @@ X(E0414, ERROR,   1, "",                   "a counting loop (`TWO WEEKS`) needs 
 X(E0415, ERROR,   1, "",                   "duplicate case value in a switch")
 X(E0416, ERROR,   1, "",                   "more than one `YOU LACK DISCIPLINE` in a switch")
 X(E0417, ERROR,   1, "",                   "a switch value must be an integer or a bool")
+/* M7 (§4.5): static assertions (top-level TRUST ME, sema/consteval.c) */
+X(E0418, ERROR,   1, "",                   "static assertion failed (a top-level `TRUST ME` whose condition is false)")
+X(E0419, ERROR,   1, "",                   "a top-level `TRUST ME` needs a constant condition (constants, PUMPING IRON, @offset_of, @align_of, @os ...) and a string-literal message")
 
 /* ---- 05xx flow ----------------------------------------------------------- */
 X(E0501, ERROR,   1, "",                   "typed function can fall off the end without returning a value")
@@ -184,10 +193,18 @@ X(W0504, WARNING, 1, "missing-main",       "program has no IT'S SHOWTIME: the ex
 X(W0505, WARNING, 1, "legacy-main-method", "program has no IT'S SHOWTIME: method `main` is the entry point, as in 1.x")
 X(W0506, WARNING, 1, "legacy-load-failure","--std=t1: the 1.x JVM could not run this program, so the executable exits 1 before running")
 /* M3 */
-X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break or continue")
+X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break, continue, goto or panic")
 X(E0508, ERROR,   1, "",                   "`GET OUT` / `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` outside a loop")
 /* M4 */
 X(W0509, WARNING, 1, "return-local-address","returning the address of a local variable or parameter (it dangles after the return)")
+/* M7 (§4.5). Owners: parser (P1) E0510 E0515; sema flow.c (P2) the rest. */
+X(E0510, ERROR,   1, "",                   "this statement cannot be deferred: a defer takes one simple statement (a call, an assignment, a print, a free, TRUST ME, a panic or I WON'T BE BACK)")
+X(E0511, ERROR,   1, "",                   "`SEE YOU AT THE PARTY` names no label (`LET'S PARTY`) of this function")
+X(E0512, ERROR,   1, "",                   "`SEE YOU AT THE PARTY` cannot jump into a block (the label must be in the same or an enclosing block)")
+X(E0513, ERROR,   1, "",                   "a forward `SEE YOU AT THE PARTY` cannot skip a variable declaration of the label's block")
+X(E0514, ERROR,   1, "",                   "a forward `SEE YOU AT THE PARTY` cannot skip a `REMEMBER WHEN I SAID I'D KILL YOU LAST` of the label's block")
+X(E0515, ERROR,   1, "",                   "`STAY HERE` is only valid inside a function (top-level variables are already static)")
+X(E0516, ERROR,   1, "",                   "the defers of this function expand to too many statements (every exit copies the pending defers)")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
 /* M6 (§4.9, §4.10, §4.6, §4.5). 0600-0629: modules and FFI; 0630+: driver.

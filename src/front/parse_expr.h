@@ -136,7 +136,8 @@
  * itself accepted (legacy methods, DO IT NOW, GET YOUR ASS TO MARS,
  * I'LL BE BACK in methods, ...) keeps its M1 behaviour. Forms of later
  * milestones stay E0199 (main's `args: []str` M4, for-in `TWO WEEKS x IN
- * xs` (M7 in §8), goto `SEE YOU AT THE PARTY` M7, function values M5, ...).
+ * xs` (M7 in §8), goto `SEE YOU AT THE PARTY` M7, function values M5, ...;
+ * the M7 ones parse since M7, "M7 GRAMMAR" below).
  *
  * TOP LEVEL
  *   program  := (main | method | global | const)* EOF
@@ -198,7 +199,7 @@
  *               that is not followed by STICK AROUND / TWO WEEKS / COME ON
  *               DO IT is E0199 "labels as `SEE YOU AT THE PARTY` targets
  *               are not supported yet (M7)": in M3 a label only names a
- *               loop)
+ *               loop; since M7 it is a STMT_LABEL, "M7 GRAMMAR")
  *   break    := GET OUT [name] EOL                  STMT_BREAK
  *   continue := DON'T DISTURB MY FRIEND HE'S DEAD TIRED [name] EOL
  *                                                   STMT_CONTINUE
@@ -230,7 +231,9 @@
  *                  WEEKS is always the name).
  *   2. [':' type]  then the next token must be the IDENT `FROM` (`IN` or
  *                  `,`: E0199 for-in loops, later milestone; anything else
- *                  E0101 "expected `FROM`").
+ *                  E0101 "expected `FROM`"; M7: IN / `,` / `&` make it a
+ *                  for-in, anything else is E0101 "expected `FROM` or
+ *                  `IN`", "M7 GRAMMAR").
  *   3. hexpr after FROM, UNTIL and BY: parse_expr with the header flag set.
  *      The Pratt loop already stops in front of an IDENT (an identifier is
  *      never an infix operator), so `FROM a UNTIL b BY s` splits without
@@ -318,7 +321,7 @@
  *     next arm; an arm phrase with no switch open is E0101.
  *   - LET'S PARTY: under t1 it is E0109 and the loop that follows is parsed
  *     unlabelled; two labels in a row: the first is E0199 (not followed by
- *     a loop), the second names the loop. The loop opener after a label
+ *     a loop; M7: a STMT_LABEL), the second names the loop. The loop opener after a label
  *     may be a phrase typo (recovered with E0110).
  *   - Top level under t1: HEY CHRISTMAS TREE / ICE TO SEE YOU are E0109
  *     ("a global variable" / "a constant"), not the M2 E0105; the
@@ -827,7 +830,7 @@
  *                                                    export_name / spans
  *               | @link '(' STRING+ ')' EOL          FfiAttrs.links /
  *                                                    link_spans
- *               | @inline | @noreturn ...            E0199 (after M8), the
+ *               | @inline | @noreturn ...            E0199 (M9), the
  *                                                    line dropped
  *               Collected by parse_attr_lines with the M5 layout lines (only
  *               blank and comment lines between) and checked against the
@@ -944,8 +947,8 @@
  *                 word; a missing `)` E0113)
  *             | @export / @link in an expression: E0618 / E0624 ("an
  *                 attribute, not a value"; @packed / @align stay E0127);
- *                 @inline / @noreturn anywhere: E0199 "planned for a
- *                 milestone after M8"; any other name E0009
+ *                 @inline / @noreturn anywhere: E0199 "planned for
+ *                 M9"; any other name E0009
  *
  * STATEMENTS
  *   COME WITH ME IF YOU WANT TO LIVE in a function body: E0605 (the line
@@ -960,13 +963,13 @@
  *   GET YOUR ASS TO MARS lv. `DO IT NOW q.f(a, b)` is the M5 postfix form,
  *   unchanged; `DO IT NOW q.f.g a` stays the M5 E0101 "needs a call". (A
  *   legacy atom list never contains `.`, so no 1.x program changes.)
- *   M7 statements whose phrases are not lexed yet: a line starting with
- *   SEE YOU AT THE PARTY (goto), TRUST ME (assert; at the top level too),
- *   STAY HERE (static locals) is E0199 naming M7 (parse.c
- *   later_statement_line; default dialect only), REMEMBER WHEN I SAID I'D
- *   KILL YOU LAST (defer) the same E0199 from the lexer (its apostrophe
- *   word would be E0006), the line skipped; TWO WEEKS x IN xs, the panic
- *   statement and a LET'S PARTY that names no loop keep their M3 E0199.
+ *   M7 statements (superseded by the M7 GRAMMAR below): through M6 a line
+ *   starting with SEE YOU AT THE PARTY, TRUST ME, STAY HERE or REMEMBER
+ *   WHEN I SAID I'D KILL YOU LAST was E0199 naming M7 (parse.c
+ *   later_statement_line, the defer phrase from the lexer), and TWO WEEKS
+ *   x IN xs, the panic statement and a LET'S PARTY that names no loop kept
+ *   their M3 E0199. M7 lexes the four phrases and parses all of them; that
+ *   scaffolding is gone.
  *
  * M6 PARSER NOTES (P1; tests/unit/test_parse_m6.c, AST goldens in
  * tests/lang/m6/golden)
@@ -996,6 +999,156 @@
  *     within LEX_MAX_PEEK; M7 statement phrases are matched on the source
  *     line (line_starts_with_phrase), not with lookahead.
  *   - An empty file is still E0108 (also when it is an imported module).
+ * ======================================================================
+ *
+ * M7 GRAMMAR ("STANDARD ISSUE"; P1). Extends the M6 grammar above; AST
+ * shapes in ast.h "M7 shapes", meaning in sema.h "M7", lowering in lir.h
+ * "M7". Under --std=t1 every M7 form is E0109 "not part of ArnoldC 1.x"
+ * once per statement (the line skipped with its continuation lines; a
+ * for-in with its block), at the top level too; the four phrases lex in
+ * both dialects (keywords.def "M7 PHRASES"). The M6 / M3 E0199s for these
+ * forms are gone (parse.c later_statement_line, the for-in and label
+ * E0199s, the panic E0199).
+ *
+ * STATEMENTS (function bodies; start-of-line dispatch on the phrase token)
+ *   defer    := REMEMBER WHEN I SAID I'D KILL YOU LAST dstmt
+ *               dstmt is parsed from the REST OF THE SAME LINE by the
+ *               ordinary statement parser, then checked against the list:
+ *                 DO IT NOW f(args) / DO IT NOW f a b   STMT_CALL (no MARS
+ *                   target; GET YOUR ASS TO MARS needs its own line: E0510)
+ *                 GET TO THE CHOPPER lv HERE IS MY INVITATION e     ONE_LINE
+ *                 GET TO THE CHOPPER lv cop e                      COMPOUND
+ *                 IT'S TURBO TIME lv / HE'LL LIVE lv               INC / DEC
+ *                 TALK TO THE HAND / WHISPER TO THE HAND / DILLON! ... args
+ *                 YOU'VE JUST BEEN ERASED lv
+ *                 TRUST ME c [, m] / WHAT THE FUCK DID I DO WRONG [m] /
+ *                 I WON'T BE BACK [code]
+ *               -> STMT_DEFER (defer.body; Stmt.span of the defer = the
+ *               whole line, of the body = from its phrase). Nothing after
+ *               the phrase (or only a `SHUT UP` / `//` comment): E0131 at
+ *               the phrase (help: "write the statement on the same line";
+ *               a note at the next line when it is a statement: it is NOT
+ *               deferred, it runs now). Any other statement (I'LL
+ *               BE BACK, GET OUT, DON'T DISTURB, SEE YOU AT THE PARTY, a
+ *               nested REMEMBER WHEN, HEY CHRISTMAS TREE / ICE TO SEE YOU /
+ *               STAY HERE, LET'S PARTY, any block opener, a legacy chain
+ *               `GET TO THE CHOPPER x` whose line ends after the target, a
+ *               MARS call): E0510 at that statement's phrase, label "cannot
+ *               be deferred", help "move it into a function and defer the
+ *               call: `REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW
+ *               cleanup()`"; the offending statement is still parsed as
+ *               usual (a block opener consumes its whole block, so one
+ *               error) and the defer becomes a STMT_ERROR. Two are rejected
+ *               BEFORE parsing them, the line skipped: a nested defer phrase
+ *               (so parse_defer never recurses into itself: a line of 10^5
+ *               phrases is one E0510) and LET'S PARTY (which would look at
+ *               the next line for a loop). A phrase typo in dstmt is E0110
+ *               and the corrected statement is deferred; a dstmt with its
+ *               own error (a syntax error, a type declaration E0126, an
+ *               import E0605) gets that error only.
+ *   assert   := TRUST ME expr [',' expr] EOL          STMT_ASSERT (AssertInfo:
+ *               cond_text per ast.h, cond_span, comma_span, kw_span). The
+ *               condition is a full expression that stops before `,` (as a
+ *               print argument does); a missing condition is E0112; a
+ *               second `,` E0102. The message is any expression (adjacent
+ *               string literals join).
+ *   panic    := WHAT THE FUCK DID I DO WRONG [expr] EOL     STMT_PANIC (msg
+ *               NULL when the line ends after the phrase).
+ *   static   := [attr] STAY HERE decl                 STMT_DECL with
+ *               decl.is_static / static_span; decl is the M2 / M3 HEY
+ *               CHRISTMAS TREE form (typed or inferred, same-line or two-
+ *               line YOU SET US UP; an @align line may precede STAY HERE).
+ *               STAY HERE followed by ICE TO SEE YOU: E0132 at STAY HERE
+ *               (fix-it deleting it, help "constants are already static",
+ *               the constant then parsed as usual); by anything else: E0132
+ *               at that token (after the phrase at the end of the line),
+ *               the line skipped. A phrase typo after STAY HERE (`STAY
+ *               HERE HEY CHRISTMAS TRE x`) is E0110, then the declaration.
+ *   for-in   := [label] TWO WEEKS [name ','] [('&' | SARAH CONNOR)] name
+ *               [':' type] IN expr EOL stmt* CHILL EOL      STMT_FOR_IN
+ *               After TWO WEEKS the header is decided without backtracking:
+ *               `&` / SARAH CONNOR first -> for-in by pointer; else the
+ *               name (ANY single-name slot word, as in M3, so `TWO WEEKS IN
+ *               IN xs` names the element IN), then `,` -> for-in with an
+ *               index (then optionally `&` / SARAH CONNOR, then the element
+ *               name), else an optional `: type`, then the IDENT `IN` ->
+ *               for-in or the IDENT `FROM` -> the M3 counting loop;
+ *               anything else E0101 "expected `FROM` or `IN`" (M3's
+ *               "expected `FROM`" message extended); after an index or `&`
+ *               only IN may follow (E0101 "expected `IN`"), and such a
+ *               header stays a STMT_FOR_IN even when it is broken (its body
+ *               is checked as a for-in body). The index takes no type and
+ *               no `&` (E0101 at the `:` / `&`); the element name after `,`
+ *               / `&` is a single-name slot too (`TWO WEEKS & IN xs` names
+ *               the element IN, then E0101 at xs). The source after
+ *               IN is a full expression up to the end of the line (no
+ *               header words follow it, so FROM / UNTIL / BY there are plain
+ *               names). The body is a loop block closed by CHILL (KC_CLOSE,
+ *               E0103 as for every loop); a LET'S PARTY on the line before
+ *               labels it (LoopInfo).
+ *   goto     := SEE YOU AT THE PARTY name EOL         STMT_GOTO (name: a
+ *               single-name slot, p_parse_name; missing: E0107).
+ *   label    := LET'S PARTY name EOL                  STMT_LABEL, UNLESS
+ *               the next statement line (only blank and comment lines
+ *               between) opens a loop (STICK AROUND, TWO WEEKS, COME ON DO
+ *               IT): then the M3 LoopInfo.label of that loop, no node, as
+ *               before. Two labels in a row before a loop: the first is a
+ *               STMT_LABEL, the second names the loop. A label may be the
+ *               last statement of a block (before CHILL, YOU HAVE NO
+ *               RESPECT FOR LOGIC, BULLSHIT, MY DADDY IS, STOP WHINING, the
+ *               function's closer); before the first arm of a switch it is
+ *               E0118 like any statement.
+ *   A STAY HERE / REMEMBER WHEN / SEE YOU AT THE PARTY line, like every
+ *   statement phrase, ends an unclosed bracket of the previous line.
+ *
+ * TOP LEVEL
+ *   sassert  := TRUST ME expr [',' expr] EOL          DECL_STATIC_ASSERT
+ *               (Decl.span = the phrase through the end of the line; added
+ *               through add_top_decl, so inside a compile-time if it goes
+ *               to the arm's items and is merged by comptime.c when the
+ *               arm is taken). Any expressions parse; E0419 (not constant,
+ *               message not a string literal) is sema's. A TRUST ME inside
+ *               a compile-time if is no longer E0626.
+ *   STAY HERE at the top level (also in a compile-time if): E0515 at the
+ *               phrase (help "a top-level HEY CHRISTMAS TREE is already
+ *               static", fix-it deleting the phrase), then a following HEY
+ *               CHRISTMAS TREE / ICE TO SEE YOU is parsed as a global (one
+ *               error); anything else after it: E0515, the line skipped. In
+ *               a record body: E0124 (member lines only).
+ *   REMEMBER WHEN ..., SEE YOU AT THE PARTY, the panic statement at the top
+ *               level: E0105 as for every statement (E0626 in a ctif);
+ *               under --std=t1 the two new phrases are E0109 there too (the
+ *               banner phrase keeps E0105: it is a 1.x phrase).
+ *
+ * LEXICAL / RE-SPLIT RULES (keywords.def "M7 PHRASES")
+ *   - TK_STAY_HERE in an assignment-target single-name slot (`GET TO THE
+ *     CHOPPER STAY HERE IS MY INVITATION 5`, a ONE MORE REP tail): the
+ *     target is the identifier STAY and the rest of the line is re-lexed
+ *     from HERE (lexer_rescan_from), which forms HERE IS MY INVITATION.
+ *   - In legacy atom lists the four phrases re-split into identifiers with
+ *     W0001 (TRUST ME, STAY HERE, SEE YOU AT THE PARTY) or are E0011 (the
+ *     defer phrase: I'D is no identifier), like every SINCE_T2 phrase.
+ *
+ * M7 PARSER NOTES (P1; tests/unit/test_parse_m7.c, AST goldens in
+ * tests/lang/m7/golden). Dump forms (ast_dump.c):
+ *   (defer @L:C STMT)  (assert @L:C "cond text" COND [MSG])
+ *   (static-assert @L:C "cond text" COND [MSG])  (panic @L:C [MSG])
+ *   (goto @L:C name)  (label @L:C name)  (decl @L:C static x ...)
+ *   (for-in @L:C [(label l)] [(index i)] x|(ptr x) [TYPE] (in SRC) STMT...)
+ *   static asserts are merged with the other top-level vecs by position.
+ *   - The t1 messages name the construct: "the defer statement ...", "the
+ *     assertion `TRUST ME`", "a static assertion (`TRUST ME` outside a
+ *     function)", "the panic statement ...", "the static local `STAY
+ *     HERE`", "the for-in loop `TWO WEEKS x IN xs`" (a bounded look at the
+ *     header line tells it from the counting loop), "the goto statement
+ *     ...", "the loop label `LET'S PARTY`" (unchanged).
+ *   - AssertInfo.cond_text is computed from the source bytes of cond_span
+ *     (parse.c cond_source_text, one linear pass): string and character
+ *     literals are copied verbatim (a `'` after a word character is part
+ *     of an apostrophe phrase, not a literal), every other run of blanks,
+ *     CR / LF and `//` comments becomes one space.
+ *   - A broken top-level TRUST ME (a syntax error on its line) is reported
+ *     once and not added to the module (sema sees no half assertion).
  * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H

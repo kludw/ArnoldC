@@ -1,0 +1,70 @@
+// cat - concatenate files to stdout, byte for byte (an M7 exit-criterion
+// clone over std/io and std/fs; `make test-clones` compares it with the
+// system cat on tests/clones/data).
+//
+//   arnoldc run examples/cat.arnoldc -- [FILE...]
+//
+// Without FILE, or for "-", stdin is copied (a second "-" finds it at end
+// of input, like cat). A leading "--" ends the (empty) option list, as for
+// cat, so `cat -- -name` copies the file "-name". A file that cannot be
+// read is reported on stderr as `cat: NAME: <strerror>` (stdin as
+// `stdin`, e.g. when it is a directory), the remaining files are still
+// copied, and the exit status is 1. No options: every byte - NUL, CR,
+// invalid UTF-8, a missing final newline - passes unchanged.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+// STDIN: I'll be back.
+// STDIN-NO-EOL: Hasta la vista, baby.
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: I'll be back.
+// EXPECT-STDOUT-NO-EOL: Hasta la vista, baby.
+
+// copy one file (or stdin for "-"); false when it cannot be read
+LISTEN TO ME VERY CAREFULLY copy(name: str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE data: []u8
+    HEY CHRISTMAS TREE ok: bool
+    HEY CHRISTMAS TREE is_stdin: bool YOU SET US UP str.eq(name, "-")
+    BECAUSE I'M GOING TO SAY PLEASE is_stdin
+        GET TO THE CHOPPER ok HERE IS MY INVITATION io.read_all_into(&data)
+    BULLSHIT
+        GET TO THE CHOPPER ok HERE IS MY INVITATION fs.read_all(name, &data)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
+        HEY CHRISTMAS TREE why: str YOU SET US UP str.from_c(string.strerror(errno.get()))
+        DO IT NOW io.ewrite("cat: ")
+        DO IT NOW io.ewrite(IF IT BLEEDS is_stdin WE CAN KILL IT "stdin" BULLSHIT name)
+        DO IT NOW io.ewrite(": ")
+        DO IT NOW io.ewriteln(why)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
+    DO IT NOW io.write_bytes(data)
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+GIVE THESE PEOPLE AIR i32
+BECAUSE I'M GOING TO SAY PLEASE args.len < 2
+    I'LL BE BACK IF IT BLEEDS copy("-") WE CAN KILL IT 0 BULLSHIT 1
+YOU HAVE NO RESPECT FOR LOGIC
+HEY CHRISTMAS TREE files: []str YOU SET US UP args[1:]
+BECAUSE I'M GOING TO SAY PLEASE str.eq(files[0], "--")
+    GET TO THE CHOPPER files HERE IS MY INVITATION files[1:]
+YOU HAVE NO RESPECT FOR LOGIC
+HEY CHRISTMAS TREE status: i32 YOU SET US UP 0
+BECAUSE I'M GOING TO SAY PLEASE files.len == 0
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE copy("-")
+        GET TO THE CHOPPER status HERE IS MY INVITATION 1
+    YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE NO RESPECT FOR LOGIC
+TWO WEEKS name IN files
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE copy(name)
+        GET TO THE CHOPPER status HERE IS MY INVITATION 1
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+I'LL BE BACK status
+YOU HAVE BEEN TERMINATED

@@ -1,0 +1,35 @@
+func main() void                        ; 6:1
+  temp %t1 i32
+  call tick()                           ; 7:1
+  call tick()                           ; 8:1
+  call %t1 = depth((i32 3))             ; 9:1
+  print_int %t1                         ; 9:1
+  print_newline                         ; 9:1
+  return                                ; 10:1
+
+func tick() void                        ; 12:1
+  local static i32 $calls = (i32 10)    ; 13:34
+  local static *i32 $p = (addr $calls)  ; 14:34
+  temp %t1 *i32
+  temp %t2 i32
+  check null $p                         ; 15:21
+  set %t1 = $p                          ; 15:5
+  set %t2 = (load %t1)                  ; 15:5
+  store %t1 = (add i32 %t2 (i32 1))     ; 15:5
+  print_int $calls                      ; 16:5
+  print_newline                         ; 16:5
+  return                                ; 17:1
+
+func depth(i32 $n) i32                  ; 19:1
+  local static i32 $seen                ; 20:34
+  temp %t1 i32
+  temp %t2 i32
+  set %t1 = $seen                       ; 21:5
+  set $seen = (add i32 %t1 (i32 1))     ; 21:5
+  branch (gt bool $n (i32 0)) L1 L2     ; 22:5
+  L1:                                   ; 22:5
+  call %t2 = depth((sub i32 $n (i32 1))) ; 23:9
+  return %t2                            ; 23:9
+  L2:                                   ; 24:5
+  return $seen                          ; 25:5
+  return (i32 0)                        ; 26:1

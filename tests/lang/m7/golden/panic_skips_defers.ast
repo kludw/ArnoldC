@@ -1,0 +1,12 @@
+(module "panic_skips_defers.arnoldc"
+  (main @4:1
+    (defer @5:1 (print @5:40 (string "never printed")))
+    (print @6:1 (string "before"))
+    (call-stmt @7:1 (call paren (name check) (int 3)))
+    (print @8:1 (string "not reached")))
+  (func @11:1 check (params (n (type i32))) compact
+    (if @12:5 (binary eq (name n) (int 0))
+      (then
+        (panic @13:9)))
+    (defer @15:5 (print @15:44 (string "also never printed")))
+    (panic @16:5 (string "bad n"))))

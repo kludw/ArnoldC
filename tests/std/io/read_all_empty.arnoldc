@@ -1,0 +1,14 @@
+// std/io.read_all and read_line on empty stdin: len 0 / false at once.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE data: []u8 YOU SET US UP io.read_all()
+TRUST ME data.len == 0
+HEY CHRISTMAS TREE b: str.Builder
+TRUST ME NOT TO BE io.read_line(&b)
+TRUST ME io.read_byte() == -1
+TALK TO THE HAND "nothing to read"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: nothing to read

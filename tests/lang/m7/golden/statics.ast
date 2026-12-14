@@ -1,0 +1,16 @@
+(module "statics.arnoldc"
+  (main @5:1
+    (print @6:1 (call paren (name next)))
+    (print @7:1 (call paren (name next)))
+    (print @8:1 (call paren (name next)))
+    (print @9:1 (call paren (name two_lines)))
+    (print @10:1 (call paren (name two_lines))))
+  (func @13:1 next (params) (returns (type i64)) compact
+    (decl @14:5 static total (type i64))
+    (decl @16:5 static step (align (int 16)) (type i64) (int 10))
+    (assign @17:5 compound-add (name total) (name step))
+    (return @18:5 (name total)))
+  (func @21:1 two_lines (params) (returns (type i32)) compact
+    (decl @22:5 static k (int 5))
+    (assign @24:5 inc (name k))
+    (return @25:5 (name k))))

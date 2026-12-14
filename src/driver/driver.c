@@ -715,8 +715,11 @@ static int print_runtime(Compiler *c, bool *keep_temp) {
     return fflush(stdout) == 0 ? 0 : 1;
 }
 
-static int not_in_this_milestone(Compiler *c, const char *what) {
-    diag_report(&c->diag, DIAG_E0199, span_none(), "`%s` is not supported yet in this milestone", what);
+/* E0199 for a subcommand of a later milestone, naming that milestone (like
+ * the parser's p_unsupported). */
+static int not_in_this_milestone(Compiler *c, const char *what, const char *milestone) {
+    diag_report(&c->diag, DIAG_E0199, span_none(), "`%s` is not supported yet in this milestone (planned for %s)", what,
+                milestone);
     return 1;
 }
 
@@ -739,8 +742,8 @@ int driver_run(Compiler *c) {
     case CMD_RUN:
     case CMD_CHECK: status = compile_file(c, &keep_temp); break;
     case CMD_PRINT_RUNTIME: status = print_runtime(c, &keep_temp); break;
-    case CMD_FMT: status = not_in_this_milestone(c, "fmt"); break;
-    case CMD_EXPLAIN: status = not_in_this_milestone(c, "explain"); break;
+    case CMD_FMT: status = not_in_this_milestone(c, "fmt", "M8"); break;
+    case CMD_EXPLAIN: status = not_in_this_milestone(c, "explain", "M8"); break;
     case CMD_DECLAIM: status = declaim_command(c); break;
     case CMD_LIST_KEYWORDS:
     case CMD_HELP:

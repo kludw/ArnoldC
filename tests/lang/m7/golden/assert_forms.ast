@@ -1,0 +1,20 @@
+(module "assert_forms.arnoldc"
+  (struct @6:1 Hdr
+    (field @7:5 tag (type u32))
+    (field @8:5 len (type u16)))
+  (const @10:1 MAX (int 16))
+  (static-assert @11:1 "PUMPING IRON(Hdr) YOU ARE NOT YOU YOU ARE ME 8" (binary eq (sizeof (type Hdr)) (int 8)) (string "Hdr is two words"))
+  (static-assert @12:1 "@offset_of(Hdr, len) == 4" (binary eq (@offset_of (type Hdr) len) (int 4)))
+  (static-assert @13:1 "MAX > 8" (binary gt (name MAX) (int 8)))
+  (comptime-if @14:1
+    (arm @14:1 (binary eq (@os) (string "macos"))
+      (static-assert @15:5 "PUMPING IRON(*u8) == 8" (binary eq (sizeof (ptr (type u8))) (int 8)) (string "LP64")))
+    (else @16:1
+      (static-assert @17:5 "@os == \"linux\"" (binary eq (@os) (string "linux")))))
+  (main @20:1
+    (decl @21:1 n (type i32) (int 3))
+    (decl @22:1 why (type str) (string "too big"))
+    (assert @23:1 "n > 0" (binary gt (name n) (int 0)))
+    (assert @24:1 "n == 3" (binary eq (name n) (int 3)) (string "three"))
+    (assert @25:1 "(n LET OFF SOME STEAM BENNET 0 KNOCK KNOCK n < MAX)" (paren (binary land (binary gt (name n) (int 0)) (binary lt (name n) (name MAX)))) (name why))
+    (print @26:1 (string "ok"))))

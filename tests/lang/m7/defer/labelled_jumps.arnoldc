@@ -1,0 +1,43 @@
+// Labelled GET OUT / DON'T DISTURB crossing several scopes run the pending
+// defers of every scope being left, innermost first (decision (b)): the if
+// block inside the inner loop, the inner loop body, then the outer loop
+// body; the function's own defers wait for its end.
+LISTEN TO ME VERY CAREFULLY run(stop_at: i32)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "function defer"
+    LET'S PARTY outer
+    TWO WEEKS i: i32 FROM 0 UNTIL 3
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  outer defer ", i
+        TWO WEEKS j: i32 FROM 0 UNTIL 3
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    inner defer ", i, j
+            BECAUSE I'M GOING TO SAY PLEASE j == 1
+                REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "      if defer ", i, j
+                BECAUSE I'M GOING TO SAY PLEASE i == stop_at
+                    GET OUT outer
+                YOU HAVE NO RESPECT FOR LOGIC
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+            YOU HAVE NO RESPECT FOR LOGIC
+            TALK TO THE HAND "    body ", i, j
+        CHILL
+        TALK TO THE HAND "  never: every inner loop leaves through a labelled jump"
+    CHILL
+    TALK TO THE HAND "after the loops"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW run(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//     body 00
+//     inner defer 00
+//       if defer 01
+//     inner defer 01
+//   outer defer 0
+//     body 10
+//     inner defer 10
+//       if defer 11
+//     inner defer 11
+//   outer defer 1
+// after the loops
+// function defer
+// EXPECT-STDOUT-END

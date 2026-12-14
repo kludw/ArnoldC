@@ -26,9 +26,9 @@
  *   - F = P if it ends in ".arnoldc", else P + ".arnoldc".
  *   - a relative F starting with "std/" (normalised, not escaping std/)
  *     is the standard library only: candidate d. alone (never a DIR/std/
- *     file: that copy would not be std); when it is not found and names a
- *     module planned for M7 (std/io str mem math os fs vec map arena),
- *     E0199 naming M7 instead of E0600.
+ *     file: that copy would not be std); not found: E0600 (M7: the
+ *     M6 E0199 for the then-planned std/io ... std/arena is gone, they
+ *     are embedded like the std/libc modules).
  *   - otherwise candidates, in order (first hit wins):
  *       a. relative to M's directory: for a file module, the directory of
  *          M's SourceFile path; for a std module, its virtual directory

@@ -1,0 +1,16 @@
+// M7 exit criterion: a false static assertion on PUMPING IRON is E0418
+// "static assertion failed" quoting the condition and the message, with a
+// note giving the operand's value (12 here, the record is 12 bytes); the
+// program is not built.
+I'M A CYBERNETIC ORGANISM Hdr
+    HEY CHRISTMAS TREE magic: u32
+    HEY CHRISTMAS TREE kind: u16
+    HEY CHRISTMAS TREE len: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+TRUST ME PUMPING IRON(Hdr) == 16, "header must be 16 bytes"
+
+IT'S SHOWTIME
+TALK TO THE HAND "never built"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0418 @11 "PUMPING IRON(Hdr) == 16"

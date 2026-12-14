@@ -1,0 +1,16 @@
+// E0514: a FORWARD goto may not skip a REMEMBER WHEN I SAID I'D KILL YOU
+// LAST of the label's block (the defer would run without having been
+// registered); a backward goto across one is fine (it runs the defer).
+LISTEN TO ME VERY CAREFULLY f(n: i32)
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        SEE YOU AT THE PARTY out
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "cleanup"
+    LET'S PARTY out
+    TALK TO THE HAND "out"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0514 @6

@@ -305,6 +305,8 @@ static void say_expr(StrBuf *out, const Expr *e) {
         say_type(out, e->alloc.type);
         say_expr(out, e->alloc.count);
         break;
+    case EXPR_FORIN_ELEM: /* M7: sema only, nothing was written */
+        break;
     }
 }
 
@@ -330,6 +332,7 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
             say_var(out, &s->decl);
             break;
         }
+        if (s->decl.is_static) say(out, phrase(TK_STAY_HERE)); /* M7 */
         say2(out, phrase(TK_HEY_CHRISTMAS_TREE), s->decl.name.name);
         say_type(out, s->decl.type);
         if (s->decl.init) {
@@ -470,6 +473,38 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
         if (s->ret.value) say_expr(out, s->ret.value);
         break;
     case STMT_ERROR: break;
+    /* M7 */
+    case STMT_DEFER:
+        say(out, phrase(TK_REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST));
+        if (s->defer.body) say_stmt(out, s->defer.body); /* one simple statement */
+        break;
+    case STMT_ASSERT:
+        say(out, phrase(TK_TRUST_ME));
+        say_expr(out, s->assert_.cond);
+        say_expr(out, s->assert_.msg);
+        break;
+    case STMT_PANIC:
+        say(out, phrase(TK_WHAT_THE_FUCK_DID_I_DO_WRONG));
+        say_expr(out, s->panic.msg);
+        break;
+    case STMT_GOTO:
+        say2(out, phrase(TK_SEE_YOU_AT_THE_PARTY), s->goto_.label.name ? s->goto_.label.name : "");
+        break;
+    case STMT_LABEL:
+        say2(out, phrase(TK_LETS_PARTY), s->label.name.name ? s->label.name.name : "");
+        break;
+    case STMT_FOR_IN:
+        say_label(out, &s->for_in.loop);
+        say(out, phrase(TK_TWO_WEEKS));
+        if (s->for_in.index.name) say(out, s->for_in.index.name);
+        if (s->for_in.by_ptr) say(out, phrase(TK_SARAH_CONNOR));
+        say(out, s->for_in.elem.name ? s->for_in.elem.name : "");
+        say_type(out, s->for_in.type);
+        say(out, "IN");
+        say_expr(out, s->for_in.source);
+        say_block(out, &s->for_in.body);
+        say(out, phrase(TK_CHILL));
+        break;
     }
 }
 
@@ -607,6 +642,11 @@ static void say_any_decl(StrBuf *out, const Decl *d) {
     case DECL_IMPORT:
     case DECL_EXTERN_FUNC:
     case DECL_EXTERN_VAR: say_m6_decl(out, d); break;
+    case DECL_STATIC_ASSERT: /* M7 */
+        say(out, phrase(TK_TRUST_ME));
+        say_expr(out, d->assert_.cond);
+        say_expr(out, d->assert_.msg);
+        break;
     case DECL_COMPTIME_IF: {
         const ComptimeIf *ci = &d->comptime_if;
         for (i = 0; i < vec_len(ci->arms); i++) {
@@ -631,6 +671,7 @@ void declaim_text(Compiler *c, const AstModule *m, StrBuf *out) {
     for (i = 0; i < vec_len(m->globals); i++)
         if (m->globals[i]->kind == DECL_VAR) say_var(out, &m->globals[i]->var);
     for (i = 0; i < vec_len(m->comptime_ifs); i++) say_any_decl(out, m->comptime_ifs[i]);
+    for (i = 0; i < vec_len(m->static_asserts); i++) say_any_decl(out, m->static_asserts[i]); /* M7 */
     for (i = 0; i < vec_len(m->decls); i++) say_func(out, m->decls[i]);
 }
 

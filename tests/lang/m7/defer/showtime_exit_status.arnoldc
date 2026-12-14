@@ -1,0 +1,17 @@
+// Defers in IT'S SHOWTIME run on its I'LL BE BACK too: the exit status is
+// computed first, then main's defers run (a defer changing the variable
+// does not change the status), then the program exits with it.
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR i32
+HEY CHRISTMAS TREE status: i32 YOU SET US UP 3
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main defer, status now ", status
+REMEMBER WHEN I SAID I'D KILL YOU LAST GET TO THE CHOPPER status HERE IS MY INVITATION 99
+TALK TO THE HAND "returning ", status
+I'LL BE BACK status
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// returning 3
+// main defer, status now 99
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 3

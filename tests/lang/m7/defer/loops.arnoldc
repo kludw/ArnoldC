@@ -1,0 +1,58 @@
+// Defers inside loop bodies run at the end of EVERY iteration, and on GET
+// OUT and DON'T DISTURB before the jump (decision (b)); a STICK AROUND ...
+// ONE MORE REP step runs after the body's defers (continue goes to the
+// step); counting loops, do-while and for-in alike.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE i: i32 YOU SET US UP 0
+STICK AROUND i < 4 ONE MORE REP i GET UP 1
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  while defer ", i
+    BECAUSE I'M GOING TO SAY PLEASE i == 1
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE i == 3
+        GET OUT
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "while body ", i
+CHILL
+TALK TO THE HAND "after while, i = ", i
+TWO WEEKS k FROM 0 UNTIL 3
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  counting defer ", k
+    TALK TO THE HAND "counting body ", k
+CHILL
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 0
+COME ON DO IT
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  do defer ", n
+    IT'S TURBO TIME n
+DO IT AGAIN n < 2
+HEY CHRISTMAS TREE xs: [3]str YOU SET US UP {"a", "b", "c"}
+TWO WEEKS x IN xs
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  for-in defer ", x
+    BECAUSE I'M GOING TO SAY PLEASE x[0] == 'b'
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "for-in body ", x
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// while body 0
+//   while defer 0
+//   while defer 1
+// while body 2
+//   while defer 2
+//   while defer 3
+// after while, i = 3
+// counting body 0
+//   counting defer 0
+// counting body 1
+//   counting defer 1
+// counting body 2
+//   counting defer 2
+//   do defer 1
+//   do defer 2
+// for-in body a
+//   for-in defer a
+//   for-in defer b
+// for-in body c
+//   for-in defer c
+// EXPECT-STDOUT-END

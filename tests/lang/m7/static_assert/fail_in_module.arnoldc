@@ -1,0 +1,16 @@
+// A false static assertion in an imported module is reported in that
+// module (E0418 at its line), and so is one in a taken compile-time if arm
+// of the root file.
+COME WITH ME IF YOU WANT TO LIVE "proto"
+BECAUSE I'M GOING TO SAY PLEASE @os == "macos" CONSIDER THAT A DIVORCE @os == "linux"
+    TRUST ME proto.LIMIT < 10, "limit too high"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// MODULE: proto.arnoldc
+// ICE TO SEE YOU LIMIT: i32 YOU SET US UP 64
+// TRUST ME LIMIT == 32, "LIMIT changed"
+// END-MODULE
+// EXPECT-ERROR E0418 @proto.arnoldc:2 "LIMIT == 32"
+// EXPECT-ERROR E0418 @6 "proto.LIMIT < 10"

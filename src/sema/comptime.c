@@ -474,6 +474,7 @@ bool comptime_apply(Compiler *c, AstModule *m, const BuildConfig *cfg) {
             case DECL_EXTERN_FUNC:
             case DECL_EXTERN_VAR: vec_push(&c->arena, m->externs, it); break;
             case DECL_COMPTIME_IF: vec_push(&c->arena, stack, it); continue; /* next: depth first, source order */
+            case DECL_STATIC_ASSERT: vec_push(&c->arena, m->static_asserts, it); break; /* M7 */
             }
             merged = true;
         }
@@ -484,6 +485,7 @@ bool comptime_apply(Compiler *c, AstModule *m, const BuildConfig *cfg) {
         sort_vec(m->types);
         sort_vec(m->imports);
         sort_vec(m->externs);
+        sort_vec(m->static_asserts);
     }
     return c->diag.error_count == errs;
 }

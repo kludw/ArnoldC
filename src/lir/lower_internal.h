@@ -12,7 +12,9 @@
  * Files (§3.2): lower.c (functions, globals, statements and control flow:
  * if, loops, switch, break / continue, exit), lower_expr.c (expressions,
  * calls, chains), M4: lower_checks.c (bounds / slice / null checks; the
- * ONLY place that knows the check mode).
+ * ONLY place that knows the check mode), M7: lower_defer.c (scopes, defer
+ * expansion, gotos and labels; lower.c has for-in, TRUST ME, the panic
+ * statement and statics).
  *
  * Hand-built ASTs (tests/unit/test_lower.c) may leave Expr.type and
  * Symbol.type NULL in LEGACY shapes: a NULL type means the legacy `int`
@@ -33,7 +35,19 @@ typedef struct LoopCtx {
     LLabelId cont;     /* DON'T DISTURB ... jumps here; 0 until the first
                           continue asks for it (a label nothing jumps to must
                           not exist: -Wall -Werror rejects unused C labels) */
+    size_t scope_base; /* M7: vec_len(Lowerer.scopes) when the loop was
+                          pushed: the scopes a break / continue of this loop
+                          leaves are scopes[scope_base ..] (its body and
+                          everything nested in it) */
 } LoopCtx;
+
+/* M7 (lower_defer.c): one open lexical scope - a Block being lowered -
+ * with the REMEMBER WHEN ... statements registered in it so far, in source
+ * order (lir.h "M7 LOWERING CONTRACT", defers). */
+typedef struct LScope {
+    const Block *block;
+    const Stmt **defers; /* vec of STMT_DEFER */
+} LScope;
 
 typedef struct Lowerer {
     Compiler *c;
@@ -59,6 +73,19 @@ typedef struct Lowerer {
     uint32_t *extern_gid; /* per ap->externs[i]: the LGlobalId of its
                          canonical declaration (DECL_EXTERN_VAR), else
                          UINT32_MAX */
+    /* M7 (lir.h "M7 LOWERING CONTRACT"); reset per function by lower_body */
+    LScope *scopes;       /* vec, the open blocks of the function, innermost
+                         last (lower_block pushes / pops) */
+    size_t ndefers;       /* defers registered in the open scopes (sum of
+                         vec_len(scopes[i].defers)): 0 keeps every exit
+                         exactly as in M6 */
+    Map labels;           /* const LabelTarget * -> LLabelId (as uintptr_t),
+                         created on first use (a forward goto) */
+    LExpr *forin_elem;    /* the element LExpr of the for-in whose elem_init
+                         is being lowered (EXPR_FORIN_ELEM), else NULL */
+    const Stmt *forin_loop; /* ... and that STMT_FOR_IN */
+    Map defer_temps;      /* const Stmt * (STMT_DEFER) -> the temps of its
+                         first copy (lower_defer.c: later copies share them) */
 } Lowerer;
 
 /* E0199: a construct of a later milestone reached lowering (kept so that a
@@ -102,6 +129,37 @@ void lower_check_null(Lowerer *L, LExpr *ptr, Span at);                        /
  * for a function used as a value (LE_FUNC), which never is. Span: the
  * call's `(`. */
 void lower_check_fn(Lowerer *L, LExpr *fn, Span at);
+
+/* ---- lower_defer.c (M7): scopes, defers, labels and gotos ---------------------
+ * lir.h "M7 LOWERING CONTRACT". Expansion is by duplication: every exit
+ * lowers the pending deferred statements of the scopes it leaves again
+ * (fresh temps, so their operands are read at exit time). Nothing here
+ * recurses over user input: a deferred statement never contains an exit
+ * (sema S66), so expanding one never expands another; scopes live on an
+ * explicit stack whose depth is the block nesting (MAX_BLOCK_DEPTH). The
+ * work per exit is the number of copies it makes plus the number of scopes
+ * it leaves; the copies per function are bounded by sema's
+ * SEMA_MAX_DEFER_COPIES and SEMA_MAX_DEFER_BYTES (E0516). */
+void lower_scope_push(Lowerer *L, const Block *b);
+/* Close the innermost scope: when its end is reachable (the last LStmt is
+ * not a return / jump / exit / panic), its defers run, last registered
+ * first; then it is popped. */
+void lower_scope_pop(Lowerer *L);
+/* Run the defers of scopes[base ..], innermost scope first, LIFO within a
+ * scope (an exit leaving them). Nothing when none are pending. */
+void lower_run_defers(Lowerer *L, size_t base);
+/* Is any defer pending in scopes[base ..]? */
+bool lower_defers_pending(Lowerer *L, size_t base);
+/* Does the LIR emitted so far end in a statement after which control
+ * cannot continue (return, jump, exit, panic)? */
+bool lower_ends_in_terminator(const Lowerer *L);
+/* STMT_DEFER: register (emits nothing). */
+void lower_defer_stmt(Lowerer *L, const Stmt *s);
+/* STMT_GOTO / STMT_LABEL; a labelled loop's goto label (before its header
+ * code; nothing unless some goto targets it). */
+void lower_goto(Lowerer *L, const Stmt *s);
+void lower_label_stmt(Lowerer *L, const Stmt *s);
+void lower_loop_goto_label(Lowerer *L, const LoopInfo *li, Span span);
 
 /* ---- lower.c: shared statement helpers -------------------------------------- */
 

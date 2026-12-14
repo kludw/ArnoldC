@@ -1,0 +1,20 @@
+// W0507 after `I'LL BE BACK` follows the 1.x rule in an IT'S SHOWTIME main
+// without a GIVE THESE PEOPLE AIR line (1.x mains may return early and stay
+// warning-free in both dialects): no warning there, while the M7
+// terminators (the panic statement here) warn in main as everywhere. A main
+// with `GIVE THESE PEOPLE AIR` warns after I'LL BE BACK (unreachable_main_typed).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 1
+BECAUSE I'M GOING TO SAY PLEASE n == 1
+    TALK TO THE HAND "early"
+    I'LL BE BACK
+    TALK TO THE HAND "never printed"
+YOU HAVE NO RESPECT FOR LOGIC
+BECAUSE I'M GOING TO SAY PLEASE n == 2
+    WHAT THE FUCK DID I DO WRONG "two"
+    TALK TO THE HAND "after the panic"
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0507 @15:5
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: early

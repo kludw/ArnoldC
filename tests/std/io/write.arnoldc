@@ -1,0 +1,26 @@
+// std/io output: write / writeln / write_bytes share stdout's stdio buffer
+// with the print statements (so they interleave in program order), ewrite
+// / ewriteln go to stderr after flushing stdout, empty writes are fine,
+// bytes (NUL, UTF-8, no newline) pass unchanged.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+
+IT'S SHOWTIME
+DO IT NOW io.write("GET ")
+WHISPER TO THE HAND "TO "
+DO IT NOW io.writeln("THE CHOPPER")
+DO IT NOW io.write("")
+DO IT NOW io.writeln("")
+HEY CHRISTMAS TREE b: [4]u8 YOU SET US UP {'a', 0, 'b', '\n'}
+DO IT NOW io.write_bytes(b)
+DO IT NOW io.write_bytes(b[0:0])
+DO IT NOW io.writeln("äöä")
+DO IT NOW io.ewrite("to stderr ")
+DO IT NOW io.ewriteln("with a newline")
+DO IT NOW io.ewrite("")
+TALK TO THE HAND 800
+DO IT NOW io.flush()
+DO IT NOW io.write("no final newline")
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// (stdout, with its NUL byte and no final newline: io/write.out)
+// EXPECT-STDERR: to stderr with a newline

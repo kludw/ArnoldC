@@ -1,0 +1,82 @@
+// std/mem: copy, move (both overlap directions), set, zero, compare (sign
+// only, unsigned bytes), every function with n == 0 and null pointers,
+// alloc (zeroed, never null, size 0 too), free (null is a no-op), resize
+// (growth zero-filled, shrink keeps the prefix, null means fresh, size 0
+// frees and returns null), and a buffer grown to 10^6 bytes in steps.
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [8]u8 YOU SET US UP {1, 2, 3, 4, 5, 6, 7, 8}
+HEY CHRISTMAS TREE b: [8]u8
+DO IT NOW mem.copy(&b, &a, 8)
+TRUST ME mem.compare(&a, &b, 8) == 0 KNOCK KNOCK b[7] == 8
+DO IT NOW mem.copy(@PLAIN ZERO, @PLAIN ZERO, 0)
+DO IT NOW mem.move(@PLAIN ZERO, @PLAIN ZERO, 0)
+DO IT NOW mem.set(@PLAIN ZERO, 7, 0)
+DO IT NOW mem.zero(@PLAIN ZERO, 0)
+TRUST ME mem.compare(@PLAIN ZERO, @PLAIN ZERO, 0) == 0
+
+// move right by 2 and left by 2 inside one buffer
+DO IT NOW mem.move(&a[2], &a[0], 6)
+TRUST ME a[0] == 1 KNOCK KNOCK a[2] == 1 KNOCK KNOCK a[7] == 6
+DO IT NOW mem.move(&a[0], &a[2], 6)
+TRUST ME a[0] == 1 KNOCK KNOCK a[1] == 2 KNOCK KNOCK a[5] == 6 KNOCK KNOCK a[7] == 6
+
+DO IT NOW mem.set(&b, 0xab, 4)
+TRUST ME b[0] == 0xab KNOCK KNOCK b[3] == 0xab KNOCK KNOCK b[4] == 5
+DO IT NOW mem.zero(&b[4], 4)
+TRUST ME b[4] == 0 KNOCK KNOCK b[7] == 0 KNOCK KNOCK b[3] == 0xab
+
+HEY CHRISTMAS TREE x: [3]u8 YOU SET US UP {1, 2, 0x80}
+HEY CHRISTMAS TREE y: [3]u8 YOU SET US UP {1, 2, 0x7f}
+TRUST ME mem.compare(&x, &y, 3) == 1, "0x80 > 0x7f: unsigned"
+TRUST ME mem.compare(&y, &x, 3) == -1
+TRUST ME mem.compare(&x, &y, 2) == 0
+
+HEY CHRISTMAS TREE p: *u8 YOU SET US UP mem.alloc(100)
+TRUST ME p != @PLAIN ZERO
+HEY CHRISTMAS TREE sum: u32 YOU SET US UP 0
+TWO WEEKS i FROM 0 UNTIL 100
+    GET TO THE CHOPPER sum GET UP p[i]
+    GET TO THE CHOPPER p[i] HERE IS MY INVITATION 0xee
+CHILL
+TRUST ME sum == 0, "alloc zeroes"
+GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 100, 200)
+TRUST ME p[0] == 0xee KNOCK KNOCK p[99] == 0xee KNOCK KNOCK p[100] == 0 KNOCK KNOCK p[199] == 0, "growth zero-filled"
+GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 200, 10)
+TRUST ME p[9] == 0xee
+GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 10, 20)
+TRUST ME p[9] == 0xee KNOCK KNOCK p[10] == 0 KNOCK KNOCK p[19] == 0, "grown again after a shrink: zero"
+GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 20, 0)
+TRUST ME p == @PLAIN ZERO, "resize to 0 frees"
+HEY CHRISTMAS TREE q: *u8 YOU SET US UP mem.resize(@PLAIN ZERO, 0, 16)
+TRUST ME q != @PLAIN ZERO KNOCK KNOCK q[15] == 0, "resize of null is a fresh allocation"
+DO IT NOW mem.free(q)
+DO IT NOW mem.free(@PLAIN ZERO)
+HEY CHRISTMAS TREE z: *void YOU SET US UP mem.alloc(0)
+TRUST ME z != @PLAIN ZERO, "alloc(0) is not null"
+DO IT NOW mem.free(z)
+
+// 2000 one-byte growths, then growth by an eighth up to 10^6 bytes: every
+// new byte is zero, every old one kept
+HEY CHRISTMAS TREE g: *u8
+HEY CHRISTMAS TREE bad: usize YOU SET US UP 0
+HEY CHRISTMAS TREE n: usize YOU SET US UP 0
+STICK AROUND n < 1000000
+    HEY CHRISTMAS TREE grown: usize YOU SET US UP IF IT BLEEDS n < 2000 WE CAN KILL IT n + 1 BULLSHIT n + n / 8
+    GET TO THE CHOPPER g HERE IS MY INVITATION mem.resize(g, n, grown)
+    BECAUSE I'M GOING TO SAY PLEASE g[n] != 0 CONSIDER THAT A DIVORCE g[grown - 1] != 0
+        IT'S TURBO TIME bad
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE n > 0 KNOCK KNOCK g[n - 1] != 1
+        IT'S TURBO TIME bad
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER g[grown - 1] HERE IS MY INVITATION 1
+    GET TO THE CHOPPER n HERE IS MY INVITATION grown
+CHILL
+TRUST ME bad == 0
+DO IT NOW mem.free(g)
+TALK TO THE HAND "mem ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: mem ok

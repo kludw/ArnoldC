@@ -13,6 +13,8 @@
  * (ar_alloc_s / ar_alloc_u), and a signal handler that tells a null
  * dereference (fault address below 4096) from a stack overflow (fault
  * address in or just below the main thread's stack) from any other fault.
+ * M7 (API 7): ar_panic_str (run-time str panic messages) and ar_args_ptr /
+ * ar_args_len (std/os.args).
  * Every exported symbol starts with ar_.
  *
  * This file is the runtime, not the compiler: the "no mutable globals" rule
@@ -133,6 +135,16 @@ void ar_panic(int kind, const char *file, int line, int col, const char *msg) {
     fflush(stdout);
     fprintf(stderr, "WHAT THE FUCK DID I DO WRONG: %s: ", ar_panic_text(kind));
     ar_panic_finish(msg, file, line, col);
+}
+
+/* M7 (API 7): a panic with a run-time str message (arnold_rt_api.h). */
+void ar_panic_str(int kind, const char *file, int line, int col, const char *detail, const uint8_t *msg, size_t len) {
+    fflush(stdout);
+    fputs("WHAT THE FUCK DID I DO WRONG: ", stderr);
+    if (kind != AR_PANIC_EXPLICIT) fprintf(stderr, "%s: ", ar_panic_text(kind));
+    if (detail) fprintf(stderr, "%s: ", detail);
+    if (msg && len) fwrite(msg, 1, len, stderr);
+    ar_panic_finish("", file, line, col);
 }
 
 /* M4: a bound as written: signed values (sign flag set) print with their
@@ -285,6 +297,8 @@ static void ar_build_args(int argc, char **argv) {
 }
 
 ar_str_slice ar_args(void) { return ar_args_; }
+ar_str *ar_args_ptr(void) { return ar_args_.ptr; } /* M7 (API 7): std/os.args */
+size_t ar_args_len(void) { return ar_args_.len; }
 
 void ar_rt_init(int argc, char **argv) {
     volatile char top = 0;

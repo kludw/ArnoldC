@@ -1,0 +1,27 @@
+// --std=t1: a defer whose statement opens a block is ONE E0109 - the block
+// goes with it (as the default dialect's single E0510 consumes it), so its
+// closer is not a second error (E0104 "cannot close IT'S SHOWTIME"), also
+// for nested blocks and a switch.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 0
+REMEMBER WHEN I SAID I'D KILL YOU LAST BECAUSE I'M GOING TO SAY PLEASE x
+TALK TO THE HAND x
+YOU HAVE NO RESPECT FOR LOGIC
+REMEMBER WHEN I SAID I'D KILL YOU LAST STICK AROUND x
+STICK AROUND x
+TALK TO THE HAND x
+CHILL
+CHILL
+REMEMBER WHEN I SAID I'D KILL YOU LAST WHO IS YOUR DADDY AND WHAT DOES HE DO x
+MY DADDY IS 1
+TALK TO THE HAND x
+STOP WHINING
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND x
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @9 "the defer statement"
+// EXPECT-ERROR E0109 @12 "the defer statement"
+// EXPECT-ERROR E0109 @17 "the defer statement"
+// EXPECT-ERROR E0109 @21 "the defer statement"

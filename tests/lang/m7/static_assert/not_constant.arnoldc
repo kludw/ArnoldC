@@ -1,0 +1,21 @@
+// A static assertion's condition must be constant (E0419: a global
+// variable, a function call), its message a string literal (E0419); a
+// condition that is neither bool nor integer is E0306.
+HEY CHRISTMAS TREE counter: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE name: str YOU SET US UP "x"
+
+LISTEN TO ME VERY CAREFULLY one() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+TRUST ME counter == 1
+TRUST ME one() == 1
+TRUST ME 1 == 1, name
+TRUST ME "text"
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0419 @11
+// EXPECT-ERROR E0419 @12
+// EXPECT-ERROR E0419 @13
+// EXPECT-ERROR E0306 @14

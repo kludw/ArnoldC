@@ -1,8 +1,10 @@
-// In M3 a LET'S PARTY label only names the loop that follows it (blank and
-// comment lines may come between); anywhere else it would be a goto target,
-// and SEE YOU AT THE PARTY comes in a later milestone: E0199.
+// In M3 a LET'S PARTY label only named the loop that follows it (blank and
+// comment lines may come between); anywhere else it was a goto target of a
+// later milestone: E0199 through M6. Since M7 a label may stand before any
+// statement (a SEE YOU AT THE PARTY target), so this program runs; an
+// unused label is fine. The file keeps its M3 name.
 IT'S SHOWTIME
 LET'S PARTY nowhere
 TALK TO THE HAND "not a loop"
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @5
+// EXPECT-STDOUT: not a loop

@@ -1103,7 +1103,7 @@ static void test_intrinsics(TestState *ts) {
             expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "intrinsic errors");
             if (ndiags(&fx) == sizeof want / sizeof want[0]) {
                 CHECK(ts, diag_mentions(&fx, 6, "attribute"));
-                CHECK(ts, diag_mentions(&fx, 8, "after M8"));
+                CHECK(ts, diag_mentions(&fx, 8, "planned for M9"));
                 CHECK(ts, diag_mentions(&fx, 9, "attribute"));
             }
         }

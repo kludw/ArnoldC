@@ -1,0 +1,24 @@
+// The panic statement prints `WHAT THE FUCK DID I DO WRONG: <msg>
+// (file:line:col)` to stderr after flushing stdout, exits with status 1
+// and skips every pending defer (decision (d)), in every build mode.
+// MODE O0: -O0 --checked
+// MODE O2: -O2 --unchecked
+LISTEN TO ME VERY CAREFULLY fail(why: str)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: fail's defer"
+    STICK AROUND @NO PROBLEMO
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: loop defer"
+        WHAT THE FUCK DID I DO WRONG why
+    CHILL
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main"
+WHISPER TO THE HAND "flushed, "
+TALK TO THE HAND "before the panic"
+DO IT NOW fail("Skynet became self-aware")
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: flushed, before the panic
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: Skynet became self-aware (
+// EXPECT-STDERR-CONTAINS: panic_skips_defers.arnoldc:10:9)

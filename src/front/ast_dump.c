@@ -452,6 +452,9 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
         }
         strbuf_push(d->out, ')');
         break;
+    case EXPR_FORIN_ELEM: /* M7: sema only (never in an --emit=ast dump) */
+        strbuf_puts(d->out, "(forin-elem)");
+        break;
     }
 }
 
@@ -488,6 +491,7 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
     case STMT_DECL:
         strbuf_puts(d->out, s->decl.is_const ? "(const" : "(decl");
         pos(d, s->span);
+        if (s->decl.is_static) strbuf_puts(d->out, " static"); /* M7 */
         strbuf_push(d->out, ' ');
         ident(d, s->decl.name);
         dump_attrs(d, &s->decl.attrs);
@@ -679,6 +683,74 @@ static void dump_stmt(Dumper *d, const Stmt *s, int depth) {
         dump_expr(d, s->free_.target);
         strbuf_push(d->out, ')');
         break;
+    /* M7 (contract dump forms; P1 owns the final text and the goldens) */
+    case STMT_DEFER:
+        strbuf_puts(d->out, "(defer");
+        pos(d, s->span);
+        if (s->defer.body) { /* one simple statement: no recursion depth */
+            strbuf_push(d->out, ' ');
+            dump_stmt(d, s->defer.body, depth);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_ASSERT:
+        strbuf_puts(d->out, "(assert");
+        pos(d, s->span);
+        strbuf_push(d->out, ' ');
+        if (s->assert_.cond_text) quoted(d, s->assert_.cond_text, intern_len(s->assert_.cond_text));
+        strbuf_push(d->out, ' ');
+        dump_expr(d, s->assert_.cond);
+        if (s->assert_.msg) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, s->assert_.msg);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_PANIC:
+        strbuf_puts(d->out, "(panic");
+        pos(d, s->span);
+        if (s->panic.msg) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, s->panic.msg);
+        }
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_GOTO:
+        strbuf_puts(d->out, "(goto");
+        pos(d, s->span);
+        strbuf_push(d->out, ' ');
+        ident(d, s->goto_.label);
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_LABEL:
+        strbuf_puts(d->out, "(label");
+        pos(d, s->span);
+        strbuf_push(d->out, ' ');
+        ident(d, s->label.name);
+        strbuf_push(d->out, ')');
+        break;
+    case STMT_FOR_IN:
+        strbuf_puts(d->out, "(for-in");
+        pos(d, s->span);
+        dump_label(d, &s->for_in.loop);
+        if (s->for_in.index.name) {
+            strbuf_puts(d->out, " (index ");
+            ident(d, s->for_in.index);
+            strbuf_push(d->out, ')');
+        }
+        strbuf_puts(d->out, s->for_in.by_ptr ? " (ptr " : " ");
+        ident(d, s->for_in.elem);
+        if (s->for_in.by_ptr) strbuf_push(d->out, ')');
+        if (s->for_in.type) {
+            strbuf_push(d->out, ' ');
+            dump_type(d, s->for_in.type);
+        }
+        strbuf_puts(d->out, " (in ");
+        dump_expr(d, s->for_in.source);
+        strbuf_push(d->out, ')');
+        dump_block_stmts(d, &s->for_in.body, depth + 1);
+        strbuf_push(d->out, ')');
+        break;
     }
 }
 
@@ -818,6 +890,19 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         dump_type(d, decl->var.type);
         strbuf_push(d->out, ')');
         return;
+    case DECL_STATIC_ASSERT: /* M7 */
+        strbuf_puts(d->out, "(static-assert");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        if (decl->assert_.cond_text) quoted(d, decl->assert_.cond_text, intern_len(decl->assert_.cond_text));
+        strbuf_push(d->out, ' ');
+        dump_expr(d, decl->assert_.cond);
+        if (decl->assert_.msg) {
+            strbuf_push(d->out, ' ');
+            dump_expr(d, decl->assert_.msg);
+        }
+        strbuf_push(d->out, ')');
+        return;
     case DECL_COMPTIME_IF: {
         const ComptimeIf *ci = &decl->comptime_if;
         size_t i, j;
@@ -948,9 +1033,9 @@ void ast_dump(const AstModule *m, StrBuf *out) {
          * position. A declaration inside a top-level compile-time if (in
          * a module vec only after comptime.c merged its arm) is printed in
          * the compile-time if, not again here. */
-        enum { NV = 6 };
+        enum { NV = 7 };
         const Decl *const *vecs[NV];
-        size_t pos_[NV] = {0, 0, 0, 0, 0, 0}, len[NV], ct = 0;
+        size_t pos_[NV] = {0, 0, 0, 0, 0, 0, 0}, len[NV], ct = 0;
         vecs[0] = (const Decl *const *)m->decls;
         vecs[1] = (const Decl *const *)m->globals;
         vecs[2] = (const Decl *const *)m->types;
@@ -963,6 +1048,8 @@ void ast_dump(const AstModule *m, StrBuf *out) {
         len[3] = vec_len(m->imports);
         len[4] = vec_len(m->externs);
         len[5] = vec_len(m->comptime_ifs);
+        vecs[6] = (const Decl *const *)m->static_asserts; /* M7 */
+        len[6] = vec_len(m->static_asserts);
         for (;;) {
             int best = -1, k;
             const Decl *dc;

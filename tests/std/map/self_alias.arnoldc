@@ -1,0 +1,50 @@
+// std/map: put with a value pointer INTO the map. put(&m, "new",
+// map.get(&m, "old")) when the insert grows the table copies the old value
+// although growing replaces the value buffer (the old buffer is freed only
+// after the copy; ASan-clean under make test-asan-programs), and
+// overwriting a key with its own value is a move. Keys may be views of the
+// map's own keys (from next).
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE m: map.Map YOU SET US UP map.init(PUMPING IRON(i64))
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW map.free(&m)
+HEY CHRISTMAS TREE b: str.Builder
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b)
+TWO WEEKS i: i64 FROM 0 UNTIL 12
+    DO IT NOW str.clear(&b)
+    DO IT NOW str.append(&b, "k")
+    DO IT NOW str.append_int(&b, i)
+    HEY CHRISTMAS TREE v: i64 YOU SET US UP i * 100
+    DO IT NOW map.put(&m, str.to_str(&b), &v)
+CHILL
+TRUST ME m.len == 12 KNOCK KNOCK m.cap == 16, "the next insert grows"
+DO IT NOW map.put(&m, "new", map.get(&m, "k3"))
+TRUST ME m.cap == 32
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, map.get(&m, "new")) == 300
+DO IT NOW map.put(&m, "k5", map.get(&m, "k5"))
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, map.get(&m, "k5")) == 500
+// grow repeatedly from the map's own values
+HEY CHRISTMAS TREE n: i64 YOU SET US UP 0
+STICK AROUND m.len < 1000
+    DO IT NOW str.clear(&b)
+    DO IT NOW str.append(&b, "x")
+    DO IT NOW str.append_int(&b, n)
+    DO IT NOW map.put(&m, str.to_str(&b), map.get(&m, "k7"))
+    IT'S TURBO TIME n
+CHILL
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, map.get(&m, "x986")) == 700
+// a key that is a view of the map's own copy
+HEY CHRISTMAS TREE it: map.Iter YOU SET US UP map.iter(&m)
+HEY CHRISTMAS TREE k: str
+HEY CHRISTMAS TREE val: *void
+TRUST ME map.next(&it, &k, &val)
+HEY CHRISTMAS TREE nine: i64 YOU SET US UP 9
+DO IT NOW map.put(&m, k, &nine)
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, map.get(&m, k)) == 9
+TRUST ME map.remove(&m, k) KNOCK KNOCK m.len == 999
+TALK TO THE HAND m.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 999

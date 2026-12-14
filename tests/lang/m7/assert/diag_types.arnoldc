@@ -1,0 +1,20 @@
+// TRUST ME's condition follows the if-condition rules (E0306 for a str or
+// a record), and its message must be a str (E0302 for an integer; a
+// *const c_char needs str.from_c).
+I'M A CYBERNETIC ORGANISM P
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "x"
+HEY CHRISTMAS TREE p: P
+TRUST ME s
+TRUST ME p
+TRUST ME @NO PROBLEMO, 42
+HEY CHRISTMAS TREE c: *const c_char YOU SET US UP "c string"
+TRUST ME @NO PROBLEMO, c
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0306 @11
+// EXPECT-ERROR E0306 @12
+// EXPECT-ERROR E0302 @13
+// EXPECT-ERROR E0302 @15

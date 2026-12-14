@@ -1,0 +1,75 @@
+// std/map: put / get / has / remove / len, overwrite keeps len, the map
+// copies its keys (the caller's buffer may change), "" is a key like any
+// other, keys differing only after a NUL byte, get of a missing key is
+// null, iteration visits every entry exactly once, put of an existing key
+// during iteration is allowed, free leaves a reusable empty map.
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE m: map.Map YOU SET US UP map.init(PUMPING IRON(i32))
+TRUST ME map.len(&m) == 0 KNOCK KNOCK map.get(&m, "x") == @PLAIN ZERO KNOCK KNOCK NOT TO BE map.has(&m, "x")
+TRUST ME NOT TO BE map.remove(&m, "x"), "remove from an empty map"
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 27
+DO IT NOW map.put(&m, "T-800", &n)
+GET TO THE CHOPPER n HERE IS MY INVITATION 1000
+DO IT NOW map.put(&m, "T-1000", &n)
+GET TO THE CHOPPER n HERE IS MY INVITATION 0
+DO IT NOW map.put(&m, "", &n)
+GET TO THE CHOPPER n HERE IS MY INVITATION 1
+DO IT NOW map.put(&m, "a\0b", &n)
+GET TO THE CHOPPER n HERE IS MY INVITATION 2
+DO IT NOW map.put(&m, "a\0c", &n)
+TRUST ME map.len(&m) == 5
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP map.get(&m, "T-800")
+TRUST ME OPEN YOUR MIND p == 27
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "")) == 0, "the empty key"
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "a\0b")) == 1
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "a\0c")) == 2
+TRUST ME map.get(&m, "a") == @PLAIN ZERO KNOCK KNOCK map.get(&m, "T-80") == @PLAIN ZERO
+GET TO THE CHOPPER n HERE IS MY INVITATION 28
+DO IT NOW map.put(&m, "T-800", &n)
+TRUST ME map.len(&m) == 5 KNOCK KNOCK OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "T-800")) == 28, "overwrite"
+GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION 29
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "T-800")) == 29, "values are written in place"
+
+// the map owns copies of its keys
+HEY CHRISTMAS TREE buf: [5]u8 YOU SET US UP {'S', 'a', 'r', 'a', 'h'}
+GET TO THE CHOPPER n HERE IS MY INVITATION 9
+DO IT NOW map.put(&m, I'M A COP YOU IDIOT(str, buf[0:5]), &n)
+GET TO THE CHOPPER buf[0] HERE IS MY INVITATION 'X'
+TRUST ME map.has(&m, "Sarah") KNOCK KNOCK NOT TO BE map.has(&m, "Xarah"), "the key was copied"
+
+HEY CHRISTMAS TREE seen: i32 YOU SET US UP 0
+HEY CHRISTMAS TREE sum: i32 YOU SET US UP 0
+HEY CHRISTMAS TREE it: map.Iter YOU SET US UP map.iter(&m)
+HEY CHRISTMAS TREE k: str
+HEY CHRISTMAS TREE v: *void
+STICK AROUND map.next(&it, &k, &v)
+    IT'S TURBO TIME seen
+    HEY CHRISTMAS TREE vi: *i32 YOU SET US UP v
+    GET TO THE CHOPPER sum GET UP OPEN YOUR MIND vi
+    GET TO THE CHOPPER n HERE IS MY INVITATION OPEN YOUR MIND vi * 10
+    DO IT NOW map.put(&m, k, &n)
+CHILL
+TRUST ME NOT TO BE map.next(&it, &k, &v), "done stays done"
+TRUST ME seen == 6 KNOCK KNOCK sum == 29 + 1000 + 0 + 1 + 2 + 9
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&m, "T-1000")) == 10000, "put during iteration"
+
+TRUST ME map.remove(&m, "T-1000") KNOCK KNOCK NOT TO BE map.has(&m, "T-1000") KNOCK KNOCK map.len(&m) == 5
+TRUST ME NOT TO BE map.remove(&m, "T-1000"), "already gone"
+TRUST ME map.remove(&m, "") KNOCK KNOCK map.len(&m) == 4
+TRUST ME map.has(&m, "a\0b") KNOCK KNOCK map.has(&m, "a\0c") KNOCK KNOCK map.has(&m, "T-800") KNOCK KNOCK map.has(&m, "Sarah")
+DO IT NOW map.free(&m)
+TRUST ME map.len(&m) == 0 KNOCK KNOCK NOT TO BE map.has(&m, "T-800") KNOCK KNOCK m.elem == 4
+DO IT NOW map.put(&m, "again", &n)
+TRUST ME map.len(&m) == 1, "reusable after free"
+HEY CHRISTMAS TREE it2: map.Iter YOU SET US UP map.iter(&m)
+TRUST ME map.next(&it2, &k, &v) KNOCK KNOCK str.eq(k, "again")
+DO IT NOW map.free(&m)
+HEY CHRISTMAS TREE it3: map.Iter YOU SET US UP map.iter(&m)
+TRUST ME NOT TO BE map.next(&it3, &k, &v), "iterating an empty map"
+TALK TO THE HAND "map ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: map ok

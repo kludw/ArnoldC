@@ -33,8 +33,8 @@
  *     BULLSHIT), E0104 (stray closer), E0103 (unclosed), E0110 recovery,
  *     inner record / function frames ended by the compile-time if's closer;
  *   - --std=t1: every M6 form is one E0109 and parsing goes on;
- *   - E0199 for M7+ syntax (defer, TRUST ME, STAY HERE, goto, for-in, the
- *     panic statement, @inline / @noreturn);
+ *   - E0199 for later syntax (@inline / @noreturn; the M7 forms that were
+ *     E0199 here parse since M7, test_parse_m7.c);
  *   - depth: 10^4 nested compile-time ifs give one E0111 and no deep
  *     recursion; 10^4 variadic fn result chains parse;
  *   - ast_dump and declaim of every new node.
@@ -1309,37 +1309,42 @@ static void test_t1(TestState *ts) {
 static void test_later(TestState *ts) {
     static const struct {
         const char *src;
-        unsigned line, col;
+        unsigned line, col; /* line 0: no diagnostic (M7 parses it) */
         const char *mention;
     } cases[] = {
+        /* the M6 E0199 cases of M7 syntax now parse cleanly (M7) */
         {"IT'S SHOWTIME\nREMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND 2\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN "
          "TERMINATED\n",
-         2, 1, "defer"},
-        {"IT'S SHOWTIME\nTRUST ME 1 == 1, \"maths\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1, "assert"},
-        {"TRUST ME PUMPING IRON(i32) == 4\nIT'S SHOWTIME\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 1, 1,
-         "assert"},
-        {"IT'S SHOWTIME\nSTAY HERE HEY CHRISTMAS TREE calls: i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1,
-         "static locals"},
-        {"IT'S SHOWTIME\nSEE  YOU AT THE PARTY top\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1, "goto"},
-        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 13, "for-in"},
-        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1, "M7"},
-        {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1,
-         "panic"},
-        {"@inline\nLISTEN TO ME VERY CAREFULLY f\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 1, 1, "after M8"},
+         0, 0, NULL},
+        {"IT'S SHOWTIME\nTRUST ME 1 == 1, \"maths\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
+        {"TRUST ME PUMPING IRON(i32) == 4\nIT'S SHOWTIME\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
+        {"IT'S SHOWTIME\nSTAY HERE HEY CHRISTMAS TREE calls: i32\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0,
+         NULL},
+        {"IT'S SHOWTIME\nSEE  YOU AT THE PARTY top\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
+        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
+        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
+        {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0,
+         NULL},
+        {"@inline\nLISTEN TO ME VERY CAREFULLY f\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 1, 1, "planned for M9"},
         {"IT'S SHOWTIME\nTALK TO THE HAND @noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18,
-         "after M8"},
-        /* in a compile-time if, before E0626 */
+         "planned for M9"},
+        /* in a compile-time if: a static assertion of the arm (M7), no E0626 */
         {"BECAUSE I'M GOING TO SAY PLEASE 1\nTRUST ME 1\nYOU HAVE NO RESPECT FOR LOGIC\nIT'S SHOWTIME\nTALK TO THE HAND "
          "\"a\"\nYOU HAVE BEEN TERMINATED\n",
-         2, 1, "assert"},
+         0, 0, NULL},
     };
     size_t i;
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         Fixture fx;
         size_t k, nprint = 0;
         parse_t2(&fx, cases[i].src);
-        expect_one(ts, &fx, DIAG_E0199, cases[i].line, cases[i].col, cases[i].src);
-        CHECK(ts, diag_mentions(&fx, 0, cases[i].mention));
+        if (cases[i].line == 0) {
+            if (ndiags(&fx) != 0) fprintf(stderr, "%s\n%s\n", cases[i].src, all_diags(&fx));
+            CHECK(ts, ndiags(&fx) == 0);
+        } else {
+            expect_one(ts, &fx, DIAG_E0199, cases[i].line, cases[i].col, cases[i].src);
+            CHECK(ts, diag_mentions(&fx, 0, cases[i].mention));
+        }
         for (k = 0; k < vec_len(fx.m->decls); k++) {
             const Block *b = &fx.m->decls[k]->func.body;
             size_t j;
@@ -1349,11 +1354,28 @@ static void test_later(TestState *ts) {
         CHECK(ts, nprint == 1);
         compiler_free(&fx.c);
     }
-    /* under --std=t1 these lines are what 1.x saw: lines of identifiers */
+    /* M7 contract: the phrases lex in both dialects; under --std=t1 each
+     * statement is E0109 (1.x saw a line of identifiers: E0101 before M7) */
     {
         Fixture fx;
         parse_t1(&fx, "IT'S SHOWTIME\nTRUST ME\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
-        expect_one(ts, &fx, DIAG_E0101, 2, 1, "t1 TRUST ME");
+        expect_one(ts, &fx, DIAG_E0109, 2, 1, "t1 TRUST ME");
+        compiler_free(&fx.c);
+    }
+    /* M7 contract (keywords.def "M7 PHRASES"): a variable named STAY keeps
+     * working in the one-line assignment although STAY HERE is a phrase */
+    {
+        Fixture fx;
+        parse_t2(&fx, "IT'S SHOWTIME\nHEY CHRISTMAS TREE STAY\nGET TO THE CHOPPER STAY HERE IS MY INVITATION 5\n"
+                      "YOU HAVE BEEN TERMINATED\n");
+        CHECK(ts, ndiags(&fx) == 0);
+        if (main_len(&fx) == 2) {
+            const Stmt *a = main_stmt(&fx, 1);
+            CHECK(ts, a->kind == STMT_ASSIGN && a->assign.form == ASSIGN_ONE_LINE &&
+                          a->assign.target->kind == EXPR_NAME && strcmp(a->assign.target->name.name, "STAY") == 0);
+        } else {
+            CHECK(ts, main_len(&fx) == 2);
+        }
         compiler_free(&fx.c);
     }
 }

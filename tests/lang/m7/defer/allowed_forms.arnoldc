@@ -1,0 +1,46 @@
+// Every statement kind a defer accepts (decision (b)): a parenthesised
+// call, a legacy atom call, a one-line and a compound assignment, IT'S
+// TURBO TIME / HE'LL LIVE, the three prints, YOU'VE JUST BEEN ERASED and a
+// passing TRUST ME; each runs at the scope's end, last registered first.
+HEY CHRISTMAS TREE g: i32 YOU SET US UP 0
+
+LISTEN TO ME VERY CAREFULLY note(tag: str)
+    TALK TO THE HAND "  call ", tag, " (g = ", g, ")"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY legacyNote
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE v
+    TALK TO THE HAND "  legacy call ", v
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY scope()
+    HEY CHRISTMAS TREE p: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)
+    HEY CHRISTMAS TREE seven: i32 YOU SET US UP 7
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  p is null again: ", p == @PLAIN ZERO
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED p
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TRUST ME g == 3, "g counts the steps below"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW note("after the counter")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST HE'LL LIVE g
+    REMEMBER WHEN I SAID I'D KILL YOU LAST IT'S TURBO TIME g
+    REMEMBER WHEN I SAID I'D KILL YOU LAST GET TO THE CHOPPER g GET UP 2
+    REMEMBER WHEN I SAID I'D KILL YOU LAST GET TO THE CHOPPER g HERE IS MY INVITATION OPEN YOUR MIND p
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW legacyNote seven
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DILLON! YOU SON OF A BITCH "  to stderr"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST WHISPER TO THE HAND "  whisper, "
+    GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION 1
+    TALK TO THE HAND "end of scope"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW scope()
+TALK TO THE HAND "g = ", g
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// end of scope
+//   whisper,   legacy call 7
+//   call after the counter (g = 3)
+//   p is null again: 1
+// g = 3
+// EXPECT-STDOUT-END
+// EXPECT-STDERR:   to stderr

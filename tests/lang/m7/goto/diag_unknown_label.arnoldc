@@ -1,0 +1,17 @@
+// E0511: a goto to a label the function does not have, with a did-you-mean
+// for a near miss; labels are function-scoped (main's label is not visible
+// in f). (A goto without a name is the syntax error E0107:
+// diag_goto_without_name.arnoldc.)
+LISTEN TO ME VERY CAREFULLY f()
+    LET'S PARTY cleanup
+    TALK TO THE HAND "f"
+    SEE YOU AT THE PARTY clenaup
+    SEE YOU AT THE PARTY in_main
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+LET'S PARTY in_main
+DO IT NOW f()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0511 @8 "clenaup"
+// EXPECT-ERROR E0511 @9 "in_main"

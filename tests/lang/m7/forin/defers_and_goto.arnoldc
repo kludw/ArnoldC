@@ -1,0 +1,36 @@
+// A for-in body is a scope: its defers run at the end of every iteration
+// and on GET OUT; a goto out of the loop runs them too; a STAY HERE
+// counter inside the body persists across iterations and calls.
+LISTEN TO ME VERY CAREFULLY scan(xs: []i32) GIVE THESE PEOPLE AIR i32
+    TWO WEEKS i, x IN xs
+        STAY HERE HEY CHRISTMAS TREE seen: i32
+        IT'S TURBO TIME seen
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  done with ", x, " (seen ", seen, ")"
+        BECAUSE I'M GOING TO SAY PLEASE x < 0
+            SEE YOU AT THE PARTY negative
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK 0
+    LET'S PARTY negative
+    TALK TO THE HAND "  found a negative"
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [3]i32 YOU SET US UP {1, -2, 3}
+HEY CHRISTMAS TREE b: [2]i32 YOU SET US UP {4, 5}
+HEY CHRISTMAS TREE r: i32 YOU SET US UP scan(a)
+TALK TO THE HAND "scan(a) = ", r
+GET TO THE CHOPPER r HERE IS MY INVITATION scan(b)
+TALK TO THE HAND "scan(b) = ", r
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//   done with 1 (seen 1)
+//   done with -2 (seen 2)
+//   found a negative
+// scan(a) = -1
+//   done with 4 (seen 3)
+//   done with 5 (seen 4)
+// scan(b) = 0
+// EXPECT-STDOUT-END

@@ -1,0 +1,10 @@
+// std/map.init(0) is a programming error: a panic in every build mode.
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+// MODE unchecked: -O2 --unchecked
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE m: map.Map YOU SET US UP map.init(0)
+TALK TO THE HAND "not reached ", m.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: map.init: element size 0 (std/map.arnoldc:

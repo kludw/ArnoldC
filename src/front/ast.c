@@ -88,6 +88,7 @@ void ast_program_index(Arena *a, AstProgram *p) {
     p->globals = NULL;
     p->types = NULL;
     p->externs = NULL;
+    p->static_asserts = NULL;
     for (i = 0; i < vec_len(p->modules); i++) {
         AstModule *m = p->modules[i];
         m->index = (uint32_t)i;
@@ -95,6 +96,7 @@ void ast_program_index(Arena *a, AstProgram *p) {
         index_vec(a, &p->globals, m->globals, m);
         index_vec(a, &p->types, m->types, m);
         index_vec(a, &p->externs, m->externs, m);
+        index_vec(a, &p->static_asserts, m->static_asserts, m); /* M7 */
     }
     if (!p->root && vec_len(p->modules) > 0) p->root = p->modules[0];
 }

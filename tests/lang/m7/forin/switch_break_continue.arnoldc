@@ -1,0 +1,63 @@
+// M7 exit criterion: break and continue inside a switch inside a TWO WEEKS
+// x IN xs loop target the loop (never the switch), plain and labelled,
+// with a nested for-in, and the step after continue is the next element.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE xs: [7]i32 YOU SET US UP {1, 2, 3, 4, 5, 6, 7}
+TWO WEEKS i, x IN xs
+    WHO IS YOUR DADDY AND WHAT DOES HE DO x % 3
+    MY DADDY IS 0
+        TALK TO THE HAND x, ": multiple of 3, continue"
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 1
+        BECAUSE I'M GOING TO SAY PLEASE x > 5
+            TALK TO THE HAND x, ": break at index ", i
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        TALK TO THE HAND x, ": one more"
+    YOU LACK DISCIPLINE
+        TALK TO THE HAND x, ": default"
+    STOP WHINING
+    TALK TO THE HAND x, ": after the switch"
+CHILL
+TALK TO THE HAND "labelled:"
+HEY CHRISTMAS TREE rows: [3]str YOU SET US UP {"ab", "cd", "ef"}
+LET'S PARTY row
+TWO WEEKS r IN rows
+    TWO WEEKS c IN r
+        WHO IS YOUR DADDY AND WHAT DOES HE DO c
+        MY DADDY IS 'b'
+            TALK TO THE HAND "  b: next row"
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED row
+        MY DADDY IS 'e'
+            TALK TO THE HAND "  e: stop"
+            GET OUT row
+        YOU LACK DISCIPLINE
+            TALK TO THE HAND "  ", c
+        STOP WHINING
+    CHILL
+    TALK TO THE HAND "  end of row ", r
+CHILL
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1: one more
+// 1: after the switch
+// 2: default
+// 2: after the switch
+// 3: multiple of 3, continue
+// 4: one more
+// 4: after the switch
+// 5: default
+// 5: after the switch
+// 6: multiple of 3, continue
+// 7: break at index 6
+// labelled:
+//   97
+//   b: next row
+//   99
+//   100
+//   end of row cd
+//   e: stop
+// done
+// EXPECT-STDOUT-END

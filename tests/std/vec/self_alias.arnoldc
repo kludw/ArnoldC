@@ -1,0 +1,47 @@
+// std/vec: push and set take a pointer INTO the vector itself. push(&v,
+// get(&v, i)) at a growth boundary copies element i although growing moves
+// the buffer (the pointer is rebased, not read after the realloc freed it;
+// ASan-clean under make test-asan-programs), and set(&v, i, get(&v, j))
+// also for i == j (an overlapping copy is a move).
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+
+I'M A CYBERNETIC ORGANISM Big
+    HEY CHRISTMAS TREE tag: i64
+    HEY CHRISTMAS TREE pad: [200]u8
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE v: vec.Vec YOU SET US UP vec.init(PUMPING IRON(i64))
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(&v)
+TWO WEEKS i: i64 FROM 0 UNTIL 8
+    DO IT NOW vec.push(&v, &i)
+CHILL
+TRUST ME v.len == v.cap, "the next push grows"
+DO IT NOW vec.push(&v, vec.get(&v, 3))
+TRUST ME v.len == 9 KNOCK KNOCK v.cap > 8
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, vec.get(&v, 8)) == 3
+// keep doubling by pushing the vector's own elements
+STICK AROUND v.len < 4096
+    DO IT NOW vec.push(&v, vec.get(&v, v.len - 1))
+CHILL
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, vec.get(&v, 4095)) == 3
+DO IT NOW vec.set(&v, 0, vec.get(&v, 0))
+DO IT NOW vec.set(&v, 1, vec.get(&v, 7))
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, vec.get(&v, 0)) == 0
+TRUST ME OPEN YOUR MIND I'M A COP YOU IDIOT(*i64, vec.get(&v, 1)) == 7
+
+HEY CHRISTMAS TREE w: vec.Vec YOU SET US UP vec.init(PUMPING IRON(Big))
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(&w)
+HEY CHRISTMAS TREE b: Big
+GET TO THE CHOPPER b.tag HERE IS MY INVITATION 800
+GET TO THE CHOPPER b.pad[199] HERE IS MY INVITATION 7
+DO IT NOW vec.push(&w, &b)
+STICK AROUND w.len < 1000
+    DO IT NOW vec.push(&w, vec.get(&w, w.len / 2))
+CHILL
+HEY CHRISTMAS TREE last: *Big YOU SET US UP vec.get(&w, 999)
+TRUST ME last.tag == 800 KNOCK KNOCK last.pad[199] == 7 KNOCK KNOCK last.pad[0] == 0
+TALK TO THE HAND v.len, " ", w.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 4096 1000

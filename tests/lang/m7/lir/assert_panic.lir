@@ -1,0 +1,41 @@
+func main() void                        ; 8:1
+  local i32 $n                          ; 9:20
+  temp %t1 str
+  temp %t2 str
+  temp %t3 str
+  set $n = (i32 3)                      ; 9:1
+  branch (gt bool $n (i32 2)) L1 L2     ; 10:1
+  L2:                                   ; 10:1
+  panic assert "n > 2"                  ; 10:10
+  L1:                                   ; 10:1
+  branch (eq bool $n (i32 3)) L3 L4     ; 11:1
+  L4:                                   ; 11:1
+  call %t1 = msg($n)                    ; 11:1
+  panic assert "n == 3" %t1             ; 11:10
+  L3:                                   ; 11:1
+  branch (eq bool $n (i32 4)) L5 L6     ; 12:1
+  L5:                                   ; 12:1
+  panic explicit                        ; 13:5
+  L6:                                   ; 14:1
+  branch (eq bool $n (i32 5)) L7 L8     ; 15:1
+  L7:                                   ; 15:1
+  call %t2 = msg($n)                    ; 16:5
+  panic explicit %t2                    ; 16:5
+  L8:                                   ; 17:1
+  print_str "ok"                        ; 18:1
+  print_newline                         ; 18:1
+  branch (lt bool $n (i32 3)) L9 L10    ; 19:1
+  L10:                                  ; 19:1
+  call %t3 = msg($n)                    ; 19:1
+  panic assert "n < 3" %t3              ; 19:10
+  L9:                                   ; 19:1
+  print_str "not reached"               ; 20:1
+  print_newline                         ; 20:1
+  return                                ; 21:1
+
+func msg(i32 $n) str                    ; 23:1
+  print_str "msg "                      ; 24:5
+  print_int $n                          ; 24:5
+  print_newline                         ; 24:5
+  return (strlit str "too big")         ; 25:5
+  return (zero str)                     ; 26:1

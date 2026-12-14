@@ -1,0 +1,75 @@
+// std/arena: @PLAIN ZERO and init(0) work (64 KiB chunks), every
+// allocation is zeroed and aligned (1 .. 4096), size 0 is not null, a
+// request larger than a chunk gets its own chunk, alloc_str copies, reset
+// reuses the chunks and zeroes again what it hands out, free releases
+// everything and leaves a reusable arena; 10^5 small allocations.
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+LISTEN TO ME VERY CAREFULLY all_zero(p: *u8, n: usize) GIVE THESE PEOPLE AIR bool
+    TWO WEEKS i FROM 0 UNTIL n
+        BECAUSE I'M GOING TO SAY PLEASE p[i] != 0
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY aligned(p: *void, a: usize) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK (I'M A COP YOU IDIOT(usize, p) & (a - 1)) == 0
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: arena.Arena YOU SET US UP arena.init(256)
+HEY CHRISTMAS TREE first: *u8 YOU SET US UP arena.alloc(&a, 10, 1)
+TRUST ME first != @PLAIN ZERO KNOCK KNOCK all_zero(first, 10)
+TWO WEEKS i FROM 0 UNTIL 10
+    GET TO THE CHOPPER first[i] HERE IS MY INVITATION 0xff
+CHILL
+HEY CHRISTMAS TREE al: usize YOU SET US UP 1
+STICK AROUND al <= 4096
+    HEY CHRISTMAS TREE p: *u8 YOU SET US UP arena.alloc(&a, 3, al)
+    TRUST ME aligned(p, al) KNOCK KNOCK all_zero(p, 3), "aligned and zeroed"
+    GET TO THE CHOPPER p[0] HERE IS MY INVITATION 0xff
+    GET TO THE CHOPPER al YOU'RE FIRED 2
+CHILL
+HEY CHRISTMAS TREE z1: *void YOU SET US UP arena.alloc(&a, 0, 8)
+HEY CHRISTMAS TREE z2: *void YOU SET US UP arena.alloc(&a, 0, 8)
+TRUST ME z1 != @PLAIN ZERO KNOCK KNOCK z2 != @PLAIN ZERO KNOCK KNOCK z1 != z2, "size 0 is not null"
+HEY CHRISTMAS TREE big: *u8 YOU SET US UP arena.alloc(&a, 100000, 16)
+TRUST ME aligned(big, 16) KNOCK KNOCK all_zero(big, 100000), "larger than a chunk"
+GET TO THE CHOPPER big[99999] HERE IS MY INVITATION 1
+HEY CHRISTMAS TREE s: str YOU SET US UP arena.alloc_str(&a, "Hasta la vista, äö")
+HEY CHRISTMAS TREE lit: str YOU SET US UP "Hasta la vista, äö"
+TRUST ME str.eq(s, lit) KNOCK KNOCK s.ptr != lit.ptr, "a copy"
+TRUST ME arena.alloc_str(&a, "").len == 0
+TALK TO THE HAND s
+
+DO IT NOW arena.reset(&a)
+HEY CHRISTMAS TREE again: *u8 YOU SET US UP arena.alloc(&a, 200, 1)
+TRUST ME all_zero(again, 200), "reset memory is zeroed again"
+HEY CHRISTMAS TREE again2: *u8 YOU SET US UP arena.alloc(&a, 100000, 1)
+TRUST ME all_zero(again2, 100000), "the big chunk is reused, zeroed"
+DO IT NOW arena.free(&a)
+TRUST ME a.first == @PLAIN ZERO KNOCK KNOCK a.chunk == 256
+HEY CHRISTMAS TREE after: *u8 YOU SET US UP arena.alloc(&a, 8, 8)
+TRUST ME after != @PLAIN ZERO KNOCK KNOCK all_zero(after, 8), "reusable after free"
+DO IT NOW arena.free(&a)
+
+HEY CHRISTMAS TREE d: arena.Arena YOU SET US UP @PLAIN ZERO
+HEY CHRISTMAS TREE total: usize YOU SET US UP 0
+TWO WEEKS i: usize FROM 0 UNTIL 100000
+    HEY CHRISTMAS TREE p: *u64 YOU SET US UP arena.alloc(&d, PUMPING IRON(u64), @align_of(u64))
+    TRUST ME OPEN YOUR MIND p == 0
+    GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION i
+    GET TO THE CHOPPER total GET UP 1
+CHILL
+TRUST ME total == 100000
+DO IT NOW arena.free(&d)
+TALK TO THE HAND "arena ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// Hasta la vista, äö
+// arena ok
+// EXPECT-STDOUT-END

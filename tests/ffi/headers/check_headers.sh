@@ -7,7 +7,8 @@
 #   OUTDIR   scratch directory (recreated); LIBDIR the std/libc sources
 #            (default: lib/std/libc next to this script's repository).
 #
-# For every module M of std/libc (stdio, stdlib, string, math, errno):
+# For every module M of std/libc (stdio, stdlib, string, math, errno and,
+# M7, posix):
 #   1. a program use_M.arnoldc imports "std/libc/M" and takes EVERY function
 #      the module binds as a fn value (so every extern prototype is emitted
 #      and linked), and prints every c_int constant of the module;
@@ -49,17 +50,89 @@ headers_for() {
     string) echo "string.h" ;;
     math) echo "math.h" ;;
     errno) echo "errno.h" ;;
+    posix) echo "spawn.h sys/wait.h time.h unistd.h" ;;
     esac
 }
 
-# OPAQUE RECORD TABLE: module record -> real C type
+# M7: feature-test macros a module's headers need to declare what it binds
+# (glibc hides the POSIX functions under strict -std=c11 without them)
+defines_for() {
+    case $1 in
+    posix) echo "#define _POSIX_C_SOURCE 200809L" ;;
+    esac
+}
+
+# M7: the constant types a module's constants use besides c_int (each is
+# printed as (int) by both sides)
+const_types_for() {
+    case $1 in
+    posix) echo "c_int clockid" ;;
+    *) echo "c_int" ;;
+    esac
+}
+
+# RECORD TABLE: module -> "record real-C-type kind" triples, kind `opaque`
+# (an opaque std record, always present), `opaque?` (an opaque record only
+# some @os arms declare: mapped when the generated C has it) or `record`
+# (M7: a record WITH a body, e.g. timespec: mapped to the real struct, and
+# the generated layout assertions - sizeof, _Alignof and offsetof of every
+# field - are checked against the REAL struct, the f_ field prefix dropped).
+# The real type is one or two words ("struct timespec": written with `+`).
 opaque_map() {
     case $1 in
-    stdio) echo "FILE FILE" ;;
+    stdio) echo "FILE FILE opaque" ;;
+    posix) echo "timespec struct+timespec record posix_spawn_file_actions_t posix_spawn_file_actions_t opaque? posix_spawnattr_t posix_spawnattr_t opaque?" ;;
     esac
 }
 
-for m in stdio stdlib string math errno; do
+# The mangled name segment of a record name (REWRITE_PLAN §4.9: `_` doubled,
+# then prefixed with the encoded length): posix_spawnattr_t ->
+# 19posix__spawnattr__t. The std record names are [A-Za-z0-9_] only.
+mangled_seg() {
+    enc=$(echo "$1" | sed 's/_/__/g')
+    echo "${#enc}$enc"
+}
+
+# map_records MODULE < generated.c > conformance-body.c
+# For a `record`, the generated `struct t_..__Nname { TYPE f_x; ... };` (whose
+# tag stays, unused) also yields one assertion per field that the REAL
+# member has exactly that C type: _Generic(((t_..__Nname *)0)->x, TYPE: 1,
+# default: 0), so {c_int, c_long} vs {long, long} is caught even where the
+# padding makes the offsets agree.
+map_records() {
+    script=""
+    recs=""
+    set -- $(opaque_map "$1")
+    while [ $# -ge 3 ]; do
+        real=$(echo "$2" | tr '+' ' ')
+        seg=$(mangled_seg "$1")
+        script="$script
+s/^typedef struct \(t_[A-Za-z0-9_]*__$seg\) \1;/typedef $real \1; \/* std record -> the real C type *\//"
+        if [ "$3" = record ]; then
+            script="$script
+/^_Static_assert(offsetof(t_[A-Za-z0-9_]*__$seg, f_/s/, f_/, /"
+            recs="$recs $seg"
+        fi
+        shift 3
+    done
+    tmp_gen=$(cat)
+    printf '%s\n' "$tmp_gen" | sed "$script"
+    for r in $recs; do
+        printf '%s\n' "$tmp_gen" | awk -v r="$r" '
+            $0 ~ "^struct t_[A-Za-z0-9_]*__" r " {$" { name = $2; inside = 1; next }
+            inside && /^};/ { inside = 0; next }
+            inside && /^    .* f_[A-Za-z0-9_]*;$/ {
+                line = $0; sub(/^    /, "", line); sub(/;$/, "", line)
+                field = line; sub(/.* f_/, "", field)
+                type = line; sub(/ f_[A-Za-z0-9_]*$/, "", type)
+                printf "_Static_assert(_Generic(((%s *)0)->%s, %s: 1, default: 0), \"%s.%s has C type %s\");\n", name, field, type, name, field, type
+                n++
+            }
+            END { if (n == 0) print "#error no fields found for record " r }'
+    done
+}
+
+for m in stdio stdlib string math errno posix; do
     src=$LIBDIR/$m.arnoldc
     if [ ! -r "$src" ]; then
         echo "test-headers: FAIL $m: cannot read $src"
@@ -68,7 +141,9 @@ for m in stdio stdlib string math errno; do
     fi
     # bound function names, constants (c_int ICE TO SEE YOU lines)
     funs=$(sed -n "s/^[[:space:]]*I'M A FRIEND OF SARAH CONNOR \([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p" "$src")
-    cons=$(sed -n "s/^[[:space:]]*ICE TO SEE YOU \([A-Za-z_][A-Za-z0-9_]*\): c_int .*/\1/p" "$src" | sort -u)
+    cons=$(for ty in $(const_types_for $m); do
+        sed -n "s/^[[:space:]]*ICE TO SEE YOU \([A-Za-z_][A-Za-z0-9_]*\): $ty .*/\1/p" "$src"
+    done | sort -u)
     vfuns=$(sed -n "s/^[[:space:]]*I'M A FRIEND OF SARAH CONNOR \([A-Za-z_][A-Za-z0-9_]*\)(.*c_va_list.*/\1/p" "$src")
     prog=$OUT/use_$m.arnoldc
     {
@@ -124,20 +199,23 @@ for m in stdio stdlib string math errno; do
     conf=$OUT/conf_$m.c
     {
         echo "/* conf_$m.c: the real <$(headers_for $m)>, then arnoldc's own prototypes */"
+        defines_for $m
         for h in $(headers_for $m); do echo "#include <$h>"; done
         echo "#include <stdarg.h>"
         for f in $funs; do echo "#undef $f"; done
-        map=$(opaque_map $m)
-        if [ -n "$map" ]; then
-            set -- $map
-            # typedef struct t_..4FILE t_..4FILE;  ->  typedef FILE t_..4FILE;
-            sed "s/^typedef struct \(t_[A-Za-z0-9_]*__${#1}$1\) \1;/typedef $2 \1; \/* opaque std record -> the real C type *\//" "$OUT/use_$m.gen.c"
-        else
-            cat "$OUT/use_$m.gen.c"
-        fi
+        # typedef struct t_..4FILE t_..4FILE;  ->  typedef FILE t_..4FILE;
+        map_records $m < "$OUT/use_$m.gen.c"
     } > "$conf"
-    if [ -n "$(opaque_map $m)" ] && ! grep -q "opaque std record" "$conf"; then
-        echo "test-headers: FAIL $m: no opaque record typedef to map in the generated C (table: $(opaque_map $m))"
+    missing=""
+    set -- $(opaque_map $m)
+    while [ $# -ge 3 ]; do
+        if [ "$3" != "opaque?" ] && ! grep -q "^typedef $(echo "$2" | tr '+' ' ') t_[A-Za-z0-9_]*__$(mangled_seg "$1"); /\* std record" "$conf"; then
+            missing="$missing $1"
+        fi
+        shift 3
+    done
+    if [ -n "$missing" ]; then
+        echo "test-headers: FAIL $m: no record typedef to map in the generated C for:$missing (table: $(opaque_map $m))"
         fail=1
         continue
     fi
@@ -164,6 +242,7 @@ for m in stdio stdlib string math errno; do
     if [ -n "$cons" ]; then
         cprog=$OUT/consts_$m.c
         {
+            defines_for $m
             for h in $(headers_for $m); do echo "#include <$h>"; done
             echo "#include <stdio.h>"
             echo "int main(void) {"

@@ -1,0 +1,10 @@
+// std/vec.set is checked like get; an empty vector has no index 0.
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE v: vec.Vec YOU SET US UP vec.init(8)
+HEY CHRISTMAS TREE x: i64 YOU SET US UP 1
+DO IT NOW vec.set(&v, 0, &x)
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: index out of bounds: index 0, length 0 (std/vec.arnoldc:

@@ -1,0 +1,47 @@
+// std/libc/posix used directly: clock_gettime on both clocks (the
+// timespec record maps to the real struct: tv_nsec in range), getpid,
+// access with F_OK on an existing and a missing path, unlink of a file
+// this test creates (and of a missing one: -1), and a manual
+// posix_spawnp + waitpid of `true` with environ (what std/os.run wraps).
+COME WITH ME IF YOU WANT TO LIVE "std/libc/posix"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+// ARGS: $TMP
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE ts: posix.timespec
+TRUST ME posix.clock_gettime(posix.CLOCK_REALTIME, &ts) == 0
+TRUST ME ts.tv_sec > 1700000000 KNOCK KNOCK ts.tv_nsec >= 0 KNOCK KNOCK ts.tv_nsec < 1000000000
+TRUST ME posix.clock_gettime(posix.CLOCK_MONOTONIC, &ts) == 0 KNOCK KNOCK ts.tv_nsec < 1000000000
+TRUST ME PUMPING IRON(posix.timespec) == 16
+TRUST ME posix.getpid() > 0
+TRUST ME posix.access("/", posix.F_OK) == 0
+TRUST ME posix.access("/no/such/path/for/arnoldc", posix.F_OK) == -1
+
+HEY CHRISTMAS TREE b: str.Builder
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b)
+DO IT NOW str.append(&b, args[1])
+DO IT NOW str.append(&b, "/victim.txt")
+HEY CHRISTMAS TREE path: *c_char YOU SET US UP str.to_c(str.to_str(&b))
+REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED path
+HEY CHRISTMAS TREE f: *stdio.FILE YOU SET US UP stdio.fopen(path, "w")
+TRUST ME f != @PLAIN ZERO
+DO IT NOW stdio.fclose(f)
+TRUST ME posix.access(path, posix.F_OK) == 0
+TRUST ME posix.unlink(path) == 0, "unlink the file"
+TRUST ME posix.unlink(path) == -1, "already gone"
+TRUST ME posix.access(path, posix.F_OK) == -1
+
+HEY CHRISTMAS TREE argv: [2]*c_char
+GET TO THE CHOPPER argv[0] HERE IS MY INVITATION str.to_c("true")
+REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED argv[0]
+HEY CHRISTMAS TREE pid: c_int
+TRUST ME posix.posix_spawnp(&pid, argv[0], @PLAIN ZERO, @PLAIN ZERO, &argv[0], posix.environ) == 0
+HEY CHRISTMAS TREE st: c_int YOU SET US UP -1
+TRUST ME posix.waitpid(pid, &st, 0) == pid
+TRUST ME st == 0, "true exits 0: status word 0"
+TALK TO THE HAND "posix ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: posix ok

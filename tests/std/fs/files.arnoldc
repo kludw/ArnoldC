@@ -1,0 +1,79 @@
+// std/fs writing in the test's own temp directory: write_all creates and
+// truncates, append creates and appends, exists for files / directories /
+// missing paths, remove (false for a missing file), bytes round-trip
+// exactly (NUL, CR, 0xff), write_all / append of []u8 (what read_all
+// returns, written back) and write_str / append_str of str, 300 000 bytes
+// in several blocks, failures (a missing directory, a NUL in the path) are
+// false, never a panic.
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+// ARGS: $TMP
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE dir: str YOU SET US UP args[1]
+TRUST ME fs.exists(dir), "the temp directory exists"
+HEY CHRISTMAS TREE p: str YOU SET US UP str.concat(dir, "/skynet.txt")
+HEY CHRISTMAS TREE data: []u8
+TRUST ME NOT TO BE fs.exists(p)
+TRUST ME NOT TO BE fs.remove(p), "removing a missing file fails"
+TRUST ME fs.write_str(p, "I'll be back\n")
+TRUST ME fs.exists(p)
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK str.eq(I'M A COP YOU IDIOT(str, data), "I'll be back\n")
+YOU'VE JUST BEEN ERASED data
+TRUST ME fs.write_str(p, "short"), "write_all truncates"
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK str.eq(I'M A COP YOU IDIOT(str, data), "short")
+YOU'VE JUST BEEN ERASED data
+TRUST ME fs.append_str(p, " and\r\n\0\xff")
+TRUST ME fs.append_str(p, "")
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK str.eq(I'M A COP YOU IDIOT(str, data), "short and\r\n\0\xff")
+YOU'VE JUST BEEN ERASED data
+TRUST ME fs.write_str(p, ""), "an empty write"
+TRUST ME fs.exists(p) KNOCK KNOCK fs.read_all(p, &data) KNOCK KNOCK data.len == 0
+TRUST ME fs.remove(p) KNOCK KNOCK NOT TO BE fs.exists(p)
+HEY CHRISTMAS TREE q: str YOU SET US UP str.concat(dir, "/appended.txt")
+TRUST ME fs.append_str(q, "first\n") KNOCK KNOCK fs.append_str(q, "second")
+HEY CHRISTMAS TREE ls: []str
+TRUST ME fs.lines(q, &ls) KNOCK KNOCK ls.len == 2 KNOCK KNOCK str.eq(ls[1], "second")
+DO IT NOW fs.free_lines(ls)
+TRUST ME fs.read_all(q, &data)
+TRUST ME fs.write_all(p, data) KNOCK KNOCK fs.append(p, data), "[]u8 back to a file"
+YOU'VE JUST BEEN ERASED data
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK str.eq(I'M A COP YOU IDIOT(str, data), "first\nsecondfirst\nsecond")
+YOU'VE JUST BEEN ERASED data
+HEY CHRISTMAS TREE none: []u8
+TRUST ME fs.append(p, none) KNOCK KNOCK fs.write_all(p, none) KNOCK KNOCK fs.read_all(p, &data) KNOCK KNOCK data.len == 0
+TRUST ME NOT TO BE fs.write_all("bad\0name", none)
+TRUST ME fs.remove(q)
+
+// a big file through a []u8
+HEY CHRISTMAS TREE big: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, 300000)
+TWO WEEKS i FROM 0 UNTIL big.len
+    GET TO THE CHOPPER big[i] HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, i % 251)
+CHILL
+TRUST ME fs.write_all(p, big)
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK data.len == 300000
+HEY CHRISTMAS TREE same: bool YOU SET US UP @NO PROBLEMO
+TWO WEEKS i FROM 0 UNTIL data.len
+    BECAUSE I'M GOING TO SAY PLEASE data[i] != big[i]
+        GET TO THE CHOPPER same HERE IS MY INVITATION @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TRUST ME same, "300000 bytes round-trip"
+YOU'VE JUST BEEN ERASED data
+YOU'VE JUST BEEN ERASED big
+TRUST ME fs.remove(p)
+
+HEY CHRISTMAS TREE nodir: str YOU SET US UP str.concat(dir, "/no/such/dir/file.txt")
+TRUST ME NOT TO BE fs.write_str(nodir, "x") KNOCK KNOCK NOT TO BE fs.append_str(nodir, "x")
+TRUST ME NOT TO BE fs.exists(nodir) KNOCK KNOCK NOT TO BE fs.remove(nodir)
+TRUST ME NOT TO BE fs.write_str("bad\0name", "x") KNOCK KNOCK NOT TO BE fs.exists("bad\0name") KNOCK KNOCK NOT TO BE fs.remove("bad\0name")
+TRUST ME NOT TO BE fs.write_str(dir, "x"), "a directory cannot be written as a file"
+TRUST ME fs.exists(dir), "and it is still there"
+DO IT NOW str.free_str(p)
+DO IT NOW str.free_str(q)
+DO IT NOW str.free_str(nodir)
+TALK TO THE HAND "fs ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: fs ok

@@ -1,0 +1,152 @@
+// std/vec - a growable array of fixed-size elements (ArnoldC 2 standard
+// library, M7 "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/vec"
+//   HEY CHRISTMAS TREE v: vec.Vec YOU SET US UP vec.init(PUMPING IRON(i64))
+//   REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(&v)
+//   HEY CHRISTMAS TREE x: i64 YOU SET US UP 800
+//   DO IT NOW vec.push(&v, &x)
+//   HEY CHRISTMAS TREE p: *i64 YOU SET US UP vec.get(&v, 0)   // *void converts back
+//   TALK TO THE HAND *p, " of ", v.len                        // 800 of 1
+//
+// ArnoldC has no generics: a Vec stores elements of `elem` bytes each and
+// copies them in and out by size; get returns the element's address as a
+// *void, which converts implicitly to the caller's *T.
+//
+// vec.Vec {data: *u8, len: usize, cap: usize, elem: usize}: read `len`
+// freely, treat the rest as private. @PLAIN ZERO is NOT a usable Vec (elem
+// 0): start from vec.init. A Vec owns its buffer until vec.free. Pointers
+// from get are valid until the next push / reserve / free, but may be
+// passed TO push and set (push(&v, vec.get(&v, 0)) copies element 0 even
+// when the push grows the buffer). Growth doubles (first capacity 8
+// elements), so n pushes cost O(n) in total.
+//
+// FUNCTIONS (docs/STD.md "std/vec")
+//   init(elem_size: usize) Vec          empty, no allocation; elem_size 0
+//                                       panics "vec.init: element size 0"
+//   push(v: *Vec, p: *const void)       append a copy of the elem bytes at
+//                                       p (which may point into v); O(1)
+//                                       amortised
+//   pop(v: *Vec, out: *void) bool       remove the last element, copying it
+//                                       to out (null: discard); false when
+//                                       empty. O(1)
+//   get(v: *Vec, i: usize) *void        address of element i; i >= len
+//                                       panics "index out of bounds: index
+//                                       I, length N" in EVERY build mode
+//   set(v: *Vec, i: usize, p: *const void)   overwrite element i (checked
+//                                       like get)
+//   len(v: *const Vec) usize
+//   clear(v: *Vec)                      length 0, capacity kept
+//   reserve(v: *Vec, n: usize)          capacity for at least n elements in
+//                                       total (an exact allocation, no
+//                                       doubling); a size overflow panics
+//                                       "out of memory"
+//   free(v: *Vec)                       release the buffer; *v is empty
+//                                       (same elem) and reusable
+
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+I'M A CYBERNETIC ORGANISM Vec
+    HEY CHRISTMAS TREE data: *u8
+    HEY CHRISTMAS TREE len: usize
+    HEY CHRISTMAS TREE cap: usize
+    HEY CHRISTMAS TREE elem: usize
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY init(elem_size: usize) GIVE THESE PEOPLE AIR Vec
+    BECAUSE I'M GOING TO SAY PLEASE elem_size == 0
+        WHAT THE FUCK DID I DO WRONG "vec.init: element size 0"
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK Vec{elem: elem_size}
+HASTA LA VISTA, BABY
+
+// the panic of an out-of-range index, with the slice-index text
+LISTEN TO ME VERY CAREFULLY _out_of_range(i: usize, n: usize)
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    DO IT NOW str.append(&b, "index out of bounds: index ")
+    DO IT NOW str.append_int(&b, I'M A COP YOU IDIOT(i64, i))
+    DO IT NOW str.append(&b, ", length ")
+    DO IT NOW str.append_int(&b, I'M A COP YOU IDIOT(i64, n))
+    WHAT THE FUCK DID I DO WRONG str.to_str(&b)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY reserve(v: *Vec, n: usize)
+    BECAUSE I'M GOING TO SAY PLEASE n <= v.cap
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE v.elem == 0
+        WHAT THE FUCK DID I DO WRONG "vec: element size 0 (use vec.init)"
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE n > @max(usize) / v.elem
+        WHAT THE FUCK DID I DO WRONG "out of memory"
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER v.data HERE IS MY INVITATION I'M A COP YOU IDIOT(*u8, mem.resize(v.data, v.cap * v.elem, n * v.elem))
+    GET TO THE CHOPPER v.cap HERE IS MY INVITATION n
+HASTA LA VISTA, BABY
+
+// the offset of p inside [base, base + size), or -1 (compared as addresses,
+// so unrelated pointers are fine)
+LISTEN TO ME VERY CAREFULLY _offset_in(base: *const u8, size: usize, p: *const void) GIVE THESE PEOPLE AIR isize
+    HEY CHRISTMAS TREE lo: usize YOU SET US UP I'M A COP YOU IDIOT(usize, base)
+    HEY CHRISTMAS TREE at: usize YOU SET US UP I'M A COP YOU IDIOT(usize, p)
+    BECAUSE I'M GOING TO SAY PLEASE base != @PLAIN ZERO KNOCK KNOCK at >= lo KNOCK KNOCK at - lo < size
+        I'LL BE BACK I'M A COP YOU IDIOT(isize, at - lo)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY push(v: *Vec, p: *const void)
+    HEY CHRISTMAS TREE src: *const void YOU SET US UP p
+    BECAUSE I'M GOING TO SAY PLEASE v.len == v.cap
+        HEY CHRISTMAS TREE c: usize YOU SET US UP v.cap * 2
+        BECAUSE I'M GOING TO SAY PLEASE c < 8
+            GET TO THE CHOPPER c HERE IS MY INVITATION 8
+        YOU HAVE NO RESPECT FOR LOGIC
+        // p may point into v itself (push(&v, get(&v, i))): growing moves
+        // the buffer, so find the element again in the new one
+        HEY CHRISTMAS TREE at: isize YOU SET US UP _offset_in(v.data, v.cap * v.elem, p)
+        DO IT NOW reserve(v, c)
+        BECAUSE I'M GOING TO SAY PLEASE at >= 0
+            GET TO THE CHOPPER src HERE IS MY INVITATION v.data + I'M A COP YOU IDIOT(usize, at)
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW mem.move(v.data + v.len * v.elem, src, v.elem)
+    IT'S TURBO TIME v.len
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pop(v: *Vec, out: *void) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE v.len == 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HE'LL LIVE v.len
+    BECAUSE I'M GOING TO SAY PLEASE out != @PLAIN ZERO
+        DO IT NOW mem.copy(out, v.data + v.len * v.elem, v.elem)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY get(v: *Vec, i: usize) GIVE THESE PEOPLE AIR *void
+    BECAUSE I'M GOING TO SAY PLEASE i >= v.len
+        DO IT NOW _out_of_range(i, v.len)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK v.data + i * v.elem
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY set(v: *Vec, i: usize, p: *const void)
+    // move: p may be an element of v itself (even element i)
+    DO IT NOW mem.move(get(v, i), p, v.elem)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY len(v: *const Vec) GIVE THESE PEOPLE AIR usize
+    I'LL BE BACK v.len
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY clear(v: *Vec)
+    GET TO THE CHOPPER v.len HERE IS MY INVITATION 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free(v: *Vec)
+    DO IT NOW mem.free(v.data)
+    GET TO THE CHOPPER OPEN YOUR MIND v HERE IS MY INVITATION Vec{elem: v.elem}
+HASTA LA VISTA, BABY

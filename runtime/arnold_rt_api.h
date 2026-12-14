@@ -87,7 +87,7 @@
 #include <stdbool.h>
 #include <stdarg.h>
 
-#define AR_RT_API_VERSION 6 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
+#define AR_RT_API_VERSION 7 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
                                3 (M3): ar_f2i_<t>_f32/_f64, float compare and bits
                                helpers, ar_fmod_*, float printing, ar_exit;
                                4 (M4): ar_str / ar_str_slice, ar_args, ar_write_ptr,
@@ -100,7 +100,10 @@
                                ar_alloc / _s / _u take the alignment;
                                6 (M6): ar_errno_get / ar_errno_set; AR_EXPORT marks
                                @export functions; the runtime also ships as the
-                               static archive libarnold_rt.a (rtcache.h) */
+                               static archive libarnold_rt.a (rtcache.h);
+                               7 (M7): ar_panic_str (run-time str messages of the
+                               panic statement and of a failed TRUST ME), and
+                               ar_args_ptr / ar_args_len (std/os.args) */
 
 /* ---- attribute macros ------------------------------------------------------ *
  * M5: generated record types use AR_PACKED and AR_ALIGNED(n) (`struct
@@ -203,6 +206,22 @@ enum {
  * dereference", and unbounded recursion still says "stack overflow". */
 
 AR_NORETURN void ar_panic(int kind, const char *file, int line, int col, const char *msg);
+/* M7 (API 7): a panic whose message is a run-time `str` (len bytes from
+ * msg, NOT NUL-terminated, embedded NULs written as they are; msg may be
+ * NULL when len is 0), after an optional NUL-terminated detail:
+ *   WHAT THE FUCK DID I DO WRONG: [<kind text>: ][<detail>: ]<msg> (<pos>)
+ * where the kind text is omitted for AR_PANIC_EXPLICIT. So the panic
+ * statement `WHAT THE FUCK DID I DO WRONG m` is ar_panic_str(AR_PANIC_EXPLICIT,
+ * ..., NULL, m.ptr, m.len) -> "WHAT THE FUCK DID I DO WRONG: <m> (f:l:c)",
+ * and a failed `TRUST ME c, m` is ar_panic_str(AR_PANIC_ASSERT, ...,
+ * "<condition text>", m.ptr, m.len) -> "WHAT THE FUCK DID I DO WRONG:
+ * assertion failed: <condition text>: <m> (f:l:c)". Without a message the
+ * generated code calls ar_panic (AR_PANIC_EXPLICIT, NULL -> "panic";
+ * AR_PANIC_ASSERT, "<condition text>" -> "assertion failed: <text>").
+ * Flushes stdout, never runs pending defers, exits 1 (ARNOLDC_PANIC=abort:
+ * abort()). */
+AR_NORETURN void ar_panic_str(int kind, const char *file, int line, int col, const char *detail, const uint8_t *msg,
+                              size_t len);
 /* M4: "index out of bounds: index I, length N"; i is the index's value as a
  * uint64_t, i_signed says whether it is an int64_t (so -1 prints "-1"). */
 AR_NORETURN void ar_panic_index(uint64_t i, int i_signed, size_t len, const char *file, int line, int col);
@@ -233,6 +252,14 @@ void ar_rt_init(int argc, char **argv);
  * ar_rt_init (an empty slice if argc <= 0); every call returns the same
  * slice; the memory lives for the whole process. */
 ar_str_slice ar_args(void);
+/* M7 (API 7): the same slice as two extern-friendly calls, for std/os.args
+ * (an extern cannot return a slice by value, E0615): ar_args().ptr and
+ * ar_args().len. Both are NULL / 0 until ar_rt_init ran, i.e. in an object
+ * built with -c whose host never calls ar_rt_init (no generated C main). The
+ * std binding spells them `ar_args_ptr() GIVE THESE PEOPLE AIR *str` and
+ * `ar_args_len() GIVE THESE PEOPLE AIR c_size` (C: ar_str * / size_t). */
+ar_str *ar_args_ptr(void);
+size_t ar_args_len(void);
 
 /* Printing to stdout (shares stdio's stdout buffer with printf). Shorthands
  * for ar_write_*(AR_STREAM_STDOUT, ...). */

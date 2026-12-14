@@ -535,6 +535,22 @@ static void q_stmt(Sema *s, Stmt *st) {
     case STMT_FREE:
         q_expr(s, st->free_.target);
         break;
+    /* M7 */
+    case STMT_DEFER:
+        q_stmt(s, st->defer.body); /* one simple statement: never nests */
+        break;
+    case STMT_ASSERT:
+        q_expr(s, st->assert_.cond);
+        q_expr(s, st->assert_.msg);
+        break;
+    case STMT_PANIC:
+        q_expr(s, st->panic.msg);
+        break;
+    case STMT_FOR_IN:
+        q_type(s, st->for_in.type);
+        q_expr(s, st->for_in.source);
+        q_block(s, &st->for_in.body);
+        break;
     default:
         break;
     }
@@ -594,6 +610,10 @@ void sema_qualify_program(Sema *s) {
             else q_type(s, d->var.type);
         }
         for (j = 0; j < vec_len(m->decls); j++) q_func(s, &m->decls[j]->func);
+        for (j = 0; j < vec_len(m->static_asserts); j++) { /* M7: `TRUST ME q.K ...` */
+            q_expr(s, m->static_asserts[j]->assert_.cond);
+            q_expr(s, m->static_asserts[j]->assert_.msg);
+        }
     }
     s->qualified = true;
     sema_set_module(s, p->root);

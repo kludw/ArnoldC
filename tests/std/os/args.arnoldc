@@ -1,0 +1,25 @@
+// std/os.args() is exactly IT'S SHOWTIME's `args: []str` (the same slice:
+// same pointer, same length), arguments with blanks-free UTF-8 and empty
+// strings arrive as given.
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+// ARGS: I'll be back Grüße --flag=1
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE a: []str YOU SET US UP os.args()
+TRUST ME a.len == args.len KNOCK KNOCK a.ptr == args.ptr
+TRUST ME a.len == 6
+TRUST ME a[0].len > 0 KNOCK KNOCK str.eq(a[0], args[0]), "args()[0] is the program path"
+TWO WEEKS i FROM 1 UNTIL a.len
+    TALK TO THE HAND i, ": ", a[i]
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1: I'll
+// 2: be
+// 3: back
+// 4: Grüße
+// 5: --flag=1
+// EXPECT-STDOUT-END

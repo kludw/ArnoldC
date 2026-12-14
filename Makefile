@@ -391,5 +391,7 @@ test-asan-programs: $(BIN) $(RUNNER)
 
 # M6: the ffi / ABI / header-conformance targets live in their own file (P4).
 include mk/m6-tests.mk
+# M7: gen-defer, test-clones and the std targets (P4 owns mk/m7-tests.mk).
+include mk/m7-tests.mk
 
 -include $(DEPS) $(GEN_EXPR).d $(GEN_LAYOUT).d

@@ -1,6 +1,8 @@
-// The standard library beyond std/libc (io, str, mem, math, os, fs, vec,
-// map, arena) is planned for M7: importing one is E0199 naming the
-// milestone, not "module not found"; a misspelt std module is still E0600.
+// M6 reported E0199 ("milestone M7") for the then-planned standard
+// library beyond std/libc. M7 ships io, str, mem, math, os, fs, vec, map and
+// arena embedded in the compiler, so these imports now load (with or
+// without the extension, under a qualifier of their own); a misspelt std
+// module is still E0600 "module not found".
 COME WITH ME IF YOU WANT TO LIVE "std/io"
 COME WITH ME IF YOU WANT TO LIVE "std/str.arnoldc" AS s
 COME WITH ME IF YOU WANT TO LIVE "std/arena"
@@ -8,8 +10,5 @@ COME WITH ME IF YOU WANT TO LIVE "std/libc/stdoi"
 
 IT'S SHOWTIME
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @4:34 "milestone M7"
-// EXPECT-ERROR E0199 @5:34
-// EXPECT-ERROR E0199 @6:34
-// EXPECT-ERROR E0600 @7:34
+// EXPECT-ERROR E0600 @9:34 "module `std/libc/stdoi` not found"
 // FLAGS: --error-limit=0

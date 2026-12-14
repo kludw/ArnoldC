@@ -1,0 +1,21 @@
+(module "defer_nested.arnoldc"
+  (main @4:1
+    (defer @5:1 (print @5:40 (string "main end")))
+    (call-stmt @6:1 (call paren (name f) (int 2)))
+    (print @7:1 (string "after f")))
+  (func @10:1 f (params (n (type i32))) compact
+    (defer @11:5 (print @11:44 (string "f end")))
+    (for @12:5 i (from (int 0)) (until (name n))
+      (defer @13:9 (print @13:48 (string "iteration ") (name i)))
+      (if @14:9 (binary eq (name i) (int 0))
+        (then
+          (defer @15:13 (print @15:52 (string "then")))
+          (print @16:13 (string "in then")))
+        (else @17:9
+          (defer @18:13 (print @18:52 (string "else")))
+          (switch @19:13 (name i)
+            (case @20:13 (int 1)
+              (defer @21:17 (print @21:56 (string "case 1")))
+              (print @22:17 (string "in case")))
+            (default @23:13
+              (print @24:17 (string "other")))))))))

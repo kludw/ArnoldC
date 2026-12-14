@@ -1,8 +1,10 @@
-// for-in loops (TWO WEEKS x IN xs, TWO WEEKS i, x IN xs) come with arrays and
-// slices in a later milestone: E0199 "not supported yet".
+// for-in loops (TWO WEEKS x IN xs, TWO WEEKS i, x IN xs) were E0199 "not
+// supported yet" through M6. Since M7 they parse, and iterating an integer
+// is E0347 (an array, a pointer to an array, a slice or a str is needed;
+// count with TWO WEEKS i FROM 0 UNTIL n). The file keeps its M3 name.
 IT'S SHOWTIME
 HEY CHRISTMAS TREE xs: i32
 TWO WEEKS x IN xs
 CHILL
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @5
+// EXPECT-ERROR E0347 @7

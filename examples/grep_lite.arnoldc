@@ -1,0 +1,191 @@
+// grep_lite - print the lines that contain a fixed string, like `grep -F`
+// (an M7 exit-criterion clone over std/io, std/fs and std/str; `make
+// test-clones` compares it byte for byte with the system `grep -F` under
+// LC_ALL=C on tests/clones/data).
+//
+//   arnoldc run examples/grep_lite.arnoldc -- [-ivnc] PATTERN [FILE...]
+//
+//   -i  ignore ASCII case        -v  select the lines that do NOT match
+//   -n  prefix the line number   -c  print only the count of selected lines
+//
+// Flags may be combined (-in) and end at "--" or at the first argument
+// that is not a flag (that one is PATTERN; "" matches every line). Without
+// FILE, or for "-", stdin is searched (named "(standard input)"). Lines end
+// at "\n"; a last line without one is still a line and is printed with a
+// "\n" added; "\r" is an ordinary byte. With several files every output
+// line starts with "NAME:" (and -c prints "NAME:COUNT" per file). Exit
+// status: 0 when a line was selected, 1 when none was, 2 on a usage error
+// or an unreadable file or stdin (reported on stderr; the other files are
+// still searched; an error makes it 2 even when a line was selected).
+// PATTERN may hold several fixed strings separated by "\n", as for grep
+// -F: a line is selected when it contains ANY of them (with -v: none). An
+// empty one - also from a leading, doubled or final "\n" - matches every
+// line, as POSIX and GNU grep say (macOS's ugrep-based grep drops a final
+// empty one, so the clone test only uses non-empty parts). Unlike grep, every file is text (grep prints "Binary file ...
+// matches" for files with NUL bytes, so the clone test leaves those out).
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+// ARGS: -n back
+// STDIN: I'll be back.
+// STDIN: Get to the chopper!
+// STDIN-NO-EOL: Hasta la vista, baby: I'LL BE BACK
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 1:I'll be back.
+
+I'M A CYBERNETIC ORGANISM Opts
+    HEY CHRISTMAS TREE ignore_case: bool
+    HEY CHRISTMAS TREE invert: bool
+    HEY CHRISTMAS TREE numbers: bool
+    HEY CHRISTMAS TREE count: bool
+    HEY CHRISTMAS TREE prefix: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY fold(c: u8) GIVE THESE PEOPLE AIR u8
+    BECAUSE I'M GOING TO SAY PLEASE c >= 'A' KNOCK KNOCK c <= 'Z'
+        I'LL BE BACK c + 32
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK c
+HASTA LA VISTA, BABY
+
+// does line contain pat, comparing ASCII letters case-insensitively?
+LISTEN TO ME VERY CAREFULLY contains_folded(line: str, pat: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE pat.len > line.len
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS start: usize FROM 0 UNTIL line.len - pat.len + 1
+        HEY CHRISTMAS TREE k: usize YOU SET US UP 0
+        STICK AROUND k < pat.len KNOCK KNOCK fold(line[start + k]) == fold(pat[k])
+            IT'S TURBO TIME k
+        CHILL
+        BECAUSE I'M GOING TO SAY PLEASE k == pat.len
+            I'LL BE BACK @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// does line contain any of the patterns?
+LISTEN TO ME VERY CAREFULLY matches(line: str, pats: []str, o: *const Opts) GIVE THESE PEOPLE AIR bool
+    TWO WEEKS pat IN pats
+        BECAUSE I'M GOING TO SAY PLEASE o.ignore_case
+            BECAUSE I'M GOING TO SAY PLEASE contains_folded(line, pat)
+                I'LL BE BACK @NO PROBLEMO
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.contains(line, pat)
+            I'LL BE BACK @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// search one buffer; the number of selected lines
+LISTEN TO ME VERY CAREFULLY search(text: str, label: str, pats: []str, o: *const Opts) GIVE THESE PEOPLE AIR u64
+    HEY CHRISTMAS TREE selected: u64 YOU SET US UP 0
+    HEY CHRISTMAS TREE lineno: u64 YOU SET US UP 0
+    HEY CHRISTMAS TREE at: usize YOU SET US UP 0
+    STICK AROUND at < text.len
+        HEY CHRISTMAS TREE nl: isize YOU SET US UP str.find_byte(text[at:], '\n')
+        HEY CHRISTMAS TREE end: usize YOU SET US UP IF IT BLEEDS nl < 0 WE CAN KILL IT text.len BULLSHIT at + I'M A COP YOU IDIOT(usize, nl)
+        HEY CHRISTMAS TREE line: str YOU SET US UP text[at:end]
+        GET TO THE CHOPPER at HERE IS MY INVITATION end + 1
+        IT'S TURBO TIME lineno
+        BECAUSE I'M GOING TO SAY PLEASE matches(line, pats, o) == o.invert
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME selected
+        BECAUSE I'M GOING TO SAY PLEASE o.count
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE o.prefix
+            WHISPER TO THE HAND label, ":"
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE o.numbers
+            WHISPER TO THE HAND lineno, ":"
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW io.writeln(line)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE o.count
+        BECAUSE I'M GOING TO SAY PLEASE o.prefix
+            WHISPER TO THE HAND label, ":"
+        YOU HAVE NO RESPECT FOR LOGIC
+        TALK TO THE HAND selected
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK selected
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY usage() GIVE THESE PEOPLE AIR i32
+    DO IT NOW io.ewriteln("usage: grep_lite [-ivnc] PATTERN [FILE...]")
+    I'LL BE BACK 2
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+GIVE THESE PEOPLE AIR i32
+HEY CHRISTMAS TREE o: Opts
+HEY CHRISTMAS TREE first: usize YOU SET US UP 1
+STICK AROUND first < args.len KNOCK KNOCK args[first].len > 1 KNOCK KNOCK args[first][0] == '-'
+    HEY CHRISTMAS TREE flag: str YOU SET US UP args[first]
+    IT'S TURBO TIME first
+    BECAUSE I'M GOING TO SAY PLEASE str.eq(flag, "--")
+        GET OUT
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS ch IN flag[1:]
+        WHO IS YOUR DADDY AND WHAT DOES HE DO ch
+        MY DADDY IS 'i'
+            GET TO THE CHOPPER o.ignore_case HERE IS MY INVITATION @NO PROBLEMO
+        MY DADDY IS 'v'
+            GET TO THE CHOPPER o.invert HERE IS MY INVITATION @NO PROBLEMO
+        MY DADDY IS 'n'
+            GET TO THE CHOPPER o.numbers HERE IS MY INVITATION @NO PROBLEMO
+        MY DADDY IS 'c'
+            GET TO THE CHOPPER o.count HERE IS MY INVITATION @NO PROBLEMO
+        YOU LACK DISCIPLINE
+            I'LL BE BACK usage()
+        STOP WHINING
+    CHILL
+CHILL
+BECAUSE I'M GOING TO SAY PLEASE first >= args.len
+    I'LL BE BACK usage()
+YOU HAVE NO RESPECT FOR LOGIC
+// the fixed strings of PATTERN, one per "\n"-separated part
+HEY CHRISTMAS TREE pats: []str YOU SET US UP str.split(args[first], "\n")
+REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED pats
+HEY CHRISTMAS TREE files: []str YOU SET US UP args[first + 1:]
+GET TO THE CHOPPER o.prefix HERE IS MY INVITATION files.len > 1
+HEY CHRISTMAS TREE stdin_only: [1]str YOU SET US UP {"-"}
+BECAUSE I'M GOING TO SAY PLEASE files.len == 0
+    GET TO THE CHOPPER files HERE IS MY INVITATION stdin_only
+YOU HAVE NO RESPECT FOR LOGIC
+
+HEY CHRISTMAS TREE total: u64 YOU SET US UP 0
+HEY CHRISTMAS TREE failed: bool YOU SET US UP @I LIED
+TWO WEEKS name IN files
+    HEY CHRISTMAS TREE data: []u8
+    HEY CHRISTMAS TREE label: str YOU SET US UP name
+    HEY CHRISTMAS TREE ok: bool
+    BECAUSE I'M GOING TO SAY PLEASE str.eq(name, "-")
+        GET TO THE CHOPPER ok HERE IS MY INVITATION io.read_all_into(&data)
+        GET TO THE CHOPPER label HERE IS MY INVITATION "(standard input)"
+    BULLSHIT
+        GET TO THE CHOPPER ok HERE IS MY INVITATION fs.read_all(name, &data)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
+        HEY CHRISTMAS TREE why: str YOU SET US UP str.from_c(string.strerror(errno.get()))
+        DO IT NOW io.ewrite("grep_lite: ")
+        DO IT NOW io.ewrite(label)
+        DO IT NOW io.ewrite(": ")
+        DO IT NOW io.ewriteln(why)
+        GET TO THE CHOPPER failed HERE IS MY INVITATION @NO PROBLEMO
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
+    GET TO THE CHOPPER total GET UP search(I'M A COP YOU IDIOT(str, data), label, pats, &o)
+CHILL
+BECAUSE I'M GOING TO SAY PLEASE failed
+    I'LL BE BACK 2
+YOU HAVE NO RESPECT FOR LOGIC
+I'LL BE BACK IF IT BLEEDS total > 0 WE CAN KILL IT 0 BULLSHIT 1
+YOU HAVE BEEN TERMINATED

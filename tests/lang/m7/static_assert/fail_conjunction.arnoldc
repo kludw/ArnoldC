@@ -1,0 +1,21 @@
+// A false static assertion whose condition is a conjunction or disjunction
+// of comparisons is E0418 like a single comparison; its notes show the
+// operands of exactly the comparisons that make it fail (here only
+// `PUMPING IRON(Wire) == 16`: the offset check holds) - see
+// tests/unit/test_sema_m7.c for the note texts.
+I'M A CYBERNETIC ORGANISM Wire
+    HEY CHRISTMAS TREE tag: u32
+    HEY CHRISTMAS TREE flags: u16
+    HEY CHRISTMAS TREE size: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+ICE TO SEE YOU VERSION: i32 YOU SET US UP 3
+
+TRUST ME PUMPING IRON(Wire) == 16 KNOCK KNOCK @offset_of(Wire, size) == 8, "wire layout"
+TRUST ME VERSION == 1 CONSIDER THAT A DIVORCE VERSION == 2
+
+IT'S SHOWTIME
+TALK TO THE HAND "never built"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0418 @14 "PUMPING IRON(Wire) == 16 KNOCK KNOCK @offset_of(Wire, size) == 8: wire layout"
+// EXPECT-ERROR E0418 @15 "VERSION == 1 CONSIDER THAT A DIVORCE VERSION == 2"

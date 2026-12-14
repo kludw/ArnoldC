@@ -15,6 +15,8 @@
  *                              W0507, per function right after its body (so
  *                              its diagnostics follow the body's own)
  *   4. t1 load (flow.c)        --std=t1 without errors: the 1.x verdict
+ * M7: pass 1x (consteval.c) checks the top-level TRUST ME assertions after
+ * 1e, before the bodies.
  * M6 (sema.h "M6 PASSES"): sema_check_program runs these over a whole
  * program: 0 imports (module.c), 1a collect every module, 1q qualified
  * names (module.c), 1b ONE graph for the program, 1c / 1e signatures,
@@ -133,6 +135,8 @@ bool sema_check_program(Compiler *c, AstProgram *p) {
     /* 1c / 1e: signatures (M4: after the constants), externs, exports */
     sema_build_sigs(&s);
     if (!sema_stop(&s)) sema_check_ffi(&s);
+    /* 1x (M7): static assertions, after every layout and constant */
+    if (!sema_stop(&s)) sema_check_static_asserts(&s);
     /* 2 / 3: bodies and flow, in AstProgram.funcs order */
     for (i = 0; i < vec_len(p->funcs) && !sema_stop(&s); i++) {
         Decl *d = p->funcs[i];

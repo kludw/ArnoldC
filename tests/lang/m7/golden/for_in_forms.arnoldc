@@ -1,0 +1,68 @@
+// AST golden (M7): every for-in header form - `x IN xs`, `i, x IN xs`,
+// `x: T IN xs`, `&x IN xs`, `i, SARAH CONNOR x IN xs`, `SARAH CONNOR x:
+// *const T IN xs` and `i, &x: *T IN xs` - over an array, a slice, a str and
+// a *[N]T, and a LET'S PARTY label naming a for-in loop for a labelled
+// continue from a nested one.
+HEY CHRISTMAS TREE g: [3]i32 YOU SET US UP {1, 2, 3}
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP g[0:]
+TWO WEEKS x IN g
+    TALK TO THE HAND x
+CHILL
+TWO WEEKS i, x IN s
+    TALK TO THE HAND i, ":", x
+CHILL
+TWO WEEKS x: i64 IN s
+    TALK TO THE HAND x GET UP 100
+CHILL
+TWO WEEKS &x IN g
+    GET TO THE CHOPPER *x YOU'RE FIRED 2
+CHILL
+TWO WEEKS i, SARAH CONNOR x IN s
+    TALK TO THE HAND i, "=", *x
+CHILL
+TWO WEEKS SARAH CONNOR x: *const i32 IN s
+    TALK TO THE HAND *x
+CHILL
+TWO WEEKS i, &x: *i32 IN g
+    TALK TO THE HAND i, " ", *x
+CHILL
+TWO WEEKS c IN "ab"
+    TALK TO THE HAND c
+CHILL
+HEY CHRISTMAS TREE p: *[3]i32 YOU SET US UP &g
+LET'S PARTY outer
+TWO WEEKS i, x IN p
+    TWO WEEKS y IN g
+        BECAUSE I'M GOING TO SAY PLEASE y == 4
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+        YOU HAVE NO RESPECT FOR LOGIC
+        TALK TO THE HAND i, " ", y, " ", x
+    CHILL
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 1
+// 2
+// 3
+// 0:1
+// 1:2
+// 2:3
+// 101
+// 102
+// 103
+// 0=2
+// 1=4
+// 2=6
+// 2
+// 4
+// 6
+// 0 2
+// 1 4
+// 2 6
+// 97
+// 98
+// 0 2 2
+// 1 2 4
+// 2 2 6
+// EXPECT-STDOUT-END

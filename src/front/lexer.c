@@ -145,7 +145,12 @@ enum {
     KW_NWORDS_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I = 10,
     KW_NWORDS_IM_A_FRIEND_OF_SARAH_CONNOR = 6,
     /* M6 */
-    KW_NWORDS_COME_WITH_ME_IF_YOU_WANT_TO_LIVE = 8
+    KW_NWORDS_COME_WITH_ME_IF_YOU_WANT_TO_LIVE = 8,
+    /* M7 */
+    KW_NWORDS_TRUST_ME = 2,
+    KW_NWORDS_STAY_HERE = 2,
+    KW_NWORDS_SEE_YOU_AT_THE_PARTY = 5,
+    KW_NWORDS_REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST = 8
 };
 
 static const KeywordInfo keyword_table[] = {
@@ -458,48 +463,6 @@ static void apostrophe_typo_help(Lexer *lx, Diagnostic *d, uint32_t start, StrId
     if (p) diag_help(&lx->c->diag, d, "did you mean `%s`?", p);
 }
 
-/* M6: the defer statement of M7 (`REMEMBER WHEN I SAID I'D KILL YOU LAST`,
- * §8) is not a phrase yet (keywords.def adds phrases in their milestone),
- * so its apostrophe word I'D would be a plain E0006. When that word sits in
- * the whole phrase at the start of its line, the default dialect reports
- * E0199 "not supported yet" over the phrase instead (one error for the
- * line: the token stays TK_ERROR and the parser skips the line silently).
- * Returns true when it reported. */
-#define LATER_DEFER_PHRASE "REMEMBER WHEN I SAID I'D KILL YOU LAST"
-static bool later_defer_word(Lexer *lx, uint32_t start) {
-    static const char phrase[] = LATER_DEFER_PHRASE;
-    const char *text = lx->src->text, *ph = phrase;
-    uint32_t q = start, lo, end = (uint32_t)lx->src->len, word_at = UINT32_MAX;
-    Diagnostic *d;
-    if (compiler_dialect(lx->c).t1) return false;
-    /* the phrase starts its line: look back at most LEX_TYPO_WINDOW bytes
-     * (a pathological line of apostrophe words stays linear) */
-    while (q > 0 && text[q - 1] != '\n') {
-        if (start - q >= LEX_TYPO_WINDOW) return false;
-        q--;
-    }
-    while (q < end && is_hspace(at(lx, q))) q++;
-    lo = q;
-    while (*ph) {
-        if (*ph == ' ') {
-            if (q >= end || !is_hspace(at(lx, q))) return false;
-            while (q < end && is_hspace(at(lx, q))) q++;
-            ph++;
-            continue;
-        }
-        if (ph == phrase + 21) word_at = q; /* the I'D */
-        if (q >= end || text[q] != *ph) return false;
-        q++;
-        ph++;
-    }
-    if ((q < end && !is_space(at(lx, q))) || word_at != start) return false;
-    d = diag_report(&lx->c->diag, DIAG_E0199, sp(lx, lo, q),
-                    "defer statements (`" LATER_DEFER_PHRASE "`) are not supported yet in this milestone");
-    diag_primary_label(&lx->c->diag, d, "not supported yet (planned for M7)");
-    diag_help(&lx->c->diag, d, "until M7, release resources explicitly before each exit of the function");
-    return true;
-}
-
 /* SHUT UP (§4.1): the token carries the rest of the line as its comment
  * text (leading and trailing blanks removed, no '\n'), and the lexer skips
  * it, so comment text is never tokenised. tok->span stays the phrase. */
@@ -663,7 +626,6 @@ static Token lex_word(Lexer *lx) {
                 StrId w = lx_intern(lx, start, first_end);
                 Diagnostic *d;
                 tok = make_tok(TK_ERROR, sp(lx, start, first_end));
-                if (later_defer_word(lx, start)) return tok; /* M6: E0199 instead */
                 d = diag_report(&lx->c->diag, DIAG_E0006, sp(lx, i, i + 1), "unexpected character `'` in `%s`", w);
                 diag_primary_label(&lx->c->diag, d, "apostrophes only appear inside keyword phrases");
                 apostrophe_typo_help(lx, d, start, w);

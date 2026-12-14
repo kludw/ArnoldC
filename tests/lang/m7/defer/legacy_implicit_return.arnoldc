@@ -1,0 +1,29 @@
+// A legacy (untyped) method that falls off its end still returns 1 (the
+// JVM quirk, W0502), after running its defers; an early return of a value
+// runs them too.
+LISTEN TO ME VERY CAREFULLY legacy
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE early
+GIVE THESE PEOPLE AIR
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  legacy defer"
+    BECAUSE I'M GOING TO SAY PLEASE early
+        I'LL BE BACK 7
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r
+GET YOUR ASS TO MARS r
+DO IT NOW legacy 0
+TALK TO THE HAND "fell off the end: ", r
+GET YOUR ASS TO MARS r
+DO IT NOW legacy 1
+TALK TO THE HAND "returned early: ", r
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0502
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//   legacy defer
+// fell off the end: 1
+//   legacy defer
+// returned early: 7
+// EXPECT-STDOUT-END

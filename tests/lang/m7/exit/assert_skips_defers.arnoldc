@@ -1,0 +1,25 @@
+// A failed TRUST ME panics like the panic statement - stdout flushed,
+// status 1, pending defers skipped - and its message quotes the condition
+// as written, then the message (decision (c)).
+// MODE O0: -O0 --checked
+// MODE O2: -O2 --unchecked
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main"
+TWO WEEKS i: usize FROM 0 UNTIL 3
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "loop defer ", i
+    TALK TO THE HAND "checking ", i
+    TRUST ME i GET UP args.len YOU HIT LIKE A VEGETARIAN 3, "too many targets"
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// checking 0
+// loop defer 0
+// checking 1
+// loop defer 1
+// checking 2
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: i GET UP args.len YOU HIT LIKE A VEGETARIAN 3: too many targets (
+// EXPECT-STDERR-CONTAINS: assert_skips_defers.arnoldc:12:14)

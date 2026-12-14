@@ -1,0 +1,23 @@
+// TRUST ME is not a --checked check: it fails the same way at -O2
+// --unchecked, and its side effects happened once before the failure.
+// MODE O0: -O0 --checked
+// MODE O2: -O2 --unchecked
+HEY CHRISTMAS TREE hits: i32 YOU SET US UP 0
+
+LISTEN TO ME VERY CAREFULLY hit() GIVE THESE PEOPLE AIR i32
+    IT'S TURBO TIME hits
+    I'LL BE BACK hits
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TRUST ME hit() == 1
+TRUST ME hit() == 2
+TALK TO THE HAND "hits ", hits
+TRUST ME hit() == 2, "third hit"
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: hits 2
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: hit() == 2: third hit (
+// EXPECT-STDERR-CONTAINS: fails_at_O2.arnoldc:16:10)

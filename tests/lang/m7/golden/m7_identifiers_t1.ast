@@ -1,0 +1,13 @@
+(module "m7_identifiers_t1.arnoldc"
+  (main @6:1
+    (decl @7:1 TRUST (int 1))
+    (decl @9:1 STAY (int 2))
+    (decl @11:1 HERE (int 3))
+    (decl @13:1 SEE (int 4))
+    (decl @15:1 IN (int 5))
+    (assign @17:1 chain (name STAY) (chain (name TRUST) (add (name HERE)) (add (name SEE))))
+    (call-stmt @22:1 (target (name IN)) (call legacy (name ME) (name TRUST) (name STAY)))
+    (print @24:1 (name STAY))
+    (print @25:1 (name IN)))
+  (func @28:1 ME (params SEE HERE) (returns) legacy
+    (return @32:1 (name SEE))))

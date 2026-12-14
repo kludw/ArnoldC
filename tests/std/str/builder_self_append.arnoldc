@@ -1,0 +1,40 @@
+// std/str: Builder.append of a view of the builder itself. When the append
+// has to grow the buffer (here at 16 bytes of capacity, then again and
+// again), the view is found again in the moved buffer instead of being read
+// after realloc freed it (ASan-clean under make test-asan-programs); a view
+// of a part of the contents works the same way.
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b)
+DO IT NOW str.append(&b, "0123456789ABCDEF")
+TRUST ME b.cap == 16, "full: the next append grows"
+DO IT NOW str.append(&b, str.to_str(&b))
+TALK TO THE HAND str.to_str(&b)
+TRUST ME str.len(&b) == 32
+// doubling sixteen times: 32 << 16 bytes
+TWO WEEKS i: i32 FROM 0 UNTIL 16
+    DO IT NOW str.append(&b, str.to_str(&b))
+CHILL
+TRUST ME str.len(&b) == 2097152
+HEY CHRISTMAS TREE s: str YOU SET US UP str.to_str(&b)
+TRUST ME str.starts_with(s, "0123456789ABCDEF0123") KNOCK KNOCK str.ends_with(s, "CDEF")
+DO IT NOW str.clear(&b)
+DO IT NOW str.append(&b, "I'll be back")
+// a part of the contents (a view into the middle), at a growth boundary
+TRUST ME b.cap > str.len(&b)
+HEY CHRISTMAS TREE whole: str YOU SET US UP str.to_str(&b)
+STICK AROUND str.len(&b) < b.cap
+    DO IT NOW str.append_byte(&b, '!')
+CHILL
+GET TO THE CHOPPER whole HERE IS MY INVITATION str.to_str(&b)
+DO IT NOW str.append(&b, whole[5:9])
+TRUST ME str.ends_with(str.to_str(&b), "!be b")
+TALK TO THE HAND str.len(&b)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 0123456789ABCDEF0123456789ABCDEF
+// 2097156
+// EXPECT-STDOUT-END

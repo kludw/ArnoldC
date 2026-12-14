@@ -676,6 +676,13 @@ static void s_stmt(GCtx *g, const Stmt *st) {
             g_fail(g, "S38 free target", st->free_.target);
         if (st->free_.target->kind != EXPR_NAME) s_expr(g, st->free_.target);
         break;
+    case STMT_DEFER: /* M7: P2 checks S66-S73 in test_sema_m7.c */
+    case STMT_ASSERT:
+    case STMT_PANIC:
+    case STMT_GOTO:
+    case STMT_LABEL:
+    case STMT_FOR_IN:
+        break;
     case STMT_BREAK:
     case STMT_CONTINUE: {
         bool found = false;
@@ -816,6 +823,13 @@ static void g_stmt(GCtx *g, const Stmt *st) {
         break;
     case STMT_FREE: /* M4 (P2) */
         g_value(g, st->free_.target);
+        break;
+    case STMT_DEFER: /* M7: P2 (test_sema_m7.c) */
+    case STMT_ASSERT:
+    case STMT_PANIC:
+    case STMT_GOTO:
+    case STMT_LABEL:
+    case STMT_FOR_IN:
         break;
     case STMT_BREAK:
     case STMT_CONTINUE:

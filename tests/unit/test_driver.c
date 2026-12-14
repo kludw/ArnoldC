@@ -1059,6 +1059,14 @@ static void test_cli(TestState *ts, const char *dir) {
     CHECK(ts, r.exited && r.exit_code == 0);
     CHECK_STR(ts, r.out, "hello world\n");
 
+    /* `fmt` and `explain` are E0199 naming the milestone that brings them. */
+    r = CLI("'%s' --plain fmt hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err &&
+                  strstr(r.err, "error[E0199]: `fmt` is not supported yet in this milestone (planned for M8)"));
+    r = CLI("'%s' --plain explain E0101", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err &&
+                  strstr(r.err, "error[E0199]: `explain` is not supported yet in this milestone (planned for M8)"));
+
     /* An -o in a missing directory is the user's problem (E0631), not an ICE. */
     r = CLI("'%s' --plain hello.arnoldc -o no/such/dir/x", bin);
     CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0631]"));

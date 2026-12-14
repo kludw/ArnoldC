@@ -59,9 +59,12 @@
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "front/operators.h"
+#include "sema/comptime.h"
 #include "sema/sema_internal.h"
+#include "util/strbuf.h"
 #include "util/vec.h"
 
 /* ---- exact arithmetic -------------------------------------------------------- */
@@ -1092,6 +1095,7 @@ static void fold(Folder *f, Expr *e) {
         return;
     case EXPR_ZERO:
     case EXPR_SIZEOF:
+    case EXPR_FORIN_ELEM: /* M7: never constant */
         return;
     }
 }
@@ -1110,4 +1114,416 @@ void sema_fold_const(Sema *s, Expr *e) {
     f.reported = false;
     f.konst = true;
     fold(&f, e);
+}
+
+/* ==== M7 pass 1x: static assertions (sema.h "M7 PASSES") =========================
+ *
+ * A top-level TRUST ME cond [, "msg"] (DECL_STATIC_ASSERT) is checked after
+ * layout and before the bodies, in AstProgram.static_asserts order, in the
+ * scope of its module (no function, no locals):
+ *   1. the build constants (@os @arch @debug @flag @has_flag) are rewritten
+ *      into the literals they stand for, and an explicit-stack walk finds
+ *      the first operand that cannot be constant (a call, a variable or
+ *      global, an index, a dereference or address, an allocation, a brace
+ *      or composite literal, @PLAIN ZERO, @va_*): E0419 there;
+ *   2. string comparisons `"a" == "b"` / `!=` (only after step 1: `@os ==
+ *      "macos"`) are folded into bool literals in place (the one place,
+ *      besides a compile-time if, where strings compare);
+ *   3. the condition is a constant expression (sema_const_expr: constants,
+ *      qualified ones too, PUMPING IRON, @offset_of, @align_of, @min / @max,
+ *      casts, operators); it must be bool or an integer (E0306);
+ *   4. zero: E0418 "static assertion failed: <cond_text>[: <msg>]", with a
+ *      note per non-literal operand of each comparison that makes the
+ *      condition fail: "`<operand>` is <value>" (", expected <op> <literal>"
+ *      when the other operand is a literal; under an odd number of NOT TO
+ *      BE the relation is negated: `NOT TO BE (K == 3)` expects `!= 3`; the
+ *      operator is saved before step 2 rewrites string comparisons). The
+ *      comparisons are found through NOT TO BE, KNOCK KNOCK and CONSIDER
+ *      THAT A DIVORCE (note_false_condition: the false conjuncts of an AND,
+ *      every disjunct of an OR), at most STATIC_ASSERT_MAX_NOTED of them.
+ * The message must be a string literal (E0419). AssertInfo.evaluated /
+ * holds record the outcome. */
+
+static bool is_build_intrinsic(const Expr *e) {
+    if (e->kind != EXPR_INTRINSIC) return false;
+    switch (e->intrinsic.which) {
+    case INTR_OS:
+    case INTR_ARCH:
+    case INTR_DEBUG:
+    case INTR_FLAG:
+    case INTR_HAS_FLAG:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool is_literal(const Expr *e) {
+    return e->kind == EXPR_INT || e->kind == EXPR_BOOL || e->kind == EXPR_FLOAT || e->kind == EXPR_STRING;
+}
+
+static bool is_comparison(BinOp op) {
+    return op == BIN_EQ || op == BIN_NE || op == BIN_LT || op == BIN_LE || op == BIN_GT || op == BIN_GE;
+}
+
+static const char *cmp_symbol(BinOp op) {
+    switch (op) {
+    case BIN_EQ: return "==";
+    case BIN_NE: return "!=";
+    case BIN_LT: return "<";
+    case BIN_LE: return "<=";
+    case BIN_GT: return ">";
+    default: return ">=";
+    }
+}
+
+static void report_e0419(Sema *s, const Expr *e, const char *what) {
+    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0419, e->span,
+                                 "a top-level `TRUST ME` needs a constant condition: `%s` is %s",
+                                 sema_span_text(s, e->span), what);
+    diag_primary_label(&s->c->diag, dg, "not a compile-time constant");
+    diag_help(&s->c->diag, dg, "only literals, constants (`ICE TO SEE YOU`), PUMPING IRON, @offset_of, @align_of, "
+                               "@min / @max and the build intrinsics (@os, @arch, @debug, @flag, @has_flag) can be "
+                               "checked at compile time; inside a function `TRUST ME` checks at run time");
+}
+
+/* Steps 1 and 2 above. false after an error (reported). */
+static bool static_assert_prepare(Sema *s, Expr *cond) {
+    Arena *a = &s->c->arena;
+    Expr **stack = NULL, **order = NULL;
+    size_t i;
+    vec_push(a, stack, cond);
+    while (vec_len(stack)) {
+        Expr *e = vec_pop(stack);
+        const char *bad = NULL;
+        if (!e) continue;
+        if (is_build_intrinsic(e)) {
+            if (!comptime_rewrite_intrinsic(s->c, e, s->build)) return false; /* E0625 */
+            continue;
+        }
+        switch (e->kind) {
+        case EXPR_ERROR:
+            return false;
+        case EXPR_INT:
+        case EXPR_BOOL:
+        case EXPR_FLOAT:
+        case EXPR_STRING:
+        case EXPR_SIZEOF:
+            break;
+        case EXPR_NAME: {
+            const Symbol *sym = e->qualifier.name ? e->sym : scope_lookup_local(s->module_scope, e->name.name);
+            if (!sym && !e->qualifier.name && e->name.name && sema_lookup_func(s, e->name.name)) bad = "a function";
+            else if (sym && sym->kind == SYM_FUNC) bad = "a function";
+            else if (sym && sym->kind == SYM_GLOBAL)
+                bad = sym->owner && sym->owner->kind == DECL_EXTERN_VAR ? "an extern variable" : "a global variable";
+            break; /* constants, types (E0219 from sema) and unknown names (E0202) */
+        }
+        case EXPR_UNARY:
+            if (e->unary.op == UN_ADDR) bad = "an address";
+            else if (e->unary.op == UN_DEREF) bad = "a dereference";
+            else vec_push(a, stack, e->unary.operand);
+            break;
+        case EXPR_BINARY:
+            vec_push(a, order, e);
+            vec_push(a, stack, e->binary.rhs);
+            vec_push(a, stack, e->binary.lhs);
+            break;
+        case EXPR_TERNARY:
+            vec_push(a, stack, e->ternary.else_);
+            vec_push(a, stack, e->ternary.then_);
+            vec_push(a, stack, e->ternary.cond);
+            break;
+        case EXPR_CAST:
+            vec_push(a, stack, e->cast.operand);
+            break;
+        case EXPR_INTRINSIC:
+            if (e->intrinsic.which == INTR_VA_ARG || e->intrinsic.which == INTR_VA_REST) bad = "a variadic argument";
+            break; /* @min @max @align_of @offset_of (args checked by sema) */
+        case EXPR_MEMBER:
+            /* an enum member `T.X` / `q.T.X`, or `.len` of an array (a
+             * constant: sema decides); a field is read at run time */
+            if (e->member.name.name && strcmp(e->member.name.name, "len") == 0) break;
+            if (e->member.base && e->member.base->kind == EXPR_NAME) {
+                const Expr *b = e->member.base;
+                const Symbol *sym = b->qualifier.name ? b->sym : scope_lookup_local(s->module_scope, b->name.name);
+                if (!sym || sym->kind == SYM_TYPE) break;
+                if (sym->kind == SYM_CONST) bad = "a member of a constant";
+                else bad = "a field of a variable";
+            } else if (e->member.base && e->member.base->kind == EXPR_MEMBER) {
+                vec_push(a, stack, e->member.base);
+            } else {
+                bad = "a field access";
+            }
+            break;
+        case EXPR_CALL:
+            bad = "a call";
+            break;
+        case EXPR_INDEX:
+        case EXPR_SLICE:
+            bad = e->kind == EXPR_INDEX ? "an indexed element" : "a slice";
+            break;
+        case EXPR_BRACE:
+            bad = "a composite literal";
+            break;
+        case EXPR_ZERO:
+            bad = "`@PLAIN ZERO`";
+            break;
+        case EXPR_ALLOC:
+            bad = "an allocation";
+            break;
+        case EXPR_CHAIN:
+        case EXPR_READ_INT:
+        case EXPR_CONV:
+        case EXPR_FORIN_ELEM:
+            bad = "not an expression of a constant";
+            break;
+        }
+        if (bad) {
+            report_e0419(s, e, bad);
+            return false;
+        }
+    }
+    /* step 2: post-order is not needed (strings are leaves); outermost
+     * first is fine */
+    for (i = 0; i < vec_len(order); i++) {
+        Expr *e = order[i];
+        const Expr *l = e->binary.lhs, *r = e->binary.rhs;
+        bool eq;
+        if ((e->binary.op != BIN_EQ && e->binary.op != BIN_NE) || !l || !r || l->kind != EXPR_STRING ||
+            r->kind != EXPR_STRING)
+            continue;
+        eq = l->str_lit.len == r->str_lit.len && memcmp(l->str_lit.bytes, r->str_lit.bytes, l->str_lit.len) == 0;
+        if (e->binary.op == BIN_NE) eq = !eq;
+        e->kind = EXPR_BOOL;
+        e->bool_lit.value = eq;
+    }
+    return true;
+}
+
+/* A constant's value for E0418's notes. */
+static const char *static_value_text(Sema *s, const Expr *e) {
+    const Type *t = e->type;
+    if (!t || !e->cv.known) return NULL;
+    if (type_is_bool(t)) return e->cv.bits ? "@NO PROBLEMO" : "@I LIED";
+    if (type_is_enum(t)) return bits_str(&s->c->arena, t->elem, e->cv.bits);
+    if (type_is_integer(t)) return bits_str(&s->c->arena, t, e->cv.bits);
+    if (type_is_float(t) || t->kind == TY_UNTYPED_FLOAT) return arena_printf(&s->c->arena, "%.17g", e->cv.f);
+    return NULL;
+}
+
+/* A string literal's bytes, quoted, for E0418's notes (escapes for the
+ * unprintable ones). */
+static const char *quoted_text(Sema *s, const Expr *e) {
+    StrBuf sb;
+    strbuf_init(&sb, &s->c->arena);
+    strbuf_push(&sb, '"');
+    strbuf_append_escaped(&sb, e->str_lit.bytes, e->str_lit.len, ESC_SHOW);
+    strbuf_push(&sb, '"');
+    return strbuf_cstr(&sb);
+}
+
+/* A comparison of a static assertion's condition whose operands E0418's
+ * notes can show: recorded before static_assert_prepare rewrites string
+ * comparisons in place (the operator and which operands are literals). */
+typedef struct CmpSite {
+    BinOp op;
+    Expr *ops[2];
+    bool lit[2];
+    const char *strval[2];
+} CmpSite;
+
+/* At most this many comparisons get notes; the rest are counted in one. */
+#define STATIC_ASSERT_MAX_NOTED 16
+
+/* The comparisons reachable from cond through NOT TO BE, KNOCK KNOCK and
+ * CONSIDER THAT A DIVORCE (explicit stack: the chains are unbounded),
+ * keyed by their node. */
+static void collect_cmp_sites(Sema *s, Expr *cond, Map *sites) {
+    Arena *a = &s->c->arena;
+    Expr **stack = NULL;
+    vec_push(a, stack, cond);
+    while (vec_len(stack)) {
+        Expr *c = vec_pop(stack);
+        if (!c) continue;
+        if (c->kind == EXPR_UNARY && c->unary.op == UN_NOT) {
+            vec_push(a, stack, c->unary.operand);
+        } else if (c->kind == EXPR_BINARY && (c->binary.op == BIN_LAND || c->binary.op == BIN_LOR)) {
+            vec_push(a, stack, c->binary.rhs);
+            vec_push(a, stack, c->binary.lhs);
+        } else if (c->kind == EXPR_BINARY && is_comparison(c->binary.op) && c->binary.lhs && c->binary.rhs) {
+            CmpSite *cs = arena_alloc(a, sizeof *cs);
+            memset(cs, 0, sizeof *cs);
+            cs->op = c->binary.op;
+            cs->ops[0] = c->binary.lhs;
+            cs->ops[1] = c->binary.rhs;
+            cs->lit[0] = is_literal(cs->ops[0]);
+            cs->lit[1] = is_literal(cs->ops[1]);
+            map_put(sites, c, cs);
+        }
+    }
+}
+
+static BinOp negate_cmp(BinOp op) {
+    return op == BIN_EQ ? BIN_NE : op == BIN_NE ? BIN_EQ : op == BIN_LT ? BIN_GE
+         : op == BIN_GE ? BIN_LT : op == BIN_GT ? BIN_LE : BIN_GT;
+}
+
+/* The notes of one false comparison: "`<operand>` is <value>[, expected
+ * [<op> ]<literal>]" per operand that is not a literal; negated: the
+ * comparison sits under an odd number of NOT TO BE (it is true, and the
+ * assertion needs it false). */
+static void note_cmp_site(Sema *s, Diagnostic *dg, const CmpSite *cs, bool negated) {
+    BinOp cmp_op = negated ? negate_cmp(cs->op) : cs->op;
+    size_t k;
+    for (k = 0; k < 2; k++) {
+        const Expr *o = cs->ops[k], *other = cs->ops[1 - k];
+        const char *v;
+        if (cs->lit[k]) continue;
+        while (o->kind == EXPR_CONV && o->conv.operand) o = o->conv.operand;
+        v = cs->strval[k] ? cs->strval[k] : static_value_text(s, o);
+        if (!v) continue;
+        if (cs->lit[1 - k]) {
+            const char *ov = cs->strval[1 - k];
+            const Expr *oo = other;
+            BinOp op = cmp_op;
+            while (!ov && oo->kind == EXPR_CONV && oo->conv.operand) oo = oo->conv.operand;
+            if (!ov) ov = static_value_text(s, oo);
+            if (!ov) ov = sema_span_text(s, other->span);
+            /* `a OP lit` expects a OP lit; `lit OP a` the mirrored relation */
+            if (k == 1) op = op == BIN_LT ? BIN_GT : op == BIN_GT ? BIN_LT : op == BIN_LE ? BIN_GE : op == BIN_GE ? BIN_LE : op;
+            diag_note(&s->c->diag, dg, cs->ops[k]->span, "`%s` is %s, expected %s%s", sema_span_text(s, cs->ops[k]->span),
+                      v, op == BIN_EQ ? "" : arena_printf(&s->c->arena, "%s ", cmp_symbol(op)), ov);
+        } else {
+            diag_note(&s->c->diag, dg, cs->ops[k]->span, "`%s` is %s", sema_span_text(s, cs->ops[k]->span), v);
+        }
+    }
+}
+
+/* The notes of a false condition: walk it from the top, through NOT TO BE
+ * (flipping `neg`) and through KNOCK KNOCK / CONSIDER THAT A DIVORCE into
+ * exactly the operands that make it fail (a value equal to `neg`: the
+ * false conjuncts of a false AND, every disjunct of a false OR, the true
+ * ones under an odd NOT TO BE); every comparison reached gets its notes
+ * (STATIC_ASSERT_MAX_NOTED at most, the rest counted in one more note). */
+static void note_false_condition(Sema *s, Diagnostic *dg, Expr *cond, const Map *sites) {
+    typedef struct Item { Expr *e; bool neg; } Item;
+    Arena *a = &s->c->arena;
+    Item *stack = NULL, it;
+    size_t noted = 0, more = 0;
+    it.e = cond;
+    it.neg = false;
+    vec_push(a, stack, it);
+    while (vec_len(stack)) {
+        Expr *e;
+        const CmpSite *cs;
+        it = vec_pop(stack);
+        e = it.e;
+        for (;;) { /* a comparison converted in place keeps its node */
+            cs = e ? map_get(sites, e) : NULL;
+            if (cs || !e || e->kind != EXPR_CONV || !e->conv.operand) break;
+            e = e->conv.operand;
+        }
+        if (!e) continue;
+        if (cs) {
+            if (noted < STATIC_ASSERT_MAX_NOTED) note_cmp_site(s, dg, cs, it.neg);
+            else more++;
+            noted++;
+        } else if (e->kind == EXPR_UNARY && e->unary.op == UN_NOT && e->unary.operand) {
+            Item n;
+            n.e = e->unary.operand;
+            n.neg = !it.neg;
+            vec_push(a, stack, n);
+        } else if (e->kind == EXPR_BINARY && (e->binary.op == BIN_LAND || e->binary.op == BIN_LOR)) {
+            Expr *kids[2];
+            int k;
+            kids[0] = e->binary.lhs;
+            kids[1] = e->binary.rhs;
+            for (k = 1; k >= 0; k--) { /* lhs on top: notes in source order */
+                const Expr *c = kids[k];
+                Item n;
+                while (c && c->kind == EXPR_CONV && c->conv.operand && !c->cv.known) c = c->conv.operand;
+                if (!c || !c->cv.known || (c->cv.bits != 0) != it.neg) continue;
+                n.e = kids[k];
+                n.neg = it.neg;
+                vec_push(a, stack, n);
+            }
+        }
+    }
+    if (more)
+        diag_note(&s->c->diag, dg, cond->span, "%zu more comparison%s in this condition %s false", more,
+                  more == 1 ? "" : "s", more == 1 ? "is" : "are");
+}
+
+static void check_static_assert(Sema *s, AssertInfo *a) {
+    Map sites;
+    const char *msg = NULL, *text;
+    const Type *t;
+    Diagnostic *dg;
+    uint32_t errs = s->c->diag.error_count;
+    bool bool_lit;
+    size_t it = 0;
+    uint64_t key;
+    void *val;
+    a->evaluated = false;
+    a->holds = false;
+    if (a->msg) {
+        if (a->msg->kind == EXPR_STRING) {
+            a->msg->type = s->t_ustr;
+            msg = arena_strndup(&s->c->arena, a->msg->str_lit.bytes, a->msg->str_lit.len);
+        } else {
+            dg = diag_report(&s->c->diag, DIAG_E0419, a->msg->span,
+                             "the message of a top-level `TRUST ME` must be a string literal");
+            diag_primary_label(&s->c->diag, dg, "not a string literal");
+            diag_help(&s->c->diag, dg, "a static assertion is reported by the compiler: write the text as \"...\"");
+            a->msg->type = s->t_poison;
+        }
+    }
+    if (!a->cond) return;
+    /* the comparisons whose operands the notes show (before rewriting) */
+    map_init(&sites, &s->c->arena);
+    collect_cmp_sites(s, a->cond, &sites);
+    bool_lit = a->cond->kind == EXPR_BOOL;
+    if (!static_assert_prepare(s, a->cond)) return;
+    while (map_next(&sites, &it, &key, &val)) { /* string operands are leaves: not rewritten */
+        CmpSite *cs = val;
+        size_t k;
+        for (k = 0; k < 2; k++)
+            if (cs->ops[k]->kind == EXPR_STRING) cs->strval[k] = quoted_text(s, cs->ops[k]);
+    }
+    t = sema_const_expr(s, &a->cond, NULL);
+    if (s->c->diag.error_count != errs || type_is_poison(t)) return;
+    if (!type_is_bool(t) && !type_is_integer(t) && !type_is_enum(t)) {
+        dg = diag_report(&s->c->diag, DIAG_E0306, a->cond->span,
+                         "the condition of a top-level `TRUST ME` must be a bool or an integer, not %s", sema_tdesc(s, t));
+        diag_primary_label(&s->c->diag, dg, "this is %s", sema_tdesc(s, t));
+        return;
+    }
+    if (!a->cond->cv.known) return; /* E0316 (sema_const_expr) */
+    a->evaluated = true;
+    a->holds = a->cond->cv.bits != 0;
+    if (a->holds) return;
+    text = a->cond_text ? a->cond_text : sema_span_text(s, a->cond_span);
+    dg = diag_report(&s->c->diag, DIAG_E0418, span_join(a->kw_span, a->cond_span), "static assertion failed: %s%s%s",
+                     text, msg ? ": " : "", msg ? msg : "");
+    diag_primary_label(&s->c->diag, dg, "this condition is false");
+    note_false_condition(s, dg, a->cond, &sites);
+    if (bool_lit) diag_help(&s->c->diag, dg, "`@I LIED` always fails: remove the assertion or fix the condition");
+}
+
+void sema_check_static_asserts(Sema *s) {
+    AstProgram *p = s->p;
+    size_t i;
+    Decl *saved_fn = s->fn;
+    Scope *saved_scope = s->scope;
+    s->fn = NULL;
+    s->scope = NULL; /* module scope lookups (sema_resolve_value) */
+    for (i = 0; p && i < vec_len(p->static_asserts) && !sema_stop(s); i++) {
+        Decl *d = p->static_asserts[i];
+        if (d->kind != DECL_STATIC_ASSERT) continue;
+        sema_set_module(s, sema_decl_module(s, d));
+        check_static_assert(s, &d->assert_);
+    }
+    s->fn = saved_fn;
+    s->scope = saved_scope;
+    if (p) sema_set_module(s, p->root);
 }

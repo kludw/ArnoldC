@@ -1,0 +1,35 @@
+// Two corner sources (decision (f)): an array field of a @packed record is
+// iterated by value (a copy: its address may not be taken, E0323, so a
+// by-pointer loop over it is not allowed, but a plain one is), and a null
+// *[N]T source panics with "null dereference" under --checked (the one
+// check a for-in adds), before the first iteration.
+// FLAGS: --checked
+@packed
+I'M A CYBERNETIC ORGANISM Packet
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE vals: [3]u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE pk: Packet YOU SET US UP Packet{tag: 7, vals: {10, 20, 30}}
+HEY CHRISTMAS TREE sum: u32 YOU SET US UP 0
+TWO WEEKS i, v IN pk.vals
+    GET TO THE CHOPPER sum GET UP v
+    GET TO THE CHOPPER pk.vals[i] HERE IS MY INVITATION 0
+CHILL
+TALK TO THE HAND "sum ", sum, ", first now ", pk.vals[0]
+HEY CHRISTMAS TREE real: [3]u32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE pa: *[3]u32 YOU SET US UP &real
+BECAUSE I'M GOING TO SAY PLEASE args.len < 100
+    GET TO THE CHOPPER pa HERE IS MY INVITATION @PLAIN ZERO
+YOU HAVE NO RESPECT FOR LOGIC
+TWO WEEKS v IN pa
+    TALK TO THE HAND "never ", v
+CHILL
+TALK TO THE HAND "never: after the loop"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: sum 60, first now 0
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: null dereference (

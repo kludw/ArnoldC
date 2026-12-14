@@ -107,7 +107,9 @@
 #include "util/vec.h"
 
 typedef enum SymbolKind {
-    SYM_VAR,    /* HEY CHRISTMAS TREE x (local; M3: also a TWO WEEKS loop variable) */
+    SYM_VAR,    /* HEY CHRISTMAS TREE x (local; M3: also a TWO WEEKS loop variable;
+                   M7: also a STAY HERE static (is_static) and the index /
+                   element variables of a TWO WEEKS ... IN loop) */
     SYM_PARAM,  /* I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE x */
     SYM_FUNC,   /* LISTEN TO ME VERY CAREFULLY f */
     /* M3 */
@@ -174,6 +176,13 @@ typedef struct Symbol {
                             read must see 0: C locals are zero-initialised
                             (lir.h), which is what t1 does until the jar
                             goldens say otherwise (§1.1 scoping row). */
+    /* Added by sema (M7, additive): */
+    bool is_static;      /* VAR declared with STAY HERE (VarDecl.is_static): one
+                            object for the whole run, initialised once before
+                            main (sema.h S68); still in FuncDecl.locals with
+                            index == LLocalId (LVar.is_static). For a for-in
+                            variable decl_stmt is the STMT_FOR_IN and var NULL,
+                            like a counting-loop variable. */
 } Symbol;
 
 /* Convenience for SYM_FUNC. symbol_returns_value is the M1/M2 notion (a

@@ -1,0 +1,18 @@
+// One cause, one error: with two `LET'S PARTY a` in a function (E0211) a
+// goto naming `a` gets no jump-legality error of its own (E0512 "jumps
+// into a block" would follow from the first label being inside the if,
+// while the user may have meant the second one).
+LISTEN TO ME VERY CAREFULLY f(n: i32)
+    SEE YOU AT THE PARTY a
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        LET'S PARTY a
+        TALK TO THE HAND 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    LET'S PARTY a
+    TALK TO THE HAND 2
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0211 @11 "duplicate label `a`"

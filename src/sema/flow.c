@@ -34,6 +34,15 @@
  * Block nesting is bounded by the parser (E0111), so the walks recurse over
  * blocks but iterate over else-if chains, which are unbounded.
  *
+ * M7 (sema.h "M7 FLOW"): SEE YOU AT THE PARTY, the panic statement and a
+ * constant-false TRUST ME are terminators too (W0507 after them, never
+ * completing); a label - or a labelled loop some goto targets - is never
+ * reported as unreachable and makes the code after it reachable again.
+ * E0501 and implicit_return are now computed by body_end_reachable: the
+ * rules above as a monotone system over statements, blocks and gotos,
+ * solved by worklist propagation (iterative, linear). Without labels it
+ * gives exactly the M1 / M3 answers. E0516: sema_defer_copies.
+ *
  * Pass 4 (--std=t1 only), below: the 1.x class-load verdict (W0506).
  */
 #include <stdlib.h>
@@ -54,6 +63,7 @@ static bool stmt_terminates(const Stmt *st) {
     switch (st->kind) {
     case STMT_RETURN:
     case STMT_EXIT: /* M3 (never in a 1.x program) */
+    case STMT_PANIC: /* M7 */
         return true;
     case STMT_IF:
         /* an else-if chain terminates when every arm and the final else do;
@@ -89,47 +99,9 @@ typedef struct Flow {
     Stmt **unreach; /* vec: pairs (terminator, first unreachable statement) */
 } Flow;
 
-static bool block_ccn(Flow *fl, const Block *b);
-
 static bool const_true(const Expr *c) { return c && c->cv.known && c->cv.bits != 0 && type_is_bool(c->type); }
 
-static bool stmt_ccn(Flow *fl, const Stmt *st) {
-    size_t i;
-    switch (st->kind) {
-    case STMT_RETURN:
-    case STMT_EXIT:
-    case STMT_BREAK:
-    case STMT_CONTINUE:
-        return false;
-    case STMT_IF:
-        for (;;) {
-            const Stmt *next;
-            if (!st->if_.has_else || block_ccn(fl, &st->if_.then_block)) return true;
-            next = else_if_arm(st);
-            if (!next) return block_ccn(fl, &st->if_.else_block);
-            st = next;
-        }
-    case STMT_SWITCH:
-        if (st->switch_.default_index < 0) return true;
-        for (i = 0; i < vec_len(st->switch_.cases); i++)
-            if (block_ccn(fl, &st->switch_.cases[i].body)) return true;
-        return false;
-    case STMT_WHILE:
-        return !const_true(st->while_.cond) || map_get(&fl->broken, st) != NULL;
-    case STMT_DO_WHILE:
-        return ((block_ccn(fl, &st->do_.body) || map_get(&fl->continued, st) != NULL) && !const_true(st->do_.cond)) ||
-               map_get(&fl->broken, st) != NULL;
-    default:
-        return true;
-    }
-}
-
-static bool block_ccn(Flow *fl, const Block *b) {
-    size_t i;
-    for (i = 0; i < vec_len(b->stmts); i++)
-        if (!stmt_ccn(fl, b->stmts[i])) return false;
-    return true;
-}
+static bool const_false(const Expr *c) { return c && c->cv.known && c->cv.bits == 0 && type_is_bool(c->type); }
 
 static bool is_jump_terminator(const Flow *fl, const Stmt *st) {
     switch (st->kind) {
@@ -138,10 +110,31 @@ static bool is_jump_terminator(const Flow *fl, const Stmt *st) {
     case STMT_EXIT:
     case STMT_BREAK:
     case STMT_CONTINUE:
+    case STMT_PANIC: /* M7 */
         return true; /* even after E0508 / E0212: the statement still jumps */
+    case STMT_GOTO: /* M7: not after E0511 / E0512 / E0513 / E0514 (one cause, one diagnostic) */
+        return st->goto_.target != NULL;
+    case STMT_ASSERT: /* M7: TRUST ME @I LIED always panics */
+        return const_false(st->assert_.cond);
     default:
         return false;
     }
+}
+
+/* M7: a statement control can reach by a goto: a label (even one nothing
+ * targets: it marks a deliberate entry point) or a targeted labelled loop.
+ * W0507 never reports one, and the code after it is reachable again. */
+static bool is_entry_point(const Stmt *st) {
+    const LoopInfo *li = NULL;
+    switch (st->kind) {
+    case STMT_LABEL: return true;
+    case STMT_WHILE: li = &st->while_.loop; break;
+    case STMT_FOR: li = &st->for_.loop; break;
+    case STMT_DO_WHILE: li = &st->do_.loop; break;
+    case STMT_FOR_IN: li = &st->for_in.loop; break;
+    default: return false;
+    }
+    return li->label.name && li->target.targeted;
 }
 
 /* Every block of the body: record break / continue targets and the W0507
@@ -157,7 +150,9 @@ static void flow_scan(Flow *fl, const Block *body) {
         bool reported = false;
         for (i = 0; i < vec_len(b->stmts); i++) {
             Stmt *st = b->stmts[i];
-            if (fl->want_unreach && !reported && i + 1 < vec_len(b->stmts) && is_jump_terminator(fl, st)) {
+            if (is_entry_point(st)) reported = false; /* M7: reachable again */
+            if (fl->want_unreach && !reported && i + 1 < vec_len(b->stmts) && is_jump_terminator(fl, st) &&
+                !is_entry_point(b->stmts[i + 1])) {
                 vec_push(a, fl->unreach, st);
                 vec_push(a, fl->unreach, b->stmts[i + 1]);
                 reported = true;
@@ -182,11 +177,14 @@ static void flow_scan(Flow *fl, const Block *body) {
             case STMT_DO_WHILE:
                 vec_push(a, stack, &st->do_.body);
                 break;
+            case STMT_FOR_IN: /* M7 */
+                vec_push(a, stack, &st->for_in.body);
+                break;
             case STMT_SWITCH:
                 for (j = 0; j < vec_len(st->switch_.cases); j++) vec_push(a, stack, &st->switch_.cases[j].body);
                 break;
             default:
-                break;
+                break; /* a defer's body is one simple statement: nothing to scan */
             }
         }
     }
@@ -197,6 +195,9 @@ static const char *terminator_phrase(const Stmt *st) {
     case STMT_RETURN: return "I'LL BE BACK";
     case STMT_EXIT: return "I WON'T BE BACK";
     case STMT_BREAK: return "GET OUT";
+    case STMT_GOTO: return "SEE YOU AT THE PARTY"; /* M7 */
+    case STMT_PANIC: return "WHAT THE FUCK DID I DO WRONG";
+    case STMT_ASSERT: return "TRUST ME"; /* a constant-false one */
     default: return "DON'T DISTURB MY FRIEND HE'S DEAD TIRED";
     }
 }
@@ -224,6 +225,388 @@ static void report_unreachable(Flow *fl) {
     }
 }
 
+/* ---- M7: reachability over the goto graph (sema.h "M7 FLOW") -----------------------------
+ *
+ * A monotone boolean system, solved as a least fixpoint by worklist
+ * propagation (Horn clauses; linear in its size, no recursion):
+ *   R(s)     statement s is reachable: OR of "the previous statement of its
+ *            block is reachable and can complete normally" (for the first
+ *            one: the block's entry, i.e. R of the statement owning the
+ *            block; the function body: true) and, for a label or a
+ *            labelled loop, R(g) of every goto g resolved to it;
+ *   C(s)     s can complete normally, given R(s) (only ever used ANDed with
+ *            it): the M3 rules above (if: some branch's end; switch with a
+ *            default: some arm's end; while: constant per M3; do-while:
+ *            its body's end or a continue, unless the condition is the
+ *            constant true, or a break), false for I'LL BE BACK, I WON'T BE
+ *            BACK, GET OUT, DON'T DISTURB, SEE YOU AT THE PARTY, the panic
+ *            statement and a constant-false TRUST ME; true otherwise;
+ *   End(B)   R(last) AND C(last) (empty: the entry).
+ * Since a goto only reaches its own or an enclosing block, a block whose
+ * entry is unreachable is wholly unreachable in the least fixpoint, which
+ * is the intended reading: a goto loop at the end of a typed function is
+ * not E0501, a forward goto to a final label is. Without labels End(body)
+ * is exactly M3's "can complete normally" of the body (the rules above). LEGACY mode (sig->legacy, implicit_return)
+ * keeps the M1 rule instead: only I'LL BE BACK / I WON'T BE BACK, the
+ * panic statement and gotos fail to complete; loops, switches, break and
+ * continue always complete (so 1.x programs keep their exact W0502s). */
+typedef struct Reach {
+    Arena *a;
+    bool legacy;
+    const Flow *fl;
+    uint8_t *is_and;    /* vec, per node */
+    uint32_t *need;     /* vec: AND nodes: inputs not yet true */
+    uint8_t *val;       /* vec */
+    uint32_t *efrom;    /* vec: edges */
+    uint32_t *eto;
+    Map label_node;     /* LabelTarget* -> node + 1 */
+    uint32_t *gotos;    /* vec of pairs (goto's R node, index into gtargets) */
+    const LabelTarget **gtargets;
+} Reach;
+
+#define N_TRUE 0u
+#define N_FALSE 1u
+#define N_NONE UINT32_MAX
+
+static uint32_t r_node(Reach *r, bool is_and) {
+    vec_push(r->a, r->is_and, (uint8_t)is_and);
+    vec_push(r->a, r->need, 0u);
+    vec_push(r->a, r->val, (uint8_t)0);
+    return (uint32_t)vec_len(r->val) - 1;
+}
+
+static void r_edge(Reach *r, uint32_t from, uint32_t to) {
+    if (from == N_FALSE) return; /* never fires */
+    vec_push(r->a, r->efrom, from);
+    vec_push(r->a, r->eto, to);
+    if (r->is_and[to]) r->need[to]++;
+}
+
+/* AND(x, c) with the constants folded. */
+static uint32_t r_seq(Reach *r, uint32_t x, uint32_t c) {
+    uint32_t n;
+    if (c == N_TRUE) return x;
+    if (c == N_FALSE || x == N_FALSE) return N_FALSE;
+    n = r_node(r, true);
+    r_edge(r, x, n);
+    r_edge(r, c, n);
+    return n;
+}
+
+typedef struct RItem {
+    const Block *b;
+    uint32_t entry;
+    uint32_t end_to;    /* node End(b) feeds, or N_NONE */
+} RItem;
+
+static const LabelTarget *loop_target(const Stmt *st) {
+    const LoopInfo *li;
+    switch (st->kind) {
+    case STMT_WHILE: li = &st->while_.loop; break;
+    case STMT_FOR: li = &st->for_.loop; break;
+    case STMT_DO_WHILE: li = &st->do_.loop; break;
+    case STMT_FOR_IN: li = &st->for_in.loop; break;
+    default: return NULL;
+    }
+    return li->label.name ? &li->target : NULL;
+}
+
+static void r_push(Reach *r, RItem **stack, const Block *b, uint32_t entry, uint32_t end_to) {
+    RItem it;
+    it.b = b;
+    it.entry = entry;
+    it.end_to = end_to;
+    vec_push(r->a, *stack, it);
+}
+
+/* C(st) given its R node; pushes st's blocks. */
+static uint32_t r_stmt(Reach *r, const Stmt *st, uint32_t R, RItem **stack) {
+    uint32_t c;
+    size_t i;
+    switch (st->kind) {
+    case STMT_RETURN:
+    case STMT_EXIT:
+    case STMT_PANIC:
+        return N_FALSE;
+    case STMT_GOTO:
+        if (st->goto_.target_info) {
+            vec_push(r->a, r->gotos, R);
+            vec_push(r->a, r->gotos, (uint32_t)vec_len(r->gtargets));
+            vec_push(r->a, r->gtargets, st->goto_.target_info);
+        }
+        return N_FALSE;
+    case STMT_BREAK:
+    case STMT_CONTINUE:
+        return r->legacy ? N_TRUE : N_FALSE;
+    case STMT_ASSERT:
+        return !r->legacy && const_false(st->assert_.cond) ? N_FALSE : N_TRUE;
+    case STMT_IF:
+        if (!st->if_.has_else) {
+            r_push(r, stack, &st->if_.then_block, R, N_NONE);
+            return N_TRUE;
+        }
+        c = r_node(r, false);
+        r_push(r, stack, &st->if_.then_block, R, c);
+        r_push(r, stack, &st->if_.else_block, R, c); /* an else-if arm is its only statement */
+        return c;
+    case STMT_SWITCH:
+        c = r->legacy || st->switch_.default_index < 0 ? N_TRUE : r_node(r, false);
+        for (i = 0; i < vec_len(st->switch_.cases); i++)
+            r_push(r, stack, &st->switch_.cases[i].body, R, c == N_TRUE ? N_NONE : c);
+        return c;
+    case STMT_WHILE:
+        r_push(r, stack, &st->while_.body, R, N_NONE);
+        return r->legacy || !const_true(st->while_.cond) || map_get(&r->fl->broken, st) ? N_TRUE : N_FALSE;
+    case STMT_FOR:
+        r_push(r, stack, &st->for_.body, R, N_NONE);
+        return N_TRUE;
+    case STMT_FOR_IN:
+        r_push(r, stack, &st->for_in.body, R, N_NONE);
+        return N_TRUE;
+    case STMT_DO_WHILE:
+        if (r->legacy || map_get(&r->fl->broken, st) || (!const_true(st->do_.cond) && map_get(&r->fl->continued, st))) {
+            r_push(r, stack, &st->do_.body, R, N_NONE);
+            return N_TRUE;
+        }
+        if (const_true(st->do_.cond)) {
+            r_push(r, stack, &st->do_.body, R, N_NONE);
+            return N_FALSE;
+        }
+        c = r_node(r, false);
+        r_push(r, stack, &st->do_.body, R, c);
+        return c;
+    default:
+        return N_TRUE; /* a defer's body runs elsewhere: it never changes reachability */
+    }
+}
+
+/* Is the end of `body` reachable (legacy: by the M1 rule)? */
+static bool body_end_reachable(Sema *s, const Flow *fl, const Block *body, bool legacy) {
+    Reach r;
+    RItem *stack = NULL;
+    uint32_t end, *queue = NULL, *start, *outs;
+    size_t i, n, e, qh = 0;
+    memset(&r, 0, sizeof r);
+    r.a = &s->c->arena;
+    r.legacy = legacy;
+    r.fl = fl;
+    map_init(&r.label_node, r.a);
+    (void)r_node(&r, false); /* N_TRUE */
+    (void)r_node(&r, false); /* N_FALSE: no inputs, never true */
+    end = r_node(&r, false);
+    r_push(&r, &stack, body, N_TRUE, end);
+    while (vec_len(stack)) {
+        RItem it = vec_pop(stack);
+        uint32_t prev = it.entry;
+        for (i = 0; i < vec_len(it.b->stmts); i++) {
+            const Stmt *st = it.b->stmts[i];
+            const LabelTarget *lt = st->kind == STMT_LABEL ? &st->label.target : loop_target(st);
+            uint32_t R = r_node(&r, false), c;
+            r_edge(&r, prev, R);
+            if (lt) map_put(&r.label_node, lt, (void *)(uintptr_t)(R + 1u));
+            c = r_stmt(&r, st, R, &stack);
+            prev = r_seq(&r, R, c);
+        }
+        if (it.end_to != N_NONE) r_edge(&r, prev, it.end_to);
+    }
+    for (i = 0; i + 1 < vec_len(r.gotos); i += 2) {
+        uintptr_t to = (uintptr_t)map_get(&r.label_node, r.gtargets[r.gotos[i + 1]]);
+        if (to) r_edge(&r, r.gotos[i], (uint32_t)(to - 1u));
+    }
+    /* CSR adjacency, then propagate from N_TRUE */
+    n = vec_len(r.val);
+    e = vec_len(r.efrom);
+    start = ARENA_NEW_ARRAY(r.a, uint32_t, n + 1);
+    outs = ARENA_NEW_ARRAY(r.a, uint32_t, e ? e : 1);
+    memset(start, 0, (n + 1) * sizeof *start);
+    for (i = 0; i < e; i++) start[r.efrom[i] + 1]++;
+    for (i = 0; i < n; i++) start[i + 1] += start[i];
+    {
+        uint32_t *fill = ARENA_NEW_ARRAY(r.a, uint32_t, n + 1);
+        memcpy(fill, start, (n + 1) * sizeof *fill);
+        for (i = 0; i < e; i++) outs[fill[r.efrom[i]]++] = r.eto[i];
+    }
+    r.val[N_TRUE] = 1;
+    vec_push(r.a, queue, (uint32_t)N_TRUE);
+    while (qh < vec_len(queue)) {
+        uint32_t u = queue[qh++], k;
+        for (k = start[u]; k < start[u + 1]; k++) {
+            uint32_t v = outs[k];
+            if (r.val[v]) continue;
+            if (r.is_and[v] && --r.need[v] > 0) continue;
+            r.val[v] = 1;
+            vec_push(r.a, queue, v);
+        }
+    }
+    return r.val[end] != 0;
+}
+
+/* ---- M7: E0516, the size of the defer expansion (lir.h "M7": lower_defer.c) ----------------
+ *
+ * One iterative walk with a stack of frames (one per Block, as lowering's
+ * scopes). An exit that runs the defers of frames k..top (I'LL BE BACK:
+ * k = 0; GET OUT / DON'T DISTURB: k = the loop body's frame; a goto: the
+ * frames inside its target block) is a +1 at top and a -1 at k-1 of a
+ * difference array along the stack (`add`, folded into the parent when a
+ * frame closes), so every defer's count is (the frame's covering exits at
+ * close) - (at registration) + 1 (its block end, counted whether or not
+ * that end is reachable: an upper bound), plus the backward gotos that
+ * re-run it (a per-frame difference array over its defers). O(1) per
+ * statement. */
+typedef struct DDefer {
+    const Stmt *st;
+    int64_t base;
+    int64_t diff;   /* backward gotos: prefix sums give the extra copies */
+    uint64_t w;     /* the deferred statement's length in source bytes */
+} DDefer;
+
+typedef struct DFrame {
+    const Block *b;
+    size_t i;
+    int64_t add;
+    int64_t pending_neg; /* diff for the next defer registered here */
+    DDefer *defs;   /* vec */
+    const Block **kids; /* vec: blocks of the current statement still to walk */
+    const Stmt *kid_loop; /* the loop whose body kids holds (or NULL) */
+} DFrame;
+
+static uint64_t sat_add(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+static uint64_t sat_mul(uint64_t a, uint64_t b) { return b && a > UINT64_MAX / b ? UINT64_MAX : a * b; }
+
+/* The deferred statement's length in source bytes: from the end of the
+ * REMEMBER WHEN phrase to the end of the statement (at least 1). */
+static uint64_t defer_weight(const Stmt *st) {
+    uint32_t lo = st->defer.kw_span.hi, hi = st->span.hi;
+    if (st->defer.body && st->defer.body->span.hi > hi) hi = st->defer.body->span.hi;
+    return hi > lo ? (uint64_t)(hi - lo) : 1u;
+}
+
+uint64_t sema_defer_copies(Sema *s, const FuncDecl *f, const Stmt **most, uint64_t *bytes, const Stmt **most_bytes) {
+    Arena *a = &s->c->arena;
+    DFrame *fr = NULL;
+    Map loop_frame, block_frame; /* loop Stmt* / Block* -> frame index + 1 */
+    uint64_t total = 0, best = 0, wtotal = 0, wbest = 0;
+    size_t j;
+    if (most) *most = NULL;
+    if (most_bytes) *most_bytes = NULL;
+    map_init(&loop_frame, a);
+    map_init(&block_frame, a);
+#define DPUSH(blk, lp)                                                                   \
+    do {                                                                                 \
+        DFrame nf_;                                                                      \
+        memset(&nf_, 0, sizeof nf_);                                                     \
+        nf_.b = (blk);                                                                   \
+        vec_push(a, fr, nf_);                                                            \
+        map_put(&block_frame, (blk), (void *)(uintptr_t)vec_len(fr));                   \
+        if (lp) map_put(&loop_frame, (lp), (void *)(uintptr_t)vec_len(fr));              \
+    } while (0)
+    DPUSH(&f->body, (const Stmt *)NULL);
+    while (vec_len(fr)) {
+        size_t top = vec_len(fr) - 1;
+        DFrame *t = &fr[top];
+        const Stmt *st;
+        long kk = -1; /* the exit runs the defers of frames kk .. top (-1: none) */
+        if (vec_len(t->kids)) {
+            const Block *kb = vec_pop(t->kids);
+            const Stmt *lp = t->kid_loop;
+            DPUSH(kb, lp);
+            continue;
+        }
+        if (t->i == vec_len(t->b->stmts)) { /* close: count its defers */
+            int64_t final = t->add, run = 0;
+            for (j = 0; j < vec_len(t->defs); j++) {
+                int64_t c;
+                run += t->defs[j].diff;
+                c = final - t->defs[j].base + run + 1;
+                if (c < 1) c = 1;
+                total = sat_add(total, (uint64_t)c);
+                wtotal = sat_add(wtotal, sat_mul((uint64_t)c, t->defs[j].w));
+                if (most && (uint64_t)c > best) {
+                    best = (uint64_t)c;
+                    *most = t->defs[j].st;
+                }
+                if (most_bytes && sat_mul((uint64_t)c, t->defs[j].w) > wbest) {
+                    wbest = sat_mul((uint64_t)c, t->defs[j].w);
+                    *most_bytes = t->defs[j].st;
+                }
+            }
+            if (top > 0) fr[top - 1].add += t->add;
+            (void)vec_pop(fr);
+            continue;
+        }
+        st = t->b->stmts[t->i++];
+        t->kid_loop = NULL;
+        switch (st->kind) {
+        case STMT_DEFER: {
+            DDefer dd;
+            dd.st = st;
+            dd.base = t->add;
+            dd.diff = t->pending_neg;
+            dd.w = defer_weight(st);
+            t->pending_neg = 0;
+            vec_push(a, t->defs, dd);
+            break;
+        }
+        case STMT_RETURN:
+            kk = 0;
+            break;
+        case STMT_BREAK:
+        case STMT_CONTINUE: {
+            uintptr_t v = st->jump.target ? (uintptr_t)map_get(&loop_frame, st->jump.target) : 0;
+            if (v) kk = (long)v - 1; /* from the loop body's frame */
+            break;
+        }
+        case STMT_GOTO: {
+            const LabelTarget *lt = st->goto_.target_info;
+            uintptr_t tf = lt && lt->block ? (uintptr_t)map_get(&block_frame, lt->block) : 0;
+            if (!tf || tf > vec_len(fr)) break;
+            if (tf <= top) kk = (long)tf; /* the frames inside the target block */
+            if (st->goto_.backward) {
+                DFrame *tt = &fr[tf - 1];
+                size_t b = lt->defers_before;
+                if (b < vec_len(tt->defs)) {
+                    tt->defs[b].diff += 1;
+                    tt->pending_neg -= 1;
+                }
+            }
+            break;
+        }
+        case STMT_IF:
+            if (st->if_.has_else) vec_push(a, t->kids, &st->if_.else_block);
+            vec_push(a, t->kids, &st->if_.then_block);
+            break;
+        case STMT_SWITCH:
+            for (j = vec_len(st->switch_.cases); j-- > 0;) vec_push(a, t->kids, &st->switch_.cases[j].body);
+            break;
+        case STMT_WHILE:
+            vec_push(a, t->kids, &st->while_.body);
+            t->kid_loop = st;
+            break;
+        case STMT_FOR:
+            vec_push(a, t->kids, &st->for_.body);
+            t->kid_loop = st;
+            break;
+        case STMT_DO_WHILE:
+            vec_push(a, t->kids, &st->do_.body);
+            t->kid_loop = st;
+            break;
+        case STMT_FOR_IN:
+            vec_push(a, t->kids, &st->for_in.body);
+            t->kid_loop = st;
+            break;
+        default:
+            break;
+        }
+        if (kk >= 0 && (size_t)kk <= top) {
+            fr[top].add += 1;
+            if (kk > 0) fr[kk - 1].add -= 1;
+        }
+    }
+#undef DPUSH
+    if (bytes) *bytes = wtotal;
+    return total;
+}
+
 void sema_flow_func(Sema *s, Decl *d) {
     FuncDecl *f = &d->func;
     const FuncSig *sig = f->sig;
@@ -239,7 +622,7 @@ void sema_flow_func(Sema *s, Decl *d) {
     fl.want_unreach = diag_is_enabled(&s->c->diag, DIAG_W0507);
     flow_scan(&fl, &f->body);
     if (d->kind == DECL_FUNC && sig && !sig->legacy && !type_is_void(sig->ret) && !type_is_poison(sig->ret) &&
-        block_ccn(&fl, &f->body)) {
+        body_end_reachable(s, &fl, &f->body, false)) { /* M7: over the goto graph */
         at = span_is_none(f->close_span) ? f->open_span : f->close_span;
         dg = diag_report(&s->c->diag, DIAG_E0501, at,
                          "function `%s` can reach `HASTA LA VISTA, BABY` without returning a value", sema_func_name(d));
@@ -249,8 +632,32 @@ void sema_flow_func(Sema *s, Decl *d) {
         diag_help(&s->c->diag, dg, "end every path with `I'LL BE BACK <value>` (or `I WON'T BE BACK`)");
     }
     report_unreachable(&fl);
+    if (s->next_defer_id > 0) { /* M7: E0516 (the body's defers were just checked) */
+        const Stmt *most = NULL, *most_b = NULL;
+        uint64_t nb = 0;
+        uint64_t n = sema_defer_copies(s, f, &most, &nb, &most_b);
+        if (n > SEMA_MAX_DEFER_COPIES) { /* one error: the copy count first */
+            dg = diag_report(&s->c->diag, DIAG_E0516, f->open_span,
+                             "the defers of `%s` expand to %llu statements (at most %u)", sema_func_name(d),
+                             (unsigned long long)n, (unsigned)SEMA_MAX_DEFER_COPIES);
+            diag_primary_label(&s->c->diag, dg, "every exit of this function copies its pending defers");
+            if (most)
+                diag_note(&s->c->diag, dg, most->defer.kw_span, "this defer is copied most often");
+            diag_help(&s->c->diag, dg, "move the cleanup into a function and defer one call, or merge exits");
+        } else if (nb > SEMA_MAX_DEFER_BYTES) {
+            dg = diag_report(&s->c->diag, DIAG_E0516, f->open_span,
+                             "the defers of `%s` expand to %llu bytes of copied statements (at most %u)",
+                             sema_func_name(d), (unsigned long long)nb, (unsigned)SEMA_MAX_DEFER_BYTES);
+            diag_primary_label(&s->c->diag, dg, "every exit of this function copies its pending defers");
+            if (most_b)
+                diag_note(&s->c->diag, dg, most_b->defer.kw_span,
+                          "this defer's copies weigh most (%llu bytes each)",
+                          (unsigned long long)defer_weight(most_b));
+            diag_help(&s->c->diag, dg, "move the cleanup into a function and defer one call, or merge exits");
+        }
+    }
     if (d->kind != DECL_FUNC || !sig || !sig->legacy || type_is_void(sig->ret)) return;
-    if (sema_block_terminates(&f->body)) return;
+    if (!body_end_reachable(s, &fl, &f->body, true)) return; /* M1: sema_block_terminates (M7: + gotos) */
     f->implicit_return = true;
     at = span_is_none(f->close_span) ? f->open_span : f->close_span;
     dg = diag_report(&s->c->diag, DIAG_W0502, at,
@@ -543,7 +950,13 @@ static void jv_stmt(JvmSim *v, const Stmt *st) {
     case STMT_SWITCH:
     case STMT_EXIT:
     case STMT_FREE:
-        return; /* M3 / M4 forms never reach the --std=t1 replay (E0109) */
+    case STMT_DEFER: /* M7 */
+    case STMT_ASSERT:
+    case STMT_PANIC:
+    case STMT_GOTO:
+    case STMT_LABEL:
+    case STMT_FOR_IN:
+        return; /* M3 / M4 / M7 forms never reach the --std=t1 replay (E0109) */
     }
 }
 

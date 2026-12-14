@@ -1,0 +1,82 @@
+// std/fs.lines and read_all on fixture files (tests/std/fs/data): no final
+// newline (the last line counts), CRLF ("\r" kept), an empty file (0
+// lines, true), blank lines kept (a final "\n" does not add one), UTF-8
+// and NUL bytes; a missing file and a directory are false with *out
+// unchanged; free_lines of an empty result is a no-op.
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+// ARGS: $TESTDIR/data
+
+LISTEN TO ME VERY CAREFULLY path(dir: str, name: str) GIVE THESE PEOPLE AIR str
+    HEY CHRISTMAS TREE b: str.Builder
+    DO IT NOW str.append(&b, dir)
+    DO IT NOW str.append_byte(&b, '/')
+    DO IT NOW str.append(&b, name)
+    I'LL BE BACK str.take(&b)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY show(dir: str, name: str)
+    HEY CHRISTMAS TREE p: str YOU SET US UP path(dir, name)
+    HEY CHRISTMAS TREE ls: []str
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.lines(p, &ls)
+        TALK TO THE HAND name, ": cannot read"
+        DO IT NOW str.free_str(p)
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHISPER TO THE HAND name, ": ", ls.len, " lines"
+    TWO WEEKS i FROM 0 UNTIL ls.len
+        HEY CHRISTMAS TREE l: str YOU SET US UP ls[i]
+        BECAUSE I'M GOING TO SAY PLEASE str.ends_with(l, "\r")
+            WHISPER TO THE HAND " [", l[0:l.len - 1], "+CR]"
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.find_byte(l, 0) >= 0
+            WHISPER TO THE HAND " [NUL at ", str.find_byte(l, 0), " of ", l.len, "]"
+        BULLSHIT
+            WHISPER TO THE HAND " [", l, "]"
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND ""
+    DO IT NOW fs.free_lines(ls)
+    DO IT NOW str.free_str(p)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE dir: str YOU SET US UP args[1]
+DO IT NOW show(dir, "no_newline.txt")
+DO IT NOW show(dir, "crlf.txt")
+DO IT NOW show(dir, "empty.txt")
+DO IT NOW show(dir, "blank_lines.txt")
+DO IT NOW show(dir, "bytes.txt")
+DO IT NOW show(dir, "missing.txt")
+
+HEY CHRISTMAS TREE data: []u8
+HEY CHRISTMAS TREE p: str YOU SET US UP path(dir, "no_newline.txt")
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK data.len == 10
+TRUST ME str.eq(I'M A COP YOU IDIOT(str, data), "alpha\nbeta")
+YOU'VE JUST BEEN ERASED data
+DO IT NOW str.free_str(p)
+GET TO THE CHOPPER p HERE IS MY INVITATION path(dir, "empty.txt")
+TRUST ME fs.read_all(p, &data) KNOCK KNOCK data.len == 0, "an empty file reads as len 0"
+DO IT NOW str.free_str(p)
+HEY CHRISTMAS TREE keep: [3]u8 YOU SET US UP {1, 2, 3}
+GET TO THE CHOPPER data HERE IS MY INVITATION keep
+TRUST ME NOT TO BE fs.read_all(dir, &data), "a directory is not a file"
+TRUST ME data.len == 3 KNOCK KNOCK data[2] == 3, "*out unchanged"
+GET TO THE CHOPPER p HERE IS MY INVITATION path(dir, "missing.txt")
+TRUST ME NOT TO BE fs.read_all(p, &data) KNOCK KNOCK data.len == 3
+DO IT NOW str.free_str(p)
+TRUST ME NOT TO BE fs.read_all("", &data), "the empty path"
+TRUST ME NOT TO BE fs.read_all("data\0/crlf.txt", &data), "a NUL in the path"
+HEY CHRISTMAS TREE none: []str
+TRUST ME NOT TO BE fs.lines(dir, &none) KNOCK KNOCK none.len == 0
+DO IT NOW fs.free_lines(none)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// no_newline.txt: 2 lines [alpha] [beta]
+// crlf.txt: 2 lines [one+CR] [two+CR]
+// empty.txt: 0 lines
+// blank_lines.txt: 4 lines [] [] [x] []
+// bytes.txt: 2 lines [Grüße] [NUL at 0 of 4]
+// missing.txt: cannot read
+// EXPECT-STDOUT-END

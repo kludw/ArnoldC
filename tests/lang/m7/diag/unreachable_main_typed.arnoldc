@@ -1,0 +1,13 @@
+// An IT'S SHOWTIME main with a GIVE THESE PEOPLE AIR line is not a 1.x
+// main: code after its `I'LL BE BACK <status>` is W0507 like in any typed
+// function (compare unreachable_main_return).
+IT'S SHOWTIME
+GIVE THESE PEOPLE AIR
+TALK TO THE HAND "done"
+I'LL BE BACK 3
+TALK TO THE HAND "never printed"
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0507 @8
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: done
+// EXPECT-EXIT 3

@@ -1,0 +1,20 @@
+// AST golden (M7): the panic statement with and without a message. A panic
+// ends the process (exit 1, after flushing stdout) without running the
+// pending defers of check or main.
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never printed"
+TALK TO THE HAND "before"
+DO IT NOW check(3)
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY check(n: i32)
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        WHAT THE FUCK DID I DO WRONG
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "also never printed"
+    WHAT THE FUCK DID I DO WRONG "bad n"
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: before
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: bad n (
+// EXPECT-EXIT 1

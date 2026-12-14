@@ -1,0 +1,19 @@
+// IN stays a contextual word (decision (f)): variables named IN, FROM and
+// UNTIL work everywhere else, an element may even be called IN, and a
+// counting loop still parses with them as names in parentheses.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE IN: [3]i32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE total: i32 YOU SET US UP 0
+TWO WEEKS IN IN IN
+    GET TO THE CHOPPER total GET UP IN
+CHILL
+HEY CHRISTMAS TREE FROM: i32 YOU SET US UP 1
+HEY CHRISTMAS TREE UNTIL: i32 YOU SET US UP 3
+TWO WEEKS k FROM (FROM) UNTIL (UNTIL)
+    GET TO THE CHOPPER total GET UP k * 100
+CHILL
+TALK TO THE HAND total, " ", IN[2], " ", FROM + UNTIL
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0209 @7
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 306 3 4

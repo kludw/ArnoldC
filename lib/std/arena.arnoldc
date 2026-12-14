@@ -1,0 +1,140 @@
+// std/arena - a bump allocator (ArnoldC 2 standard library, M7 "STANDARD
+// ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/arena"
+//   HEY CHRISTMAS TREE a: arena.Arena YOU SET US UP arena.init(0)      // 64 KiB chunks
+//   REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW arena.free(&a)
+//   HEY CHRISTMAS TREE xs: *i64 YOU SET US UP arena.alloc(&a, 10 * PUMPING IRON(i64), @align_of(i64))
+//   HEY CHRISTMAS TREE name: str YOU SET US UP arena.alloc_str(&a, "SKYNET")
+//
+// Many small allocations, one release: memory is handed out from chunks by
+// bumping an offset, and everything goes at once with reset (keep the
+// chunks) or free (give them back). Individual allocations are never freed
+// (do not pass them to YOU'VE JUST BEEN ERASED / mem.free).
+//
+// arena.Arena {first, cur, last, chunk} (fields private): @PLAIN ZERO is a
+// usable arena with the default chunk size. Every allocation is ZEROED and
+// aligned as asked; a request that does not fit the current chunk moves to
+// the next kept chunk that fits (after a reset) or a new chunk of
+// max(chunk_size, size + align) bytes, so a request larger than a chunk
+// gets a chunk of its own. alloc is O(1) plus the zeroing (O(size)) and,
+// rarely, a chunk allocation.
+//
+// FUNCTIONS (docs/STD.md "std/arena")
+//   init(chunk_size: usize) Arena    no allocation yet; 0 means 64 KiB
+//   alloc(a: *Arena, size: usize, align: usize) *void   zeroed, aligned to
+//                                    align (a power of two up to 4096, else
+//                                    a panic "arena.alloc: bad alignment"),
+//                                    never null (size 0 too); valid until
+//                                    the next reset / free
+//   alloc_str(a: *Arena, s: str) str a copy of s in the arena (the empty
+//                                    str for "")
+//   reset(a: *Arena)                 forget every allocation, keep the
+//                                    chunks for reuse (zeroed again when
+//                                    handed out). O(chunks)
+//   free(a: *Arena)                  release every chunk; *a is empty (same
+//                                    chunk size) and reusable. O(chunks)
+
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+
+I'M A CYBERNETIC ORGANISM _Chunk
+    HEY CHRISTMAS TREE next: *_Chunk
+    HEY CHRISTMAS TREE data: *u8
+    HEY CHRISTMAS TREE size: usize
+    HEY CHRISTMAS TREE used: usize
+    HEY CHRISTMAS TREE dirty: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Arena
+    HEY CHRISTMAS TREE first: *_Chunk
+    HEY CHRISTMAS TREE cur: *_Chunk
+    HEY CHRISTMAS TREE last: *_Chunk
+    HEY CHRISTMAS TREE chunk: usize
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+ICE TO SEE YOU _DEFAULT_CHUNK: usize YOU SET US UP 65536
+
+LISTEN TO ME VERY CAREFULLY init(chunk_size: usize) GIVE THESE PEOPLE AIR Arena
+    I'LL BE BACK Arena{chunk: chunk_size}
+HASTA LA VISTA, BABY
+
+// the padding that aligns c's next free byte to align
+LISTEN TO ME VERY CAREFULLY _pad(c: *const _Chunk, align: usize) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE addr: usize YOU SET US UP I'M A COP YOU IDIOT(usize, c.data + c.used)
+    I'LL BE BACK (align - (addr & (align - 1))) & (align - 1)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _fits(c: *const _Chunk, size: usize, align: usize) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE pad: usize YOU SET US UP _pad(c, align)
+    I'LL BE BACK c.used <= c.size KNOCK KNOCK pad <= c.size - c.used KNOCK KNOCK size <= c.size - c.used - pad
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY alloc(a: *Arena, size: usize, align: usize) GIVE THESE PEOPLE AIR *void
+    BECAUSE I'M GOING TO SAY PLEASE align == 0 CONSIDER THAT A DIVORCE align > 4096 CONSIDER THAT A DIVORCE (align & (align - 1)) != 0
+        WHAT THE FUCK DID I DO WRONG "arena.alloc: bad alignment"
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE n: usize YOU SET US UP IF IT BLEEDS size == 0 WE CAN KILL IT 1 BULLSHIT size
+    // the current chunk, else the next kept one that fits
+    HEY CHRISTMAS TREE c: *_Chunk YOU SET US UP a.cur
+    STICK AROUND c != @PLAIN ZERO KNOCK KNOCK NOT TO BE _fits(c, n, align)
+        GET TO THE CHOPPER c HERE IS MY INVITATION c.next
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE c == @PLAIN ZERO
+        HEY CHRISTMAS TREE want: usize YOU SET US UP a.chunk
+        BECAUSE I'M GOING TO SAY PLEASE want == 0
+            GET TO THE CHOPPER want HERE IS MY INVITATION _DEFAULT_CHUNK
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE n > @max(usize) - align
+            WHAT THE FUCK DID I DO WRONG "out of memory"
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE want < n + align
+            GET TO THE CHOPPER want HERE IS MY INVITATION n + align
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER c HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(_Chunk)
+        GET TO THE CHOPPER c.data HERE IS MY INVITATION I'M A COP YOU IDIOT(*u8, mem.alloc(want))
+        GET TO THE CHOPPER c.size HERE IS MY INVITATION want
+        BECAUSE I'M GOING TO SAY PLEASE a.last == @PLAIN ZERO
+            GET TO THE CHOPPER a.first HERE IS MY INVITATION c
+        BULLSHIT
+            GET TO THE CHOPPER a.last.next HERE IS MY INVITATION c
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER a.last HERE IS MY INVITATION c
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER a.cur HERE IS MY INVITATION c
+    GET TO THE CHOPPER c.used GET UP _pad(c, align)
+    HEY CHRISTMAS TREE p: *u8 YOU SET US UP c.data + c.used
+    GET TO THE CHOPPER c.used GET UP n
+    BECAUSE I'M GOING TO SAY PLEASE c.dirty
+        DO IT NOW mem.zero(p, n)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY alloc_str(a: *Arena, s: str) GIVE THESE PEOPLE AIR str
+    BECAUSE I'M GOING TO SAY PLEASE s.len == 0
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE d: *u8 YOU SET US UP I'M A COP YOU IDIOT(*u8, alloc(a, s.len, 1))
+    DO IT NOW mem.copy(d, s.ptr, s.len)
+    I'LL BE BACK I'M A COP YOU IDIOT(str, d[0:s.len])
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY reset(a: *Arena)
+    HEY CHRISTMAS TREE c: *_Chunk YOU SET US UP a.first
+    STICK AROUND c != @PLAIN ZERO ONE MORE REP c HERE IS MY INVITATION c.next
+        GET TO THE CHOPPER c.dirty HERE IS MY INVITATION c.dirty CONSIDER THAT A DIVORCE c.used > 0
+        GET TO THE CHOPPER c.used HERE IS MY INVITATION 0
+    CHILL
+    GET TO THE CHOPPER a.cur HERE IS MY INVITATION a.first
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free(a: *Arena)
+    HEY CHRISTMAS TREE c: *_Chunk YOU SET US UP a.first
+    STICK AROUND c != @PLAIN ZERO
+        HEY CHRISTMAS TREE next: *_Chunk YOU SET US UP c.next
+        DO IT NOW mem.free(c.data)
+        YOU'VE JUST BEEN ERASED c
+        GET TO THE CHOPPER c HERE IS MY INVITATION next
+    CHILL
+    GET TO THE CHOPPER OPEN YOUR MIND a HERE IS MY INVITATION Arena{chunk: a.chunk}
+HASTA LA VISTA, BABY

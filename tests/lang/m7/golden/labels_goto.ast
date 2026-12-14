@@ -1,0 +1,28 @@
+(module "labels_goto.arnoldc"
+  (main @6:1
+    (decl @7:1 n (type i32))
+    (label @8:1 again)
+    (assign @9:1 inc (name n))
+    (if @10:1 (binary lt (name n) (int 3))
+      (then
+        (goto @11:5 again)))
+    (print @13:1 (string "n ") (name n))
+    (call-stmt @14:1 (call paren (name f) (int 1)))
+    (call-stmt @15:1 (call paren (name f) (int 5))))
+  (func @18:1 f (params (x (type i32))) compact
+    (if @19:5 (binary gt (name x) (int 2))
+      (then
+        (goto @20:9 big)))
+    (print @22:5 (string "small"))
+    (goto @23:5 done)
+    (label @24:5 big)
+    (print @25:5 (string "big"))
+    (label @26:5 first)
+    (while @28:5 (label second) (bool true)
+      (break @29:9 second)
+      (label @30:9 loop_end))
+    (if @32:5 (binary eq (name x) (int 5))
+      (then
+        (print @33:9 (string "five"))
+        (label @34:9 then_end)))
+    (label @36:5 done)))

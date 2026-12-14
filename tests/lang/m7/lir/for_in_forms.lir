@@ -1,0 +1,104 @@
+global [3]i32 @g = (array [3]i32 (i32 1) (i32 2) (i32 3)) ; 10:1
+
+func main() void                        ; 11:1
+  local *i32 $x                         ; 12:12
+  local []i32 $s                        ; 15:20
+  local usize $i                        ; 16:11
+  local i32 $x#1                        ; 16:14
+  local *[3]i32 $p                      ; 20:20
+  local i32 $x#2                        ; 21:11
+  local u8 $x#3                         ; 24:11
+  local u8 $b                           ; 27:11
+  temp %t1 *i32
+  temp %t2 usize
+  temp %t3 *i32
+  temp %t4 i32
+  temp %t5 []i32
+  temp %t6 *i32
+  temp %t7 usize
+  temp %t8 usize
+  temp %t9 *[3]i32
+  temp %t10 *i32
+  temp %t11 usize
+  temp %t12 [3]u8
+  temp %t13 *u8
+  temp %t14 usize
+  temp %t15 str
+  temp %t16 *const u8
+  temp %t17 usize
+  temp %t18 usize
+  set %t1 = (elems (addr @g))           ; 12:1
+  set %t2 = (usize 0)                   ; 12:1
+  L1:                                   ; 12:1
+  branch (lt bool %t2 (usize 3)) L2 L3  ; 12:1
+  L2:                                   ; 12:1
+  set $x = (ptradd %t1 %t2)             ; 12:1
+  check null $x                         ; 13:24
+  set %t3 = $x                          ; 13:5
+  set %t4 = (load %t3)                  ; 13:5
+  store %t3 = (mul i32 %t4 (i32 10))    ; 13:5
+  set %t2 = (add usize %t2 (usize 1))   ; 14:1
+  jump L1                               ; 14:1
+  L3:                                   ; 14:1
+  set $s = (slice []i32 (ptradd (elems (addr @g)) (i64 1)) (sub usize (usize 3) (usize 1))) ; 15:1
+  set %t5 = $s                          ; 16:1
+  set %t6 = (field ptr %t5)             ; 16:1
+  set %t7 = (field len %t5)             ; 16:1
+  set %t8 = (usize 0)                   ; 16:1
+  L4:                                   ; 16:1
+  branch (lt bool %t8 %t7) L5 L6        ; 16:1
+  L5:                                   ; 16:1
+  set $i = %t8                          ; 16:1
+  set $x#1 = (load (ptradd %t6 %t8))    ; 16:1
+  set $s = (slice []i32 (elems (addr @g)) (usize 1)) ; 17:5
+  print_int $i                          ; 18:5
+  print_str " "                         ; 18:5
+  print_int $x#1                        ; 18:5
+  print_newline                         ; 18:5
+  set %t8 = (add usize %t8 (usize 1))   ; 19:1
+  jump L4                               ; 19:1
+  L6:                                   ; 19:1
+  set $p = (addr @g)                    ; 20:1
+  set %t9 = $p                          ; 21:1
+  check null %t9                        ; 21:16
+  set %t10 = (elems %t9)                ; 21:1
+  set %t11 = (usize 0)                  ; 21:1
+  L7:                                   ; 21:1
+  branch (lt bool %t11 (usize 3)) L8 L9 ; 21:1
+  L8:                                   ; 21:1
+  set $x#2 = (load (ptradd %t10 %t11))  ; 21:1
+  print_int $x#2                        ; 22:5
+  print_newline                         ; 22:5
+  set %t11 = (add usize %t11 (usize 1)) ; 23:1
+  jump L7                               ; 23:1
+  L9:                                   ; 23:1
+  call %t12 = three()                   ; 24:1
+  set %t13 = (elems (addr %t12))        ; 24:1
+  set %t14 = (usize 0)                  ; 24:1
+  L10:                                  ; 24:1
+  branch (lt bool %t14 (usize 3)) L11 L12 ; 24:1
+  L11:                                  ; 24:1
+  set $x#3 = (load (ptradd %t13 %t14))  ; 24:1
+  print_int $x#3                        ; 25:5
+  print_newline                         ; 25:5
+  set %t14 = (add usize %t14 (usize 1)) ; 26:1
+  jump L10                              ; 26:1
+  L12:                                  ; 26:1
+  set %t15 = (strlit str "hi")          ; 27:1
+  set %t16 = (field ptr %t15)           ; 27:1
+  set %t17 = (field len %t15)           ; 27:1
+  set %t18 = (usize 0)                  ; 27:1
+  L13:                                  ; 27:1
+  branch (lt bool %t18 %t17) L14 L15    ; 27:1
+  L14:                                  ; 27:1
+  set $b = (load (ptradd %t16 %t18))    ; 27:1
+  print_int $b                          ; 28:5
+  print_newline                         ; 28:5
+  set %t18 = (add usize %t18 (usize 1)) ; 29:1
+  jump L13                              ; 29:1
+  L15:                                  ; 29:1
+  return                                ; 30:1
+
+func three() [3]u8                      ; 32:1
+  return (array [3]u8 (u8 7) (u8 8) (u8 9)) ; 33:5
+  return (zero [3]u8)                   ; 34:1

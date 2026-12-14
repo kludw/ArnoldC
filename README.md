@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`); M7 ("STANDARD ISSUE") adds defer, assertions, panic, statics, for-in loops, goto and a standard library written in ArnoldC itself (try `examples/defer_showcase.arnoldc`, and `examples/wc.arnoldc`, `cat.arnoldc` and `grep_lite.arnoldc`, which match your system's tools byte for byte: `make test-clones`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -178,9 +178,44 @@ Export `@export("arnold_score")` on the line before a function makes it callable
 
 CompileTimeIf a top-level `BECAUSE I'M GOING TO SAY PLEASE @os == "linux"` (also `@arch`, `@debug`, `@flag("NAME")` and `@has_flag("NAME")` from `-D NAME=value`) keeps only the declarations of the branch that is true
 
+Defer `REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW close(f)`: he lied, he kills it LAST - when the block ends, on `I'LL BE BACK` (after the return value is computed), on `GET OUT`, `DON'T DISTURB` and `SEE YOU AT THE PARTY`, last registered first. Not on `I WON'T BE BACK` or a panic: when the process is terminated, nobody cleans up
+
+Assert `TRUST ME n I'M OLD NOT OBSOLETE 0, "negative ammo"` is checked at every `-O` (`WHAT THE FUCK DID I DO WRONG: assertion failed: n I'M OLD NOT OBSOLETE 0: negative ammo (ammo.arnoldc:12:10)`); at the top level it is a static assertion: `TRUST ME PUMPING IRON(Header) YOU ARE NOT YOU YOU ARE ME 16` fails the BUILD, and the compiler tells you what `PUMPING IRON(Header)` really is
+
+Panic `WHAT THE FUCK DID I DO WRONG "Skynet became self-aware"` (the old parse-error banner, now yours to use)
+
+Static `STAY HERE HEY CHRISTMAS TREE calls: i32` inside a function stays here between the calls
+
+ForIn `TWO WEEKS target IN targets`, with an index `TWO WEEKS i, target IN targets`, by pointer `TWO WEEKS &target IN targets` (arrays, slices, `str`)
+
+Goto `SEE YOU AT THE PARTY retry` jumps to `LET'S PARTY retry` in the same or an enclosing block (never into one, never over a variable or a defer)
+
+### The standard library
+
+`std/io`, `str`, `mem`, `math`, `os`, `fs`, `vec`, `map` and `arena` are written in ArnoldC and ship inside the compiler ([docs/STD.md](docs/STD.md) has every function). Heap results belong to you: give them back with `YOU'VE JUST BEEN ERASED` (or `str.free_str`), ideally in a defer on the next line.
+
+	COME WITH ME IF YOU WANT TO LIVE "std/io"
+	COME WITH ME IF YOU WANT TO LIVE "std/str"
+	COME WITH ME IF YOU WANT TO LIVE "std/fs"
+
+	IT'S SHOWTIME
+	HEY CHRISTMAS TREE lines: []str
+	BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.lines("hitlist.txt", &lines)
+	    WHAT THE FUCK DID I DO WRONG "no hit list, no mission"
+	YOU HAVE NO RESPECT FOR LOGIC
+	REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.free_lines(lines)
+	TWO WEEKS line IN lines
+	    BECAUSE I'M GOING TO SAY PLEASE str.contains(line, "Connor")
+	        DO IT NOW io.writeln(line)
+	    YOU HAVE NO RESPECT FOR LOGIC
+	CHILL
+	YOU HAVE BEEN TERMINATED
+
+`std/os.run` starts programs without a shell, `std/map` keeps its own copies of the keys, `std/vec` grows by doubling, `std/arena` frees everything at once, and every programming error (an index past the end, an element size of 0) panics in every build mode. Every module has its own tests, written in ArnoldC, under `tests/std/`.
+
 ### Talking to C
 
-Calling C needs only an extern line, or one of the bindings that ship inside the compiler: `std/libc/stdio`, `stdlib`, `string`, `math` and `errno` (`make test-headers` proves every prototype against your system's headers).
+Calling C needs only an extern line, or one of the bindings that ship inside the compiler: `std/libc/stdio`, `stdlib`, `string`, `math`, `errno` and (M7) `posix` (`make test-headers` proves every prototype against your system's headers).
 
 	COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
 	IT'S SHOWTIME

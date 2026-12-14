@@ -170,10 +170,11 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 91); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
+    CHECK(ts, n == 95); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
                            M5 contract: 9 more; M6 contract: 1 more (COME WITH ME IF YOU
-                           WANT TO LIVE) */
-    CHECK(ts, TK_KEYWORD_COUNT == 91);
+                           WANT TO LIVE); M7 contract: 4 more (TRUST ME, STAY HERE, SEE
+                           YOU AT THE PARTY, REMEMBER WHEN I SAID I'D KILL YOU LAST) */
+    CHECK(ts, TK_KEYWORD_COUNT == 95);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -1507,27 +1508,156 @@ static void test_m6_phrases(TestState *ts) {
         compiler_init(&t1, &o);
         CHECK_STR(ts, lex_kinds(&t1, "COME WITH ME IF YOU WANT TO LIVE \"x\""),
                   "COME_WITH_ME_IF_YOU_WANT_TO_LIVE STRING NEWLINE EOF");
-        /* the M7 defer phrase is the 1.x E0006 under t1 */
-        (void)lex_kinds(&t1, "REMEMBER WHEN I SAID I'D KILL YOU LAST x");
-        CHECK(ts, count_code(&t1, DIAG_E0006) == 1 && count_code(&t1, DIAG_E0199) == 0);
+        /* M7: the defer phrase lexes under t1 as well (the parser rejects
+         * it, E0109); its apostrophe word is no error inside the phrase */
+        CHECK_STR(ts, lex_kinds(&t1, "REMEMBER WHEN I SAID I'D KILL YOU LAST x"),
+                  "REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST IDENT NEWLINE EOF");
+        CHECK(ts, count_code(&t1, DIAG_E0006) == 0 && count_code(&t1, DIAG_E0199) == 0);
         compiler_free(&t1);
     }
-    /* the M7 defer phrase at a line start: one E0199 over the phrase (from
-     * the lexer, since I'D is no word), never E0006; anywhere else, or
-     * incomplete, I'D stays E0006 */
+    /* M7: the defer phrase is one token wherever it is complete (blanks
+     * between its words as anywhere); incomplete, it backs off to
+     * identifiers and I'D stays E0006 */
     new_compiler(&c);
     CHECK_STR(ts, lex_kinds(&c, "  REMEMBER WHEN  I SAID I'D KILL YOU LAST TALK TO THE HAND 1"),
-              "IDENT IDENT IDENT IDENT ERROR IDENT IDENT IDENT TALK_TO_THE_HAND INT NEWLINE EOF");
-    CHECK(ts, count_code(&c, DIAG_E0199) == 1 && count_code(&c, DIAG_E0006) == 0);
-    {
-        const Diagnostic *d = find_diag(&c, DIAG_E0199);
-        CHECK(ts, d && d->span.lo == 2 && d->span.hi == 41 && strstr(d->msg, "defer") != NULL);
-    }
+              "REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST TALK_TO_THE_HAND INT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0199) == 0 && count_code(&c, DIAG_E0006) == 0);
+    CHECK_STR(ts, lex_kinds(&c, "x REMEMBER WHEN I SAID I'D KILL YOU LAST"),
+              "IDENT REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST NEWLINE EOF");
     (void)lex_kinds(&c, "REMEMBER WHEN I SAID I'D");
-    (void)lex_kinds(&c, "x REMEMBER WHEN I SAID I'D KILL YOU LAST");
     (void)lex_kinds(&c, "REMEMBER WHEN I SAID I'D KILL YOU LASTING");
-    CHECK(ts, count_code(&c, DIAG_E0199) == 1 && count_code(&c, DIAG_E0006) == 3);
+    CHECK(ts, count_code(&c, DIAG_E0199) == 0 && count_code(&c, DIAG_E0006) == 2);
+    /* the other M7 phrases; a partial one backs off (SEE then YOU SET US UP) */
+    CHECK_STR(ts, lex_kinds(&c, "TRUST ME x"), "TRUST_ME IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "STAY HERE HEY CHRISTMAS TREE n"), "STAY_HERE HEY_CHRISTMAS_TREE IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "SEE YOU AT THE PARTY top"), "SEE_YOU_AT_THE_PARTY IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "SEE YOU SET US UP 5"), "IDENT YOU_SET_US_UP INT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "REMEMBER IT FOR YOU WHOLESALE"), "REMEMBER_IT_FOR_YOU_WHOLESALE NEWLINE EOF");
     compiler_free(&c);
+}
+
+/* M7 (keywords.def "M7 PHRASES"): the four statement phrases, their
+ * conflicts with the earlier phrases and legacy identifier words, line
+ * starts, word spans, re-splitting and both dialects. */
+static void test_m7_phrases(TestState *ts) {
+    static const struct {
+        const char *src;
+        const char *kinds;
+    } cases[] = {
+        /* every phrase alone and followed by a word */
+        {"TRUST ME", "TRUST_ME NEWLINE EOF"},
+        {"TRUST ME x > 0, \"m\"", "TRUST_ME IDENT GT INT COMMA STRING NEWLINE EOF"},
+        {"STAY HERE", "STAY_HERE NEWLINE EOF"},
+        {"STAY HERE HEY CHRISTMAS TREE n: i32", "STAY_HERE HEY_CHRISTMAS_TREE IDENT COLON IDENT NEWLINE EOF"},
+        {"SEE YOU AT THE PARTY", "SEE_YOU_AT_THE_PARTY NEWLINE EOF"},
+        {"SEE YOU AT THE PARTY top", "SEE_YOU_AT_THE_PARTY IDENT NEWLINE EOF"},
+        {"REMEMBER WHEN I SAID I'D KILL YOU LAST", "REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST NEWLINE EOF"},
+        {"REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW f()",
+         "REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST DO_IT_NOW IDENT LPAREN RPAREN NEWLINE EOF"},
+        /* the first words alone and partial phrases are identifiers */
+        {"TRUST STAY SEE HERE ME", "IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"TRUST YOU", "IDENT IDENT NEWLINE EOF"},
+        {"STAY THERE", "IDENT IDENT NEWLINE EOF"},
+        {"SEE YOU AT THE", "IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"SEE YOU AT THE PARTYING", "IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"TRUST MEN", "IDENT IDENT NEWLINE EOF"},
+        {"trust me stay here", "IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        /* SEE before YOU ...: the trie backs off at the third word, so the
+         * YOU phrases still form (`HEY CHRISTMAS TREE SEE YOU SET US UP 5`) */
+        {"HEY CHRISTMAS TREE SEE YOU SET US UP 5", "HEY_CHRISTMAS_TREE IDENT YOU_SET_US_UP INT NEWLINE EOF"},
+        {"x YOU ARE NOT YOU YOU ARE ME SEE", "IDENT YOU_ARE_NOT_YOU_YOU_ARE_ME IDENT NEWLINE EOF"},
+        {"SEE YOU HAVE BEEN TERMINATED", "IDENT YOU_HAVE_BEEN_TERMINATED NEWLINE EOF"},
+        /* STAY HERE vs HERE IS MY INVITATION: the longer match at STAY wins
+         * (the parser re-lexes from HERE in an assignment target slot) */
+        {"GET TO THE CHOPPER STAY HERE IS MY INVITATION 5",
+         "GET_TO_THE_CHOPPER STAY_HERE IDENT IDENT IDENT INT NEWLINE EOF"},
+        {"GET TO THE CHOPPER STAY\nHERE IS MY INVITATION 5",
+         "GET_TO_THE_CHOPPER IDENT NEWLINE HERE_IS_MY_INVITATION INT NEWLINE EOF"},
+        {"HERE IS MY INVITATION STAY", "HERE_IS_MY_INVITATION IDENT NEWLINE EOF"},
+        /* REMEMBER WHEN vs REMEMBER IT FOR YOU WHOLESALE: split at word 2 */
+        {"REMEMBER IT FOR YOU WHOLESALE(i32)", "REMEMBER_IT_FOR_YOU_WHOLESALE LPAREN IDENT RPAREN NEWLINE EOF"},
+        {"REMEMBER WHEN", "IDENT IDENT NEWLINE EOF"},
+        {"REMEMBER IT", "IDENT IDENT NEWLINE EOF"},
+        /* ME / YOU inside the M7 phrases start nothing (the trie is entered at
+         * a phrase's first word only) */
+        {"TRUST ME YOU SET US UP", "TRUST_ME YOU_SET_US_UP NEWLINE EOF"},
+        {"SEE YOU AT THE PARTY YOU SET US UP", "SEE_YOU_AT_THE_PARTY YOU_SET_US_UP NEWLINE EOF"},
+        /* blanks between the words, as for every phrase */
+        {"TRUST   ME\tx", "TRUST_ME IDENT NEWLINE EOF"},
+        {"SEE  YOU  AT  THE  PARTY x", "SEE_YOU_AT_THE_PARTY IDENT NEWLINE EOF"},
+        /* the contextual IN of the for-in header is an identifier */
+        {"TWO WEEKS i, &x IN xs", "TWO_WEEKS IDENT COMMA AMP IDENT IDENT IDENT NEWLINE EOF"},
+        {"TWO WEEKS SARAH CONNOR x: *u8 IN s", "TWO_WEEKS SARAH_CONNOR IDENT COLON STAR IDENT IDENT IDENT NEWLINE EOF"},
+        /* the panic statement is the banner phrase */
+        {"WHAT THE FUCK DID I DO WRONG \"x\"", "WHAT_THE_FUCK_DID_I_DO_WRONG STRING NEWLINE EOF"},
+        /* each phrase at a line start ends an unclosed bracket (KC_STMT) */
+        {"f(1\nTRUST ME x", "IDENT LPAREN INT NEWLINE TRUST_ME IDENT NEWLINE EOF"},
+        {"f(1\nSTAY HERE HEY CHRISTMAS TREE y", "IDENT LPAREN INT NEWLINE STAY_HERE HEY_CHRISTMAS_TREE IDENT NEWLINE EOF"},
+        {"f(1\nSEE YOU AT THE PARTY l", "IDENT LPAREN INT NEWLINE SEE_YOU_AT_THE_PARTY IDENT NEWLINE EOF"},
+        {"f(1\nREMEMBER WHEN I SAID I'D KILL YOU LAST x",
+         "IDENT LPAREN INT NEWLINE REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST IDENT NEWLINE EOF"},
+    };
+    static const struct {
+        TokenKind k;
+        unsigned nwords;
+        const char *first, *last;
+    } phrases[] = {
+        {TK_TRUST_ME, 2, "TRUST", "ME"},
+        {TK_STAY_HERE, 2, "STAY", "HERE"},
+        {TK_SEE_YOU_AT_THE_PARTY, 5, "SEE", "PARTY"},
+    };
+    Compiler c;
+    size_t i;
+    new_compiler(&c);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) CHECK_STR(ts, lex_kinds(&c, cases[i].src), cases[i].kinds);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    for (i = 0; i < sizeof phrases / sizeof phrases[0]; i++) {
+        const KeywordInfo *ki = keyword_info(phrases[i].k);
+        CHECK(ts, ki && ki->since == SINCE_T2 && ki->cls == KC_STMT && !keyword_is_soft(phrases[i].k));
+    }
+    {
+        const KeywordInfo *ki = keyword_info(TK_REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST);
+        CHECK(ts, ki && ki->since == SINCE_T2 && ki->cls == KC_STMT && strcmp(ki->phrase, "REMEMBER WHEN I SAID I'D KILL YOU LAST") == 0);
+        ki = keyword_info(TK_WHAT_THE_FUCK_DID_I_DO_WRONG);
+        CHECK(ts, ki && ki->since == SINCE_T1 && ki->cls == KC_BANNER);
+    }
+    /* word spans; re-splitting gives identifiers without errors (a legacy
+     * atom list: the parser adds W0001) */
+    for (i = 0; i < sizeof phrases / sizeof phrases[0]; i++) {
+        const char *ph = keyword_info(phrases[i].k)->phrase;
+        Token *v = lex_all(&c, add_src(&c, ph));
+        size_t n = 0;
+        Token *w;
+        CHECK(ts, vec_len(v) >= 1 && v[0].kind == phrases[i].k && v[0].nwords == phrases[i].nwords);
+        w = lex_resplit(&c, &v[0], &n);
+        CHECK(ts, n == phrases[i].nwords && w[0].kind == TK_IDENT && strcmp(w[0].v.s, phrases[i].first) == 0 &&
+                      w[n - 1].kind == TK_IDENT && strcmp(w[n - 1].v.s, phrases[i].last) == 0);
+    }
+    CHECK(ts, !diag_has_errors(&c.diag));
+    compiler_free(&c);
+    /* the defer phrase re-split: I'D is no identifier (E0011, as the
+     * apostrophe word was an error in 1.x) */
+    new_compiler(&c);
+    {
+        Token *v = lex_all(&c, add_src(&c, "REMEMBER WHEN I SAID I'D KILL YOU LAST"));
+        size_t n = 0;
+        CHECK(ts, vec_len(v) >= 1 && v[0].nwords == 8 && v[0].span.lo == 0 && v[0].span.hi == 38);
+        (void)lex_resplit(&c, &v[0], &n);
+        CHECK(ts, count_code(&c, DIAG_E0011) == 1);
+    }
+    compiler_free(&c);
+    /* under --std=t1 the phrases lex the same (the parser rejects the
+     * statements with E0109) */
+    {
+        Options o;
+        Compiler t1;
+        options_init(&o);
+        o.std = STD_T1;
+        compiler_init(&t1, &o);
+        for (i = 0; i < sizeof cases / sizeof cases[0]; i++) CHECK_STR(ts, lex_kinds(&t1, cases[i].src), cases[i].kinds);
+        CHECK(ts, !diag_has_errors(&t1.diag));
+        compiler_free(&t1);
+    }
 }
 
 static void test_brackets_m2(TestState *ts) {
@@ -1931,6 +2061,7 @@ int main(int argc, char **argv) {
     test_m4_phrases(&ts);
     test_m5_phrases(&ts);
     test_m6_phrases(&ts);
+    test_m7_phrases(&ts);
     test_char_literals(&ts);
     test_intrinsics(&ts);
     test_strings(&ts);

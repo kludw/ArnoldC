@@ -1,0 +1,58 @@
+// Top-level TRUST ME is a static assertion checked after layout (decision
+// (c)): literals, constants (also a qualified one of another module),
+// PUMPING IRON, @offset_of, @align_of, @min / @max, @os / @arch / @debug /
+// @flag / @has_flag; inside a TAKEN compile-time if arm it is checked, in
+// an untaken arm it is not (that one is false); an imported module's own
+// static assertions are checked too. All hold, so the program builds and
+// runs.
+COME WITH ME IF YOU WANT TO LIVE "wire"
+// FLAGS: -D LEVEL=3
+@packed
+I'M A CYBERNETIC ORGANISM Hdr
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE len: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Padded
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE len: u64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+ICE TO SEE YOU SLOTS: usize YOU SET US UP 4
+
+TRUST ME PUMPING IRON(Hdr) == 5, "packed header"
+TRUST ME @offset_of(Hdr, len) YOU ARE NOT YOU YOU ARE ME 1
+TRUST ME PUMPING IRON(Padded) == 16 KNOCK KNOCK @offset_of(Padded, len) == 8 KNOCK KNOCK @align_of(Padded) == 8
+TRUST ME PUMPING IRON([SLOTS]Padded) == SLOTS * 16
+TRUST ME wire.VERSION >= 2, "wire protocol too old"
+TRUST ME @max(u8) == 255 KNOCK KNOCK @min(i8) == -128
+TRUST ME @os == "macos" CONSIDER THAT A DIVORCE @os == "linux"
+TRUST ME @arch == "arm64" CONSIDER THAT A DIVORCE @arch == "x86_64"
+TRUST ME @has_flag("LEVEL") KNOCK KNOCK @flag("LEVEL") == 3
+TRUST ME NOT TO BE @has_flag("NO_SUCH_FLAG")
+TRUST ME 1
+BECAUSE I'M GOING TO SAY PLEASE @os == "macos"
+    TRUST ME PUMPING IRON(*void) == 8, "macOS targets are 64-bit"
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @os == "linux"
+    TRUST ME PUMPING IRON(*void) == 8, "Linux targets are 64-bit"
+BULLSHIT
+    TRUST ME @I LIED, "untaken arms are not checked"
+YOU HAVE NO RESPECT FOR LOGIC
+BECAUSE I'M GOING TO SAY PLEASE @I LIED
+    TRUST ME PUMPING IRON(Hdr) == 1000, "never checked"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND "sizes ", PUMPING IRON(Hdr), " ", PUMPING IRON(Padded), " wire ", wire.VERSION
+YOU HAVE BEEN TERMINATED
+// MODULE: wire.arnoldc
+// ICE TO SEE YOU VERSION: i32 YOU SET US UP 3
+// I'M A CYBERNETIC ORGANISM Frame
+//     HEY CHRISTMAS TREE kind: u16
+//     HEY CHRISTMAS TREE size: u16
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+// TRUST ME PUMPING IRON(Frame) == 4, "a frame is two u16"
+// TRUST ME VERSION > 0
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: sizes 5 16 wire 3

@@ -1,0 +1,27 @@
+// A run-time check (integer division by zero, checked in every build mode)
+// panics without running pending defers; a call that returns normally ran
+// its defer before.
+// MODE O0: -O0 --checked
+// MODE O2: -O2 --unchecked
+LISTEN TO ME VERY CAREFULLY ratio(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  ratio's defer, b = ", b
+    I'LL BE BACK a / b
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main"
+HEY CHRISTMAS TREE zero: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, args.len) - 1
+HEY CHRISTMAS TREE r: i32 YOU SET US UP ratio(10, 5)
+TALK TO THE HAND "10 / 5 = ", r
+GET TO THE CHOPPER r HERE IS MY INVITATION ratio(10, zero)
+TALK TO THE HAND "never: 10 / 0 = ", r
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+//   ratio's defer, b = 5
+// 10 / 5 = 2
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: HE HAD TO SPLIT BY ZERO (
+// EXPECT-STDERR-CONTAINS: div_zero_skips_defers.arnoldc:8:20)

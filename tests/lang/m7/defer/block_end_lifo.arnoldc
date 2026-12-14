@@ -1,0 +1,33 @@
+// Defers run last-registered-first when their block ends (decision (b)):
+// the if branch's defers when the branch ends, the else branch's never
+// (not registered), main's at YOU HAVE BEEN TERMINATED, and a block that
+// ends in the middle of main does not run main's defers.
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND "start"
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main 1"
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main 2"
+BECAUSE I'M GOING TO SAY PLEASE args.len > 0
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "if 1"
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "if 2"
+    TALK TO THE HAND "in if"
+BULLSHIT
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "else (not taken)"
+    TALK TO THE HAND "in else"
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "after if"
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main 3"
+TALK TO THE HAND "end of main"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// start
+// in if
+// if 2
+// if 1
+// after if
+// end of main
+// main 3
+// main 2
+// main 1
+// EXPECT-STDOUT-END

@@ -2487,6 +2487,7 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
 
     /* ---- M6: materialise MODULE blocks etc., expand $SRC / $TESTDIR / $TMP ---- */
     testdir = dirname_of(path);
+    if (!testdir) testdir = xstrdup("."); /* M7: a bare FILE.arnoldc argument (no directory) */
     materialised = sp.nfiles || sp.nmkdirs || sp.nsymlinks || sp.nchmods || sp.root;
     if (materialised) {
         srcdir = path_join2(dir, "src");

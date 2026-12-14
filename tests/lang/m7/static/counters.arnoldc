@@ -1,0 +1,77 @@
+// STAY HERE statics (decision (e)): one object per declaration for the
+// whole run, initialised once before main (not at each call), zero without
+// an initialiser, the legacy two-line initialiser form, an inferred type,
+// a str and an array static, shared across recursion, two functions'
+// statics of the same name are different objects, and statics in IT'S
+// SHOWTIME inside a loop body. Same output at -O0 and -O2.
+// MODE O0: -O0 --checked
+// MODE O2: -O2 --unchecked
+LISTEN TO ME VERY CAREFULLY tick() GIVE THESE PEOPLE AIR i32
+    STAY HERE HEY CHRISTMAS TREE calls: i32 YOU SET US UP 100
+    IT'S TURBO TIME calls
+    I'LL BE BACK calls
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY other() GIVE THESE PEOPLE AIR i32
+    STAY HERE HEY CHRISTMAS TREE calls: i32
+    IT'S TURBO TIME calls
+    I'LL BE BACK calls
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY legacyForm() GIVE THESE PEOPLE AIR i32
+    STAY HERE HEY CHRISTMAS TREE n
+    YOU SET US UP 40
+    GET TO THE CHOPPER n GET UP 2
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY depth(n: i32) GIVE THESE PEOPLE AIR i32
+    STAY HERE HEY CHRISTMAS TREE entered YOU SET US UP 0
+    IT'S TURBO TIME entered
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        DO IT NOW depth(n - 1)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK entered
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY names() GIVE THESE PEOPLE AIR str
+    STAY HERE HEY CHRISTMAS TREE who: [3]str YOU SET US UP {"Dutch", "Dillon", "Mac"}
+    STAY HERE HEY CHRISTMAS TREE k: usize
+    STAY HERE HEY CHRISTMAS TREE greeting: str YOU SET US UP "Get to the chopper, "
+    HEY CHRISTMAS TREE r: str YOU SET US UP who[k % 3]
+    IT'S TURBO TIME k
+    TALK TO THE HAND greeting, r
+    I'LL BE BACK r
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND tick(), " ", tick(), " ", tick()
+TALK TO THE HAND other(), " ", other()
+TALK TO THE HAND legacyForm(), " ", legacyForm()
+TALK TO THE HAND "depth(4) saw ", depth(4), " entries, then ", depth(0)
+DO IT NOW names()
+DO IT NOW names()
+DO IT NOW names()
+DO IT NOW names()
+TWO WEEKS i FROM 0 UNTIL 3
+    STAY HERE HEY CHRISTMAS TREE total: i64 YOU SET US UP 1000
+    GET TO THE CHOPPER total GET UP i
+    HEY CHRISTMAS TREE fresh: i64
+    GET TO THE CHOPPER fresh GET UP i
+    TALK TO THE HAND "total ", total, ", fresh ", fresh
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 101 102 103
+// 1 2
+// 42 44
+// depth(4) saw 5 entries, then 6
+// Get to the chopper, Dutch
+// Get to the chopper, Dillon
+// Get to the chopper, Mac
+// Get to the chopper, Dutch
+// total 1000, fresh 0
+// total 1001, fresh 1
+// total 1003, fresh 2
+// EXPECT-STDOUT-END

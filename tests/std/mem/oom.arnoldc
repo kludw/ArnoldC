@@ -1,0 +1,16 @@
+// std/mem.resize panics "out of memory" for an impossible size (above
+// PTRDIFF_MAX: refused before realloc is called), in every build mode,
+// positioned in std/mem; nothing after it runs.
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+// MODE checked: -O0 --checked
+// MODE unchecked: -O2 --unchecked
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *void YOU SET US UP mem.alloc(8)
+TALK TO THE HAND "before"
+GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 8, @max(usize) - 4096)
+TALK TO THE HAND "after"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: before
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: out of memory (std/mem.arnoldc:

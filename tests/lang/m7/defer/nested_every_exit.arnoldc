@@ -1,0 +1,108 @@
+// Five nested scopes (function, loop, if, switch case, inner loop) each
+// with a defer, left by every kind of exit from the innermost one: the end
+// of the inner body, an inner continue, a labelled continue of the outer
+// loop, a labelled break of it, a goto out of everything, and a return
+// with a value. Each exit runs exactly the defers of the scopes it leaves,
+// innermost first.
+LISTEN TO ME VERY CAREFULLY scopes(kind: i32) GIVE THESE PEOPLE AIR i32
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  F"
+    HEY CHRISTMAS TREE rounds: i32 YOU SET US UP 0
+    LET'S PARTY outer
+    STICK AROUND rounds < 2
+        IT'S TURBO TIME rounds
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  L", rounds
+        BECAUSE I'M GOING TO SAY PLEASE rounds > 0
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  I"
+            WHO IS YOUR DADDY AND WHAT DOES HE DO kind
+            YOU LACK DISCIPLINE
+                REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  C"
+                TWO WEEKS j: i32 FROM 0 UNTIL 2
+                    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  J", j
+                    BECAUSE I'M GOING TO SAY PLEASE j == 0
+                        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+                    YOU HAVE NO RESPECT FOR LOGIC
+                    WHO IS YOUR DADDY AND WHAT DOES HE DO kind
+                    MY DADDY IS 1
+                        DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
+                    MY DADDY IS 2
+                        GET OUT outer
+                    MY DADDY IS 3
+                        SEE YOU AT THE PARTY done
+                    MY DADDY IS 4
+                        I'LL BE BACK kind * 100
+                    STOP WHINING
+                    TALK TO THE HAND "  end of J body"
+                CHILL
+            STOP WHINING
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND "  after the loop"
+    LET'S PARTY done
+    I'LL BE BACK kind
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TWO WEEKS k: i32 FROM 0 UNTIL 5
+    TALK TO THE HAND "kind ", k
+    HEY CHRISTMAS TREE r: i32 YOU SET US UP scopes(k)
+    TALK TO THE HAND "returned ", r
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// kind 0
+//   J0
+//   end of J body
+//   J1
+//   C
+//   I
+//   L1
+//   J0
+//   end of J body
+//   J1
+//   C
+//   I
+//   L2
+//   after the loop
+//   F
+// returned 0
+// kind 1
+//   J0
+//   J1
+//   C
+//   I
+//   L1
+//   J0
+//   J1
+//   C
+//   I
+//   L2
+//   after the loop
+//   F
+// returned 1
+// kind 2
+//   J0
+//   J1
+//   C
+//   I
+//   L1
+//   after the loop
+//   F
+// returned 2
+// kind 3
+//   J0
+//   J1
+//   C
+//   I
+//   L1
+//   F
+// returned 3
+// kind 4
+//   J0
+//   J1
+//   C
+//   I
+//   L1
+//   F
+// returned 400
+// EXPECT-STDOUT-END

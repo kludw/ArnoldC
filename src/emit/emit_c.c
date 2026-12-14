@@ -123,6 +123,22 @@
  *   order      prototypes come before the globals when an initialiser names
  *              a function (dispatch tables), else after them as in M4.
  *   align      @align(n) objects are declared `_Alignas(n)`.
+ *
+ * M7 (lir.h "M7 LOWERING CONTRACT"; no new LStmt kind):
+ *   statics    a STAY HERE local is a block-scope `static T v_x = init;`
+ *              among the locals (constant initialiser spelled like a
+ *              global's, `&` of an earlier static included; no
+ *              initialiser when zero) and is never re-zeroed on entry.
+ *   panics     an LS_PANIC with a str value is ar_panic_str(kind, __FILE__,
+ *              __LINE__, col, text|0, ptr, len) (API 7: the message is not
+ *              NUL-terminated); the TRUST ME condition text is a C string
+ *              literal (a_s<k> when long).
+ *   labels     goto targets are ordinary `a_L<n>:;` labels (an empty
+ *              statement, so a label may end a block or precede a
+ *              declaration-free statement in C11); defers are already
+ *              expanded, gotos are `goto a_L<n>;` (all locals are
+ *              declared at the top of the function, so no jump skips an
+ *              initialisation in C).
  */
 #include "emit/emit.h"
 
@@ -179,6 +195,9 @@ typedef struct Emitter {
     Map nesting;          /* const Type* -> 1 + agg_nesting (memo) */
     /* M6 */
     Map file_lits;        /* (uintptr_t)SourceFile.id -> escaped #line name */
+    /* M7 */
+    const LFunc *cur_fn;  /* the function being emitted (local names inside
+                             a STAY HERE static's constant initialiser) */
 } Emitter;
 
 static void ice(Emitter *E, Span span, const char *what) {
@@ -464,6 +483,11 @@ static const char *global_c_name(Emitter *E, LGlobalId g) {
  * same-named locals (sibling block scopes, LVar.dup > 0) and a_l<id> for
  * unnamed ones. After "a_l" + digits nothing else generated can follow. */
 static const char *local_c_name(Emitter *E, const LFunc *f, LLocalId id) {
+    if (!f) f = E->cur_fn; /* M7: in a static's constant initialiser */
+    if (!f) {
+        ice(E, span_none(), "local outside a function");
+        return "0";
+    }
     if (id < vec_len(f->locals) && f->locals[id].name) {
         if (f->locals[id].dup == 0) return mangle_local(&E->c->arena, f->locals[id].name);
         return arena_printf(&E->c->arena, "a_l%u_%s", (unsigned)id, f->locals[id].name);
@@ -1796,14 +1820,34 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
                       (unsigned)s->branch.if_false);
         return;
     case LS_PANIC:
-        strbuf_printf(E->out, "    ar_panic(%d, __FILE__, __LINE__, %u, ", s->panic.kind,
-                      (unsigned)span_pos(E, s->span).col);
+        /* M7: a run-time str message goes through ar_panic_str (API 7),
+         * as (ptr, len): a str is not NUL-terminated */
+        strbuf_printf(E->out, "    %s(%d, __FILE__, __LINE__, %u, ", s->panic.value ? "ar_panic_str" : "ar_panic",
+                      s->panic.kind, (unsigned)span_pos(E, s->span).col);
         if (s->panic.msg) {
-            strbuf_push(E->out, '"');
-            strbuf_append_escaped(E->out, s->panic.msg, intern_len(s->panic.msg), ESC_C);
-            strbuf_push(E->out, '"');
+            /* M7: a TRUST ME condition's text may be long (a_s<k>) */
+            strbuf_puts(E->out, "(const char *)");
+            emit_str_bytes(E, s->panic.msg, intern_len(s->panic.msg));
         } else {
             strbuf_puts(E->out, "(const char *)0");
+        }
+        if (s->panic.value) {
+            const LExpr *v = s->panic.value;
+            if (v->type != LT_AGG || !type_is_str(type_unqual(v->sty))) {
+                ice(E, s->span, "panic message is not a str value");
+                strbuf_puts(E->out, ", (const uint8_t *)0, 0");
+            } else if (v->kind == LE_STRLIT) {
+                strbuf_puts(E->out, ", (const uint8_t *)");
+                emit_str_bytes(E, v->strlit.bytes, v->strlit.len);
+                strbuf_printf(E->out, ", %zu", v->strlit.len);
+            } else {
+                /* a temp (or a zero str): pure, read twice */
+                strbuf_puts(E->out, ", (");
+                emit_expr(E, f, v);
+                strbuf_puts(E->out, ").ptr, (");
+                emit_expr(E, f, v);
+                strbuf_puts(E->out, ").len");
+            }
         }
         strbuf_puts(E->out, ");\n");
         return;
@@ -2114,6 +2158,35 @@ static const char *align_spec(Emitter *E, uint32_t n) {
     return n ? arena_printf(&E->c->arena, "_Alignas(%u) ", (unsigned)n) : "";
 }
 
+/* The constant initialiser of a global (M7: or of a STAY HERE static) of
+ * LType t: NULL is 0; an LE_INT / LE_FLOAT (non-finite floats as constant
+ * expressions), or a constant tree (lir.h "globals"). */
+static void emit_const_init(Emitter *E, LType t, const LExpr *init, Span span) {
+    if (!init) strbuf_puts(E->out, "0");
+    else if (init->kind == LE_FLOAT && ltype_is_float(t)) emit_fimm(E, t, init->fimm, true);
+    else if (init->kind == LE_INT && !ltype_is_float(t)) emit_imm(E, t, init->imm);
+    else if (t == LT_PTR || t == LT_AGG || t == LT_FN) {
+        /* M4: a constant tree (lir.h "globals"); M5: records, fn values */
+        E->const_ctx = true;
+        if (init->kind == LE_ARRAY_LIT) emit_global_array(E, init);
+        else emit_expr(E, NULL, init);
+        E->const_ctx = false;
+    } else {
+        ice(E, span, "constant initialiser is not a constant of the object's type");
+        strbuf_puts(E->out, "0");
+    }
+}
+
+/* M7: is the static's initialiser all zero (static storage starts zeroed,
+ * so it is left out: no `{0}`, see agg_zero)? */
+static bool static_init_zero(const LVar *v) {
+    const LExpr *x = v->init;
+    if (!x) return true;
+    if (v->type == LT_AGG || v->type == LT_FN)
+        return x->kind == LE_ZERO || (x->kind == LE_RECORD_LIT && const_zero(x));
+    return false;
+}
+
 static void emit_globals(Emitter *E) {
     size_t i;
     if (globals_take_addresses(E->p, &E->c->arena)) {
@@ -2138,19 +2211,7 @@ static void emit_globals(Emitter *E) {
         }
         strbuf_printf(E->out, "static AR_UNUSED %s%s %s = ", align_spec(E, g->align),
                       obj_type(E, g->quals, g->type, g->sty), global_c_name(E, (LGlobalId)i));
-        if (!g->init) strbuf_puts(E->out, "0");
-        else if (g->init->kind == LE_FLOAT && ltype_is_float(g->type)) emit_fimm(E, g->type, g->init->fimm, true);
-        else if (g->init->kind == LE_INT && !ltype_is_float(g->type)) emit_imm(E, g->type, g->init->imm);
-        else if (g->type == LT_PTR || g->type == LT_AGG || g->type == LT_FN) {
-            /* M4: a constant tree (lir.h "globals"); M5: records, fn values */
-            E->const_ctx = true;
-            if (g->init->kind == LE_ARRAY_LIT) emit_global_array(E, g->init);
-            else emit_expr(E, NULL, g->init);
-            E->const_ctx = false;
-        } else {
-            ice(E, g->span, "global initialiser is not a constant of the global's type");
-            strbuf_puts(E->out, "0");
-        }
+        emit_const_init(E, g->type, g->init, g->span);
         strbuf_puts(E->out, ";\n");
     }
     if (vec_len(E->p->globals)) strbuf_push(E->out, '\n');
@@ -2161,9 +2222,20 @@ static void emit_func(Emitter *E, const LFunc *f) {
     line_directive(E, f->span);
     emit_signature(E, f);
     strbuf_puts(E->out, " {\n");
+    E->cur_fn = f; /* M7: a static's initialiser may take `&` of an earlier static */
     for (i = f->nparams; i < vec_len(f->locals); i++) {
         const LVar *v = &f->locals[i];
-        if (deep_array(E, v->type, v->sty)) /* zeroed below */
+        if (v->is_static) {
+            /* M7 (lir.h "statics"): a C block-scope static, initialised once
+             * before main by its constant initialiser (zero when absent) */
+            strbuf_printf(E->out, "    static %s%s %s", align_spec(E, v->align), obj_type(E, v->quals, v->type, v->sty),
+                          local_c_name(E, f, (LLocalId)i));
+            if (!static_init_zero(v)) {
+                strbuf_puts(E->out, " = ");
+                emit_const_init(E, v->type, v->init, v->span);
+            }
+            strbuf_puts(E->out, ";\n");
+        } else if (deep_array(E, v->type, v->sty)) /* zeroed below */
             strbuf_printf(E->out, "    %s%s %s;\n", align_spec(E, v->align), obj_type(E, v->quals, v->type, v->sty),
                           local_c_name(E, f, (LLocalId)i));
         else
@@ -2192,7 +2264,7 @@ static void emit_func(Emitter *E, const LFunc *f) {
     for (i = 1; i < vec_len(f->temp_types); i++) strbuf_printf(E->out, "    (void)a_t%u;\n", (unsigned)i);
     /* deeply nested arrays start zeroed too, byte by byte */
     for (i = f->nparams; i < vec_len(f->locals); i++)
-        if (deep_array(E, f->locals[i].type, f->locals[i].sty))
+        if (!f->locals[i].is_static && deep_array(E, f->locals[i].type, f->locals[i].sty))
             strbuf_printf(E->out, "    ar_zero_bytes%s(&%s, sizeof %s);\n",
                           f->locals[i].quals & TQ_VOLATILE ? "_v" : "", local_c_name(E, f, (LLocalId)i),
                           local_c_name(E, f, (LLocalId)i));
@@ -2201,6 +2273,7 @@ static void emit_func(Emitter *E, const LFunc *f) {
             strbuf_printf(E->out, "    ar_zero_bytes(&a_t%u, sizeof a_t%u);\n", (unsigned)i, (unsigned)i);
     for (i = 0; i < vec_len(f->body); i++) emit_stmt(E, f, f->body[i]);
     strbuf_puts(E->out, "}\n\n");
+    E->cur_fn = NULL;
 }
 
 /* M6: prototypes of the static functions (not externs, not exports: those

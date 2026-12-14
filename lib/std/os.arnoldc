@@ -1,0 +1,160 @@
+// std/os - arguments, environment, exit, clocks and running programs
+// (ArnoldC 2 standard library, M7 "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/os"
+//   HEY CHRISTMAS TREE argv: []str YOU SET US UP os.args()
+//   HEY CHRISTMAS TREE home: str
+//   BECAUSE I'M GOING TO SAY PLEASE os.env("HOME", &home)
+//       TALK TO THE HAND "home is ", home
+//   YOU HAVE NO RESPECT FOR LOGIC
+//   HEY CHRISTMAS TREE cmd: [2]str YOU SET US UP {"echo", "I'll be back"}
+//   TALK TO THE HAND "exit status ", os.run(cmd)    // no shell involved
+//
+// FUNCTIONS (docs/STD.md "std/os")
+//   args() []str              VIEW: the program's arguments, args()[0] the
+//                             program path - exactly IT'S SHOWTIME's `args:
+//                             []str` (the runtime keeps argv: ar_args_ptr /
+//                             ar_args_len); an empty slice in a -c object
+//                             whose host never ran the generated C main
+//   env(name: str, out: *str) bool
+//                             the variable's value as a VIEW into the
+//                             environment: true and *out set when it is set
+//                             (possibly to ""), false when unset or when
+//                             name contains a NUL byte (*out unchanged).
+//                             The view lives until the environment changes
+//   exit(code: i32)           flush stdout and end the process with code;
+//                             pending defers do NOT run (I WON'T BE BACK)
+//   now_ns() i64              CLOCK_MONOTONIC in nanoseconds (only
+//                             differences mean anything)
+//   time_s() i64              CLOCK_REALTIME seconds since the Unix epoch
+//   run(argv: []str) i32      run argv[0] (searched in PATH by posix_spawnp,
+//                             NO shell) with the arguments argv[1..],
+//                             inheriting stdin / stdout / stderr and the
+//                             environment, and wait for it. Result: the exit
+//                             status 0..255 when it exited; -1 when it could
+//                             not be started (empty argv, a NUL byte in an
+//                             argument, a spawn failure such as a missing
+//                             program); -2 when waiting failed; -(256 + s)
+//                             when signal s killed it. stdout is flushed
+//                             before the spawn. Some libcs start a missing
+//                             program "successfully" and report status 127
+//                             instead of -1.
+//
+// EXIT STATUS DECODING (written here, not with the C macros, which the user
+// TU cannot include): macOS and glibc share the layout of the waitpid status
+// word - exited iff (st & 0x7f) == 0, exit code (st >> 8) & 0xff; stopped
+// iff (st & 0xff) == 0x7f (not reported: run does not ask for WUNTRACED);
+// killed iff (st & 0x7f) is neither 0 nor 0x7f, signal st & 0x7f.
+
+COME WITH ME IF YOU WANT TO LIVE "std/libc/posix"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+// runtime API 7 (arnold_rt_api.h): main's argument slice as two calls
+I'M A FRIEND OF SARAH CONNOR ar_args_ptr() GIVE THESE PEOPLE AIR *str
+I'M A FRIEND OF SARAH CONNOR ar_args_len() GIVE THESE PEOPLE AIR c_size
+
+LISTEN TO ME VERY CAREFULLY args() GIVE THESE PEOPLE AIR []str
+    HEY CHRISTMAS TREE p: *str YOU SET US UP ar_args_ptr()
+    BECAUSE I'M GOING TO SAY PLEASE p == @PLAIN ZERO
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK p[0:ar_args_len()]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY env(name: str, out: *str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE str.find_byte(name, 0) >= 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE cname: *c_char YOU SET US UP str.to_c(name)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED cname
+    HEY CHRISTMAS TREE v: *c_char YOU SET US UP stdlib.getenv(cname)
+    BECAUSE I'M GOING TO SAY PLEASE v == @PLAIN ZERO
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION str.from_c(v)
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY exit(code: i32)
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _clock(clk: posix.clockid) GIVE THESE PEOPLE AIR posix.timespec
+    HEY CHRISTMAS TREE ts: posix.timespec
+    DO IT NOW posix.clock_gettime(clk, &ts)
+    I'LL BE BACK ts
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY now_ns() GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE ts: posix.timespec YOU SET US UP _clock(posix.CLOCK_MONOTONIC)
+    HEY CHRISTMAS TREE s: i64 YOU SET US UP ts.tv_sec
+    I'LL BE BACK s * 1000000000 + ts.tv_nsec
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY time_s() GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK _clock(posix.CLOCK_REALTIME).tv_sec
+HASTA LA VISTA, BABY
+
+// the C strings of an argv: heap, NULL-terminated; false (nothing to free)
+// when an argument contains a NUL byte
+LISTEN TO ME VERY CAREFULLY _c_argv(argv: []str, out: *[]*c_char) GIVE THESE PEOPLE AIR bool
+    TWO WEEKS a IN argv
+        BECAUSE I'M GOING TO SAY PLEASE str.find_byte(a, 0) >= 0
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE c: []*c_char YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(*c_char, argv.len + 1)
+    TWO WEEKS i, a IN argv
+        GET TO THE CHOPPER c[i] HERE IS MY INVITATION str.to_c(a)
+    CHILL
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION c
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _free_c_argv(c: []*c_char)
+    TWO WEEKS &p IN c
+        YOU'VE JUST BEEN ERASED *p
+    CHILL
+    HEY CHRISTMAS TREE all: []*c_char YOU SET US UP c
+    YOU'VE JUST BEEN ERASED all
+HASTA LA VISTA, BABY
+
+// the run() result of a waitpid status word (layout in the header comment)
+LISTEN TO ME VERY CAREFULLY _decode_status(st: c_int) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE low: i32 YOU SET US UP st & 0x7f
+    BECAUSE I'M GOING TO SAY PLEASE low == 0
+        I'LL BE BACK (st >> 8) & 0xff
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE low != 0x7f
+        I'LL BE BACK GET DOWN (256 + low)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK -2
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY run(argv: []str) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE argv.len == 0
+        I'LL BE BACK -1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE c: []*c_char
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _c_argv(argv, &c)
+        I'LL BE BACK -1
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW stdio.fflush(stdio.stdout())
+    DO IT NOW stdio.fflush(stdio.stderr())
+    HEY CHRISTMAS TREE pid: c_int
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW _free_c_argv(c)
+    HEY CHRISTMAS TREE rc: c_int YOU SET US UP posix.posix_spawnp(&pid, c[0], @PLAIN ZERO, @PLAIN ZERO, c.ptr, posix.environ)
+    BECAUSE I'M GOING TO SAY PLEASE rc != 0
+        I'LL BE BACK -1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE st: c_int
+    STICK AROUND posix.waitpid(pid, &st, 0) != pid
+        BECAUSE I'M GOING TO SAY PLEASE errno.get() != errno.EINTR
+            I'LL BE BACK -2
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK _decode_status(st)
+HASTA LA VISTA, BABY

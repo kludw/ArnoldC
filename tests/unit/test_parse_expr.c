@@ -1180,9 +1180,8 @@ static void test_later_syntax(TestState *ts) {
         /* M6 accepts variadic function types, the C interop types and the
          * M6 intrinsics; @inline / @noreturn stay later */
         {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18},
-        {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 13},
-        {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
-        {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
+        /* (M7 parses for-in, labels before any statement and the panic
+         * statement: test_parse_m7.c) */
         /* M5 calls any operand (`(f)(1)`, `s.f(1)` as a target); attribute
          * lines of later milestones are E0199 and dropped */
         {"IT'S SHOWTIME\n@noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
@@ -1410,7 +1409,8 @@ static bool legacy_block_ok(const Block *b) {
         case STMT_ERROR: return false;
         case STMT_FOR: case STMT_DO_WHILE: case STMT_BREAK: case STMT_CONTINUE: case STMT_SWITCH:
         case STMT_EXIT: case STMT_FREE:
-            return false; /* M3 / M4 forms are never legacy */
+        case STMT_DEFER: case STMT_ASSERT: case STMT_PANIC: case STMT_GOTO: case STMT_LABEL: case STMT_FOR_IN:
+            return false; /* M3 / M4 / M7 forms are never legacy */
         }
     }
     return true;

@@ -58,11 +58,27 @@
  * printing pointers (W0409) and str values (E0337 for arrays and slices),
  * YOU'VE JUST BEEN ERASED (E0338), and W0509 for returning a local's
  * address.
+ *
+ * M7 (sema.h "M7 STATEMENT RULES", S66-S72):
+ *   REMEMBER WHEN ...   defer_id; the body checked once, at the defer
+ *   TRUST ME / panic    the if-condition rules (E0306); a str message (E0302)
+ *   STAY HERE           a local SYM_VAR with is_static whose initialiser is a
+ *                       constant tree by the global rules (sema_const_expr)
+ *   TWO WEEKS x IN xs   check_for_in: source, element / index variables in
+ *                       the loop's scope, EXPR_FORIN_ELEM (E0347 E0323
+ *                       E0324 E0325 E0302)
+ *   labels and gotos    every Block checked gets a BlockFrame / BlockInfo
+ *                       (check_block); labels register at once (E0211),
+ *                       gotos are recorded and resolved after the body
+ *                       (resolve_gotos: E0511 E0512 E0513 E0514), so the
+ *                       cost is O(depth) per goto and linear per block
  */
 #include <string.h>
 
+#include "diag/suggest.h"
 #include "front/operators.h"
 #include "sema/comptime.h"
+#include "sema/module.h"
 #include "sema/sema_internal.h"
 #include "util/vec.h"
 
@@ -153,15 +169,77 @@ static void open_scope(Sema *s) {
     if (s->d.block_scopes) s->scope = scope_new(&s->c->arena, SCOPE_BLOCK, s->scope, s->next_scope_id++);
 }
 
+/* ---- M7: block structure for labels, gotos and defers (sema_internal.h "M7") ---------- */
+
+/* One AST Block of the current function as goto legality sees it. */
+typedef struct BlockInfo {
+    const Block *b;
+    struct BlockInfo *parent;  /* NULL: the function body */
+    const Stmt *owner;         /* the statement of the parent block containing b */
+    size_t owner_index;        /* its index in parent->b->stmts */
+    uint32_t depth;            /* 0: the function body */
+    uint32_t stamp;            /* goto resolution: last goto whose chain holds it */
+    uint32_t *next_bad;        /* lazily (E0513 / E0514): next_bad[i] = the first
+                                  index j >= i of a local declaration or defer in
+                                  b->stmts, or len; len + 1 entries */
+} BlockInfo;
+
+typedef struct BlockFrame {
+    BlockInfo *info;
+    size_t cur;                /* index of the statement being checked */
+    uint32_t ndefers;          /* STMT_DEFERs of this block checked so far */
+} BlockFrame;
+
+typedef struct LabelRec {
+    StrId name;
+    Span span;                 /* the label word (notes) */
+    Span line;                 /* the LET'S PARTY line (notes; may be none) */
+    Stmt *st;                  /* STMT_LABEL or the labelled loop */
+    LabelTarget *t;
+    BlockInfo *blk;
+    size_t index;              /* index of st in blk->b->stmts */
+    bool is_loop;
+    bool dup;                  /* a second label of this name was E0211: the
+                                  gotos naming it are not checked further
+                                  (which one they mean is unknown) */
+} LabelRec;
+
+typedef struct GotoRec {
+    Stmt *st;
+    BlockInfo *blk;
+    size_t index;
+} GotoRec;
+
+static BlockFrame *top_frame(Sema *s) { return vec_len(s->bframes) ? &s->bframes[vec_len(s->bframes) - 1] : NULL; }
+
 /* A nested block: a fresh scope by default, the current one under t1. */
 static void check_block(Sema *s, Block *b, bool new_scope) {
     Scope *saved = s->scope;
-    size_t i;
+    size_t i, fi;
+    BlockFrame fr, *parent = top_frame(s);
+    BlockInfo *bi = ARENA_NEW(&s->c->arena, BlockInfo);
+    memset(bi, 0, sizeof *bi);
+    bi->b = b;
+    if (parent) {
+        bi->parent = parent->info;
+        bi->owner_index = parent->cur;
+        bi->owner = parent->cur < vec_len(parent->info->b->stmts) ? parent->info->b->stmts[parent->cur] : NULL;
+        bi->depth = parent->info->depth + 1;
+    }
+    fr.info = bi;
+    fr.cur = 0;
+    fr.ndefers = 0;
+    vec_push(&s->c->arena, s->bframes, fr);
+    fi = vec_len(s->bframes) - 1;
     if (new_scope) open_scope(s);
     b->scope_id = s->scope->id;
     vec_push(&s->c->arena, s->blocks, s->next_block_id++);
-    for (i = 0; i < vec_len(b->stmts) && !sema_stop(s); i++) check_stmt(s, b->stmts[i]);
+    for (i = 0; i < vec_len(b->stmts) && !sema_stop(s); i++) {
+        s->bframes[fi].cur = i;
+        check_stmt(s, b->stmts[i]);
+    }
     (void)vec_pop(s->blocks);
+    (void)vec_pop(s->bframes);
     s->scope = saved;
 }
 
@@ -244,7 +322,13 @@ static bool t1_check(Sema *s, const Stmt *st) {
     case STMT_SWITCH:
     case STMT_EXIT:
     case STMT_FREE: /* M4 */
-        what = "this statement"; /* M3 / M4 forms: the parser reports E0109 first */
+    case STMT_DEFER: /* M7 */
+    case STMT_ASSERT:
+    case STMT_PANIC:
+    case STMT_GOTO:
+    case STMT_LABEL:
+    case STMT_FOR_IN:
+        what = "this statement"; /* M3 / M4 / M7 forms: the parser reports E0109 first */
         break;
     }
     if (!what) return true;
@@ -263,6 +347,38 @@ static bool const_type_ok(Sema *s, const VarDecl *v, const Type *T, Span at) {
     diag_help(&s->c->diag, dg, "use a variable: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
               v->name.name ? v->name.name : "x", type_name(T));
     return false;
+}
+
+/* M7 STAY HERE HEY CHRISTMAS TREE x[: T] [YOU SET US UP e] (sema.h "M7
+ * STATEMENT RULES", S68): declared like a local; the initialiser is a
+ * constant tree by the global rules (sema_const_expr: the address of an
+ * earlier static is an address constant, check_decl.c addr_const). */
+static void check_static_decl(Sema *s, Stmt *st, const Type *T, bool bad_type) {
+    VarDecl *v = &st->decl;
+    if (v->init && !bad_type) {
+        Target t;
+        const Type *it;
+        memset(&t, 0, sizeof t);
+        t.kind = TGT_INIT;
+        t.type = T ? type_unqual(T) : NULL;
+        t.span = v->type ? v->type->span : v->name.span;
+        it = sema_const_expr(s, &v->init, T ? &t : NULL);
+        if (!T || type_is_poison(it)) T = it;
+    } else if (v->init) {
+        Expr *saved = s->brace_ok;
+        s->brace_ok = v->init; /* the type had the error */
+        sema_expr(s, v->init);
+        s->brace_ok = saved;
+        if (!v->init->type) v->init->type = s->t_poison;
+    } else if (!T && !bad_type) {
+        T = s->t_int; /* like a local: `int`, zero */
+    }
+    if (!T || bad_type) T = s->t_poison;
+    if (v->attrs.align && !type_is_poison(T))
+        (void)sema_fold_align(s, &v->attrs, type_unqual(T)->align,
+                              arena_printf(&s->c->arena, "`%s`", type_name(type_unqual(T))));
+    v->sym = declare_value(s, SYM_VAR, &v->name, st, T);
+    if (v->sym) v->sym->is_static = true;
 }
 
 static void check_decl(Sema *s, Stmt *st) {
@@ -289,6 +405,10 @@ static void check_decl(Sema *s, Stmt *st) {
         }
         if (!T || bad_type) T = s->t_poison;
         v->sym = declare_value(s, SYM_CONST, &v->name, st, T);
+        return;
+    }
+    if (v->is_static) {
+        check_static_decl(s, st, T, bad_type);
         return;
     }
     /* The initialiser cannot see the name being declared. */
@@ -360,6 +480,7 @@ static void warn_return_local(Sema *s, const Expr *v) {
     else return;
     sym = sema_place_root(obj);
     if (!sym || (sym->kind != SYM_VAR && sym->kind != SYM_PARAM) || sym->owner != s->fn) return;
+    if (sym->is_static) return; /* M7: a STAY HERE static outlives the call (S68) */
     dg = diag_report(&s->c->diag, DIAG_W0509, v->span, "returning the address of %s `%s`",
                      sym->kind == SYM_PARAM ? "parameter" : "local variable", sym->name);
     diag_primary_label(&s->c->diag, dg, "`%s` no longer exists when the function has returned", sym->name);
@@ -650,6 +771,45 @@ static void check_assign(Sema *s, Stmt *st) {
                                st->assign.op, t.type, st->assign.value);
 }
 
+/* M7 (S74): the qualifier under which the current file imports std/str (an
+ * active, non-redundant import), or NULL. */
+static StrId std_str_qualifier(const Sema *s) {
+    size_t i;
+    for (i = 0; s->m && i < vec_len(s->m->imports); i++) {
+        const Decl *d = s->m->imports[i];
+        const char *path;
+        if (d->kind != DECL_IMPORT || !d->import_.qualifier || d->import_.redundant || !d->import_.path) continue;
+        path = d->import_.path;
+        if (strcmp(path, "std/str") != 0 && strcmp(path, "std/str.arnoldc") != 0) continue;
+        if (module_find_qualifier(s->m, d->import_.qualifier) == d) return d->import_.qualifier;
+    }
+    return NULL;
+}
+
+/* M7 W0409 help (S74): print the NUL-terminated text with std/str.<fn>
+ * (from_c for C strings, from_c_u8 for byte pointers): a fix-it wrapping
+ * the argument when std/str is imported, else the import line. */
+static void help_from_c(Sema *s, Diagnostic *dg, const Expr *arg, const char *fn) {
+    StrId q = std_str_qualifier(s);
+    const char *txt = sema_span_text(s, arg->span);
+    const SourceFile *src = span_is_none(arg->span)                                 ? NULL
+                            : s->m && s->m->src && arg->span.file == s->m->src->id ? s->m->src
+                                                                                     : source_get(&s->c->sources, arg->span.file);
+    if (q) {
+        size_t len = 0;
+        const char *exact = src ? span_text(src, arg->span, &len) : txt;
+        if (!src) len = strlen(txt);
+        diag_help(&s->c->diag, dg, "to print the %stext, wrap it: `%s.%s(%s)`",
+                  strcmp(fn, "from_c") == 0 ? "C string as " : "NUL-terminated bytes as ", q, fn, txt);
+        diag_fixit(&s->c->diag, dg, arg->span, arena_printf(&s->c->arena, "%s.%s(%.*s)", q, fn, (int)len, exact));
+    } else {
+        diag_help(&s->c->diag, dg,
+                  "to print the %stext, import std/str (`COME WITH ME IF YOU WANT TO LIVE \"std/str\"`) and print "
+                  "`str.%s(%s)`",
+                  strcmp(fn, "from_c") == 0 ? "C string as " : "NUL-terminated bytes as ", fn, txt);
+    }
+}
+
 /* S8 / S24 / S39: a string literal, a scalar, a pointer (hex; W0409 for
  * bytes) or a str (its bytes); arrays and slices are E0337. */
 static void check_print(Sema *s, Stmt *st) {
@@ -714,7 +874,8 @@ static void check_print(Sema *s, Stmt *st) {
             dg = diag_report(&s->c->diag, DIAG_W0409, (*pa)->span, "printing `%s` prints its address, not text",
                              type_name(t));
             diag_primary_label(&s->c->diag, dg, "printed as a hex address");
-            diag_help(&s->c->diag, dg, "to print the C string, call printf: `COME WITH ME IF YOU WANT TO LIVE "
+            help_from_c(s, dg, *pa, "from_c"); /* M7 (S74) */
+            diag_help(&s->c->diag, dg, "or call printf: `COME WITH ME IF YOU WANT TO LIVE "
                                        "\"std/libc/stdio\"`, then `DO IT NOW stdio.printf(\"%%s\\n\", %s)`",
                       sema_span_text(s, (*pa)->span));
             diag_help(&s->c->diag, dg, "to print the address, cast it: `I'M A COP YOU IDIOT(*void, %s)`",
@@ -724,6 +885,7 @@ static void check_print(Sema *s, Stmt *st) {
             dg = diag_report(&s->c->diag, DIAG_W0409, (*pa)->span, "printing `%s` prints its address, not text",
                              type_name(t));
             diag_primary_label(&s->c->diag, dg, "printed as a hex address");
+            help_from_c(s, dg, *pa, "from_c_u8"); /* M7 (S74) */
             if (type_quals(t->elem) & TQ_CONST)
                 diag_help(&s->c->diag, dg, "to print n bytes as text, make a `str`: `I'M A COP YOU IDIOT(str, "
                                            "I'M A COP YOU IDIOT(*u8, %s)[0:n])`",
@@ -802,8 +964,55 @@ static LoopInfo *loop_info(Stmt *st) {
     case STMT_WHILE: return &st->while_.loop;
     case STMT_FOR: return &st->for_.loop;
     case STMT_DO_WHILE: return &st->do_.loop;
+    case STMT_FOR_IN: return &st->for_in.loop; /* M7 */
     default: return NULL;
     }
+}
+
+/* M7: register a label of the current function (a STMT_LABEL or a loop's
+ * LET'S PARTY), in the block being checked: label_id, defers_before and
+ * block (S71); E0211 for a second label of the same name (loop labels
+ * keep their M3 wording). */
+static void register_label(Sema *s, Stmt *st, const Ident *name, Span line, LabelTarget *t, bool is_loop) {
+    BlockFrame *fr = top_frame(s);
+    LabelRec *prev, *r;
+    t->label_id = ++s->next_label_id;
+    t->targeted = false;
+    t->defers_before = fr ? fr->ndefers : 0;
+    t->block = fr ? fr->info->b : NULL;
+    if (!name->name) return;
+    prev = (LabelRec *)map_get(&s->labels, name->name);
+    if (prev) {
+        Diagnostic *dg;
+        prev->dup = true;
+        if (is_loop && prev->is_loop) {
+            dg = diag_report(&s->c->diag, DIAG_E0211, name->span, "duplicate loop label `%s`", name->name);
+            diag_primary_label(&s->c->diag, dg, "second loop named `%s`", name->name);
+            diag_note(&s->c->diag, dg, span_is_none(prev->line) ? prev->span : prev->line, "first `LET'S PARTY %s` here",
+                      name->name);
+            diag_help(&s->c->diag, dg, "labels name one loop each within a function; rename one of them");
+        } else {
+            dg = diag_report(&s->c->diag, DIAG_E0211, name->span, "duplicate label `%s`", name->name);
+            diag_primary_label(&s->c->diag, dg, "second `LET'S PARTY %s` in this function", name->name);
+            diag_note(&s->c->diag, dg, span_is_none(prev->line) ? prev->span : prev->line, "first `LET'S PARTY %s` here",
+                      name->name);
+            diag_help(&s->c->diag, dg, "labels are shared by the whole function (loops and `SEE YOU AT THE PARTY` "
+                                       "targets alike); rename one of them");
+        }
+        return;
+    }
+    r = ARENA_NEW(&s->c->arena, LabelRec);
+    memset(r, 0, sizeof *r);
+    r->name = name->name;
+    r->span = name->span;
+    r->line = line;
+    r->st = st;
+    r->t = t;
+    r->blk = fr ? fr->info : NULL;
+    r->index = fr ? fr->cur : 0;
+    r->is_loop = is_loop;
+    map_put(&s->labels, name->name, r);
+    vec_push(&s->c->arena, s->label_list, r);
 }
 
 /* Number the loop, register its LET'S PARTY label (E0211) and make it the
@@ -811,20 +1020,8 @@ static LoopInfo *loop_info(Stmt *st) {
 static void enter_loop(Sema *s, Stmt *st) {
     LoopInfo *li = loop_info(st);
     li->loop_id = ++s->next_loop_id;
-    if (li->label.name) {
-        Stmt *prev = (Stmt *)map_get(&s->labels, li->label.name);
-        if (prev) {
-            LoopInfo *pi = loop_info(prev);
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0211, li->label.span, "duplicate loop label `%s`",
-                                         li->label.name);
-            diag_primary_label(&s->c->diag, dg, "second loop named `%s`", li->label.name);
-            diag_note(&s->c->diag, dg, span_is_none(pi->label_span) ? pi->label.span : pi->label_span,
-                      "first `LET'S PARTY %s` here", li->label.name);
-            diag_help(&s->c->diag, dg, "labels name one loop each within a function; rename one of them");
-        } else {
-            map_put(&s->labels, li->label.name, st);
-        }
-    }
+    memset(&li->target, 0, sizeof li->target);
+    if (li->label.name) register_label(s, st, &li->label, li->label_span, &li->target, true);
     vec_push(&s->c->arena, s->loops, st);
 }
 
@@ -865,11 +1062,14 @@ static void check_jump(Sema *s, Stmt *st) {
                      st->jump.label.name);
     diag_primary_label(&s->c->diag, dg, "`%s %s` must name a loop around it", jump_phrase(st), st->jump.label.name);
     {
-        Stmt *other = (Stmt *)map_get(&s->labels, st->jump.label.name);
-        if (other) {
-            const LoopInfo *li = loop_info(other);
-            diag_note(&s->c->diag, dg, span_is_none(li->label_span) ? li->label.span : li->label_span,
+        const LabelRec *other = (const LabelRec *)map_get(&s->labels, st->jump.label.name);
+        if (other && other->is_loop) {
+            diag_note(&s->c->diag, dg, span_is_none(other->line) ? other->span : other->line,
                       "`%s` labels this loop, which does not enclose the statement", st->jump.label.name);
+        } else if (other) { /* M7: a STMT_LABEL */
+            diag_note(&s->c->diag, dg, span_is_none(other->line) ? other->span : other->line,
+                      "`%s` labels a statement, not a loop", st->jump.label.name);
+            diag_help(&s->c->diag, dg, "to jump to it write `SEE YOU AT THE PARTY %s`", st->jump.label.name);
         }
     }
     if (n == 0) diag_help(&s->c->diag, dg, "`%s` is only allowed inside a loop", jump_phrase(st));
@@ -1087,6 +1287,438 @@ static void check_switch(Sema *s, Stmt *st) {
     s->switch_depth--;
 }
 
+/* ---- M7: defer, TRUST ME, panic, labels, gotos, for-in (sema.h "M7") ------------------- */
+
+/* S66: the kinds a defer may hold (the parser reports everything else). */
+static bool defer_body_ok(const Stmt *b) {
+    switch (b->kind) {
+    case STMT_CALL:
+    case STMT_PRINT:
+    case STMT_FREE:
+    case STMT_ASSERT:
+    case STMT_PANIC:
+    case STMT_EXIT:
+        return true;
+    case STMT_ASSIGN:
+        return b->assign.form != ASSIGN_CHAIN;
+    default:
+        return false;
+    }
+}
+
+/* REMEMBER WHEN I SAID I'D KILL YOU LAST <stmt>: registered in the current
+ * block; the body is checked once, here (names resolve at the defer), and
+ * evaluated at every exit (lowering). */
+static void check_defer(Sema *s, Stmt *st) {
+    Stmt *b = st->defer.body;
+    BlockFrame *fr = top_frame(s);
+    st->defer.defer_id = ++s->next_defer_id;
+    if (fr) fr->ndefers++;
+    if (!b || b->kind == STMT_ERROR) return;
+    if (!defer_body_ok(b)) {
+        /* the parser's E0510 (defensive: it never lets one through) */
+        Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0510, b->span, "this statement cannot be deferred");
+        diag_primary_label(&s->c->diag, dg, "not a simple statement");
+        diag_note(&s->c->diag, dg, st->defer.kw_span, "deferred here");
+        diag_help(&s->c->diag, dg, "move it into a function and defer the call");
+        return;
+    }
+    check_stmt(s, b);
+}
+
+/* The message of TRUST ME / the panic statement: NULL or a `str` (S67,
+ * S69; a string literal is materialised to str). */
+static void check_message(Sema *s, Expr **pm, const char *what) {
+    const Type *t;
+    Diagnostic *dg;
+    if (!*pm) return;
+    t = sema_expr(s, *pm);
+    if (!t || type_is_poison(t)) return;
+    if (t->kind == TY_UNTYPED_STR) {
+        Target tg;
+        memset(&tg, 0, sizeof tg);
+        tg.kind = TGT_INIT;
+        tg.type = s->t_str;
+        tg.span = span_none();
+        sema_coerce(s, pm, &tg);
+        sema_fold(s, *pm);
+        return;
+    }
+    if (type_is_str(t)) {
+        sema_fold(s, *pm);
+        return;
+    }
+    dg = diag_report(&s->c->diag, DIAG_E0302, (*pm)->span, "mismatched types: the message of %s must be a `str`, not %s",
+                     what, sema_tdesc(s, t));
+    diag_primary_label(&s->c->diag, dg, "this is %s", sema_tdesc(s, t));
+    if (type_is_ptr(t) && (type_unqual(t->elem)->kind == TY_C_CHAR || type_unqual(t->elem)->kind == TY_U8))
+        diag_help(&s->c->diag, dg, "make a `str` of the C string with std/str: `str.%s(%s)`",
+                  type_unqual(t->elem)->kind == TY_C_CHAR ? "from_c" : "from_c_u8", sema_span_text(s, (*pm)->span));
+    else if (type_is_slice(t) && type_unqual(t->elem)->kind == TY_U8)
+        diag_help(&s->c->diag, dg, "view the bytes as text: `I'M A COP YOU IDIOT(str, %s)`", sema_span_text(s, (*pm)->span));
+    else if (type_is_integer(t) || t->kind == TY_UNTYPED_INT)
+        diag_help(&s->c->diag, dg, "format the number with std/str: `str.from_int(%s)` (a heap `str`)",
+                  sema_span_text(s, (*pm)->span));
+    (*pm)->type = s->t_poison;
+}
+
+/* TRUST ME cond [, msg] in a body: the if-condition rules (E0306), always
+ * evaluated (S67). */
+static void check_assert(Sema *s, Stmt *st) {
+    AssertInfo *a = &st->assert_;
+    if (a->cond) sema_condition(s, &a->cond, "`TRUST ME`");
+    check_message(s, &a->msg, "`TRUST ME`");
+}
+
+static void check_label(Sema *s, Stmt *st) {
+    register_label(s, st, &st->label.name, st->span, &st->label.target, false);
+}
+
+/* SEE YOU AT THE PARTY name: resolved after the body (resolve_gotos). */
+static void check_goto(Sema *s, Stmt *st) {
+    BlockFrame *fr = top_frame(s);
+    GotoRec g;
+    st->goto_.target = NULL;
+    st->goto_.target_info = NULL;
+    st->goto_.backward = false;
+    if (!fr) return; /* never: a goto is a statement of a block */
+    g.st = st;
+    g.blk = fr->info;
+    g.index = fr->cur;
+    vec_push(&s->c->arena, s->gotos, g);
+}
+
+/* E0347: what a for-in cannot iterate. */
+static void report_e0347(Sema *s, Stmt *st, const Expr *src, const Type *t) {
+    const char *txt = sema_span_text(s, src->span);
+    const char *x = st->for_in.elem.name ? st->for_in.elem.name : "x";
+    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0347, src->span,
+                                 "cannot iterate over %s: `TWO WEEKS %s IN ...` needs an array, a pointer to an array, a "
+                                 "slice or a `str`",
+                                 sema_tdesc(s, t), x);
+    diag_primary_label(&s->c->diag, dg, "this is %s", sema_tdesc(s, t));
+    if (type_is_integer(t) || t->kind == TY_UNTYPED_INT)
+        diag_help(&s->c->diag, dg, "count with `TWO WEEKS %s FROM 0 UNTIL %s`", x, txt);
+    else if (type_is_ptr(t) && type_is_ptr(type_unqual(t->elem)) && type_is_array(type_unqual(type_unqual(t->elem)->elem)))
+        diag_help(&s->c->diag, dg, "dereference it first: `*%s`", txt);
+    else if (type_is_ptr(t) && (type_is_slice(type_unqual(t->elem)) || type_is_str(type_unqual(t->elem))))
+        diag_help(&s->c->diag, dg, "dereference it first: `*%s`", txt);
+    else if (type_is_ptr(t) && !type_is_void_ptr(t) && !type_is_opaque(type_unqual(t->elem)))
+        diag_help(&s->c->diag, dg, "a pointer does not know how many elements follow it; slice it first: `%s[0:n]`", txt);
+    else if (type_is_record(t))
+        diag_help(&s->c->diag, dg, "iterate one of its fields: `TWO WEEKS %s IN %s.field`", x, txt);
+}
+
+/* TWO WEEKS [i,] [&]x[: T] IN xs (decision (f), S72). */
+static void check_for_in(Sema *s, Stmt *st) {
+    Scope *saved = s->scope;
+    Expr **ps = &st->for_in.source;
+    const Type *t = s->t_poison, *E = NULL, *T = NULL, *vt = s->t_poison;
+    unsigned q = 0;
+    ForInSource src = FORIN_NONE;
+    bool bad = false;
+    Diagnostic *dg;
+    st->for_in.src = FORIN_NONE;
+    st->for_in.index_sym = NULL;
+    st->for_in.elem_sym = NULL;
+    st->for_in.elem_type = NULL;
+    st->for_in.elem_quals = 0;
+    st->for_in.elem_init = NULL;
+    if (st->for_in.type) { /* `x: T IN xs`: T is written first */
+        T = sema_value_type(s, st->for_in.type, "a loop variable");
+        if (!T || type_is_poison(T)) bad = true;
+    }
+    /* the source is evaluated once, in the enclosing scope */
+    if (*ps) {
+        t = sema_expr(s, *ps);
+        if (t && t->kind == TY_UNTYPED_STR) {
+            Target tg;
+            memset(&tg, 0, sizeof tg);
+            tg.kind = TGT_INIT;
+            tg.type = s->t_str;
+            tg.span = span_none();
+            sema_coerce(s, ps, &tg);
+        } else if (t && t->kind == TY_UNTYPED_ZERO) {
+            Diagnostic *d0 = diag_report(&s->c->diag, DIAG_E0347, (*ps)->span,
+                                         "cannot iterate over `@PLAIN ZERO`: it has no type here");
+            diag_primary_label(&s->c->diag, d0, "the empty value of which type?");
+            (*ps)->type = s->t_poison;
+        }
+        sema_fold(s, *ps);
+        t = (*ps)->type ? (*ps)->type : s->t_poison;
+    }
+    if (!type_is_poison(t)) {
+        const Expr *e = *ps;
+        if (type_is_array(t)) {
+            E = t->elem;
+            q = type_quals(E) | (e->place & PL_READONLY ? TQ_CONST : 0u) | (e->place & PL_VOLATILE ? TQ_VOLATILE : 0u);
+            src = (e->place & PL_PLACE) && !(e->place & PL_UNALIGNED) ? FORIN_ARRAY_PLACE : FORIN_ARRAY_VALUE;
+        } else if (type_is_ptr(t) && type_is_array(type_unqual(t->elem))) {
+            const Type *arr = type_unqual(t->elem);
+            E = arr->elem;
+            q = type_quals(t->elem) | type_quals(arr->elem);
+            src = FORIN_ARRAY_PTR;
+        } else if (type_is_slice(t)) {
+            E = t->elem;
+            q = type_quals(E);
+            src = FORIN_SLICE;
+        } else if (type_is_str(t)) {
+            E = s->t_u8;
+            q = TQ_CONST;
+            src = FORIN_STR;
+        } else {
+            report_e0347(s, st, e, t);
+            bad = true;
+        }
+    } else {
+        bad = true;
+    }
+    if (E) {
+        const Type *Eu = type_unqual(E);
+        st->for_in.src = src;
+        st->for_in.elem_type = Eu;
+        st->for_in.elem_quals = (uint8_t)q;
+        vt = st->for_in.by_ptr ? type_ptr(s->c, q ? type_qualified(s->c, Eu, q) : Eu) : Eu;
+        if (st->for_in.by_ptr && src == FORIN_ARRAY_VALUE) {
+            const Expr *e = *ps;
+            if (e->place & PL_UNALIGNED) {
+                dg = diag_report(&s->c->diag, DIAG_E0323, st->for_in.ptr_span,
+                                 "cannot bind pointers to the elements of `%s`: it lies in an `@packed` record",
+                                 sema_span_text(s, e->span));
+                diag_label(&s->c->diag, dg, e->span, "its elements may be misaligned");
+                diag_help(&s->c->diag, dg, "iterate by value: `TWO WEEKS %s IN ...`",
+                          st->for_in.elem.name ? st->for_in.elem.name : "x");
+            } else {
+                dg = diag_report(&s->c->diag, DIAG_E0324, st->for_in.ptr_span,
+                                 "cannot bind pointers to the elements of a temporary array");
+                diag_label(&s->c->diag, dg, e->span, "this `%s` is not stored in a variable", type_name(t));
+                diag_help(&s->c->diag, dg, "store it in a variable first, then iterate that");
+            }
+            bad = true;
+        }
+        if (!bad && T && st->for_in.by_ptr && type_is_ptr(T) &&
+            (q & ~type_quals(T->elem) & (TQ_CONST | TQ_VOLATILE)) != 0 &&
+            type_unqual(T->elem) == Eu) {
+            dg = diag_report(&s->c->diag, DIAG_E0325, st->for_in.type->span,
+                             "cannot bind `%s` to %s elements", type_name(T),
+                             q & ~type_quals(T->elem) & TQ_CONST ? "read-only" : "volatile");
+            diag_primary_label(&s->c->diag, dg, "the elements are `%s`", type_name(type_qualified(s->c, Eu, q)));
+            diag_label(&s->c->diag, dg, (*ps)->span, "%s", src == FORIN_STR ? "the bytes of a `str` are read-only"
+                                                          : "this is where the elements live");
+            diag_help(&s->c->diag, dg, "declare it `%s`, or leave the type out",
+                      type_name(type_ptr(s->c, type_qualified(s->c, Eu, q | type_quals(T->elem)))));
+            bad = true;
+        }
+        if (!bad) {
+            Expr *el = ast_new_expr(&s->c->arena, EXPR_FORIN_ELEM, st->for_in.elem.span);
+            el->type = vt;
+            el->forin_elem.loop = st;
+            if (T && !type_is_poison(T) && !conv_implicit(vt, T)) {
+                /* M7 (f): reported here, not by sema_coerce, whose span
+                 * and "convert explicitly" fix-it would point at the name
+                 * being declared (a fix-it that does not parse) */
+                const char *xn = st->for_in.elem.name ? st->for_in.elem.name : "x";
+                if (st->for_in.by_ptr)
+                    dg = diag_report(&s->c->diag, DIAG_E0302, st->for_in.type->span,
+                                     "mismatched types: `%s` points at the elements (`%s`), but is declared `%s`", xn,
+                                     type_name(vt), type_name(T));
+                else
+                    dg = diag_report(&s->c->diag, DIAG_E0302, st->for_in.type->span,
+                                     "mismatched types: the elements are `%s`, but `%s` is declared `%s`",
+                                     type_name(vt), xn, type_name(T));
+                diag_primary_label(&s->c->diag, dg, "`%s` is declared `%s`", xn, type_name(T));
+                diag_label(&s->c->diag, dg, (*ps)->span, "its elements are `%s`",
+                           type_name(st->for_in.by_ptr ? vt->elem : vt));
+                if (!st->for_in.by_ptr && conv_cast_ok(vt, T))
+                    diag_help(&s->c->diag, dg,
+                              "drop the type, or iterate by value and convert inside the body: "
+                              "`HEY CHRISTMAS TREE y: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)`",
+                              type_name(T), type_name(T), xn);
+                else
+                    diag_help(&s->c->diag, dg, "drop the type: `%s` is bound as `%s`", xn, type_name(vt));
+                bad = true;
+            } else if (T) {
+                Target tg;
+                uint32_t errs = s->c->diag.error_count;
+                memset(&tg, 0, sizeof tg);
+                tg.kind = TGT_INIT;
+                tg.type = T;
+                tg.span = st->for_in.type->span;
+                sema_coerce(s, &el, &tg);
+                if (s->c->diag.error_count != errs || type_is_poison(el->type)) bad = true;
+                vt = T;
+            }
+            st->for_in.elem_init = el;
+        }
+    }
+    if (bad) vt = s->t_poison;
+    /* the loop's own scope holds index and element (index first, S72); the
+     * body is a block scope inside it */
+    open_scope(s);
+    vec_push(&s->c->arena, s->blocks, s->next_block_id++);
+    if (st->for_in.index.name) st->for_in.index_sym = declare_value(s, SYM_VAR, &st->for_in.index, st, s->t_usize);
+    st->for_in.elem_sym = declare_value(s, SYM_VAR, &st->for_in.elem, st, vt);
+    enter_loop(s, st);
+    check_block(s, &st->for_in.body, true);
+    leave_loop(s);
+    (void)vec_pop(s->blocks);
+    s->scope = saved;
+}
+
+/* The first line of span sp (an opener's line for notes). */
+static Span first_line(Sema *s, Span sp) {
+    const SourceFile *src;
+    uint32_t i;
+    if (span_is_none(sp)) return sp;
+    src = s->m && s->m->src && sp.file == s->m->src->id ? s->m->src : source_get(&s->c->sources, sp.file);
+    if (!src || !src->text) return sp;
+    for (i = sp.lo; i < sp.hi && i < src->len; i++)
+        if (src->text[i] == '\n' || src->text[i] == '\r') return span_make(sp.file, sp.lo, i > sp.lo ? i : sp.lo + 1);
+    return sp;
+}
+
+/* The line that opens block bi (E0512's note). */
+static Span block_opener(Sema *s, const BlockInfo *bi) {
+    const Stmt *o = bi->owner;
+    size_t i;
+    if (!o) return span_none();
+    if (o->kind == STMT_SWITCH) {
+        for (i = 0; i < vec_len(o->switch_.cases); i++)
+            if (&o->switch_.cases[i].body == bi->b) return o->switch_.cases[i].span;
+    } else if (o->kind == STMT_IF) {
+        /* else-if arms are not blocks of their own here: find the arm */
+        const Stmt *arm = o;
+        for (;;) {
+            const Block *eb = &arm->if_.else_block;
+            if (&arm->if_.then_block == bi->b) return first_line(s, arm->span);
+            if (!arm->if_.has_else) break;
+            if (eb == bi->b) return span_is_none(arm->if_.else_span) ? first_line(s, arm->span) : arm->if_.else_span;
+            if (vec_len(eb->stmts) == 1 && eb->stmts[0]->kind == STMT_IF && eb->stmts[0]->if_.is_else_if) arm = eb->stmts[0];
+            else break;
+        }
+    }
+    return first_line(s, o->span);
+}
+
+static bool goto_skips(const Stmt *st) {
+    return st->kind == STMT_DEFER || (st->kind == STMT_DECL && !st->decl.is_const && !st->decl.is_static);
+}
+
+/* next_bad of bi (built on first use: linear, once per block). */
+static const uint32_t *next_bad_table(Sema *s, BlockInfo *bi) {
+    size_t n = vec_len(bi->b->stmts), i;
+    if (!bi->next_bad) {
+        bi->next_bad = ARENA_NEW_ARRAY(&s->c->arena, uint32_t, n + 1);
+        bi->next_bad[n] = (uint32_t)n;
+        for (i = n; i-- > 0;) bi->next_bad[i] = goto_skips(bi->b->stmts[i]) ? (uint32_t)i : bi->next_bad[i + 1];
+    }
+    return bi->next_bad;
+}
+
+static void report_unknown_label(Sema *s, Stmt *st) {
+    const Ident *l = &st->goto_.label;
+    StrId *cands = NULL, sug;
+    size_t i;
+    Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0511, l->span, "no label `%s` in `%s`", l->name, sema_func_name(s->fn));
+    diag_primary_label(&s->c->diag, dg, "`SEE YOU AT THE PARTY %s` needs a `LET'S PARTY %s` in this function", l->name,
+                       l->name);
+    for (i = 0; i < vec_len(s->label_list); i++) vec_push(&s->c->arena, cands, s->label_list[i]->name);
+    sug = vec_len(cands) ? suggest_name(l->name, cands, vec_len(cands)) : NULL;
+    if (sug) {
+        const LabelRec *r = (const LabelRec *)map_get(&s->labels, sug);
+        diag_help(&s->c->diag, dg, "did you mean `%s`?", sug);
+        diag_fixit(&s->c->diag, dg, l->span, sug);
+        if (r) diag_note(&s->c->diag, dg, span_is_none(r->line) ? r->span : r->line, "label `%s` is here", sug);
+    } else {
+        diag_help(&s->c->diag, dg, "labels belong to one function: write `LET'S PARTY %s` before the statement to "
+                                   "jump to",
+                  l->name);
+    }
+}
+
+/* Decision (g), S70: legality and target of every goto of the function. */
+static void resolve_gotos(Sema *s) {
+    size_t gi;
+    uint32_t stamp = 0;
+    for (gi = 0; gi < vec_len(s->gotos) && !sema_stop(s); gi++) {
+        GotoRec *g = &s->gotos[gi];
+        Stmt *st = g->st;
+        const Ident *l = &st->goto_.label;
+        LabelRec *L;
+        BlockInfo *b;
+        size_t idx;
+        Diagnostic *dg;
+        if (!l->name) continue; /* E0107 (parser) */
+        L = (LabelRec *)map_get(&s->labels, l->name);
+        if (!L) {
+            report_unknown_label(s, st);
+            continue;
+        }
+        if (L->dup) continue; /* one cause, one error: E0211 covers it */
+        b = g->blk;
+        idx = g->index;
+        while (b && b != L->blk) {
+            idx = b->owner_index;
+            b = b->parent;
+        }
+        if (!b) {
+            BlockInfo *entered = NULL, *x;
+            stamp++;
+            for (x = g->blk; x; x = x->parent) x->stamp = stamp;
+            for (x = L->blk; x && x->stamp != stamp; x = x->parent) entered = x;
+            dg = diag_report(&s->c->diag, DIAG_E0512, st->span, "`SEE YOU AT THE PARTY %s` jumps into a block", l->name);
+            diag_primary_label(&s->c->diag, dg, "this jump would enter a block from outside");
+            diag_note(&s->c->diag, dg, span_is_none(L->line) ? L->span : L->line, "`LET'S PARTY %s` is inside this block",
+                      l->name);
+            if (entered && !span_is_none(block_opener(s, entered)))
+                diag_note(&s->c->diag, dg, block_opener(s, entered),
+                          "the block opened here does not contain the `SEE YOU AT THE PARTY`");
+            diag_help(&s->c->diag, dg, "a goto may only reach a label of its own block or of an enclosing block; move "
+                                       "the label out, or restructure with a loop");
+            continue;
+        }
+        st->goto_.backward = L->index <= idx;
+        if (!st->goto_.backward) {
+            const uint32_t *nb = next_bad_table(s, b);
+            uint32_t j = nb[idx + 1];
+            if (j < L->index) {
+                const Stmt *skip = b->b->stmts[j];
+                if (skip->kind == STMT_DECL) {
+                    dg = diag_report(&s->c->diag, DIAG_E0513, st->span,
+                                     "`SEE YOU AT THE PARTY %s` jumps forward over the declaration of `%s`", l->name,
+                                     skip->decl.name.name ? skip->decl.name.name : "?");
+                    diag_primary_label(&s->c->diag, dg, "this jump skips a declaration");
+                    diag_note(&s->c->diag, dg, skip->decl.name.span,
+                              "`%s` is declared here, between the jump and the label (it would be used "
+                              "without being initialised)",
+                              skip->decl.name.name ? skip->decl.name.name : "?");
+                    diag_note(&s->c->diag, dg, span_is_none(L->line) ? L->span : L->line, "`LET'S PARTY %s` is here",
+                              l->name);
+                    diag_help(&s->c->diag, dg, "declare `%s` before the `SEE YOU AT THE PARTY`, or put the "
+                                               "declaration and its uses in a block of their own",
+                              skip->decl.name.name ? skip->decl.name.name : "it");
+                } else {
+                    dg = diag_report(&s->c->diag, DIAG_E0514, st->span,
+                                     "`SEE YOU AT THE PARTY %s` jumps forward over a `REMEMBER WHEN I SAID I'D KILL YOU "
+                                     "LAST`",
+                                     l->name);
+                    diag_primary_label(&s->c->diag, dg, "this jump skips a defer");
+                    diag_note(&s->c->diag, dg, skip->defer.kw_span,
+                              "this defer would run at the end of the block without having been registered");
+                    diag_note(&s->c->diag, dg, span_is_none(L->line) ? L->span : L->line, "`LET'S PARTY %s` is here",
+                              l->name);
+                    diag_help(&s->c->diag, dg, "register the defer before the `SEE YOU AT THE PARTY`, or move the label "
+                                               "before the defer");
+                }
+                continue;
+            }
+        }
+        st->goto_.target = L->st;
+        st->goto_.target_info = L->t;
+        L->t->targeted = true;
+    }
+}
+
 static void check_stmt(Sema *s, Stmt *st) {
     if (!st) return;
     if (s->d.t1 && !t1_check(s, st)) return;
@@ -1133,6 +1765,25 @@ static void check_stmt(Sema *s, Stmt *st) {
     case STMT_FREE: /* M4 */
         check_free(s, st);
         break;
+    /* M7 (sema.h "M7 STATEMENT RULES") */
+    case STMT_DEFER:
+        check_defer(s, st);
+        break;
+    case STMT_ASSERT:
+        check_assert(s, st);
+        break;
+    case STMT_PANIC:
+        check_message(s, &st->panic.msg, "`WHAT THE FUCK DID I DO WRONG`");
+        break;
+    case STMT_GOTO:
+        check_goto(s, st);
+        break;
+    case STMT_LABEL:
+        check_label(s, st);
+        break;
+    case STMT_FOR_IN:
+        check_for_in(s, st);
+        break;
     }
 }
 
@@ -1148,6 +1799,11 @@ void sema_check_func(Sema *s, Decl *d) {
     s->switch_depth = 0;
     s->next_loop_id = 0;
     map_init(&s->labels, &s->c->arena);
+    s->next_defer_id = 0; /* M7 */
+    s->next_label_id = 0;
+    vec_clear(s->bframes);
+    vec_clear(s->label_list);
+    vec_clear(s->gotos);
     /* Parameters live in the function scope, in the body's lexical block;
      * their types come from the signature (resolve.c). */
     vec_push(&s->c->arena, s->blocks, s->next_block_id);
@@ -1160,6 +1816,7 @@ void sema_check_func(Sema *s, Decl *d) {
     /* The body shares the function scope (its declarations sit next to the
      * parameters, so a variable named like a parameter is E0201, as in 1.x). */
     check_block(s, &f->body, false);
+    if (!sema_stop(s)) resolve_gotos(s); /* M7: labels may follow their gotos */
     s->fn = NULL;
     s->fn_scope = NULL;
     s->scope = NULL;

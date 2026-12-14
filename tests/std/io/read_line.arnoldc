@@ -1,0 +1,38 @@
+// std/io.read_line over io/read_line.in: CRLF stays as bytes ("\r" kept),
+// empty lines, a 100 000-byte line, UTF-8, a NUL byte, and a last line
+// without "\n" (returned, true); then false at end of input, and false
+// again; the builder is cleared by every call.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+DO IT NOW str.append(&b, "junk that read_line clears")
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 0
+STICK AROUND io.read_line(&b)
+    IT'S TURBO TIME n
+    HEY CHRISTMAS TREE line: str YOU SET US UP str.to_str(&b)
+    BECAUSE I'M GOING TO SAY PLEASE line.len > 60
+        TALK TO THE HAND n, ": ", line.len, " bytes, ends with ", line[line.len - 3:line.len]
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.ends_with(line, "\r")
+        TALK TO THE HAND n, ": [", line[0:line.len - 1], "] + CR"
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.find_byte(line, 0) >= 0
+        TALK TO THE HAND n, ": NUL at ", str.find_byte(line, 0), " of ", line.len
+    BULLSHIT
+        TALK TO THE HAND n, ": [", line, "] ", line.len
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TRUST ME NOT TO BE io.read_line(&b), "still at end of input"
+TRUST ME str.len(&b) == 0
+DO IT NOW str.free(&b)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1: [first] + CR
+// 2: [] 0
+// 3: [] + CR
+// 4: [Grüße] 7
+// 5: 100000 bytes, ends with xyz
+// 6: NUL at 1 of 3
+// 7: [last line without newline] 25
+// EXPECT-STDOUT-END

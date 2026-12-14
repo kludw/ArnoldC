@@ -1,0 +1,31 @@
+// I WON'T BE BACK skips every pending defer (decision (b), §4.5 "Defers do
+// not run on process exit"): from three calls deep, inside a loop and an
+// if, with defers pending at every level; stdout (no final newline) is
+// flushed and the status is the code. The loop defers of iterations 0 and
+// 1 DO run: those iterations ended normally.
+LISTEN TO ME VERY CAREFULLY level(n: i32)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: level ", n
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        TWO WEEKS i FROM 0 UNTIL 10
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "loop defer ", i
+            BECAUSE I'M GOING TO SAY PLEASE i == 2
+                REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: if"
+                WHISPER TO THE HAND "exiting at i = ", i
+                I WON'T BE BACK 9
+            YOU HAVE NO RESPECT FOR LOGIC
+        CHILL
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW level(n - 1)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "never: main"
+DO IT NOW level(3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// loop defer 0
+// loop defer 1
+// EXPECT-STDOUT-END
+// EXPECT-STDOUT-NO-EOL: exiting at i = 2
+// EXPECT-EXIT 9

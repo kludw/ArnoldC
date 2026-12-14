@@ -1,0 +1,9 @@
+// W0409 without std/str imported: the help shows the import line
+// `COME WITH ME IF YOU WANT TO LIVE "std/str"` and `str.from_c(p)`
+// (decision (i)). The address goes to stderr (not a golden).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *c_char YOU SET US UP @PLAIN ZERO
+DILLON! YOU SON OF A BITCH p
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0409 @6
+// EXPECT-NO-OTHER-WARNINGS

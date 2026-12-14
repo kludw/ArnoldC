@@ -1,0 +1,17 @@
+// W0409 (printing a *const c_char / *u8 prints its address) names
+// std/str.from_c since M7 (decision (i)): with std/str imported (here AS
+// s) the help is a fix-it wrapping the argument in `s.from_c(...)`; the
+// printf alternative stays. Following the advice prints the text. The
+// addresses go to stderr (not a golden).
+COME WITH ME IF YOU WANT TO LIVE "std/str" AS s
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *const c_char YOU SET US UP "skynet"
+HEY CHRISTMAS TREE b: *const u8 YOU SET US UP "T-1000"
+DILLON! YOU SON OF A BITCH p
+DILLON! YOU SON OF A BITCH b
+TALK TO THE HAND s.from_c(p), " ", s.from_c_u8(b)
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0409 @10
+// EXPECT-WARNING W0409 @11
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: skynet T-1000

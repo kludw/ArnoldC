@@ -1,0 +1,16 @@
+// M7 exit criterion: a false static assertion on @offset_of is E0418 (the
+// field sits at 4 after the u16's padding, not 2), and a second false one
+// in the same file is reported too (each assertion is checked).
+I'M A CYBERNETIC ORGANISM Msg
+    HEY CHRISTMAS TREE id: u16
+    HEY CHRISTMAS TREE body: u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+TRUST ME @offset_of(Msg, body) == 2, "no padding after id"
+TRUST ME @offset_of(Msg, id) == 0
+TRUST ME @align_of(Msg) == 2
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0418 @9 "@offset_of(Msg, body) == 2"
+// EXPECT-ERROR E0418 @11 "@align_of(Msg) == 2"

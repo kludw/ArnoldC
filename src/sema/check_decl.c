@@ -871,12 +871,14 @@ static bool non_const(Sema *s, const Expr *e, const char *why) {
 }
 
 /* The address of `e` is a link-time constant: a global, or an element of a
- * global array at a known index. */
+ * global array at a known index. M7: a STAY HERE static too (only those
+ * declared before the initialiser being checked are visible, S68). */
 static bool addr_const(Sema *s, const Expr *e) {
     for (;;) {
         if (e->kind == EXPR_NAME) {
             const Symbol *sym = e->sym;
             if (sym && sym->kind == SYM_GLOBAL) return true;
+            if (sym && sym->kind == SYM_VAR && sym->is_static) return true;
             return non_const(s, e, sym && (sym->kind == SYM_VAR || sym->kind == SYM_PARAM)
                                        ? "the address of a local changes from call to call"
                                        : "not a global");

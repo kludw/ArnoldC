@@ -70,14 +70,13 @@
  *     rest of the line as the comment text (Token.v.s) so comment text is
  *     never tokenised. Where the parser needs it re-split (a legacy atom
  *     list), it calls lexer_rescan_from() to lex the rest of the line.
- *   - Phrases of later milestones (SEE YOU AT THE PARTY, ...) are
- *     deliberately NOT added before their milestone (the M5 and M6 phrases
- *     are audited at the end of this file; COME WITH ME IF YOU WANT TO LIVE
- *     joined in M6). Since M6 a line STARTING with one of the M7 statement
- *     phrases (SEE YOU AT THE PARTY, TRUST ME, STAY HERE, REMEMBER WHEN I
- *     SAID I'D KILL YOU LAST) is E0199 naming M7: parse.c matches the
- *     identifier words on the source line, lexer.c the defer phrase (whose
- *     apostrophe word I'D would otherwise be E0006); default dialect only.
+ *   - Phrases of later milestones are deliberately NOT added before their
+ *     milestone (the M5, M6 and M7 phrases are audited at the end of this
+ *     file; COME WITH ME IF YOU WANT TO LIVE joined in M6; TRUST ME, STAY
+ *     HERE, SEE YOU AT THE PARTY and REMEMBER WHEN I SAID I'D KILL YOU LAST
+ *     joined in M7, replacing M6's source-line E0199 scaffolding in parse.c
+ *     and lexer.c). The alias types of §5.2 still missing here (THERE IS NO
+ *     BATHROOM, ...) are M8.
  *     THERE IS NO BATHROOM (void) is not a phrase at all: parse_type.c
  *     matches it word by word on identifiers (M3). The M4 phrases are
  *     audited below.
@@ -289,7 +288,7 @@ X(DO_IT_AGAIN,               "DO IT AGAIN",                      KC_CLOSE,   SIN
 X(GET_OUT,                   "GET OUT",                          KC_STMT,    SINCE_T2, CONF_P, "break [label] (always leaves a loop, never a switch)")
 X(DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED",
                                                                  KC_STMT,    SINCE_T2, CONF_V, "continue [label] (always a loop, never a switch)")
-X(LETS_PARTY,                "LET'S PARTY",                      KC_STMT,    SINCE_T2, CONF_V, "label: LET'S PARTY name on the line before a loop names it")
+X(LETS_PARTY,                "LET'S PARTY",                      KC_STMT,    SINCE_T2, CONF_V, "label: LET'S PARTY name, a goto target (M7); on the line before a loop it also names the loop")
 
 /* ---- M3 switch ---------------------------------------------------------------- */
 X(WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO, "WHO IS YOUR DADDY AND WHAT DOES HE DO",
@@ -384,6 +383,78 @@ X(COME_WITH_ME_IF_YOU_WANT_TO_LIVE, "COME WITH ME IF YOU WANT TO LIVE",
  *   - The M6 intrinsics (@export @link @va_arg @va_rest @os @arch @debug
  *     @flag @has_flag) are TK_INTRINSIC names (INTRINSICS below), never
  *     phrases. */
+
+/* ======================== M7 "STANDARD ISSUE" ================================ */
+/* ---- M7 statements (grammar in parse_expr.h "M7 GRAMMAR"; audit in the M7
+ * PHRASES comment below). Function bodies only, except TRUST ME, which at
+ * the top level is a static assertion (sema/consteval.c). The panic
+ * statement is the existing banner phrase WHAT THE FUCK DID I DO WRONG
+ * (KC_BANNER above), and the for-in loop reuses TWO WEEKS with the
+ * contextual IN, so neither needs a new phrase. ---------------------------- */
+X(TRUST_ME,                  "TRUST ME",                         KC_STMT,    SINCE_T2, CONF_V, "assert: TRUST ME cond [, msg] (always evaluated; at the top level a static assertion checked after layout)")
+X(STAY_HERE,                 "STAY HERE",                        KC_STMT,    SINCE_T2, CONF_P, "static local: STAY HERE HEY CHRISTMAS TREE name[: T] [YOU SET US UP const-expr] (one object for the whole program run)")
+X(SEE_YOU_AT_THE_PARTY,      "SEE YOU AT THE PARTY",             KC_STMT,    SINCE_T2, CONF_P, "goto: SEE YOU AT THE PARTY name jumps to LET'S PARTY name in the same or an enclosing block")
+X(REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, "REMEMBER WHEN I SAID I'D KILL YOU LAST",
+                                                                 KC_STMT,    SINCE_T2, CONF_V, "defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <one simple statement> runs it at every exit of the block, last registered first")
+/* M7 PHRASES. Every M7 phrase was checked against every legacy and M2-M6
+ * phrase, the planned M8 alias phrases of §5.2, legacy identifier slots,
+ * legacy atom lists and the legacy corpus (tests/unit/test_lexer.c lexes
+ * every phrase alone and followed by a word):
+ *   - New first words: TRUST, STAY and SEE begin no other phrase, so
+ *     nothing that lexed before changes unless the WHOLE new phrase is on
+ *     one line, and none of the M7 phrases is a prefix of an existing
+ *     phrase or has one as a prefix.
+ *   - Shared first word REMEMBER with M4's REMEMBER IT FOR YOU WHOLESALE:
+ *     the phrases split at the SECOND word (IT vs WHEN), so longest match
+ *     is unambiguous and a partial match (`REMEMBER WHEN I SAID`) backs off
+ *     to identifiers as before (then I'D is the usual E0006: apostrophe
+ *     words are never identifiers).
+ *   - Inner words: ME (TRUST ME), HERE (STAY HERE), YOU AT THE PARTY,
+ *     WHEN I SAID I'D KILL YOU LAST. The trie is entered only at a phrase's
+ *     FIRST word, so no phrase forms inside them. TWO CASES NEED THE PARSER
+ *     (P1, M7): (1) STAY HERE vs HERE IS MY INVITATION: a variable named
+ *     STAY in the one-line assignment `GET TO THE CHOPPER STAY HERE IS MY
+ *     INVITATION 5` (and a ONE MORE REP tail `ONE MORE REP STAY HERE IS MY
+ *     INVITATION ...`) now lexes STAY HERE first. The target slot is a
+ *     single-name slot (§4.1): when it receives TK_STAY_HERE it takes STAY
+ *     as the name and re-lexes the rest of the line from HERE
+ *     (lexer_rescan_from), which forms HERE IS MY INVITATION again, so the
+ *     statement keeps its meaning (unit test). The legacy two-line chain
+ *     `GET TO THE CHOPPER STAY` / `HERE IS MY INVITATION a` is unaffected
+ *     (HERE starts its own line). (2) SEE YOU AT THE PARTY contains YOU,
+ *     the first word of six phrases (YOU SET US UP, YOU HAVE ..., YOU ARE
+ *     NOT YOU YOU ARE ME, ...); `HEY CHRISTMAS TREE SEE YOU SET US UP 5`
+ *     still lexes SEE then YOU SET US UP, because the trie backs off at SET
+ *     (the goto phrase needs all five words).
+ *   - Apostrophe word I'D: never an identifier (E0006 outside a phrase), so
+ *     no legacy program contains the defer phrase; in a legacy atom list
+ *     (`DO IT NOW f REMEMBER WHEN I SAID I'D KILL YOU LAST`) the re-split is
+ *     E0011, exactly as the apostrophe word was an error in 1.x.
+ *   - Legacy identifier slots: every M7 phrase has at least two words, so
+ *     there is no new soft keyword; in a single-name slot a lone word never
+ *     forms a phrase (`HEY CHRISTMAS TREE TRUST`, `TALK TO THE HAND STAY`).
+ *     In a legacy atom list (`DO IT NOW f TRUST ME`, `DO IT NOW f STAY
+ *     HERE`, `DO IT NOW f SEE YOU AT THE PARTY`) the phrase is re-split into
+ *     identifiers with W0001 exactly like every earlier SINCE_T2 phrase, in
+ *     both dialects (1.x saw two identifiers there and no warning; this is
+ *     the same documented consequence as for GET OUT or TRUE LIES).
+ *   - gen_legacy's upper_names (GET UP DOWN CHILL BULLSHIT IT NOW TALK HAND
+ *     KNOCK ENOUGH DO ME YOU) contains ME and YOU but none of the first
+ *     words TRUST, STAY, SEE, REMEMBER, so gen_legacy never forms an M7
+ *     phrase; no line of tests/legacy (jar goldens included) contains TRUST,
+ *     STAY, SEE or REMEMBER followed by the rest of an M7 phrase, so legacy
+ *     token streams and the jar goldens are unchanged.
+ *   - Line starts: all four are KC_STMT, so each ends unclosed brackets when
+ *     it starts a line, like every statement phrase.
+ *   - --std=t1: the phrases lex in both dialects (SINCE_T2 rule); the parser
+ *     rejects each statement with E0109 (Dialect.new_syntax), at the top
+ *     level too. 1.x saw a line of identifiers there (E0101 before M7).
+ *   Tests: tests/unit/test_lexer.c test_m7_phrases (every phrase alone and
+ *   followed by a word, partial phrases, the SEE / YOU and STAY HERE / HERE
+ *   IS MY INVITATION cases, line starts, word spans, re-splits, both
+ *   dialects), tests/unit/test_parse_m7.c (the parser side: the STAY target,
+ *   W0001 / E0011 re-splits) and tests/lang/m7/golden/m7_identifiers*.
+ *   (the legacy corpus lexes unchanged: test_lexer's corpus pass). */
 
 /* M5 PHRASES. Every M5 phrase was checked against every legacy, M2, M3 and
  * M4 phrase for trie prefix conflicts, against the later planned phrases of
@@ -483,7 +554,7 @@ INTRINSIC(link,      IR_ATTR,     6, "@link(\"lib\"): link -llib when the next e
 /* @inline / @noreturn: in no milestone's deliverables (§8). M6 decision:
  * they stay E0199 (not a no-op), because @noreturn would change flow
  * analysis (E0501 / W0507) and accepting it silently now would change the
- * meaning of accepted programs later. Milestone 9 = "after M8". */
+ * meaning of accepted programs later. Milestone 9: E0199 "planned for M9". */
 INTRINSIC(inline,    IR_ATTR,     9, "@inline: inline hint for the next function (not supported yet)")
 INTRINSIC(noreturn,  IR_ATTR,     9, "@noreturn: the next function never returns (not supported yet)")
 #endif

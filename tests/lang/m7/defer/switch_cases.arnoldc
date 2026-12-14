@@ -1,0 +1,41 @@
+// Case bodies of a switch are scopes (decision (b)): a case's defers run
+// when the case ends, before the code after STOP WHINING; break and
+// continue inside a case inside a loop leave the case scope, then the loop
+// body scope.
+IT'S SHOWTIME
+TWO WEEKS i: i32 FROM 0 UNTIL 4
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  body defer ", i
+    WHO IS YOUR DADDY AND WHAT DOES HE DO i
+    MY DADDY IS 0
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    case 0 defer"
+        TALK TO THE HAND "case 0"
+    MY DADDY IS 1
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    case 1 defer"
+        TALK TO THE HAND "case 1: continue"
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 2
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    case 2 defer"
+        TALK TO THE HAND "case 2: break"
+        GET OUT
+    YOU LACK DISCIPLINE
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    default defer"
+        TALK TO THE HAND "default"
+    STOP WHINING
+    TALK TO THE HAND "after the switch ", i
+CHILL
+TALK TO THE HAND "done"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// case 0
+//     case 0 defer
+// after the switch 0
+//   body defer 0
+// case 1: continue
+//     case 1 defer
+//   body defer 1
+// case 2: break
+//     case 2 defer
+//   body defer 2
+// done
+// EXPECT-STDOUT-END

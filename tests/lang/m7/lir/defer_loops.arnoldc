@@ -1,0 +1,40 @@
+// LIR golden (lir.h "M7", defers in loops): a loop body's defers run at the
+// end of every iteration (before the counter step) and on every GET OUT /
+// DON'T DISTURB that leaves the body. A continue and a break inside a
+// switch inside a TWO WEEKS i, x IN xs loop run the case body's defers,
+// then the loop body's, then jump (explicit labels: never a C break inside
+// a C switch). A labelled GET OUT leaving two loops runs both bodies'
+// defers, the inner one first.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE xs: [4]i32 YOU SET US UP {1, 2, 3, 4}
+TWO WEEKS i, x IN xs
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "end ", i
+    WHO IS YOUR DADDY AND WHAT DOES HE DO x
+    MY DADDY IS 2
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "case"
+        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+    MY DADDY IS 4
+        GET OUT
+    STOP WHINING
+    TALK TO THE HAND x
+CHILL
+LET'S PARTY outer
+STICK AROUND @NO PROBLEMO
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "o"
+    TWO WEEKS c IN "ab"
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND c
+        GET OUT outer
+    CHILL
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 1
+// end 0
+// case
+// end 1
+// 3
+// end 2
+// end 3
+// 97
+// o
+// EXPECT-STDOUT-END

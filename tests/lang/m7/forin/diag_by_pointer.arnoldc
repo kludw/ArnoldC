@@ -1,0 +1,34 @@
+// By-pointer for-in: over a temporary array there is no place to point at
+// (E0324); over an array field of a @packed record the pointers could be
+// misaligned (E0323, M5's packed-field rule); a declared `*u8` over a str's read-only bytes would drop const
+// (E0325), while `*const u8` is fine; an element type that does not accept
+// the element implicitly is E0302 (i32 -> u8 narrows).
+@packed
+I'M A CYBERNETIC ORGANISM Packet
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE vals: [2]u32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY three() GIVE THESE PEOPLE AIR [3]i32
+    I'LL BE BACK {1, 2, 3}
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TWO WEEKS &x IN three()
+CHILL
+HEY CHRISTMAS TREE s: str YOU SET US UP "abc"
+TWO WEEKS &c: *u8 IN s
+CHILL
+TWO WEEKS &c: *const u8 IN s
+CHILL
+HEY CHRISTMAS TREE xs: [2]i32 YOU SET US UP {1, 2}
+TWO WEEKS x: u8 IN xs
+CHILL
+HEY CHRISTMAS TREE pk: Packet
+TWO WEEKS &v IN pk.vals
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0324 @17
+// EXPECT-ERROR E0325 @20
+// EXPECT-ERROR E0302 @25:14 "the elements are `i32`, but `x` is declared `u8`"
+// EXPECT-ERROR E0323 @28

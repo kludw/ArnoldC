@@ -1,0 +1,29 @@
+// E0512: a goto may not jump INTO a block (decision (g)) - an if branch, a
+// loop body, a switch case, a sibling block - with notes at both ends;
+// labels inside them are still fine for gotos from within.
+LISTEN TO ME VERY CAREFULLY f(n: i32)
+    SEE YOU AT THE PARTY in_if
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        LET'S PARTY in_if
+        TALK TO THE HAND "if"
+    YOU HAVE NO RESPECT FOR LOGIC
+    SEE YOU AT THE PARTY in_loop
+    STICK AROUND n < 3
+        LET'S PARTY in_loop
+        IT'S TURBO TIME n
+    CHILL
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n
+    MY DADDY IS 1
+        LET'S PARTY in_case
+        TALK TO THE HAND "one"
+    MY DADDY IS 2
+        SEE YOU AT THE PARTY in_case
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0512 @5
+// EXPECT-ERROR E0512 @10
+// EXPECT-ERROR E0512 @20

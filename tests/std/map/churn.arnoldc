@@ -1,0 +1,88 @@
+// std/map under churn: 10^5 keys inserted, every other one removed, the
+// survivors checked, the removed ones re-inserted with new values, then
+// 10 rounds of insert-1000 / remove-1000 on top (backward-shift deletion
+// must keep every probe run intact), checked against a plain array model,
+// plus an iteration count. Keys are decimal strings built with Builder.
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+LISTEN TO ME VERY CAREFULLY key(b: *str.Builder, i: i64) GIVE THESE PEOPLE AIR str
+    DO IT NOW str.clear(b)
+    DO IT NOW str.append(b, "k")
+    DO IT NOW str.append_int(b, i)
+    I'LL BE BACK str.to_str(b)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+ICE TO SEE YOU N: i64 YOU SET US UP 100000
+HEY CHRISTMAS TREE m: map.Map YOU SET US UP map.init(PUMPING IRON(i64))
+HEY CHRISTMAS TREE model: []i64 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i64, N + 20000)
+HEY CHRISTMAS TREE b: str.Builder
+TWO WEEKS i: i64 FROM 0 UNTIL N
+    HEY CHRISTMAS TREE v: i64 YOU SET US UP i * 3 + 1
+    DO IT NOW map.put(&m, key(&b, i), &v)
+    GET TO THE CHOPPER model[i] HERE IS MY INVITATION v
+CHILL
+TRUST ME map.len(&m) == 100000
+TWO WEEKS i: i64 FROM 0 UNTIL N BY 2
+    TRUST ME map.remove(&m, key(&b, i))
+    GET TO THE CHOPPER model[i] HERE IS MY INVITATION 0
+CHILL
+TRUST ME map.len(&m) == 50000
+HEY CHRISTMAS TREE bad: i64 YOU SET US UP 0
+TWO WEEKS i: i64 FROM 0 UNTIL N
+    HEY CHRISTMAS TREE p: *i64 YOU SET US UP map.get(&m, key(&b, i))
+    BECAUSE I'M GOING TO SAY PLEASE model[i] == 0
+        BECAUSE I'M GOING TO SAY PLEASE p != @PLAIN ZERO
+            IT'S TURBO TIME bad
+        YOU HAVE NO RESPECT FOR LOGIC
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE p == @PLAIN ZERO CONSIDER THAT A DIVORCE OPEN YOUR MIND p != model[i]
+        IT'S TURBO TIME bad
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TRUST ME bad == 0, "after removing every other key"
+TWO WEEKS i: i64 FROM 0 UNTIL N BY 2
+    HEY CHRISTMAS TREE v: i64 YOU SET US UP -i - 1
+    DO IT NOW map.put(&m, key(&b, i), &v)
+    GET TO THE CHOPPER model[i] HERE IS MY INVITATION v
+CHILL
+TRUST ME map.len(&m) == 100000
+TWO WEEKS round: i64 FROM 0 UNTIL 10
+    TWO WEEKS j: i64 FROM 0 UNTIL 1000
+        HEY CHRISTMAS TREE v: i64 YOU SET US UP round * 1000 + j + 7
+        DO IT NOW map.put(&m, key(&b, N + round * 1000 + j), &v)
+        GET TO THE CHOPPER model[N + round * 1000 + j] HERE IS MY INVITATION v
+    CHILL
+    TWO WEEKS j: i64 FROM 0 UNTIL 1000
+        TRUST ME map.remove(&m, key(&b, N + round * 1000 + (j * 7919) % 1000))
+        GET TO THE CHOPPER model[N + round * 1000 + (j * 7919) % 1000] HERE IS MY INVITATION 0
+    CHILL
+CHILL
+TRUST ME map.len(&m) == 100000
+GET TO THE CHOPPER bad HERE IS MY INVITATION 0
+TWO WEEKS i: i64 FROM 0 UNTIL N + 20000
+    HEY CHRISTMAS TREE p: *i64 YOU SET US UP map.get(&m, key(&b, i))
+    BECAUSE I'M GOING TO SAY PLEASE model[i] == 0
+        BECAUSE I'M GOING TO SAY PLEASE p != @PLAIN ZERO
+            IT'S TURBO TIME bad
+        YOU HAVE NO RESPECT FOR LOGIC
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE p == @PLAIN ZERO CONSIDER THAT A DIVORCE OPEN YOUR MIND p != model[i]
+        IT'S TURBO TIME bad
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TRUST ME bad == 0, "after the churn rounds"
+HEY CHRISTMAS TREE it: map.Iter YOU SET US UP map.iter(&m)
+HEY CHRISTMAS TREE k: str
+HEY CHRISTMAS TREE v: *void
+HEY CHRISTMAS TREE count: i64 YOU SET US UP 0
+STICK AROUND map.next(&it, &k, &v)
+    IT'S TURBO TIME count
+CHILL
+TRUST ME count == 100000
+TALK TO THE HAND "len ", map.len(&m), ", cap ", m.cap
+DO IT NOW map.free(&m)
+DO IT NOW str.free(&b)
+YOU'VE JUST BEEN ERASED model
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: len 100000, cap 262144

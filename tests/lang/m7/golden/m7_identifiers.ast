@@ -1,0 +1,28 @@
+(module "m7_identifiers.arnoldc"
+  (main @7:1
+    (decl @8:1 TRUST (type i32) (int 1))
+    (decl @9:1 STAY (type i32) (int 2))
+    (decl @10:1 HERE (type i32) (int 3))
+    (decl @11:1 SEE (type i32) (int 4))
+    (decl @12:1 ME (type i32) (int 5))
+    (decl @13:1 IN (array (int 3) (type i32)) (brace (int 10) (int 20) (int 30)))
+    (assign @14:1 one-line (name STAY) (binary add (name TRUST) (name HERE)))
+    (while @15:1 (binary lt (name STAY) (int 6)) (step (assign @15:36 one-line (name STAY) (binary add (name STAY) (int 1))))
+      (print @16:5 (string "STAY ") (name STAY)))
+    (for-in @18:1 FROM (in (name IN))
+      (print @19:5 (name FROM)))
+    (for-in @21:1 (index UNTIL) BY (in (name IN))
+      (print @22:5 (name UNTIL) (string " ") (name BY)))
+    (assert @24:1 "TRUST == 1" (binary eq (name TRUST) (int 1)) (string "TRUST ME"))
+    (assert @25:1 "ME == SEE GET UP 1" (binary eq (name ME) (binary add (name SEE) (int 1))))
+    (if @26:1 (binary eq (name TRUST) (int 1))
+      (then
+        (goto @27:5 SEE)))
+    (print @29:1 (string "skipped"))
+    (label @30:1 SEE)
+    (print @31:1 (call paren (name counter)))
+    (print @32:1 (call paren (name counter))))
+  (func @35:1 counter (params) (returns (type i32)) compact
+    (decl @36:5 static STAY (type i32))
+    (assign @37:5 one-line (name STAY) (binary add (name STAY) (int 1)))
+    (return @38:5 (name STAY))))

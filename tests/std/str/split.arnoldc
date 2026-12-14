@@ -1,0 +1,45 @@
+// std/str.split: k separators give k + 1 parts, empty parts kept, parts
+// are views into the input, an empty separator gives one part, the input
+// "" gives one empty part, multi-byte separators, separators at the edges.
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+LISTEN TO ME VERY CAREFULLY show(s: str, sep: str)
+    HEY CHRISTMAS TREE parts: []str YOU SET US UP str.split(s, sep)
+    WHISPER TO THE HAND parts.len, ":"
+    TWO WEEKS i FROM 0 UNTIL parts.len
+        WHISPER TO THE HAND " [", parts[i], "]"
+        TRUST ME parts[i].len == 0 CONSIDER THAT A DIVORCE (parts[i].ptr >= s.ptr KNOCK KNOCK parts[i].ptr + parts[i].len <= s.ptr + s.len), "parts are views into s"
+    CHILL
+    TALK TO THE HAND ""
+    YOU'VE JUST BEEN ERASED parts
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW show("a,b,c", ",")
+DO IT NOW show(",a,,b,", ",")
+DO IT NOW show("", ",")
+DO IT NOW show("no separator", ",")
+DO IT NOW show("a, b, c", ", ")
+DO IT NOW show("x--y----z", "--")
+DO IT NOW show("aaa", "aa")
+DO IT NOW show("whole", "")
+DO IT NOW show("ä|ö|ü", "|")
+DO IT NOW show(",", ",")
+HEY CHRISTMAS TREE p: []str YOU SET US UP str.split("1 2 3", " ")
+TRUST ME p.len == 3 KNOCK KNOCK str.eq(p[2], "3")
+YOU'VE JUST BEEN ERASED p
+TRUST ME p.len == 0, "erased"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 3: [a] [b] [c]
+// 5: [] [a] [] [b] []
+// 1: []
+// 1: [no separator]
+// 3: [a] [b] [c]
+// 4: [x] [y] [] [z]
+// 2: [] [a]
+// 1: [whole]
+// 3: [ä] [ö] [ü]
+// 2: [] []
+// EXPECT-STDOUT-END

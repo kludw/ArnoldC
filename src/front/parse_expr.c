@@ -49,7 +49,7 @@
  * it are E0199 (operators.def, keywords.def; M4 implements prefix `&` /
  * SARAH CONNOR and `*` / OPEN YOUR MIND, so no operator row is above it
  * today; M6 the variadic and build-configuration intrinsics). */
-#define PARSER_MILESTONE 6
+#define PARSER_MILESTONE 7
 
 /* ---- small helpers ----------------------------------------------------------------- */
 
@@ -1206,8 +1206,7 @@ static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
                 return error_expr(p, it.span);
             }
             return later(p, it.span, arena_printf(&p->c->arena, "intrinsics like `@%s`", name),
-                         intrinsic_table[i].milestone > 8 ? "a milestone after M8"
-                                                          : arena_printf(&p->c->arena, "M%u", intrinsic_table[i].milestone));
+                         arena_printf(&p->c->arena, "M%u", intrinsic_table[i].milestone));
         }
         d = diag_report(de, DIAG_E0009, it.span, "unknown intrinsic `@%s`", name);
         diag_primary_label(de, d, "no such intrinsic");
@@ -1715,6 +1714,15 @@ Expr *parse_lvalue_expr(Parser *p, TokenKind after, Span after_span) {
     if (t->kind == TK_IDENT || keyword_is_soft(t->kind)) {
         Token nt = p_advance(p);
         e = p_name_expr(p, &nt);
+    } else if (t->kind == TK_STAY_HERE) {
+        /* M7 (keywords.def "M7 PHRASES"): a variable named STAY before HERE
+         * IS MY INVITATION; the name is STAY and the line is re-lexed from
+         * HERE (p_member_word), so the one-line assignment keeps its
+         * meaning */
+        Ident nm;
+        (void)p_member_word(p, &nm);
+        e = ast_new_expr(&p->c->arena, EXPR_NAME, nm.span);
+        e->name = nm;
     } else if (t->kind == TK_LPAREN) {
         e = paren_expr(p, &depth);
         if (e->kind == EXPR_ERROR) return e;

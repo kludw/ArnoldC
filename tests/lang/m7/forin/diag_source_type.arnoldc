@@ -1,0 +1,23 @@
+// E0347: a for-in source must be an array, a pointer to an array, a slice
+// or a str (decision (f)); an integer, a pointer to a non-array and a
+// record are each one precise error (with a help naming the alternative).
+I'M A CYBERNETIC ORGANISM Squad
+    HEY CHRISTMAS TREE names: [2]str
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+TWO WEEKS x IN n
+CHILL
+HEY CHRISTMAS TREE p: *i32 YOU SET US UP &n
+TWO WEEKS x IN p
+CHILL
+HEY CHRISTMAS TREE sq: Squad
+TWO WEEKS x IN sq
+CHILL
+TWO WEEKS x IN sq.names
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0347 @10:16
+// EXPECT-ERROR E0347 @13:16
+// EXPECT-ERROR E0347 @16:16

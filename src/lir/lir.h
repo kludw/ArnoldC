@@ -638,6 +638,160 @@
  *   ...) c_int`, `export func score`, `va_start`, `va_end`, `set %t =
  *   va_arg i32`, `va_copy #0`, `va_end #0`, `(va_list #0)`.
  */
+/*
+ * M7 LOWERING CONTRACT ("STANDARD ISSUE"; input: sema.h S66-S74 in addition
+ * to the above; P3 owns lower*.c - the new lower_defer.c included -
+ * lir_dump.c, emit*.c and the runtime). M7 adds NO control-flow primitive:
+ * defers, gotos, labels, for-in, assertions and panics all lower to
+ * LS_LABEL / LS_JUMP / LS_BRANCH / LS_PANIC and ordinary statements. The
+ * only new LIR fields are LVar.is_static / LVar.init and LS_PANIC's value.
+ *   defers     (lower_defer.c) LIR has NO defer node: every STMT_DEFER is
+ *              expanded by statement DUPLICATION at each exit (Zig-style).
+ *              Lowering keeps, per function, a stack of open SCOPES, one per
+ *              Block being lowered (the function body, then / else
+ *              branches, loop bodies of every kind, do-while bodies, case
+ *              bodies), each with the vec of STMT_DEFERs registered so far
+ *              in that block in source order. A STMT_DEFER emits nothing at
+ *              its position; it is appended to the innermost scope. At an
+ *              EXIT the deferred bodies are lowered (lower_stmt on
+ *              defer.body, a fresh lowering each time: new temps, so every
+ *              operand is evaluated at exit time) for every scope being
+ *              left, innermost scope first, last registered first within a
+ *              scope:
+ *                block end    falling off the end of a block runs that
+ *                             block's defers (skipped when the end is
+ *                             unreachable: the last statement lowered was
+ *                             an LS_RETURN / LS_JUMP / LS_EXIT / LS_PANIC);
+ *                             a loop body's end runs them on EVERY
+ *                             iteration, before the step / condition /
+ *                             increment; a case body's before `jump Lend`
+ *                I'LL BE BACK e   e is lowered FIRST into a temp of the
+ *                             return type (not needed for a constant), then
+ *                             the defers of EVERY open scope of the
+ *                             function, then (M6) LS_VA_END, then
+ *                             LS_RETURN temp; the fall-off return at the
+ *                             end of a function body comes after the body
+ *                             block's defers
+ *                GET OUT / DON'T DISTURB (plain or labelled) to loop L:
+ *                             the defers of every scope from the innermost
+ *                             up to and including L's body, then the
+ *                             LS_JUMP (Lend / the continue label)
+ *                SEE YOU AT THE PARTY: the defers of every scope nested
+ *                             inside target_info->block (that block itself
+ *                             excluded), then, when backward, the target
+ *                             block's defers registered after the label:
+ *                             indices defers_before .. count-1, LIFO; then
+ *                             the LS_JUMP to the label
+ *              NOT on I WON'T BE BACK, the panic statement, a failed TRUST
+ *              ME, a run-time check or a signal (LS_EXIT / LS_PANIC /
+ *              LS_CHECK end the process; §4.5). Deferred bodies never
+ *              contain an exit (S66), so expansion never nests and is
+ *              iterative; its total size per function is bounded by
+ *              SEMA_MAX_DEFER_COPIES copies and SEMA_MAX_DEFER_BYTES
+ *              copied source bytes (S66, E0516). Every expanded LStmt
+ *              carries the span of the deferred statement (the REMEMBER
+ *              WHEN line), so #line and --emit=lir point there. A deferred
+ *              @va_rest() takes a new va_copy slot per copy.
+ *   labels     a STMT_LABEL whose target.targeted is set lowers to LS_LABEL
+ *              of a label created for its LabelTarget (keyed by the
+ *              LabelTarget pointer, created on first use: forward gotos
+ *              see it before the label is lowered); an untargeted one to
+ *              nothing (unused C labels break -Wall -Werror). A targeted
+ *              labelled LOOP gets that LS_LABEL immediately before its
+ *              header code (before its condition / FROM / source is
+ *              evaluated: jumping to it starts the loop afresh).
+ *   gotos      STMT_GOTO -> the defers above, then LS_JUMP to the label of
+ *              goto_.target_info. emit_c keeps writing explicit labels and
+ *              gotos (never break / continue); jumping to a label in an
+ *              enclosing block is plain C (no VLAs exist).
+ *   for-in     TWO WEEKS [i,] x IN xs (S72), evaluated once, left to right:
+ *                ARRAY_PLACE  %p := address of element 0 of the place
+ *                             (lir_array_elems of its address), %n := N
+ *                ARRAY_VALUE  %v := xs (an LT_AGG temp), %p := elements of
+ *                             &%v (LADDR_TEMP), %n := N
+ *                ARRAY_PTR    %q := xs ; [--checked: LS_CHECK LCHK_NULL %q,
+ *                             span = the source] ; %p := elements of %q,
+ *                             %n := N
+ *                SLICE / STR  %s := xs ; %p := %s.ptr ; %n := %s.len
+ *                %k := (usize 0)
+ *                Lhead: branch (%k < %n) Lbody Lend
+ *                Lbody: [i := %k] ; x := elem_init, where EXPR_FORIN_ELEM
+ *                       is (load elem (%p + %k)) - volatile when
+ *                       elem_quals has TQ_VOLATILE - or, when by_ptr, the
+ *                       pointer (%p + %k) ; body ;
+ *                Lcont: %k := %k + 1 ; jump Lhead
+ *                Lend:
+ *              %p, %n, %k are function-wide temps (%k assigned on every
+ *              iteration, like a counting loop's counter). continue ->
+ *              Lcont, break -> Lend; Lcont exists only when continued (the
+ *              increment otherwise follows the body directly). Element
+ *              accesses are in range by construction: no LS_CHECK besides
+ *              the one null check. Reassigning the source variable in the
+ *              body changes nothing (the snapshot is %p / %n).
+ *              lower_expr(EXPR_FORIN_ELEM) returns the element LExpr bound
+ *              by the innermost for-in being lowered (only elem_init
+ *              contains one).
+ *   assert     TRUST ME c [, m]: c lowered like an if condition; LS_BRANCH
+ *              c Lok Lfail ; Lfail: [m lowered into a str value] ; LS_PANIC
+ *              kind LIR_PANIC_ASSERT, msg = cond_text, value = the str (or
+ *              NULL), span = cond_span (the column of the condition) ;
+ *              Lok:. ALWAYS emitted, whatever -O / --checked (it is not an
+ *              LS_CHECK). A DECL_STATIC_ASSERT lowers to nothing.
+ *   panic      WHAT THE FUCK DID I DO WRONG [m]: [m lowered into a str
+ *              value] ; LS_PANIC kind LIR_PANIC_EXPLICIT, msg NULL, value =
+ *              the str (or NULL: the text "panic"), span = the statement.
+ *   LS_PANIC   emit_c: value NULL -> ar_panic(kind, __FILE__, __LINE__, col,
+ *              msg as a C string literal or NULL); value v (an LE_TEMP of
+ *              type str or a string-literal constant) -> ar_panic_str(kind,
+ *              __FILE__, __LINE__, col, msg or NULL, v.ptr, v.len) (runtime
+ *              API 7). Printed (§7): "WHAT THE FUCK DID I DO WRONG:
+ *              assertion failed: <cond_text>[: <m>] (file:line:col)" /
+ *              "WHAT THE FUCK DID I DO WRONG: <m> (file:line:col)" /
+ *              "WHAT THE FUCK DID I DO WRONG: panic (file:line:col)".
+ *   statics    a STAY HERE local (sym->is_static): its LVar has is_static
+ *              and init (NULL: zero; else a constant LExpr tree of exactly
+ *              the forms LGlobal.init allows, M4 / M5 "globals", where an
+ *              address constant may also be LADDR_LOCAL of an EARLIER
+ *              static LVar of the same function). Its STMT_DECL lowers to
+ *              NOTHING (no store at the declaration: it is initialised once,
+ *              before main). Reads / writes / addresses are LE_LOCAL /
+ *              LS_SET_LOCAL / LADDR_LOCAL as for every local. emit_c
+ *              declares it among the function's locals, in locals order, as
+ *              a C block-scope `static T v_x = <init>;` (zero: `= {0}` or
+ *              omitted), never re-zeroes it, and spells NaN / inf
+ *              initialisers the way it does for globals (a constant
+ *              expression: a block-scope static needs one). Decision (e):
+ *              block-scope statics rather than mangled file-scope ones, so
+ *              debuggers show them inside their function.
+ * DUMP (lir_dump.c): `local static i32 $calls = (i32 10)` in the locals
+ *   list (no "= ..." for a zero static), `panic assert "x > 0"`,
+ *   `panic assert "x > 0" %t5` / `panic explicit` / `panic explicit %t2`;
+ *   defer copies, gotos (jump), labels and for-in loops are plain
+ *   statements (goldens: tests/lang/m7/lir).
+ * P3 NOTES (as implemented; lower_defer.c, lower.c):
+ *   - An exit with no pending defer anywhere in the function emits exactly
+ *     the M6 LIR (I'LL BE BACK spills its value only when some defer is
+ *     pending).
+ *   - Expanding the defers of an exit stops after a deferred I WON'T BE
+ *     BACK or panic statement (the remaining copies would be dead code).
+ *   - Temps: every copy of one STMT_DEFER after the first is rewritten to
+ *     use the temps of its first copy (lower_defer.c lower_copy), so a
+ *     function holds one set of temps per defer, not one per copy (clang's
+ *     SROA is quadratic in function-wide locals: 200 defers x 200 exits
+ *     took 25 s at -O2 with 40,200 temps, 0.7 s with 200). Those temps are
+ *     assigned once per copy (the copies never overlap).
+ *   - for-in ARRAY_PLACE takes the place's address with lower_place(...,
+ *     access = true), so the pointers it goes through are null-checked
+ *     under --checked like any access; ARRAY_VALUE reuses the temp of a
+ *     call result instead of copying it.
+ *   - Statics: LVar.init is lowered at the start of the function's body
+ *     (every LFunc and LGlobal exists then, so `&f` and `&g` resolve);
+ *     emit_c writes `static T v_x[ = init];` with the other locals, no
+ *     initialiser when it is zero, and never zeroes a static on entry
+ *     (deep arrays included).
+ *   - LS_PANIC with a value whose message is long: the condition text
+ *     goes through the a_s<k> table like a long string literal.
+ */
 #ifndef ARNOLDC_LIR_LIR_H
 #define ARNOLDC_LIR_LIR_H
 
@@ -866,7 +1020,9 @@ typedef enum LStmtKind {
                          or a ternary (M2), assigned once on each path to
                          its join label, and (M3) the loop-control temps of
                          a counting loop (trip count, counter), assigned on
-                         every iteration. Temps are function-wide,
+                         every iteration (M7: also a for-in's counter, and
+                         the temps the copies of one defer share, assigned
+                         once per copy). Temps are function-wide,
                          zero-initialised C locals, so this is safe. */
     LS_SET_LOCAL,     /* set_local: local := value */
     LS_CALL,          /* call: [dst :=] callee(args...); dst 0 = no result kept.
@@ -938,6 +1094,9 @@ typedef enum LCheckKind {
  * AR_PANIC_SLICE, AR_PANIC_NULL, AR_PANIC_OOM) are chosen by the runtime
  * helpers. */
 #define LIR_PANIC_ZERO_STEP 7 /* AR_PANIC_ZERO_STEP */
+/* M7 (contract "M7": assert, panic) */
+#define LIR_PANIC_EXPLICIT 0  /* AR_PANIC_EXPLICIT: the panic statement */
+#define LIR_PANIC_ASSERT 5    /* AR_PANIC_ASSERT: a failed TRUST ME */
 
 /* M3: one entry of an LS_SWITCH jump table. */
 typedef struct LCase {
@@ -969,7 +1128,14 @@ typedef struct LStmt {
         struct { LTempId dst; } read_int;
         LLabelId label;
         struct { LExpr *cond; LLabelId if_true; LLabelId if_false; } branch;
-        struct { int kind; /* AR_PANIC_* */ StrId msg; } panic;
+        struct {
+            int kind;     /* AR_PANIC_* (LIR_PANIC_*) */
+            StrId msg;    /* constant text or NULL; M7: the condition text
+                             of a failed TRUST ME (LIR_PANIC_ASSERT) */
+            LExpr *value; /* M7: a str-typed run-time message (an LE_TEMP of
+                             type str, or a string-literal constant) or
+                             NULL; emit_c: ar_panic_str (contract "M7") */
+        } panic;
         /* M3 */
         struct { LExpr *value; LPrintStream stream; } print_float;
         struct { LGlobalId dst; LExpr *value; } set_global;
@@ -1039,6 +1205,10 @@ typedef struct LVar {
                          emitted as a_l<id>_<name>. Set by lir_add_local. */
     uint32_t align;   /* M5: @align(n) on the local (_Alignas(n)); 0: natural.
                          Set after lir_add_local, like sty */
+    /* M7 (contract "statics"): set after lir_add_local, like sty */
+    bool is_static;   /* STAY HERE: a C block-scope static (never a param) */
+    LExpr *init;      /* is_static: its constant initialiser (forms of
+                         LGlobal.init), NULL for zero; NULL otherwise */
 } LVar;
 
 struct LFunc {

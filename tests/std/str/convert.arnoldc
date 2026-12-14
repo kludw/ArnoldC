@@ -1,0 +1,98 @@
+// std/str conversions: from_int (both extremes), parse_int (signs,
+// overflow by one, junk, blanks, empty, *out untouched on failure),
+// from_c / from_c_u8 (null, empty, views), to_c (NUL-terminated heap
+// copy), concat, lower / upper (ASCII only), free_str of "".
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+
+LISTEN TO ME VERY CAREFULLY int_text(v: i64, want: str)
+    HEY CHRISTMAS TREE s: str YOU SET US UP str.from_int(v)
+    TRUST ME str.eq(s, want), "from_int"
+    HEY CHRISTMAS TREE back: i64 YOU SET US UP 42
+    TRUST ME str.parse_int(s, &back) KNOCK KNOCK back == v, "parse_int(from_int(v)) == v"
+    DO IT NOW str.free_str(s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY bad(s: str)
+    HEY CHRISTMAS TREE out: i64 YOU SET US UP 1234
+    TRUST ME NOT TO BE str.parse_int(s, &out), "rejected"
+    TRUST ME out == 1234, "*out unchanged"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY good(s: str, want: i64)
+    HEY CHRISTMAS TREE out: i64 YOU SET US UP 1234
+    TRUST ME str.parse_int(s, &out) KNOCK KNOCK out == want, "accepted"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW int_text(0, "0")
+DO IT NOW int_text(7, "7")
+DO IT NOW int_text(-7, "-7")
+DO IT NOW int_text(1000000, "1000000")
+DO IT NOW int_text(@max(i64), "9223372036854775807")
+DO IT NOW int_text(@min(i64), "-9223372036854775808")
+
+DO IT NOW good("+42", 42)
+DO IT NOW good("-0", 0)
+DO IT NOW good("007", 7)
+DO IT NOW good("-9223372036854775808", @min(i64))
+DO IT NOW good("9223372036854775807", @max(i64))
+DO IT NOW good("00000000000000000000000000009", 9)
+DO IT NOW bad("")
+DO IT NOW bad("+")
+DO IT NOW bad("-")
+DO IT NOW bad(" 1")
+DO IT NOW bad("1 ")
+DO IT NOW bad("12x")
+DO IT NOW bad("1,234")
+DO IT NOW bad("--1")
+DO IT NOW bad("9223372036854775808")
+DO IT NOW bad("-9223372036854775809")
+DO IT NOW bad("99999999999999999999")
+DO IT NOW bad("٣")
+
+TRUST ME str.eq(str.from_c(@PLAIN ZERO), "")
+TRUST ME str.eq(str.from_c(""), "")
+HEY CHRISTMAS TREE lit: *const c_char YOU SET US UP "Dillon!"
+HEY CHRISTMAS TREE v: str YOU SET US UP str.from_c(lit)
+TRUST ME str.eq(v, "Dillon!") KNOCK KNOCK v.len == 7
+TRUST ME I'M A COP YOU IDIOT(*const c_char, v.ptr) == lit, "from_c is a view"
+TRUST ME str.eq(str.from_c_u8("bytes"), "bytes")
+TRUST ME str.from_c_u8(@PLAIN ZERO).len == 0
+
+HEY CHRISTMAS TREE c: *c_char YOU SET US UP str.to_c("Get to the chopper")
+TRUST ME string.strlen(c) == 18
+TRUST ME string.strcmp(c, "Get to the chopper") == 0
+TRUST ME str.eq(str.from_c(c), "Get to the chopper")
+YOU'VE JUST BEEN ERASED c
+HEY CHRISTMAS TREE e: *c_char YOU SET US UP str.to_c("")
+TRUST ME e != @PLAIN ZERO KNOCK KNOCK string.strlen(e) == 0
+YOU'VE JUST BEEN ERASED e
+HEY CHRISTMAS TREE cut: *c_char YOU SET US UP str.to_c("ab\0cd")
+TRUST ME string.strlen(cut) == 2, "an embedded NUL ends it early for C"
+YOU'VE JUST BEEN ERASED cut
+
+HEY CHRISTMAS TREE both: str YOU SET US UP str.concat("I'll be ", "back")
+TRUST ME str.eq(both, "I'll be back")
+DO IT NOW str.free_str(both)
+HEY CHRISTMAS TREE none: str YOU SET US UP str.concat("", "")
+TRUST ME none.len == 0
+DO IT NOW str.free_str(none)
+DO IT NOW str.free_str("")
+HEY CHRISTMAS TREE half: str YOU SET US UP str.concat("", "x")
+TRUST ME str.eq(half, "x")
+DO IT NOW str.free_str(half)
+
+HEY CHRISTMAS TREE lo: str YOU SET US UP str.lower("HASTA LA Vista, BABY! ÄÖ 123")
+HEY CHRISTMAS TREE up: str YOU SET US UP str.upper("hasta la Vista, baby! äö 123 @[`{")
+TALK TO THE HAND lo
+TALK TO THE HAND up
+DO IT NOW str.free_str(lo)
+DO IT NOW str.free_str(up)
+TRUST ME str.lower("").len == 0 KNOCK KNOCK str.upper("").len == 0
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// hasta la vista, baby! ÄÖ 123
+// HASTA LA VISTA, BABY! äö 123 @[`{
+// EXPECT-STDOUT-END

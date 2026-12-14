@@ -1,0 +1,26 @@
+// A failed TRUST ME without a message: `assertion failed: <condition>`
+// then the position; a constant-false TRUST ME is a deliberate
+// "unreachable" marker that flow treats as a terminator (no E0501 for the
+// typed function ending in it).
+LISTEN TO ME VERY CAREFULLY sign(x: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE x > 0
+        I'LL BE BACK 1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE x < 0
+        I'LL BE BACK -1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE x == 0
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    TRUST ME @I LIED
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND sign(5), " ", sign(-5), " ", sign(0)
+HEY CHRISTMAS TREE ready: bool YOU SET US UP args.len > 1
+TRUST ME ready
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 1 -1 0
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: ready (
+// EXPECT-STDERR-CONTAINS: failure_without_message.arnoldc:20:10)

@@ -1,0 +1,33 @@
+// LIR golden (lir.h "M7", assert / panic) under --unchecked -O2: TRUST ME is
+// not a run-time check (no LS_CHECK), it is always emitted: a branch, then
+// on the failing path only the message (msg() is not called while the
+// assertion holds) and `panic assert "<condition as written>"` at the
+// condition's column (runs of blanks in the condition become one space).
+// The panic statement is `panic explicit` with or without a str message.
+// FLAGS: --unchecked -O2
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+TRUST ME n   >   2
+TRUST ME n == 3, msg(n)
+BECAUSE I'M GOING TO SAY PLEASE n == 4
+    WHAT THE FUCK DID I DO WRONG
+YOU HAVE NO RESPECT FOR LOGIC
+BECAUSE I'M GOING TO SAY PLEASE n == 5
+    WHAT THE FUCK DID I DO WRONG msg(n)
+YOU HAVE NO RESPECT FOR LOGIC
+TALK TO THE HAND "ok"
+TRUST ME n < 3, msg(n)
+TALK TO THE HAND "not reached"
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY msg(n: i32) GIVE THESE PEOPLE AIR str
+    TALK TO THE HAND "msg ", n
+    I'LL BE BACK "too big"
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT-BEGIN
+// ok
+// msg 3
+// EXPECT-STDOUT-END
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: n < 3: too big (
+// EXPECT-STDERR-CONTAINS: assert_panic.arnoldc:19:10)
+// EXPECT-EXIT 1

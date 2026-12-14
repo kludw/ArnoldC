@@ -1,0 +1,111 @@
+// std/mem - raw memory (ArnoldC 2 standard library, M7 "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/mem"
+//   HEY CHRISTMAS TREE p: *void YOU SET US UP mem.alloc(64)        // zeroed, never null
+//   GET TO THE CHOPPER p HERE IS MY INVITATION mem.resize(p, 64, 128)  // bytes 64..127 are zero
+//   DO IT NOW mem.free(p)
+//
+// The thin, safe layer over <string.h> and <stdlib.h> that the rest of std
+// is built on. Every function accepts n == 0 (and then never touches its
+// pointers, so null is fine there: C's memcpy(NULL, NULL, 0) is undefined,
+// mem.copy(null, null, 0) is not).
+//
+// FUNCTIONS (docs/STD.md "std/mem")
+//   copy(dst: *void, src: *const void, n: usize)
+//       memcpy: n bytes from src to dst; the ranges must not overlap.
+//   move(dst: *void, src: *const void, n: usize)
+//       memmove: like copy, overlapping ranges allowed.
+//   set(dst: *void, byte: u8, n: usize)
+//       memset: n bytes of dst become byte.
+//   zero(dst: *void, n: usize)
+//       set(dst, 0, n).
+//   compare(a: *const void, b: *const void, n: usize) i32
+//       -1, 0 or 1: the sign of memcmp (bytes compared as unsigned).
+//   alloc(size: usize) *void
+//       HEAP: size zeroed bytes (size 0 gets one byte), never null; out of
+//       memory panics. Release with mem.free / YOU'VE JUST BEEN ERASED.
+//   free(p: *void)
+//       release memory from alloc, resize or any std heap result; null is a
+//       no-op.
+//   resize(p: *void, old_size: usize, new_size: usize) *void
+//       HEAP: realloc that zero-fills the growth [old_size, new_size).
+//       p null means a fresh allocation (old_size must then be 0);
+//       new_size 0 frees p and returns null. Out of memory (also a size
+//       above PTRDIFF_MAX, which no C object may have) panics ("out of
+//       memory") and leaves p untouched and valid. old_size must be the
+//       size p was allocated with (or less: only the bytes from old_size
+//       on are zeroed).
+//
+// Complexity: O(n) for the byte functions, resize O(new_size) at worst
+// (realloc may move the block). All memory comes from C's malloc family, so
+// mem.free, stdlib.free and YOU'VE JUST BEEN ERASED are interchangeable.
+
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+
+LISTEN TO ME VERY CAREFULLY copy(dst: *void, src: *const void, n: usize)
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        DO IT NOW string.memcpy(dst, src, n)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY move(dst: *void, src: *const void, n: usize)
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        DO IT NOW string.memmove(dst, src, n)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY set(dst: *void, byte: u8, n: usize)
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        DO IT NOW string.memset(dst, byte, n)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY zero(dst: *void, n: usize)
+    DO IT NOW set(dst, 0, n)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY compare(a: *const void, b: *const void, n: usize) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE r: c_int YOU SET US UP string.memcmp(a, b, n)
+    BECAUSE I'M GOING TO SAY PLEASE r YOU HIT LIKE A VEGETARIAN 0
+        I'LL BE BACK -1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE r LET OFF SOME STEAM BENNET 0
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY alloc(size: usize) GIVE THESE PEOPLE AIR *void
+    HEY CHRISTMAS TREE n: usize YOU SET US UP size
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        GET TO THE CHOPPER n HERE IS MY INVITATION 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE b: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, n)
+    I'LL BE BACK b.ptr
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free(p: *void)
+    DO IT NOW stdlib.free(p)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY resize(p: *void, old_size: usize, new_size: usize) GIVE THESE PEOPLE AIR *void
+    BECAUSE I'M GOING TO SAY PLEASE new_size == 0
+        DO IT NOW stdlib.free(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    // no C object is larger than PTRDIFF_MAX bytes: fail before realloc
+    BECAUSE I'M GOING TO SAY PLEASE new_size > I'M A COP YOU IDIOT(usize, @max(isize))
+        WHAT THE FUCK DID I DO WRONG "out of memory"
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE q: *void YOU SET US UP stdlib.realloc(p, new_size)
+    BECAUSE I'M GOING TO SAY PLEASE q == @PLAIN ZERO
+        WHAT THE FUCK DID I DO WRONG "out of memory"
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE new_size > old_size
+        DO IT NOW set(I'M A COP YOU IDIOT(*u8, q) + old_size, 0, new_size - old_size)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK q
+HASTA LA VISTA, BABY

@@ -1,0 +1,28 @@
+// A failed TRUST ME prints `WHAT THE FUCK DID I DO WRONG: assertion failed:
+// <condition as written>: <message> (file:line:col)` with the column of
+// the condition (decision (c)); the condition text keeps the phrases and
+// symbols as written and turns each run of blanks / line breaks between
+// two tokens into one space (adjacent tokens stay adjacent), here across a
+// bracketed line break; the message is any str expression, evaluated only
+// on failure, after the condition.
+LISTEN TO ME VERY CAREFULLY why(n: i32) GIVE THESE PEOPLE AIR str
+    TALK TO THE HAND "evaluating the message for ", n
+    I'LL BE BACK "Dillon, you son of a bitch"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+HEY CHRISTMAS TREE n: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, args.len)
+TALK TO THE HAND "n = ", n
+    TRUST ME ((n   GET UP 1) * 2 YOU ARE NOT YOU YOU ARE ME
+        3),    why(n)
+TALK TO THE HAND "never"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// n = 1
+// evaluating the message for 1
+// EXPECT-STDOUT-END
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: assertion failed: ((n GET UP 1) * 2 YOU ARE NOT YOU YOU ARE ME 3): Dillon, you son of a bitch (
+// EXPECT-STDERR-CONTAINS: failure_message.arnoldc:17:14)

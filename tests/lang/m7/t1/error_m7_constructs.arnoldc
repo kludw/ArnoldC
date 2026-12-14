@@ -1,0 +1,31 @@
+// --std=t1 rejects every M7 construct with E0109, once per statement
+// (decision (a)): a defer, a run-time and a top-level TRUST ME, the panic
+// statement, STAY HERE, a for-in (skipped with its block), a goto, and a
+// label that names no loop; a std module import is E0109 like every
+// import.
+// FLAGS: --std=t1 --error-limit=0
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+TRUST ME 1 YOU ARE NOT YOU YOU ARE ME 1
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 0
+REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND x
+TRUST ME x YOU ARE NOT YOU YOU ARE ME 0
+WHAT THE FUCK DID I DO WRONG "t1"
+STAY HERE HEY CHRISTMAS TREE y
+TWO WEEKS c IN "abc"
+TALK TO THE HAND c
+CHILL
+SEE YOU AT THE PARTY end
+LET'S PARTY end
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @7
+// EXPECT-ERROR E0109 @8
+// EXPECT-ERROR E0109 @12
+// EXPECT-ERROR E0109 @13
+// EXPECT-ERROR E0109 @14
+// EXPECT-ERROR E0109 @15
+// EXPECT-ERROR E0109 @16
+// EXPECT-ERROR E0109 @19
+// EXPECT-ERROR E0109 @20

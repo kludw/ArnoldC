@@ -1,0 +1,14 @@
+// std/os.args() works in an IT'S SHOWTIME that does not declare `args`
+// (the runtime keeps argv either way), and in a function called from it.
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+// ARGS: one two
+
+LISTEN TO ME VERY CAREFULLY count() GIVE THESE PEOPLE AIR usize
+    I'LL BE BACK os.args().len
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND count(), " ", os.args()[2]
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 3 two

@@ -1,0 +1,28 @@
+// AST golden (M7): TRUST ME with and without a message at both levels. At
+// the top level it is a static assertion (DECL_STATIC_ASSERT, printed in
+// source order with the other declarations), also in a compile-time if arm
+// (only the taken arm is checked); in a body it is STMT_ASSERT. The dump
+// shows the condition's source text with each run of blanks as one space.
+I'M A CYBERNETIC ORGANISM Hdr
+    HEY CHRISTMAS TREE tag: u32
+    HEY CHRISTMAS TREE len: u16
+LIVING TISSUE OVER A METAL ENDOSKELETON
+ICE TO SEE YOU MAX YOU SET US UP 16
+TRUST ME PUMPING IRON(Hdr) YOU ARE NOT YOU YOU ARE ME 8, "Hdr is two words"
+TRUST ME @offset_of(Hdr, len) == 4
+TRUST ME   MAX   >   8
+BECAUSE I'M GOING TO SAY PLEASE @os == "macos"
+    TRUST ME PUMPING IRON(*u8) == 8, "LP64"
+BULLSHIT
+    TRUST ME @os == "linux"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n: i32 YOU SET US UP 3
+HEY CHRISTMAS TREE why: str YOU SET US UP "too big"
+TRUST ME n > 0
+TRUST ME n   ==  3, "three"
+TRUST ME (n LET OFF SOME STEAM BENNET 0 KNOCK KNOCK n < MAX), why
+TALK TO THE HAND "ok"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: ok

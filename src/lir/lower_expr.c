@@ -192,6 +192,8 @@ bool lower_needs_stmts(const Expr *e) {
         return true;
     case EXPR_ZERO: case EXPR_SIZEOF:
         break;
+    case EXPR_FORIN_ELEM: /* M7: the element is a pure LExpr (lir.h "M7") */
+        break;
     }
     return false;
 }
@@ -559,6 +561,11 @@ static LExpr *lower_expr_node(Lowerer *L, const Expr *e) {
         lower_ice(L, e->span, "PUMPING IRON that sema did not fold (sema guarantee S31)");
         return zero(L, t);
     case EXPR_ALLOC: return lower_alloc(L, e);
+    case EXPR_FORIN_ELEM:
+        /* M7 (S72): the current element (or its address) of the for-in
+         * whose elem_init is being lowered (lower.c lower_for_in) */
+        if (L->forin_elem && e->forin_elem.loop == L->forin_loop) return L->forin_elem;
+        break;
     }
     lower_ice(L, e->span, "expected a value expression");
     return zero(L, t);
@@ -1342,10 +1349,19 @@ static LExpr *global_addr(Lowerer *L, const Expr *x, unsigned *quals) {
         vec_push(arena(L), chain, x);
         x = x->kind == EXPR_INDEX ? x->index.base : x->member.base;
     }
-    if (x->kind != EXPR_NAME || !x->sym || x->sym->kind != SYM_GLOBAL) return NULL;
-    if (lower_global_of(L, x->sym) == UINT32_MAX) return NULL; /* M6: externs through their canonical */
-    *quals = type_quals(x->sym->type);
-    a = lir_addr(arena(L), LADDR_GLOBAL, lower_global_of(L, x->sym), ptr_to(L, type_unqual(x->sym->type), *quals));
+    if (x->kind != EXPR_NAME || !x->sym) return NULL;
+    if (x->sym->kind == SYM_VAR && x->sym->is_static && L->fn && x->sym->index < vec_len(L->fn->locals) &&
+        L->fn->locals[x->sym->index].is_static) {
+        /* M7 (S68): an earlier STAY HERE static of the same function has a
+         * constant address too */
+        *quals = type_quals(x->sym->type);
+        a = lir_addr(arena(L), LADDR_LOCAL, x->sym->index, ptr_to(L, type_unqual(x->sym->type), *quals));
+    } else {
+        if (x->sym->kind != SYM_GLOBAL) return NULL;
+        if (lower_global_of(L, x->sym) == UINT32_MAX) return NULL; /* M6: externs through their canonical */
+        *quals = type_quals(x->sym->type);
+        a = lir_addr(arena(L), LADDR_GLOBAL, lower_global_of(L, x->sym), ptr_to(L, type_unqual(x->sym->type), *quals));
+    }
     for (k = vec_len(chain); k > 0; k--) {
         const Expr *ix = chain[k - 1];
         if (ix->kind == EXPR_MEMBER) {

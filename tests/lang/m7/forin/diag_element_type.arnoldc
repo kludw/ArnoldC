@@ -1,0 +1,22 @@
+// A declared element type that does not accept the element implicitly is
+// one E0302 at the declared TYPE ("`c` is declared `i8`"), with a label at
+// the source ("its elements are `u8`") and a help - never the generic
+// "convert explicitly" fix-it, which would wrap the name being declared
+// (TWO WEEKS I'M A COP YOU IDIOT(i8, c) ... does not parse). By pointer the
+// declared pointer type must accept the element's address; widening by
+// value is fine.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE xs: [2]i32 YOU SET US UP {1, 2}
+TWO WEEKS c: i8 IN "abc"
+CHILL
+TWO WEEKS &p: *u8 IN xs
+CHILL
+TWO WEEKS i, q: bool IN xs
+CHILL
+TWO WEEKS w: i64 IN xs
+    TALK TO THE HAND w
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0302 @10:14 "the elements are `u8`, but `c` is declared `i8`"
+// EXPECT-ERROR E0302 @12:15 "`p` points at the elements (`*i32`), but is declared `*u8`"
+// EXPECT-ERROR E0302 @14:17 "the elements are `i32`, but `q` is declared `bool`"

@@ -1,0 +1,34 @@
+// std/io.read_all_into: stdin to end of input into *out (true; empty and
+// nothing allocated at end of input), and a READ ERROR reported as false
+// with *out unchanged and errno set: the test runs itself again through
+// std/os.run with a directory as stdin (`sh -c 'exec "$0" child < /'`),
+// where read_all would have returned an empty slice as if the input were
+// empty (the cat / wc / grep_lite clones report it like the system tools).
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+// STDIN: I'll be back
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+GIVE THESE PEOPLE AIR i32
+BECAUSE I'M GOING TO SAY PLEASE args.len == 2 KNOCK KNOCK str.eq(args[1], "child")
+    HEY CHRISTMAS TREE keep: [3]u8 YOU SET US UP {1, 2, 3}
+    HEY CHRISTMAS TREE d: []u8 YOU SET US UP keep
+    DO IT NOW errno.set(0)
+    TRUST ME NOT TO BE io.read_all_into(&d), "a directory cannot be read"
+    TRUST ME d.len == 3 KNOCK KNOCK d[2] == 3, "*out unchanged"
+    TRUST ME errno.get() != 0, "errno says why"
+    I'LL BE BACK 42
+YOU HAVE NO RESPECT FOR LOGIC
+HEY CHRISTMAS TREE d: []u8
+TRUST ME io.read_all_into(&d) KNOCK KNOCK str.eq(I'M A COP YOU IDIOT(str, d), "I'll be back\n")
+YOU'VE JUST BEEN ERASED d
+TRUST ME io.read_all_into(&d) KNOCK KNOCK d.len == 0 KNOCK KNOCK d.ptr == @PLAIN ZERO, "at end of input"
+HEY CHRISTMAS TREE argv: [4]str YOU SET US UP {"sh", "-c", "exec \"$0\" child < /", args[0]}
+TALK TO THE HAND "child: ", os.run(argv)
+I'LL BE BACK 0
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: child: 42

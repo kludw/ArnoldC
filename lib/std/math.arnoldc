@@ -1,0 +1,172 @@
+// std/math - f64 math over libm, constants and i64 / f64 helpers (ArnoldC
+// 2 standard library, M7 "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/math"
+//   TALK TO THE HAND math.sqrt(2.0), " ", math.clamp(900, 0, 800)   // 1.4142135623730951 800
+//
+// The libm functions are the C ones, reached through std/libc/math
+// (imported here AS cmath, so a program may import both std/math and
+// std/libc/math AS something): every program using std/math links with -lm
+// through that module's @link("m"). Everything is f64 except abs / min /
+// max / clamp, which are i64.
+//
+// CONSTANTS (f64)
+//   PI   3.141592653589793      E    2.718281828459045
+//   TAU  6.283185307179586 (2 PI)
+//
+// FUNCTIONS (docs/STD.md "std/math")
+//   inf() f64 / nan() f64          +infinity / a quiet NaN
+//   is_nan(x: f64) bool            x is a NaN
+//   is_inf(x: f64) bool            x is +inf or -inf
+//   sqrt(x) pow(x, y) sin(x) cos(x) tan(x) atan2(y, x) exp(x) log(x)
+//   floor(x) ceil(x) round(x) trunc(x) fmod(x, y) hypot(x, y)
+//                                  exactly libm's (round: half away from
+//                                  zero; log: natural logarithm)
+//   fabs(x: f64) f64 / abs_f(x: f64) f64   absolute value (the same function
+//                                  under its C and its ArnoldC name)
+//   min_f(a, b) f64 / max_f(a, b) f64      like C's fmin / fmax: a NaN
+//                                  operand yields the other one
+//   clamp_f(x, lo, hi) f64         max_f(lo, min_f(x, hi))
+//   abs(x: i64) i64                |x|; abs(@min(i64)) is @min(i64) (two's
+//                                  complement wrap, never a panic)
+//   min(a: i64, b: i64) i64 / max(a: i64, b: i64) i64
+//   clamp(x: i64, lo: i64, hi: i64) i64    max(lo, min(x, hi))
+// All O(1).
+
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math" AS cmath
+
+ICE TO SEE YOU PI: f64 YOU SET US UP 3.141592653589793
+ICE TO SEE YOU E: f64 YOU SET US UP 2.718281828459045
+ICE TO SEE YOU TAU: f64 YOU SET US UP 6.283185307179586
+
+LISTEN TO ME VERY CAREFULLY inf() GIVE THESE PEOPLE AIR f64
+    HEY CHRISTMAS TREE one: f64 YOU SET US UP 1.0
+    HEY CHRISTMAS TREE zero: f64 YOU SET US UP 0.0
+    I'LL BE BACK one / zero
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY nan() GIVE THESE PEOPLE AIR f64
+    HEY CHRISTMAS TREE zero: f64 YOU SET US UP 0.0
+    I'LL BE BACK cmath.fabs(zero / zero)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY is_nan(x: f64) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK x IT'S NOT A TUMOR x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY is_inf(x: f64) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK cmath.fabs(x) YOU ARE NOT YOU YOU ARE ME inf()
+HASTA LA VISTA, BABY
+
+// ---- libm ---------------------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY sqrt(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.sqrt(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pow(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.pow(x, y)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY sin(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.sin(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY cos(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.cos(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY tan(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.tan(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY atan2(y: f64, x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.atan2(y, x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY exp(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.exp(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY log(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.log(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY floor(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.floor(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY ceil(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.ceil(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY round(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.round(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY trunc(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.trunc(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fmod(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.fmod(x, y)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY hypot(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.hypot(x, y)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fabs(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.fabs(x)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY abs_f(x: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK cmath.fabs(x)
+HASTA LA VISTA, BABY
+
+// ---- f64 helpers --------------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY min_f(a: f64, b: f64) GIVE THESE PEOPLE AIR f64
+    BECAUSE I'M GOING TO SAY PLEASE is_nan(a)
+        I'LL BE BACK b
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE b YOU HIT LIKE A VEGETARIAN a
+        I'LL BE BACK b
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK a
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY max_f(a: f64, b: f64) GIVE THESE PEOPLE AIR f64
+    BECAUSE I'M GOING TO SAY PLEASE is_nan(a)
+        I'LL BE BACK b
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE b LET OFF SOME STEAM BENNET a
+        I'LL BE BACK b
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK a
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY clamp_f(x: f64, lo: f64, hi: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK max_f(lo, min_f(x, hi))
+HASTA LA VISTA, BABY
+
+// ---- i64 helpers --------------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY abs(x: i64) GIVE THESE PEOPLE AIR i64
+    BECAUSE I'M GOING TO SAY PLEASE x YOU HIT LIKE A VEGETARIAN 0
+        I'LL BE BACK GET DOWN x
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY min(a: i64, b: i64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK IF IT BLEEDS b YOU HIT LIKE A VEGETARIAN a WE CAN KILL IT b BULLSHIT a
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY max(a: i64, b: i64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK IF IT BLEEDS b LET OFF SOME STEAM BENNET a WE CAN KILL IT b BULLSHIT a
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY clamp(x: i64, lo: i64, hi: i64) GIVE THESE PEOPLE AIR i64
+    I'LL BE BACK max(lo, min(x, hi))
+HASTA LA VISTA, BABY

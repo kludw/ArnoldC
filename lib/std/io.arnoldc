@@ -1,0 +1,153 @@
+// std/io - standard input and output (ArnoldC 2 standard library, M7
+// "STANDARD ISSUE").
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/io"
+//   COME WITH ME IF YOU WANT TO LIVE "std/str"
+//   HEY CHRISTMAS TREE line: str.Builder
+//   REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&line)
+//   STICK AROUND io.read_line(&line)
+//       DO IT NOW io.writeln(str.to_str(&line))
+//   CHILL
+//
+// Output goes through the same stdio buffers as TALK TO THE HAND / WHISPER
+// TO THE HAND / DILLON! YOU SON OF A BITCH, so std and the print statements
+// interleave in program order; writing to stderr flushes stdout first, like
+// DILLON. Write errors are ignored, as for the print statements. Input is
+// read through stdio's stdin, so read_byte / read_line / read_all mix with
+// the legacy read-int statement.
+//
+// FUNCTIONS (docs/STD.md "std/io")
+//   write(s: str)                    the bytes of s to stdout
+//   writeln(s: str)                  s, then "\n"
+//   write_bytes(b: []u8)             the bytes of b to stdout
+//   ewrite(s: str)                   s to stderr (stdout flushed first)
+//   ewriteln(s: str)                 s, then "\n", to stderr
+//   flush()                          flush stdout
+//   read_byte() i32                  the next byte of stdin (0..255), -1 at
+//                                    end of input or on a read error
+//   read_line(b: *str.Builder) bool  CLEARS *b, then appends the next line
+//                                    of stdin without its "\n"; false only
+//                                    at end of input with nothing read (a
+//                                    last line without "\n" is returned,
+//                                    true). A "\r" before the "\n" is kept.
+//                                    Lines of any length; O(line length)
+//   read_all() []u8                  HEAP: the rest of stdin (len 0, no
+//                                    allocation, for empty input); erase it
+//                                    with YOU'VE JUST BEEN ERASED. Reads in
+//                                    64 KiB blocks, O(n) amortised. A read
+//                                    error ends the input like end of file
+//                                    (the bytes before it are returned): use
+//                                    read_all_into to tell them apart
+//   read_all_into(out: *[]u8) bool   as read_all, into *out: true at end of
+//                                    input; false on a read error (stdin is
+//                                    a directory, EIO, ...) with *out
+//                                    unchanged, nothing allocated, and errno
+//                                    the read's error (for strerror)
+
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+
+LISTEN TO ME VERY CAREFULLY write(s: str)
+    WHISPER TO THE HAND s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY writeln(s: str)
+    TALK TO THE HAND s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY write_bytes(b: []u8)
+    WHISPER TO THE HAND I'M A COP YOU IDIOT(str, b)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY ewrite(s: str)
+    DO IT NOW stdio.fflush(stdio.stdout())
+    BECAUSE I'M GOING TO SAY PLEASE s.len > 0
+        DO IT NOW stdio.fwrite(s.ptr, 1, s.len, stdio.stderr())
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY ewriteln(s: str)
+    DILLON! YOU SON OF A BITCH s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY flush()
+    DO IT NOW stdio.fflush(stdio.stdout())
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY read_byte() GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE c: c_int YOU SET US UP stdio.fgetc(stdio.stdin())
+    BECAUSE I'M GOING TO SAY PLEASE c < 0
+        I'LL BE BACK -1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK c
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY read_line(b: *str.Builder) GIVE THESE PEOPLE AIR bool
+    DO IT NOW str.clear(b)
+    HEY CHRISTMAS TREE f: *stdio.FILE YOU SET US UP stdio.stdin()
+    HEY CHRISTMAS TREE any: bool YOU SET US UP @I LIED
+    STICK AROUND @NO PROBLEMO
+        HEY CHRISTMAS TREE c: c_int YOU SET US UP stdio.fgetc(f)
+        BECAUSE I'M GOING TO SAY PLEASE c < 0
+            I'LL BE BACK any
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE c == '\n'
+            I'LL BE BACK @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER any HERE IS MY INVITATION @NO PROBLEMO
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, c))
+    CHILL
+HASTA LA VISTA, BABY
+
+// the rest of stdin into *out (heap, or empty); false when the read failed
+LISTEN TO ME VERY CAREFULLY _read_stream(f: *stdio.FILE, out: *[]u8) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE buf: *u8
+    HEY CHRISTMAS TREE size: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE cap: usize YOU SET US UP 0
+    STICK AROUND @NO PROBLEMO
+        BECAUSE I'M GOING TO SAY PLEASE cap - size < 65536
+            HEY CHRISTMAS TREE grown: usize YOU SET US UP cap * 2
+            BECAUSE I'M GOING TO SAY PLEASE grown < size + 65536
+                GET TO THE CHOPPER grown HERE IS MY INVITATION size + 65536
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER buf HERE IS MY INVITATION I'M A COP YOU IDIOT(*u8, mem.resize(buf, cap, grown))
+            GET TO THE CHOPPER cap HERE IS MY INVITATION grown
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE got: c_size YOU SET US UP stdio.fread(buf + size, 1, cap - size, f)
+        GET TO THE CHOPPER size GET UP got
+        BECAUSE I'M GOING TO SAY PLEASE got == 0
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE ok: bool YOU SET US UP stdio.ferror(f) == 0
+    BECAUSE I'M GOING TO SAY PLEASE size == 0
+        // free keeps errno on every libc we know, but do not rely on it
+        HEY CHRISTMAS TREE e: c_int YOU SET US UP errno.get()
+        DO IT NOW mem.free(buf)
+        DO IT NOW errno.set(e)
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION @PLAIN ZERO
+        I'LL BE BACK ok
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION buf[0:size]
+    I'LL BE BACK ok
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY read_all() GIVE THESE PEOPLE AIR []u8
+    HEY CHRISTMAS TREE data: []u8
+    DO IT NOW _read_stream(stdio.stdin(), &data)
+    I'LL BE BACK data
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY read_all_into(out: *[]u8) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE data: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _read_stream(stdio.stdin(), &data)
+        HEY CHRISTMAS TREE e: c_int YOU SET US UP errno.get()
+        YOU'VE JUST BEEN ERASED data
+        DO IT NOW errno.set(e)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION data
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY

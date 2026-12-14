@@ -1,0 +1,62 @@
+// SEE YOU AT THE PARTY leaving scopes runs their pending defers, innermost
+// first (decision (g)); a BACKWARD goto to a label before a defer
+// registration of the same block runs that defer first (leaving its
+// region), so a retry loop built from a goto cleans up every attempt.
+LISTEN TO ME VERY CAREFULLY retry()
+    HEY CHRISTMAS TREE n: i32 YOU SET US UP 0
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "retry: function defer"
+    LET'S PARTY again
+    IT'S TURBO TIME n
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  cleanup of attempt ", n
+    TALK TO THE HAND "attempt ", n
+    BECAUSE I'M GOING TO SAY PLEASE n < 3
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    if defer ", n
+        SEE YOU AT THE PARTY again
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "done after ", n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY escape(deep: bool)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "escape: function defer"
+    BECAUSE I'M GOING TO SAY PLEASE deep
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "  if defer"
+        STICK AROUND @NO PROBLEMO
+            REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "    loop defer"
+            WHO IS YOUR DADDY AND WHAT DOES HE DO 7
+            MY DADDY IS 7
+                REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "      case defer"
+                SEE YOU AT THE PARTY out
+            STOP WHINING
+        CHILL
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "skipped when deep"
+    LET'S PARTY out
+    TALK TO THE HAND "after the label"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW retry()
+DO IT NOW escape(@NO PROBLEMO)
+DO IT NOW escape(@I LIED)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// attempt 1
+//     if defer 1
+//   cleanup of attempt 1
+// attempt 2
+//     if defer 2
+//   cleanup of attempt 2
+// attempt 3
+// done after 3
+//   cleanup of attempt 3
+// retry: function defer
+//       case defer
+//     loop defer
+//   if defer
+// after the label
+// escape: function defer
+// skipped when deep
+// after the label
+// escape: function defer
+// EXPECT-STDOUT-END

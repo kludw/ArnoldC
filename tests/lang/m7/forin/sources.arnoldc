@@ -1,0 +1,66 @@
+// Every for-in source kind (decision (f)): an rvalue array (materialised
+// once: the call runs once), *[N]T (auto-deref), a slice, a str and a
+// string literal (u8 elements, UTF-8 bytes), an empty slice (no
+// iteration); xs is evaluated exactly once and its (ptr, len) snapshot, so
+// reassigning the slice variable in the body changes nothing.
+HEY CHRISTMAS TREE calls: i32 YOU SET US UP 0
+
+LISTEN TO ME VERY CAREFULLY three() GIVE THESE PEOPLE AIR [3]i32
+    IT'S TURBO TIME calls
+    I'LL BE BACK {7, 8, 9}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY tail(s: []i32) GIVE THESE PEOPLE AIR []i32
+    IT'S TURBO TIME calls
+    I'LL BE BACK s[1:]
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TWO WEEKS x IN three()
+    WHISPER TO THE HAND x, " "
+CHILL
+TALK TO THE HAND "| calls ", calls
+HEY CHRISTMAS TREE arr: [5]i32 YOU SET US UP {1, 2, 3, 4, 5}
+HEY CHRISTMAS TREE pa: *[5]i32 YOU SET US UP &arr
+TWO WEEKS &x IN pa
+    GET TO THE CHOPPER *x HERE IS MY INVITATION *x * 10
+CHILL
+HEY CHRISTMAS TREE s: []i32 YOU SET US UP arr
+GET TO THE CHOPPER calls HERE IS MY INVITATION 0
+TWO WEEKS x IN tail(s)
+    WHISPER TO THE HAND x, " "
+    GET TO THE CHOPPER s HERE IS MY INVITATION s[0:1]
+CHILL
+TALK TO THE HAND "| calls ", calls, ", s.len now ", s.len
+HEY CHRISTMAS TREE word: str YOU SET US UP "äb"
+TWO WEEKS i, c IN word
+    WHISPER TO THE HAND i, ":", c, " "
+CHILL
+TALK TO THE HAND ""
+HEY CHRISTMAS TREE upper: i32 YOU SET US UP 0
+TWO WEEKS c IN "I'll BE back"
+    BECAUSE I'M GOING TO SAY PLEASE c >= 'A' KNOCK KNOCK c <= 'Z'
+        IT'S TURBO TIME upper
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+TALK TO THE HAND "upper ", upper
+HEY CHRISTMAS TREE none: []i32
+TWO WEEKS x IN none
+    TALK TO THE HAND "never"
+CHILL
+TWO WEEKS c IN ""
+    TALK TO THE HAND "never"
+CHILL
+TWO WEEKS &c IN word
+    TALK TO THE HAND "by pointer into a str: ", *c
+    GET OUT
+CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 7 8 9 | calls 1
+// 20 30 40 50 | calls 1, s.len now 1
+// 0:195 1:164 2:98 
+// upper 3
+// by pointer into a str: 195
+// EXPECT-STDOUT-END

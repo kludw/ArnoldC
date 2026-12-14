@@ -1,0 +1,24 @@
+// std/os clocks: now_ns is monotonic (never goes back over 1000 reads, and
+// a busy loop takes a positive time), time_s is the wall clock (after
+// 2023-11-14, the 1.7e9 second mark, and before 2100).
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t0: i64 YOU SET US UP os.now_ns()
+HEY CHRISTMAS TREE prev: i64 YOU SET US UP t0
+TWO WEEKS i FROM 0 UNTIL 1000
+    HEY CHRISTMAS TREE t: i64 YOU SET US UP os.now_ns()
+    TRUST ME t >= prev, "monotonic"
+    GET TO THE CHOPPER prev HERE IS MY INVITATION t
+CHILL
+HEY CHRISTMAS TREE x: u64 YOU SET US UP 1
+TWO WEEKS i FROM 0 UNTIL 2000000
+    GET TO THE CHOPPER x HERE IS MY INVITATION x * 6364136223846793005 + 1442695040888963407
+CHILL
+TRUST ME os.now_ns() > t0, "time passes"
+HEY CHRISTMAS TREE s: i64 YOU SET US UP os.time_s()
+TRUST ME s > 1700000000 KNOCK KNOCK s < 4102444800
+TALK TO THE HAND "clocks ok ", x != 0
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: clocks ok 1

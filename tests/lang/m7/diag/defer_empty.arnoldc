@@ -1,0 +1,7 @@
+// E0131: a defer needs its statement on the same line; the statement on
+// the next line is NOT deferred (a note says it runs now).
+IT'S SHOWTIME
+REMEMBER WHEN I SAID I'D KILL YOU LAST
+TALK TO THE HAND "this runs now"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0131 @4:1

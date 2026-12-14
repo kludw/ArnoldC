@@ -1,0 +1,25 @@
+// Flow with gotos (decision (g)): code right after an unconditional goto
+// is unreachable (W0507), a label makes it reachable again, and a typed
+// function whose end is reached only through a forward goto to a final
+// label is missing its return (E0501).
+LISTEN TO ME VERY CAREFULLY f(n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        SEE YOU AT THE PARTY finish
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK 0
+    LET'S PARTY finish
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY g()
+    SEE YOU AT THE PARTY end
+    TALK TO THE HAND "unreachable"
+    LET'S PARTY end
+    TALK TO THE HAND "reachable"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW g()
+TALK TO THE HAND f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0501
+// EXPECT-WARNING W0507 @15

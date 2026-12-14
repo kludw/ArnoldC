@@ -1,0 +1,24 @@
+// The panic statement without a message says "panic"; with one, the
+// message is any str expression, evaluated only when the panic runs (a
+// slice of a run-time string here); flow treats it as a terminator, so a
+// typed function may end in it (no E0501).
+LISTEN TO ME VERY CAREFULLY pick(n: i32) GIVE THESE PEOPLE AIR str
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n
+    MY DADDY IS 1
+        I'LL BE BACK "one"
+    MY DADDY IS 2
+        I'LL BE BACK "two"
+    STOP WHINING
+    WHAT THE FUCK DID I DO WRONG
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+TALK TO THE HAND pick(1), " ", pick(2)
+TALK TO THE HAND pick(I'M A COP YOU IDIOT(i32, args.len) + 2)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: one two
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: WHAT THE FUCK DID I DO WRONG: panic (
+// EXPECT-STDERR-CONTAINS: panic_forms.arnoldc:12:5)
