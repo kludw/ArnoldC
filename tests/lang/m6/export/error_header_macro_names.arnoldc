@@ -1,0 +1,39 @@
+// The --emit-header header defines macros of its own: the include guard
+// ARNOLDC_<FILE>_H_<hash>, ARNOLDC_DEF_<type> type guards and the
+// ARNOLDC_H_* C / C++ compatibility macros. An @export so named would be
+// expanded inside the header's prototype and break it, so the ARNOLDC_
+// prefix is reserved for @export names (E0623). An extern may still bind
+// such a C symbol: externs are not declared in the header.
+I'M A FRIEND OF SARAH CONNOR ARNOLDC_HOST_VALUE: c_int
+
+@export("ARNOLDC_H_ALIGNOF_")
+LISTEN TO ME VERY CAREFULLY f0() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+@export("ARNOLDC_H_ASSERT_")
+LISTEN TO ME VERY CAREFULLY f1() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+@export("ARNOLDC_H_ANON_")
+LISTEN TO ME VERY CAREFULLY f2() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 2
+HASTA LA VISTA, BABY
+
+@export("ARNOLDC_DEF_ar_str")
+LISTEN TO ME VERY CAREFULLY f3(s: *str) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 3
+HASTA LA VISTA, BABY
+
+@export("ARNOLDC_LIB_H_0123456789abcdef")
+LISTEN TO ME VERY CAREFULLY f4() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 4
+HASTA LA VISTA, BABY
+
+// EXPECT-ERROR E0623 @9
+// EXPECT-ERROR E0623 @14
+// EXPECT-ERROR E0623 @19
+// EXPECT-ERROR E0623 @24
+// EXPECT-ERROR E0623 @29
+// FLAGS: -c

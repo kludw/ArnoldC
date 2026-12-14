@@ -1,0 +1,31 @@
+// What cannot go through `...` (decision (g)): a str (E0617, with the help
+// printf("%.*s", I'M A COP YOU IDIOT(c_int, s.len), s.ptr) and a note that
+// str is not NUL-terminated), a slice, an array, a record by value (E0617),
+// an untyped constant that fits no C integer (E0310); fixed parameters
+// convert as in ordinary calls (E0318).
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: str YOU SET US UP "hello"
+HEY CHRISTMAS TREE arr: [3]i32 YOU SET US UP {1, 2, 3}
+HEY CHRISTMAS TREE sl: []i32 YOU SET US UP arr
+HEY CHRISTMAS TREE p: Point
+DO IT NOW printf("%s\n", s)
+DO IT NOW printf("%p\n", sl)
+DO IT NOW printf("%p\n", arr)
+DO IT NOW printf("%d\n", p)
+DO IT NOW printf("%lu\n", 18446744073709551615)
+DO IT NOW printf(s, 1)
+DO IT NOW printf("%.*s\n", I'M A COP YOU IDIOT(c_int, s.len), s.ptr)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0617 @17
+// EXPECT-ERROR E0617 @18
+// EXPECT-ERROR E0617 @19
+// EXPECT-ERROR E0617 @20
+// EXPECT-ERROR E0310 @21
+// EXPECT-ERROR E0318 @22
+// FLAGS: --error-limit=0

@@ -1,0 +1,10 @@
+// @flag of a name no -D gave is E0625 (test it with @has_flag first). A
+// compile-time error stops the build before the rest is checked.
+// FLAGS: -D GIVEN=1
+BECAUSE I'M GOING TO SAY PLEASE @flag("MISSING") == 1
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND @flag("GIVEN")
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0625 @4

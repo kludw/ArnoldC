@@ -1,16 +1,16 @@
 // fn type syntax (parse_expr.h "M5 GRAMMAR"): the result type is
 // mandatory (E0129, with a fix-it inserting ` void`); parameters have no
 // names (E0101, help: function types have no parameter names); `...` is
-// M6 (E0199).
+// M6 and needs a parameter before it (E0616; through M5 any `...` was E0199).
 // FLAGS: --error-limit=0
 IT'S SHOWTIME
 HEY CHRISTMAS TREE a: fn(i32)
 HEY CHRISTMAS TREE b: [2]fn() YOU SET US UP @PLAIN ZERO
 HEY CHRISTMAS TREE c: fn(x: i32) void
-HEY CHRISTMAS TREE d: fn(i32, ...) void
+HEY CHRISTMAS TREE d: fn(...) void
 HEY CHRISTMAS TREE e: fn(fn(i32) void) fn() void
 YOU HAVE BEEN TERMINATED
 // EXPECT-ERROR E0129 @7
 // EXPECT-ERROR E0129 @8
 // EXPECT-ERROR E0101 @9
-// EXPECT-ERROR E0199 @10
+// EXPECT-ERROR E0616 @10:26

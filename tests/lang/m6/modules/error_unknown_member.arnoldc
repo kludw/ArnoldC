@@ -1,0 +1,17 @@
+// `q.name` where q's module has no such top-level declaration: E0608 (with
+// a suggestion); a qualifier is never looked up as a value or a type.
+COME WITH ME IF YOU WANT TO LIVE "calc"
+
+IT'S SHOWTIME
+TALK TO THE HAND calc.ad(1, 2)
+TALK TO THE HAND calc.nothing
+HEY CHRISTMAS TREE t: calc.Missing
+YOU HAVE BEEN TERMINATED
+// MODULE: calc.arnoldc
+// LISTEN TO ME VERY CAREFULLY add(x: i32, y: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK x + y
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-ERROR E0608 @6
+// EXPECT-ERROR E0608 @7
+// EXPECT-ERROR E0608 @8

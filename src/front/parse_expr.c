@@ -45,10 +45,11 @@
 #include "front/parse_internal.h"
 #include "util/vec.h"
 
-/* The milestone this parser implements; operator rows above it are E0199
- * (operators.def; M4 implements prefix `&` / SARAH CONNOR and `*` / OPEN
- * YOUR MIND, so no row is above it today). */
-#define PARSER_MILESTONE 5
+/* The milestone this parser implements; operator rows and intrinsics above
+ * it are E0199 (operators.def, keywords.def; M4 implements prefix `&` /
+ * SARAH CONNOR and `*` / OPEN YOUR MIND, so no operator row is above it
+ * today; M6 the variadic and build-configuration intrinsics). */
+#define PARSER_MILESTONE 6
 
 /* ---- small helpers ----------------------------------------------------------------- */
 
@@ -722,7 +723,37 @@ static Expr *member_expr(Parser *p, Expr *base, unsigned *depth) {
     return e;
 }
 
-static Expr *brace_expr(Parser *p, const Expr *type_name, unsigned *depth);
+static Expr *brace_expr(Parser *p, TypeExpr *type, unsigned *depth);
+
+/* The type of a composite literal `e{` (the cursor at `{`), or NULL when e
+ * does not name one: M5 an unparenthesised name `T`; M6 a qualified name
+ * `q.T` - an unparenthesised member of an unparenthesised name (a
+ * TYPEX_NAME with qualifier q). Never a deeper chain (`a.b.c{`), a
+ * parenthesised operand or a `{` on the next line (TF_NL_BEFORE). */
+static TypeExpr *brace_type_of(Parser *p, const Expr *e, const Token *lbrace) {
+    TypeExpr *ty;
+    if ((lbrace->flags & TF_NL_BEFORE) || e->parens != 0) return NULL;
+    if (e->kind == EXPR_NAME) {
+        ty = ARENA_NEW(&p->c->arena, TypeExpr);
+        ty->kind = TYPEX_NAME;
+        ty->span = e->span;
+        ty->name = e->name;
+        ty->op_span = span_none();
+        ty->alias = TK_NONE;
+        return ty;
+    }
+    if (e->kind == EXPR_MEMBER && e->member.base->kind == EXPR_NAME && e->member.base->parens == 0) {
+        ty = ARENA_NEW(&p->c->arena, TypeExpr);
+        ty->kind = TYPEX_NAME;
+        ty->span = e->span;
+        ty->name = e->member.name;
+        ty->qualifier = e->member.base->name;
+        ty->op_span = span_none();
+        ty->alias = TK_NONE;
+        return ty;
+    }
+    return NULL;
+}
 
 /* Postfix syntax after an operand, at the tightest precedence (`-f(x)` is
  * -(f(x)), `*p[i]` is *(p[i])): M3 calls, M4 index `[i]`, slice `[lo:hi]`
@@ -746,13 +777,16 @@ static Expr *postfix(Parser *p, Expr *e, unsigned *depth) {
         case TK_DOT:
             e = member_expr(p, e, depth);
             break;
-        case TK_LBRACE:
-            /* `Point{...}`: a typed composite literal. Legacy code has no
-             * braces and in M4 nothing could follow a name with `{`, so
-             * this never changes the meaning of an existing program. */
-            if (e->kind != EXPR_NAME || e->parens != 0 || (t->flags & TF_NL_BEFORE)) return e;
-            e = brace_expr(p, e, depth);
+        case TK_LBRACE: {
+            /* `Point{...}` (M6: `q.Point{...}`): a typed composite literal.
+             * Legacy code has no braces and before M5 (M6) nothing could
+             * follow a name (a member) with `{`, so this never changes the
+             * meaning of an existing program. */
+            TypeExpr *ty = brace_type_of(p, e, t);
+            if (!ty) return e;
+            e = brace_expr(p, ty, depth);
             break;
+        }
         default:
             return e;
         }
@@ -961,6 +995,8 @@ static Expr *intrinsic_args(Parser *p, const Token *it, IntrinsicKind which, uns
                 diag_help(de, d, "write `@offset_of(T, field)` with a record type T and one of its fields");
             else if (which == INTR_ALIGN_OF)
                 diag_help(de, d, "write `@align_of(T)` with a type T");
+            else if (which == INTR_VA_ARG) /* M6 */
+                diag_help(de, d, "write `@va_arg(T)` to read the next variadic argument as a T");
             else
                 diag_help(de, d, "write `@%s(T)` with an integer or floating-point type T", name);
         }
@@ -1033,7 +1069,101 @@ static Expr *intrinsic_args(Parser *p, const Token *it, IntrinsicKind which, uns
     return e;
 }
 
-/* @min(T) / @max(T) (M2), @align_of(T) / @offset_of(T, a.b) (M5) */
+/* M6: the intrinsics without a type argument: @va_rest() (empty
+ * parentheses), @os / @arch / @debug (no parentheses at all; a `(` after
+ * them is E0101) and @flag("N") / @has_flag("N") (one string, args[0]).
+ * `it` is consumed. NULL after reporting. */
+static Expr *intrinsic_noarg(Parser *p, const Token *it, IntrinsicKind which, unsigned *depth) {
+    DiagEngine *de = &p->c->diag;
+    const char *name = it->v.s;
+    const Token *t = p_peek(p);
+    Expr *e = ast_new_expr(&p->c->arena, EXPR_INTRINSIC, it->span), *arg = NULL;
+    Diagnostic *d;
+    Token lp, rp;
+    e->intrinsic.which = which;
+    e->intrinsic.name = it->v.s;
+    e->intrinsic.name_span = it->span;
+    if (which == INTR_OS || which == INTR_ARCH || which == INTR_DEBUG) {
+        if (t->kind == TK_LPAREN) {
+            d = diag_report(de, DIAG_E0101, t->span, "`@%s` takes no arguments", name);
+            diag_primary_label(de, d, "no parentheses after `@%s`", name);
+            diag_help(de, d, "`@%s` is a constant: write `@%s` alone (`@os == \"macos\"`)", name, name);
+            if (p_peek_at(p, 1)->kind == TK_RPAREN)
+                diag_fixit(de, d, span_join(t->span, p_peek_at(p, 1)->span), "");
+            return NULL;
+        }
+        *depth = 1;
+        return e;
+    }
+    if (t->kind != TK_LPAREN) {
+        if (!already_reported_tok(t)) {
+            d = diag_report(de, DIAG_E0101, at_or_after(p, t), "expected `(` after `@%s`, found %s", name, p_describe(p, t));
+            diag_primary_label(de, d, "expected `(`");
+            if (which == INTR_VA_REST)
+                diag_help(de, d, "write `@va_rest()`, directly as the `c_va_list` argument of an extern such as "
+                                 "vprintf");
+            else
+                diag_help(de, d, "write `@%s(\"NAME\")` with the name given to -D", name);
+        }
+        return NULL;
+    }
+    lp = p_advance(p);
+    if (which == INTR_VA_REST) {
+        t = p_peek(p);
+        if (t->kind != TK_RPAREN) {
+            t = p_peek_bracket_recover(p);
+            if (!already_reported_tok(t)) {
+                d = diag_report(de, DIAG_E0101, at_or_after(p, t), "`@va_rest()` takes no arguments, found %s",
+                                p_describe(p, t));
+                diag_primary_label(de, d, "expected `)`");
+                diag_label(de, d, lp.span, "`(` opened here");
+                diag_help(de, d, "`@va_rest()` stands for the remaining variadic arguments of the enclosing function");
+            }
+            return NULL;
+        }
+    } else {
+        /* @flag / @has_flag: one string literal (adjacent ones concatenated) */
+        t = p_peek(p);
+        if (t->kind != TK_STRING) {
+            t = p_peek_bracket_recover(p);
+            if (!already_reported_tok(t)) {
+                d = diag_report(de, DIAG_E0101, at_or_after(p, t),
+                                "expected the flag name as a string literal after `@%s(`, found %s", name,
+                                p_describe(p, t));
+                diag_primary_label(de, d, "expected a string here");
+                if (t->kind == TK_IDENT) {
+                    diag_help(de, d, "write `@%s(\"%s\")`", name, t->v.s);
+                    diag_fixit(de, d, t->span, arena_printf(&p->c->arena, "\"%s\"", t->v.s));
+                } else {
+                    diag_help(de, d, "write `@%s(\"NAME\")` for `-D NAME` or `-D NAME=VALUE`", name);
+                }
+            }
+            return NULL;
+        }
+        arg = string_expr(p);
+        vec_push(&p->c->arena, e->intrinsic.args, arg);
+        t = p_peek(p);
+        if (t->kind != TK_RPAREN) {
+            t = p_peek_bracket_recover(p);
+            if (!already_reported_tok(t)) {
+                d = diag_report(de, DIAG_E0113, at_or_after(p, t), "expected `)` after the flag name of `@%s`, found %s",
+                                name, p_describe(p, t));
+                diag_primary_label(de, d, "expected `)`");
+                diag_label(de, d, lp.span, "`(` opened here");
+                closer_fixit(p, d, t, arg, ")", false);
+            }
+            return NULL;
+        }
+    }
+    rp = p_advance(p);
+    e->span = span_join(it->span, rp.span);
+    *depth = 2;
+    return e;
+}
+
+/* @min(T) / @max(T) (M2), @align_of(T) / @offset_of(T, a.b) (M5),
+ * @va_arg(T) / @va_rest() / @os / @arch / @debug / @flag("N") /
+ * @has_flag("N") (M6) */
 static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
     Token it = p_advance(p);
     DiagEngine *de = &p->c->diag;
@@ -1047,28 +1177,50 @@ static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
     else if (strcmp(name, "max") == 0) which = INTR_MAX;
     else if (strcmp(name, "align_of") == 0) which = INTR_ALIGN_OF;
     else if (strcmp(name, "offset_of") == 0) which = INTR_OFFSET_OF;
+    else if (strcmp(name, "va_arg") == 0) which = INTR_VA_ARG; /* M6 */
+    else if (strcmp(name, "va_rest") == 0) which = INTR_VA_REST;
+    else if (strcmp(name, "os") == 0) which = INTR_OS;
+    else if (strcmp(name, "arch") == 0) which = INTR_ARCH;
+    else if (strcmp(name, "debug") == 0) which = INTR_DEBUG;
+    else if (strcmp(name, "flag") == 0) which = INTR_FLAG;
+    else if (strcmp(name, "has_flag") == 0) which = INTR_HAS_FLAG;
     if (which == INTR_UNKNOWN) {
         for (i = 0; i < sizeof intrinsic_table / sizeof intrinsic_table[0]; i++) {
             if (strcmp(name, intrinsic_table[i].name) != 0) continue;
             if (intrinsic_table[i].role == IR_ATTR && intrinsic_table[i].milestone <= PARSER_MILESTONE) {
-                d = diag_report(de, DIAG_E0127, it.span, "`@%s` is an attribute, not a value", name);
+                bool layout = strcmp(name, "packed") == 0 || strcmp(name, "align") == 0;
+                bool export_ = strcmp(name, "export") == 0;
+                d = diag_report(de, layout ? DIAG_E0127 : export_ ? DIAG_E0618 : DIAG_E0624, it.span,
+                                "`@%s` is an attribute, not a value", name);
                 diag_primary_label(de, d, "an attribute in an expression");
                 diag_help(de, d, "an attribute is written on its own line directly before the declaration it "
                                  "applies to: `@%s` then `%s` on the next line",
-                          strcmp(name, "packed") == 0 ? "packed" : "align(16)",
-                          strcmp(name, "packed") == 0 ? "I'M A CYBERNETIC ORGANISM Name" : "HEY CHRISTMAS TREE buf: [64]u8");
+                          strcmp(name, "packed") == 0 ? "packed"
+                          : layout                    ? "align(16)"
+                          : export_                   ? "export"
+                                                      : "link(\"m\")",
+                          strcmp(name, "packed") == 0 ? "I'M A CYBERNETIC ORGANISM Name"
+                          : layout                    ? "HEY CHRISTMAS TREE buf: [64]u8"
+                          : export_                   ? "LISTEN TO ME VERY CAREFULLY f(x: c_int) GIVE THESE PEOPLE AIR c_int"
+                                                      : "I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64");
                 return error_expr(p, it.span);
             }
             return later(p, it.span, arena_printf(&p->c->arena, "intrinsics like `@%s`", name),
-                         arena_printf(&p->c->arena, "M%u", intrinsic_table[i].milestone));
+                         intrinsic_table[i].milestone > 8 ? "a milestone after M8"
+                                                          : arena_printf(&p->c->arena, "M%u", intrinsic_table[i].milestone));
         }
         d = diag_report(de, DIAG_E0009, it.span, "unknown intrinsic `@%s`", name);
         diag_primary_label(de, d, "no such intrinsic");
-        diag_help(de, d, "the intrinsics of this milestone are `@min(T)`, `@max(T)`, `@align_of(T)` and "
-                         "`@offset_of(T, field)`");
+        diag_help(de, d, "the intrinsics of this milestone are `@min(T)`, `@max(T)`, `@align_of(T)`, `@offset_of(T, "
+                         "field)`, `@va_arg(T)`, `@va_rest()`, `@os`, `@arch`, `@debug`, `@flag(\"NAME\")` and "
+                         "`@has_flag(\"NAME\")`");
         return error_expr(p, it.span);
     }
-    e = intrinsic_args(p, &it, which, depth);
+    if (which == INTR_VA_REST || which == INTR_OS || which == INTR_ARCH || which == INTR_DEBUG ||
+        which == INTR_FLAG || which == INTR_HAS_FLAG)
+        e = intrinsic_noarg(p, &it, which, depth);
+    else
+        e = intrinsic_args(p, &it, which, depth);
     return e ? e : error_expr(p, it.span);
 }
 
@@ -1082,8 +1234,8 @@ static bool at_named_elem(Parser *p) {
 }
 
 /* '{' elems '}' (M4: EXPR_BRACE, positional) and M5's composite literals:
- * `type_name` (an unparenthesised EXPR_NAME, the cursor at its `{`) gives
- * `T{...}` with brace.type = TYPEX_NAME T; NULL is the untyped `{...}`.
+ * `type` (brace_type_of: `T` or M6 `q.T`, the cursor at its `{`) gives
+ * `T{...}` with brace.type = that TYPEX_NAME; NULL is the untyped `{...}`.
  *   elems := [elem (',' elem)* [',']]
  *   elem  := expr | fname ':' expr                 (named, M5)
  * A trailing comma and `{}` are allowed; elements are full expressions,
@@ -1092,23 +1244,16 @@ static bool at_named_elem(Parser *p) {
  * first element decides between the positional and the named form; the
  * first element of the other form is E0128 (parsed and dropped, as is
  * every later mismatched one, silently). */
-static Expr *brace_expr(Parser *p, const Expr *type_name, unsigned *depth) {
+static Expr *brace_expr(Parser *p, TypeExpr *type, unsigned *depth) {
     Token lb = p_advance(p), rb;
     DiagEngine *de = &p->c->diag;
     Expr *e = ast_new_expr(&p->c->arena, EXPR_BRACE, lb.span), *last = NULL;
+    const TypeExpr *type_name = type;
     unsigned dmax = 0;
     int form = 0; /* 0: undecided, 1: positional, 2: named */
     bool mixed = false;
     Span first_span = span_none();
-    if (type_name) {
-        TypeExpr *ty = ARENA_NEW(&p->c->arena, TypeExpr);
-        ty->kind = TYPEX_NAME;
-        ty->span = type_name->span;
-        ty->name = type_name->name;
-        ty->op_span = span_none();
-        ty->alias = TK_NONE;
-        e->brace.type = ty;
-    }
+    e->brace.type = type;
     p->hdr_brackets++;
     while (p_kind(p) != TK_RBRACE) {
         unsigned dl = 0;

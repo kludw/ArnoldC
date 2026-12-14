@@ -30,8 +30,19 @@
  *      of pointers, @PLAIN ZERO and str, truthiness, defaults, pointer
  *      arithmetic and comparison typing (E0303 E0313 E0332 E0336),
  *      dereference (E0327), and the LP64 sizes behind PUMPING IRON
+ *   8. M6 C interop types (conv.h "M6 C INTEROP CONVERSIONS"): every pair
+ *      of bool, the fixed-width integers, the fourteen c_* integers, f32
+ *      and f64 against a rule re-derived here from an INDEPENDENT per-target
+ *      width / signedness table (implicit only when lossless on every
+ *      supported target; c_char never implicitly), the binary-operator
+ *      mixing rule (conv_common: the other type, else the c_* type, else
+ *      E0315 / E0313), every conv_c_rows row (conv_cell_any, implicit,
+ *      cast) and through the front end (initialiser, assignment, cast:
+ *      pass / E0302 / E0304), operators mixing c_* types, untyped constants
+ *      at every c_* type's bounds (c_char: 0..127) and the char-literal rule
  */
 #include <float.h>
+#include <limits.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdint.h>
@@ -1461,8 +1472,271 @@ static void test_ref_sizes(TestState *ts) {
     compiler_free(&c);
 }
 
+/* ---- 8. M6 C interop types ------------------------------------------------------------ */
+
+/* An independent statement of the per-target table (types.h "M6 KINDS"):
+ * bits and signedness on macOS arm64, Linux arm64, Linux x86-64, macOS
+ * x86-64. */
+typedef struct CRow {
+    TypeKind k;
+    unsigned bits;
+    int sign[4]; /* 1 signed, 0 unsigned */
+} CRow;
+static const CRow C_ROWS[] = {
+    {TY_I8, 8, {1, 1, 1, 1}},         {TY_I16, 16, {1, 1, 1, 1}},         {TY_I32, 32, {1, 1, 1, 1}},
+    {TY_I64, 64, {1, 1, 1, 1}},       {TY_ISIZE, 64, {1, 1, 1, 1}},       {TY_U8, 8, {0, 0, 0, 0}},
+    {TY_U16, 16, {0, 0, 0, 0}},       {TY_U32, 32, {0, 0, 0, 0}},         {TY_U64, 64, {0, 0, 0, 0}},
+    {TY_USIZE, 64, {0, 0, 0, 0}},     {TY_C_CHAR, 8, {1, 0, 1, 1}},       {TY_C_SCHAR, 8, {1, 1, 1, 1}},
+    {TY_C_UCHAR, 8, {0, 0, 0, 0}},    {TY_C_SHORT, 16, {1, 1, 1, 1}},     {TY_C_USHORT, 16, {0, 0, 0, 0}},
+    {TY_C_INT, 32, {1, 1, 1, 1}},     {TY_C_UINT, 32, {0, 0, 0, 0}},      {TY_C_LONG, 64, {1, 1, 1, 1}},
+    {TY_C_ULONG, 64, {0, 0, 0, 0}},   {TY_C_LONGLONG, 64, {1, 1, 1, 1}},  {TY_C_ULONGLONG, 64, {0, 0, 0, 0}},
+    {TY_C_SIZE, 64, {0, 0, 0, 0}},    {TY_C_SSIZE, 64, {1, 1, 1, 1}},     {TY_C_PTRDIFF, 64, {1, 1, 1, 1}},
+};
+#define NCROWS (sizeof C_ROWS / sizeof C_ROWS[0])
+
+static const CRow *crow(TypeKind k) {
+    size_t i;
+    for (i = 0; i < NCROWS; i++)
+        if (C_ROWS[i].k == k) return &C_ROWS[i];
+    return NULL;
+}
+static bool is_ckind(TypeKind k) { return k >= TY_C_CHAR && k <= TY_C_PTRDIFF; }
+
+/* Lossless on every target. */
+static bool c_lossless(TypeKind from, TypeKind to) {
+    const CRow *a = crow(from), *b = crow(to);
+    int t;
+    for (t = 0; t < 4; t++) {
+        bool ok = (a->sign[t] == b->sign[t] && b->bits >= a->bits) || (!a->sign[t] && b->sign[t] && b->bits > a->bits);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* The M6 cell of a pair with a c_* integer (conv.h "M6"). */
+static char c_rule_cell(TypeKind from, TypeKind to) {
+    bool fi = crow(from) != NULL, ti = crow(to) != NULL;
+    if (from == to) return '=';
+    if (from == TY_BOOL && ti) return to == TY_C_CHAR ? 'c' : 'B';
+    if (fi && to == TY_BOOL) return 'T';
+    if (fi && is_float_kind(to)) return 'I';
+    if (is_float_kind(from) && ti) return 'S';
+    if (from == TY_C_CHAR || to == TY_C_CHAR) return 'c';
+    return c_lossless(from, to) ? 'W' : 'c';
+}
+
+static void test_c_table(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i, j;
+    TypeKind all[NCROWS + 3];
+    size_t n = 0;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    all[n++] = TY_BOOL;
+    for (i = 0; i < NCROWS; i++) all[n++] = C_ROWS[i].k;
+    all[n++] = TY_F32;
+    all[n++] = TY_F64;
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < n; j++) {
+            const Type *a = type_scalar(tt, all[i]), *b = type_scalar(tt, all[j]);
+            char want;
+            ConvCell got;
+            if (!is_ckind(all[i]) && !is_ckind(all[j])) continue; /* M2 / M3 cells: tested above */
+            want = c_rule_cell(all[i], all[j]);
+            got = conv_cell(a, b);
+            CHECKF(ts, (char)got == want, "%s -> %s: want '%c' got '%c'", type_name(a), type_name(b), want, (char)got);
+            CHECKF(ts, conv_implicit(a, b) == (want == '=' || want == 'W' || want == 'B'), "implicit %s -> %s",
+                   type_name(a), type_name(b));
+            CHECKF(ts, conv_cast_ok(a, b), "cast %s -> %s", type_name(a), type_name(b));
+            if (crow(all[i]) && crow(all[j]))
+                CHECKF(ts, type_c_lossless(all[i], all[j]) == c_lossless(all[i], all[j]), "type_c_lossless %s -> %s",
+                       type_name(a), type_name(b));
+        }
+    }
+    /* the host row: c_char's signedness, widths, spellings */
+    {
+        const Type *cc = type_scalar(tt, TY_C_CHAR);
+        CHECK(ts, type_is_signed(cc) == (CHAR_MIN < 0) && type_bits(cc) == 8);
+        CHECK(ts, type_bits(type_scalar(tt, TY_C_LONG)) == 64 && type_is_signed(type_scalar(tt, TY_C_LONG)));
+        CHECK(ts, strcmp(type_c_info(TY_C_SSIZE)->c_spelling, "long") == 0);
+        CHECK(ts, strcmp(type_c_info(TY_C_SIZE)->c_spelling, "size_t") == 0);
+        CHECK(ts, strcmp(type_c_info(TY_C_PTRDIFF)->c_spelling, "ptrdiff_t") == 0);
+        CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "c_float")) == type_scalar(tt, TY_F32));
+        CHECK(ts, type_lookup(tt, intern_cstr(&c.strs, "c_double")) == type_scalar(tt, TY_F64));
+        CHECK(ts, !type_is_integer(type_scalar(tt, TY_C_VA_LIST)));
+    }
+    /* untyped constants: every c_* type's bounds (c_char: 0..127) */
+    for (i = 0; i < NCROWS; i++) {
+        const CRow *r = &C_ROWS[i];
+        const Type *t = type_scalar(tt, r->k);
+        bool sg = r->sign[0] && r->sign[1] && r->sign[2] && r->sign[3];
+        bool us = !r->sign[0] && !r->sign[1] && !r->sign[2] && !r->sign[3];
+        uint64_t max = r->k == TY_C_CHAR ? 127u : sg ? (r->bits == 64 ? (uint64_t)INT64_MAX : (1ull << (r->bits - 1)) - 1)
+                                                     : (r->bits == 64 ? UINT64_MAX : (1ull << r->bits) - 1);
+        uint64_t minmag = r->k == TY_C_CHAR || us ? 0 : (r->bits == 64 ? (uint64_t)INT64_MAX + 1 : 1ull << (r->bits - 1));
+        if (!is_ckind(r->k)) continue;
+        CHECKF(ts, intconst_fits(intconst_make(max, false), t), "%s max", type_name(t));
+        if (max != UINT64_MAX) CHECKF(ts, !intconst_fits(intconst_make(max + 1, false), t), "%s max+1", type_name(t));
+        if (minmag) CHECKF(ts, intconst_fits(intconst_make(minmag, true), t), "%s min", type_name(t));
+        if (minmag < UINT64_MAX) CHECKF(ts, !intconst_fits(intconst_make(minmag + 1, true), t), "%s min-1", type_name(t));
+    }
+    compiler_free(&c);
+}
+
+/* The binary-operator mixing rule (conv_common) for every pair of integer
+ * types of which one is a c_* type. */
+static void test_c_common(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i, j;
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    for (i = 0; i < NCROWS; i++) {
+        for (j = 0; j < NCROWS; j++) {
+            TypeKind ka = C_ROWS[i].k, kb = C_ROWS[j].k;
+            const Type *a = type_scalar(tt, ka), *b = type_scalar(tt, kb), *got, *want = NULL;
+            DiagCode err = DIAG_E0303, want_err = DIAG_E0313;
+            if (!is_ckind(ka) && !is_ckind(kb)) continue;
+            if (ka == kb) want = a;
+            else if (is_ckind(ka) != is_ckind(kb)) {
+                TypeKind ck = is_ckind(ka) ? ka : kb, ok = is_ckind(ka) ? kb : ka;
+                if (c_rule_cell(ck, ok) == 'W') want = type_scalar(tt, ok);
+                else if (c_rule_cell(ok, ck) == 'W') want = type_scalar(tt, ck);
+            } else {
+                if (c_rule_cell(ka, kb) == 'W') want = b;
+                else if (c_rule_cell(kb, ka) == 'W') want = a;
+            }
+            if (!want)
+                want_err = ka != TY_C_CHAR && kb != TY_C_CHAR && type_is_signed(a) != type_is_signed(b) ? DIAG_E0315
+                                                                                                         : DIAG_E0313;
+            got = conv_common(tt, a, b, &err);
+            CHECKF(ts, got == want, "common(%s, %s): want %s got %s", type_name(a), type_name(b),
+                   want ? type_name(want) : "error", got ? type_name(got) : "error");
+            if (!want) CHECKF(ts, err == want_err, "common(%s, %s): error code", type_name(a), type_name(b));
+        }
+    }
+    compiler_free(&c);
+}
+
+/* Every conv_c_rows row (conv.c), as a table entry and through the front
+ * end: an initialiser and an assignment (implicit cells pass, the others
+ * E0302) and a cast (every cell but '-' passes, '-' is E0304). */
+static void test_c_rows(TestState *ts) {
+    Compiler c;
+    size_t i, n;
+    const ConvRefRow *rows;
+    char buf[1024];
+    init_compiler(&c, STD_T2);
+    rows = conv_c_rules(&n);
+    CHECK(ts, n > 0);
+    for (i = 0; i < n; i++) {
+        const Type *f = type_from_spelling(&c, rows[i].from), *t = type_from_spelling(&c, rows[i].to);
+        char cell = rows[i].cell, decl[128], val[16];
+        bool imp;
+        CHECKF(ts, f && t, "row %zu: spellings %s / %s", i, rows[i].from, rows[i].to);
+        if (!f || !t) continue;
+        CHECKF(ts, (char)conv_cell_any(f, t) == cell, "%s -> %s: want '%c' got '%c'", rows[i].from, rows[i].to, cell,
+               (char)conv_cell_any(f, t));
+        imp = strchr("=WBQVOZALP", cell) != NULL;
+        CHECKF(ts, conv_implicit(f, t) == imp, "implicit %s -> %s", rows[i].from, rows[i].to);
+        CHECKF(ts, conv_cast_ok(f, t) == (cell != '-' && cell != 'N'), "cast %s -> %s", rows[i].from, rows[i].to);
+        if (f->kind == TY_UNTYPED_STR) {
+            snprintf(val, sizeof val, "\"abc\"");
+            decl[0] = '\0';
+        } else {
+            snprintf(val, sizeof val, "a");
+            snprintf(decl, sizeof decl, "HEY CHRISTMAS TREE a: %s\n", rows[i].from);
+        }
+        snprintf(buf, sizeof buf, "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP %s\nYOU HAVE BEEN TERMINATED\n",
+                 decl, rows[i].to, val);
+        expect_prog(ts, buf, imp ? "" : "E0302");
+        if (!type_quals(t)) {
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s\nGET TO THE CHOPPER b HERE IS MY INVITATION %s\n"
+                     "YOU HAVE BEEN TERMINATED\n",
+                     decl, rows[i].to, val);
+            expect_prog(ts, buf, imp ? "" : "E0302");
+        }
+        snprintf(buf, sizeof buf,
+                 "IT'S SHOWTIME\n%sHEY CHRISTMAS TREE b: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)\n"
+                 "YOU HAVE BEEN TERMINATED\n",
+                 decl, type_name(type_unqual(t)), type_name(type_unqual(t)), val);
+        expect_prog(ts, buf, cell != '-' && cell != 'N' ? "" : "E0304");
+    }
+    compiler_free(&c);
+}
+
+/* Through the front end: every pair (c_* type, integer type) as an
+ * initialiser, a cast and an addition (the mixing rule's type, else E0315 /
+ * E0313), untyped constants at the bounds and the char-literal rule. */
+static void test_c_programs(TestState *ts) {
+    Compiler c;
+    const TypeTable *tt;
+    size_t i, j;
+    char buf[1024];
+    init_compiler(&c, STD_T2);
+    tt = types_get(&c);
+    for (i = 0; i < NCROWS; i++) {
+        for (j = 0; j < NCROWS; j++) {
+            const Type *a = type_scalar(tt, C_ROWS[i].k), *b = type_scalar(tt, C_ROWS[j].k), *common;
+            DiagCode err = DIAG_E0303;
+            char cell;
+            if (!is_ckind(a->kind) && !is_ckind(b->kind)) continue;
+            cell = c_rule_cell(a->kind, b->kind);
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\nHEY CHRISTMAS TREE a: %s\nHEY CHRISTMAS TREE b: %s YOU SET US UP a\n"
+                     "HEY CHRISTMAS TREE k: %s YOU SET US UP I'M A COP YOU IDIOT(%s, a)\nTALK TO THE HAND b, k\n"
+                     "YOU HAVE BEEN TERMINATED\n",
+                     type_name(a), type_name(b), type_name(b), type_name(b));
+            expect_prog(ts, buf, cell == '=' || cell == 'W' ? "" : "E0302");
+            common = conv_common(tt, a, b, &err);
+            snprintf(buf, sizeof buf,
+                     "IT'S SHOWTIME\nHEY CHRISTMAS TREE a: %s\nHEY CHRISTMAS TREE b: %s\n"
+                     "HEY CHRISTMAS TREE s: %s YOU SET US UP a GET UP b\nYOU HAVE BEEN TERMINATED\n",
+                     type_name(a), type_name(b), common ? type_name(common) : "i32");
+            expect_prog(ts, buf, common ? "" : err == DIAG_E0315 ? "E0315" : "E0313");
+        }
+    }
+    /* untyped constants and char literals */
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP 127\nYOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP 128\nYOU HAVE BEEN TERMINATED\n",
+                "E0310");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP -1\nYOU HAVE BEEN TERMINATED\n",
+                "E0310");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP '~'\nYOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP '\\x80'\nYOU HAVE BEEN TERMINATED\n",
+                "E0310");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_uchar YOU SET US UP 255\nYOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_uchar YOU SET US UP 256\nYOU HAVE BEEN TERMINATED\n",
+                "E0310");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_schar YOU SET US UP -128\nYOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_int YOU SET US UP 2147483648\nYOU HAVE BEEN TERMINATED\n",
+                "E0310");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_ulong YOU SET US UP 18446744073709551615\n"
+                    "YOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP 'A'\n"
+                    "HEY CHRISTMAS TREE e: bool YOU SET US UP c == 'A' KNOCK KNOCK 'B' != c\n"
+                    "HEY CHRISTMAS TREE u: u8 YOU SET US UP 'A'\nTALK TO THE HAND c, e, u\nYOU HAVE BEEN TERMINATED\n",
+                "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE c: c_char YOU SET US UP 'A'\n"
+                    "HEY CHRISTMAS TREE u: u8 YOU SET US UP 'A'\nHEY CHRISTMAS TREE e: bool YOU SET US UP c == u\n"
+                    "YOU HAVE BEEN TERMINATED\n",
+                "E0313");
+    /* bool -> c_* integers, never c_char */
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE t: bool\nHEY CHRISTMAS TREE c: c_int YOU SET US UP t\n"
+                    "YOU HAVE BEEN TERMINATED\n", "");
+    expect_prog(ts, "IT'S SHOWTIME\nHEY CHRISTMAS TREE t: bool\nHEY CHRISTMAS TREE c: c_char YOU SET US UP t\n"
+                    "YOU HAVE BEEN TERMINATED\n", "E0302");
+    compiler_free(&c);
+}
+
 int main(void) {
     TestState ts = {0, 0};
+    test_c_table(&ts);
+    test_c_common(&ts);
+    test_c_rows(&ts);
+    test_c_programs(&ts);
     test_ref_rows(&ts);
     test_ref_programs(&ts);
     test_m5_operators(&ts);

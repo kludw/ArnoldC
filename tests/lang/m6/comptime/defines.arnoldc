@@ -1,0 +1,30 @@
+// -D NAME (true), -D NAME=VALUE (an integer literal, true/false, or
+// anything else as a string; glued -DNAME=V too; the last -D of a name
+// wins): @has_flag / @flag in compile-time conditions and in expressions.
+// An import inside an arm that is not taken is never loaded.
+// FLAGS: -D FAST -D LEVEL=1 -D LEVEL=3 -D NAME=arnold -D OFF=false -D NEG=-0x10 -DGLUED=7 -D EMPTY=
+BECAUSE I'M GOING TO SAY PLEASE @has_flag("FAST") KNOCK KNOCK @flag("LEVEL") > 2
+ICE TO SEE YOU SPEED: i32 YOU SET US UP 100
+BULLSHIT
+ICE TO SEE YOU SPEED: i32 YOU SET US UP 1
+YOU HAVE NO RESPECT FOR LOGIC
+
+BECAUSE I'M GOING TO SAY PLEASE @flag("NAME") == "arnold" KNOCK KNOCK NOT TO BE @flag("OFF")
+LISTEN TO ME VERY CAREFULLY who() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "the governor"
+HASTA LA VISTA, BABY
+YOU HAVE NO RESPECT FOR LOGIC
+
+BECAUSE I'M GOING TO SAY PLEASE @has_flag("NOPE")
+COME WITH ME IF YOU WANT TO LIVE "does/not/exist"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND SPEED, " ", who(), " ", @flag("LEVEL") + 1, " ", @flag("NAME"), " ", @flag("OFF"), " ", @has_flag("FAST"), @has_flag("NOPE")
+TALK TO THE HAND @flag("NEG"), " ", @flag("GLUED"), " [", @flag("EMPTY"), "]"
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 100 the governor 4 arnold 0 10
+// -16 7 []
+// EXPECT-STDOUT-END

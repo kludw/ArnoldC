@@ -126,6 +126,30 @@
  *                  comparisons, ternaries)
  *   Array lengths are evaluated once per TYPEX_ARRAY (Sema.arr_counts): a
  *   field's type is looked at twice (shape and full type).
+ *
+ * M6 ADDITIONS (sema.h "M6"; one Sema for the whole program)
+ *   sema.c         sema_check_program: the passes; sema_check(c, m) is the
+ *                  one-module program. Sema.p is the program, Sema.m the
+ *                  CURRENT module: every pass that moves to a declaration
+ *                  calls sema_set_module(s, Decl.module) first, which
+ *                  switches module_scope, funcs, types and the per-module
+ *                  maps (ModSema). Symbol.index of top-level symbols and
+ *                  Sema.tshape are program-wide (AstProgram's vecs).
+ *   module.c       pass 0 (qualifiers: E0602 E0604 W0612 W0613, E0606) and
+ *                  pass 1q (qualified names rewritten in place: S61; E0607
+ *                  E0608), E0603 (sema_report_qualifier_clash)
+ *   comptime.c     compile-time ifs (comptime.h), and the build constants
+ *                  rewritten into literals by sema_expr (S62)
+ *   resolve.c      program-wide collection and graph; extern signatures
+ *                  (sema_build_extern: graph node or pass 1e), C-signature
+ *                  rules, E0614 / E0623 (sema_check_ffi)
+ *   check_decl.c   `q.T` (sema_type_name_sym), c_va_list only as the root of
+ *                  an extern parameter's type (Sema.va_list_ok, E0621)
+ *   check_expr.c   qualified names and callees, externs as values, variadic
+ *                  calls (default promotions, S57), @va_arg / @va_rest (S58,
+ *                  E0619 E0620 E0621), the c_char literal rule
+ *   check_stmt.c   E0603 for locals and parameters, W0409 for *c_char,
+ *                  build constants in print arguments
  */
 #ifndef ARNOLDC_SEMA_SEMA_INTERNAL_H
 #define ARNOLDC_SEMA_SEMA_INTERNAL_H
@@ -157,8 +181,10 @@ typedef struct Sema {
     const Type *t_ufloat;   /* M3: untyped float constant */
     const Type *t_void;     /* M3: void (FuncSig.ret, calls of void functions) */
     const Type *t_f64;      /* M3 */
-    Scope *module_scope;    /* id 0: M3 globals and top-level constants */
-    Map funcs;              /* FUNCTION namespace: StrId -> Symbol* (SYM_FUNC) */
+    Scope *module_scope;    /* id 0: M3 globals and top-level constants (M6: the
+                               CURRENT module's, AstModule.scope) */
+    Map *funcs;             /* FUNCTION namespace: StrId -> Symbol* (SYM_FUNC); M6:
+                               the current module's (&AstModule.funcs) */
     uint32_t next_scope_id; /* next Scope.id (>= 1) */
     uint32_t next_block_id; /* next lexical block id (>= 1), Symbol.block_id */
     /* current function (pass 2) */
@@ -189,6 +215,8 @@ typedef struct Sema {
     const Type *t_uzero;    /* @PLAIN ZERO (pseudo) */
     Expr *brace_ok;         /* the one EXPR_BRACE allowed to synthesise without a
                                target right now (see "M4 ADDITIONS") */
+    const Expr *member_base; /* M6: the undeclared plain name being checked as the base of `x.m`
+                                (E0202 then suggests a module qualifier) */
     bool const_place_ok;    /* const context: the expression being synthesised
                                may name a variable / global because only its
                                address or type is used (consumed by sema_expr) */
@@ -199,11 +227,13 @@ typedef struct Sema {
                                "not a compile-time constant" is E0321 there (lead
                                decision (b)), E0316 in every other const context */
     /* M5 (see "M5 ADDITIONS") */
-    Map types;              /* StrId -> Symbol* (SYM_TYPE): the FIRST declaration of
+    Map *types;             /* StrId -> Symbol* (SYM_TYPE): the FIRST declaration of
                                each user type name (also when a clash kept it out
-                               of the module scope: type position still finds it) */
-    const Type **tshape;    /* per AstModule.types index: the SHAPE of a typedef's
-                               target (TC node), NULL until computed */
+                               of the module scope: type position still finds it);
+                               M6: the current module's (ModSema.types) */
+    const Type **tshape;    /* per AstProgram.types index (M6: program-wide): the
+                               SHAPE of a typedef's target (TC node), NULL until
+                               computed */
     Map arr_counts;         /* TypeExpr* (TYPEX_ARRAY) -> ArrCount*: every array
                                length is evaluated (and reported) once */
     const Type *cur_enum;   /* the enum whose member values are being folded */
@@ -211,16 +241,75 @@ typedef struct Sema {
     uint32_t enum_npartial;
     Map bad_enums;          /* enum Type* -> non-NULL: its members failed (a cycle):
                                every member use is poison, silently */
-    Map unknown_types;      /* StrId -> non-NULL: names reported as unknown types
+    Map *unknown_types;     /* StrId -> non-NULL: names reported as unknown types
                                (E0305); a later `Name.MEMBER` with no declaration
-                               of Name is poison, silently (one cause, one error) */
-    Map undeclared_bases;   /* StrId -> Expr*: the reverse: names reported E0202 as
+                               of Name is poison, silently (one cause, one error);
+                               M6: per module */
+    Map *undeclared_bases;  /* StrId -> Expr*: the reverse: names reported E0202 as
                                the base of `Name.MEMBER` with no declaration at
-                               all; a later type use of Name is poison, silently */
+                               all; a later type use of Name is poison, silently;
+                               M6: per module */
     const Type *t_fnstub;   /* fn() void: the shape stand-in of a fn field */
     const Type *t_voidptr;  /* *void: the shape stand-in of a pointer field */
     const Type *t_u8slice;  /* []u8: the shape stand-in of a slice field */
+    /* M6 (see "M6 ADDITIONS") */
+    AstProgram *p;          /* the whole program (one module for sema_check) */
+    struct ModSema *mods;   /* per AstModule.index: sema's per-module tables */
+    bool va_list_ok;        /* the type expression being resolved is the DIRECT
+                               type of an extern parameter: `c_va_list` allowed
+                               there (and only at its root); consumed by
+                               sema_type_expr_in */
+    bool va_rest_ok;        /* the expression being synthesised is directly an
+                               argument whose parameter type is c_va_list
+                               (consumed by sema_expr, one node deep) */
+    const BuildConfig *build; /* @os / @arch / @debug / @flag (comptime.h) */
+    bool qualified;         /* pass 1q has run (TYPEX_NAME.sym of `q.T` is final) */
+    const Type *t_cint;     /* c_int (default promotions) */
+    const Type *t_clong;    /* c_long */
+    const Type *t_cchar;    /* c_char */
+    const Type *t_vlist;    /* c_va_list */
 } Sema;
+
+/* M6: sema's tables of one module (Sema.mods[AstModule.index]). The scope
+ * and the function namespace live in the AstModule itself (scope.h "M6"). */
+typedef struct ModSema {
+    Map types;              /* Sema.types of this module */
+    Map unknown_types;
+    Map undeclared_bases;
+    uint32_t fbase, gbase, tbase, xbase; /* offsets of the module's own vecs in
+                               AstProgram.funcs / globals / types / externs */
+} ModSema;
+
+/* M6: make `m` the current module: Sema.m, module_scope, funcs, types and
+ * the per-module maps (sema.c). Every pass that moves to a declaration of
+ * another module calls it with Decl.module first. */
+void sema_set_module(Sema *s, AstModule *m);
+/* module.c: pass 1q (sema.h "M6 PASSES"): qualified names of every module. */
+void sema_qualify_program(Sema *s);
+/* module.c: E0603 when `name` (a value declared in the current module:
+ * `what` = "a function", "a local variable", ...) is one of the file's
+ * module qualifiers. true when reported. */
+bool sema_report_qualifier_clash(Sema *s, const Ident *name, const char *what);
+/* check_decl.c: the SYM_TYPE the TYPEX_NAME te names when it appears in
+ * module m (a qualified `q.T`: te->sym from pass 1q), or NULL (a builtin
+ * name, unknown, an error). */
+Symbol *sema_type_name_sym(const Sema *s, const AstModule *m, const TypeExpr *te);
+/* resolve.c (pass 1e): extern signatures and variables, the C-signature
+ * rules of externs and @export functions, E0614 / E0623 (sema.h "M6
+ * TYPING RULES"). */
+void sema_check_ffi(Sema *s);
+/* resolve.c: the FuncSig / type of one extern (graph node or pass 1e). */
+void sema_build_extern(Sema *s, Decl *d);
+/* check_expr.c: is a value of type t unchanged by C's default argument
+ * promotions (a type `@va_arg` may read, a last fixed parameter of a
+ * variadic definition may have)? *promoted (may be NULL) gets the type it
+ * promotes to otherwise (c_int or f64), NULL when it cannot be passed to
+ * `...` at all (str, slices, arrays, records). */
+bool sema_promotion_stable(const Sema *s, const Type *t, const Type **promoted);
+/* M6: the module of a declaration (Decl.module, else the current one). */
+static inline AstModule *sema_decl_module(const Sema *s, const Decl *d) {
+    return d && d->module ? d->module : s->m;
+}
 
 /* M5: a cached array length (sema_array_count of one TYPEX_ARRAY). */
 typedef struct ArrCount {
@@ -334,7 +423,7 @@ static inline bool sema_scalar_t(const Type *t) { return sema_value_t(t) || type
 Symbol *sema_lookup_type(const Sema *s, StrId name);
 /* The record / enum / typedef declaration of a SYM_TYPE. */
 static inline Decl *sema_type_decl(const Sema *s, const Symbol *sym) {
-    return sym && sym->kind == SYM_TYPE && sym->index < vec_len(s->m->types) ? s->m->types[sym->index] : NULL;
+    return sym && sym->kind == SYM_TYPE && sym->index < vec_len(s->p->types) ? s->p->types[sym->index] : NULL;
 }
 /* E0322 for a by-value use of the opaque record `t`: label at `at`, a note
  * at its declaration. `what` names the use ("a variable of type"). */
@@ -378,6 +467,12 @@ void sema_check_call_stmt(Sema *s, Stmt *st);
 bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym);
 /* The source text of a span ("?" when unavailable), for messages. */
 const char *sema_span_text(Sema *s, Span sp);
+/* M6 (check_expr.c): the spelling of t valid in the current module: records
+ * and enums of other modules with the qualifier this file imports them
+ * under (`p.Mood`, `*p.Pkt`, `fn(p.Pkt) i32`). *ok (may be NULL) is false
+ * when this file cannot name one of them (it does not import its module):
+ * the plain type_name is returned then, fit for prose, never a fix-it. */
+const char *sema_spell_type(Sema *s, const Type *t, bool *ok);
 /* M4: an array length (TypeExpr array.size): a constant expression of any
  * integer type (untyped: folded exactly at i64, or u64 when a literal needs
  * it); E0316 not constant, E0321 not an integer or <= 0. true with *out. */

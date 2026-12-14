@@ -1,0 +1,27 @@
+// Two imports of DIFFERENT modules with the same qualifier in one file:
+// E0602 at the second, with a fix-it adding AS (decision (c)); the std
+// module std/libc/math and a user module math collide the same way.
+COME WITH ME IF YOU WANT TO LIVE "a/util"
+COME WITH ME IF YOU WANT TO LIVE "b/util"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math"
+COME WITH ME IF YOU WANT TO LIVE "math"
+COME WITH ME IF YOU WANT TO LIVE "b/util" AS util2
+
+IT'S SHOWTIME
+TALK TO THE HAND util2.name()
+YOU HAVE BEEN TERMINATED
+// MODULE: a/util.arnoldc
+// LISTEN TO ME VERY CAREFULLY name() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "a"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: b/util.arnoldc
+// LISTEN TO ME VERY CAREFULLY name() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "b"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: math.arnoldc
+// ICE TO SEE YOU TAU: f64 YOU SET US UP 6.28
+// END-MODULE
+// EXPECT-ERROR E0602 @5
+// EXPECT-ERROR E0602 @7

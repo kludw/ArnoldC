@@ -1,7 +1,7 @@
 // An opaque record cannot be completed later in M5 (decision (c)): a full
 // definition with the same name is a duplicate top-level name (E0214, note
-// at the opaque line); every other I'M A FRIEND OF SARAH CONNOR form
-// (extern functions and variables) is M6: E0199.
+// at the opaque line). (Extern functions and variables, the other I'M A
+// FRIEND OF SARAH CONNOR forms, are M6: tests/lang/m6.)
 // FLAGS: --error-limit=0
 I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
 

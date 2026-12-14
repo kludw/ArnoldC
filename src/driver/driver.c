@@ -15,18 +15,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include "compiler.h"
 #include "driver/cc.h"
+#include "driver/loader.h"
 #include "driver/rtcache.h"
 #include "emit/emit.h"
 #include "front/ast.h"
 #include "front/lexer.h"
 #include "front/parse.h"
 #include "lir/lir.h"
+#include "sema/comptime.h"
 #include "sema/sema.h"
 #include "tools/declaim.h"
 #include "util/path.h"
@@ -121,11 +124,17 @@ const char *driver_output_path(Compiler *c, const char *input, const char *expli
 }
 
 bool driver_compile_to_c(Compiler *c, const SourceFile *src, StrBuf *c_out) {
+    /* one file, no imports followed (the loader is driver_run's path) */
     AstModule *m = parse_module(c, src);
+    AstProgram *prog;
     LProgram *p;
+    (void)comptime_apply(c, m, compiler_build_config(c));
     if (diag_has_errors(&c->diag)) return false;
-    if (!sema_check(c, m) || diag_has_errors(&c->diag)) return false;
-    p = lower_program(c, m);
+    prog = ast_program_single(&c->arena, m);
+    m->canon_path = src->path;
+    m->mangle_path = loader_natural_mangle_path(c, NULL, true, src->path);
+    if (!sema_check_program(c, prog) || diag_has_errors(&c->diag)) return false;
+    p = lower_program_ast(c, prog);
     if (diag_has_errors(&c->diag)) return false;
     if (!emit_c_program(c, p, c_out)) return false;
     return !diag_has_errors(&c->diag);
@@ -189,33 +198,234 @@ static bool check_output_path(Compiler *c, const char *out) {
     return false;
 }
 
-/* Build an executable at exe_path from C text; for --keep-c / ICE the .c
- * survives. *keep_temp is set when the temp dir must not be removed. */
-static bool build_executable(Compiler *c, const char *input, const StrBuf *csrc, const char *exe_path,
-                             const char *keep_c_path, bool *keep_temp) {
-    CcInfo cc;
-    const char *tmp, *rt, *c_path;
-    if (!cc_probe(c, &cc)) return false;
-    tmp = driver_temp_dir(c);
-    if (!tmp) return false;
-    rt = rtcache_runtime_object(c, &cc, tmp);
-    if (!rt) return false;
-    /* An environment warning promoted by -Werror (W0638): stop before cc, so
-     * no artifact is left behind (or run) under a failing status. */
-    if (diag_has_errors(&c->diag)) return false;
+/* M6: no output may be a source file of the program. The root was checked
+ * against before loading (driver_output_path & co.); since M6 every loaded
+ * module is a source too (decision (b)), so every output path that exists
+ * - -o (executable, object, dump), --emit-header, the --keep-c file - is
+ * compared by identity (device and inode) with every file module (std
+ * modules are embedded or under ARNOLDC_STD: never outputs). E0632 naming
+ * the module, with a note at the import that loaded it. */
+static bool outputs_spare_modules(Compiler *c, const AstProgram *prog, const char *const *outs, size_t nouts) {
+    struct stat *ost;
+    bool *have;
+    size_t i, k, live = 0;
+    bool ok = true;
+    if (!prog) return true;
+    ost = ARENA_NEW_ARRAY(&c->scratch, struct stat, nouts ? nouts : 1);
+    have = ARENA_NEW_ARRAY(&c->scratch, bool, nouts ? nouts : 1);
+    for (k = 0; k < nouts; k++) {
+        have[k] = outs[k] && *outs[k] && strcmp(outs[k], "-") != 0 && stat(outs[k], &ost[k]) == 0;
+        if (have[k]) live++;
+    }
+    if (!live) return true; /* an output that does not exist yet is no module */
+    for (i = 0; i < vec_len(prog->modules); i++) {
+        const AstModule *m = prog->modules[i];
+        struct stat ms;
+        if (m->is_std || m->is_root || !m->canon_path || stat(m->canon_path, &ms) != 0) continue;
+        for (k = 0; k < nouts; k++) {
+            Diagnostic *d;
+            if (!have[k] || ost[k].st_dev != ms.st_dev || ost[k].st_ino != ms.st_ino) continue;
+            d = diag_report(&c->diag, DIAG_E0632, span_none(),
+                            "output `%s` is the source of module `%s`; refusing to overwrite the source", outs[k],
+                            m->src && m->src->path ? m->src->path : m->canon_path);
+            if (m->imported_from)
+                diag_note(&c->diag, d, m->imported_from->import_.path_span, "the program imports it here");
+            diag_help(&c->diag, d, "pick another output path");
+            ok = false;
+            have[k] = false; /* one error per output */
+        }
+    }
+    return ok;
+}
+
+/* M6: the externs of a program for link-error translation (cc.h
+ * CcExternSym): one entry per extern DECLARATION (duplicates included, so
+ * E0610 can name them all), with its own @link libraries. */
+static CcExternSym *program_externs(Compiler *c, const LProgram *p) {
+    CcExternSym *v = NULL;
+    size_t i;
+    if (p->ast) {
+        for (i = 0; i < vec_len(p->ast->externs); i++) {
+            const Decl *d = p->ast->externs[i];
+            CcExternSym e;
+            e.name = d->ext.c_name ? d->ext.c_name
+                                   : (d->kind == DECL_EXTERN_FUNC ? d->func.name.name : d->var.name.name);
+            e.span = span_is_none(d->ext.kw_span) ? d->span : d->ext.kw_span;
+            e.libs = (const char *const *)d->ffi.links;
+            vec_push(&c->arena, v, e);
+        }
+        return v;
+    }
+    for (i = 0; i < vec_len(p->funcs); i++) {
+        const LFunc *f = p->funcs[i];
+        CcExternSym e;
+        if (f->linkage != LLINK_EXTERN) continue;
+        e.name = f->c_name;
+        e.span = f->span;
+        e.libs = (const char *const *)f->links;
+        vec_push(&c->arena, v, e);
+    }
+    for (i = 0; i < vec_len(p->globals); i++) {
+        const LGlobal *g = &p->globals[i];
+        CcExternSym e;
+        if (g->linkage != LLINK_EXTERN) continue;
+        e.name = g->c_name;
+        e.span = g->span;
+        e.libs = NULL;
+        vec_push(&c->arena, v, e);
+    }
+    return v;
+}
+
+/* M6: -l libraries of the command line, then the program's @link ones,
+ * deduplicated, first-seen order (cc.h LinkPlan). */
+static const char **plan_libs(Compiler *c, const LProgram *p) {
+    const char **v = NULL;
+    size_t i, k;
+    for (i = 0; i < c->opts.nlink_libs + vec_len(p->link_libs); i++) {
+        const char *lib = i < c->opts.nlink_libs ? c->opts.link_libs[i] : p->link_libs[i - c->opts.nlink_libs];
+        bool seen = false;
+        if (!lib || !*lib) continue;
+        for (k = 0; k < vec_len(v); k++)
+            if (strcmp(v[k], lib) == 0) seen = true;
+        if (!seen) vec_push(&c->arena, v, lib);
+    }
+    return v;
+}
+
+/* Write the generated C (to keep_c_path, or into the temp dir). NULL after
+ * an error. */
+static const char *write_c_file(Compiler *c, const char *input, const StrBuf *csrc, const char *keep_c_path) {
+    const char *c_path;
     if (keep_c_path) {
         c_path = keep_c_path;
     } else {
-        const char *pdir = program_dir(c, tmp);
-        if (!pdir) return false;
+        const char *tmp = driver_temp_dir(c), *pdir;
+        if (!tmp || !(pdir = program_dir(c, tmp))) return NULL;
         c_path = path_join(&c->arena, pdir, arena_printf(&c->scratch, "%s.c", program_stem(c, input)));
     }
     if (!write_file(c_path, csrc->data ? csrc->data : "", csrc->len)) {
         diag_report(&c->diag, DIAG_E0631, span_none(), "cannot write `%s`: %s", c_path, strerror(errno));
+        return NULL;
+    }
+    return c_path;
+}
+
+/* Build an executable at exe_path from C text; for --keep-c / ICE the .c
+ * survives. *keep_temp is set when the temp dir must not be removed. M6:
+ * the C is compiled to an object first (a rejection is the E0699 ICE),
+ * then linked with -L / -l / @link libraries and libarnold_rt.a (a link
+ * failure is E0610 / E0611, the user's). */
+static bool build_executable(Compiler *c, const char *input, const LProgram *p, const StrBuf *csrc,
+                             const char *exe_path, const char *keep_c_path, bool user_exe, bool *keep_temp) {
+    CcInfo cc;
+    const char *tmp, *rt, *c_path, *obj, *pdir;
+    LinkPlan plan;
+    CcExternSym *ext;
+    size_t i;
+    bool apple_debug;
+    if (!cc_probe(c, &cc)) return false;
+    tmp = driver_temp_dir(c);
+    if (!tmp) return false;
+    rt = rtcache_runtime_archive(c, &cc, tmp);
+    if (!rt) return false;
+    /* An environment warning promoted by -Werror (W0638): stop before cc, so
+     * no artifact is left behind (or run) under a failing status. */
+    if (diag_has_errors(&c->diag)) return false;
+    if (!(c_path = write_c_file(c, input, csrc, keep_c_path))) return false;
+    if (!(pdir = program_dir(c, tmp))) return false;
+    obj = path_join(&c->arena, pdir, arena_printf(&c->scratch, "%s.o", program_stem(c, input)));
+    if (!cc_compile_object(c, &cc, c_path, obj)) {
+        if (!keep_c_path) *keep_temp = true; /* §7: the .c is always kept when cc fails */
         return false;
     }
-    if (!cc_compile_and_link(c, &cc, c_path, rt, exe_path)) {
-        if (!keep_c_path) *keep_temp = true; /* §7: the .c is always kept when cc fails */
+    memset(&plan, 0, sizeof plan);
+    vec_push(&c->arena, plan.inputs, obj);
+    for (i = 0; i < c->opts.nlib_dirs; i++) vec_push(&c->arena, plan.lib_dirs, c->opts.lib_dirs[i]);
+    plan.libs = plan_libs(c, p);
+    plan.runtime = rt;
+    plan.need_libm = true;
+    /* -g on Apple: the executable's debug map points into the temp dir
+     * (relative to it, timestamps 0: deterministic), and the DWARF is
+     * collected into OUT.dSYM below while the object still exists */
+    apple_debug = c->opts.debug_info && cc_targets_apple(&cc);
+    plan.oso_prefix = apple_debug ? tmp : NULL;
+    ext = program_externs(c, p);
+    if (!cc_link(c, &cc, &plan, exe_path, ext, vec_len(ext))) return false;
+    if (apple_debug && user_exe) {
+        const char *dsym = arena_printf(&c->arena, "%s.dSYM", exe_path);
+        bool missing = false;
+        const char *why = cc_make_dsym(c, &cc, exe_path, dsym, tmp, &missing);
+        if (why) {
+            Diagnostic *d = diag_report(&c->diag, DIAG_W0628, span_none(),
+                                        "no debug symbols for `%s`: %s", exe_path, why);
+            diag_note(&c->diag, d, span_none(),
+                      "on macOS the debug info of an executable lives in `%s`, which dsymutil writes from the "
+                      "program's temporary object", dsym);
+            if (missing)
+                diag_help(&c->diag, d, "install the command line tools (`xcode-select --install`), which provide "
+                                       "dsymutil");
+            else
+                diag_help(&c->diag, d, "dsymutil was found but failed: repair or replace it (arnoldc uses the one "
+                                       "next to the C compiler, else the one in PATH), or build without `-g`; "
+                                       "`-Wno-debug-symbols` silences this");
+            if (diag_has_errors(&c->diag)) { /* -Werror: no artifact under a failing status */
+                unlink(exe_path);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* M6 -c: compile the generated C to an object at obj_path (no link). */
+static bool build_object(Compiler *c, const char *input, const StrBuf *csrc, const char *obj_path,
+                         const char *keep_c_path, bool *keep_temp) {
+    CcInfo cc;
+    const char *c_path;
+    if (!cc_probe(c, &cc)) return false;
+    if (!(c_path = write_c_file(c, input, csrc, keep_c_path))) return false;
+    if (!cc_compile_object(c, &cc, c_path, obj_path)) {
+        if (!keep_c_path) *keep_temp = true;
+        return false;
+    }
+    return true;
+}
+
+/* M6 -c: the default object path, the input's stem + ".o" next to it
+ * ("<input>.o" for an input without .arnoldc); never the input itself. */
+static const char *object_output_path(Compiler *c, const char *input, const char *explicit_out) {
+    const char *out;
+    if (explicit_out) return driver_output_path(c, input, explicit_out);
+    out = path_has_extension(input, ".arnoldc") ? arena_printf(&c->arena, "%s.o", path_strip_extension(&c->arena, input))
+                                                : arena_printf(&c->arena, "%s.o", input);
+    if (names_same_file(c, out, input)) {
+        Diagnostic *d = diag_report(&c->diag, DIAG_E0632, span_none(),
+                                    "derived output `%s` names the input file; refusing to overwrite the source", out);
+        diag_help(&c->diag, d, "pick an output name with `-o`");
+        return NULL;
+    }
+    return out;
+}
+
+/* M6 --emit-header=FILE. */
+static bool write_header(Compiler *c, const LProgram *p) {
+    StrBuf hb;
+    const char *path = c->opts.emit_header_path;
+    if (!path) return true;
+    if (!*path) {
+        diag_report(&c->diag, DIAG_E0631, span_none(), "the --emit-header path is empty");
+        return false;
+    }
+    if (c->opts.input_path && names_same_file(c, path, c->opts.input_path)) {
+        diag_report(&c->diag, DIAG_E0632, span_none(),
+                    "--emit-header `%s` names the input file; refusing to overwrite the source", path);
+        return false;
+    }
+    strbuf_init(&hb, &c->arena);
+    if (!emit_header(c, p, path, &hb) || diag_has_errors(&c->diag)) return false;
+    if (!write_file(path, hb.data ? hb.data : "", hb.len)) {
+        diag_report(&c->diag, DIAG_E0631, span_none(), "cannot write `%s`: %s", path, strerror(errno));
         return false;
     }
     return true;
@@ -231,6 +441,129 @@ static const char *keep_c_path_for(Compiler *c, const char *input, const char *o
         return NULL;
     }
     return p;
+}
+
+/* OUT.dSYM: what -g writes next to an executable on macOS (cc.h
+ * cc_make_dsym; the host is the target in M6), NULL elsewhere or without
+ * -g / an executable. */
+static const char *dsym_path(Compiler *c, const char *exe) {
+#if defined(__APPLE__)
+    if (exe && c->opts.debug_info && !c->opts.compile_only && c->opts.emit == EMIT_EXE)
+        return arena_printf(&c->arena, "%s.dSYM", exe);
+#else
+    (void)c;
+    (void)exe;
+#endif
+    return NULL;
+}
+
+/* What identifies the file an output path will be: the realpath of an
+ * existing file (symlinks and `..` resolved), else the realpath of its
+ * directory plus the name (a dangling symlink: of its target), else the
+ * lexically normalised absolute path. */
+static const char *output_identity(Compiler *c, const char *p) {
+    const char *r = path_realpath(&c->scratch, p);
+    const char *base;
+    struct stat st;
+    int hops;
+    if (r) return r;
+    /* a dangling symlink: writing it creates its target */
+    for (hops = 0; hops < 40 && lstat(p, &st) == 0 && S_ISLNK(st.st_mode); hops++) {
+        char buf[4096];
+        ssize_t n = readlink(p, buf, sizeof buf - 1);
+        if (n <= 0) break;
+        buf[n] = '\0';
+        p = buf[0] == '/' ? arena_strdup(&c->scratch, buf) : path_join(&c->scratch, path_dirname(&c->scratch, p), buf);
+    }
+    base = path_basename(p);
+    if (*base && strcmp(base, ".") != 0 && strcmp(base, "..") != 0) {
+        const char *d = path_realpath(&c->scratch, path_dirname(&c->scratch, p));
+        if (d) return path_join(&c->scratch, d, base);
+    }
+    if (p[0] != '/') {
+        const char *cwd = path_realpath(&c->scratch, ".");
+        if (cwd) return path_normalize(&c->scratch, path_join(&c->scratch, cwd, p));
+    }
+    return path_normalize(&c->scratch, p);
+}
+
+/* Do two output identities (output_identity: an existing directory's
+ * realpath plus a name) name one file that does not exist yet on a volume
+ * that ignores case (macOS APFS / HFS+ by default: `-o out.o
+ * --emit-header=OUT.O`)? Same directory (by identity), names equal but for
+ * ASCII case, and pathconf says the directory is case-insensitive. Only
+ * where _PC_CASE_SENSITIVE exists (Darwin); elsewhere names are compared
+ * exactly (an existing file is caught by device + inode anyway). */
+static bool same_name_ignoring_case(Compiler *c, const char *a, const char *b) {
+#if defined(_PC_CASE_SENSITIVE)
+    const char *da = path_dirname(&c->scratch, a), *db = path_dirname(&c->scratch, b);
+    if (strcasecmp(path_basename(a), path_basename(b)) != 0) return false;
+    if (strcmp(da, db) != 0 && !path_same_file(da, db)) return false;
+    return pathconf(da, _PC_CASE_SENSITIVE) == 0;
+#else
+    (void)c;
+    (void)a;
+    (void)b;
+    return false;
+#endif
+}
+
+/* M6: no two outputs of one run may name the same file (E0637: -o x.h
+ * --emit-header=x.h, -o p --keep-c --emit-header=p.c, ...), compared by
+ * identity (output_identity, device + inode when both exist, and names
+ * that differ only in case on a case-insensitive volume); the
+ * .dSYM of -g on macOS must not name the input either (E0632). */
+static bool outputs_distinct(Compiler *c, const char *input, const char *dump_out, const char *out,
+                             const char *keep) {
+    const Options *o = &c->opts;
+    const char *path[5], *what[5], *id[5];
+    size_t n = 0, i, k;
+    const char *dsym = dsym_path(c, out);
+    bool ok = true;
+    if (dump_out) {
+        path[n] = dump_out;
+        what[n++] = arena_printf(&c->scratch, "the --emit=%s output (-o)",
+                                 o->emit == EMIT_TOKENS ? "tokens" : o->emit == EMIT_AST ? "ast"
+                                                                   : o->emit == EMIT_LIR ? "lir" : "c");
+    }
+    if (out) {
+        path[n] = out;
+        what[n++] = o->compile_only ? (o->output_path ? "the object (-o)" : "the object (default name)")
+                                    : (o->output_path ? "the executable (-o)" : "the executable (default name)");
+    }
+    if (o->emit_header_path) {
+        path[n] = o->emit_header_path;
+        what[n++] = "the header (--emit-header)";
+    }
+    if (keep) {
+        path[n] = keep;
+        what[n++] = "the generated C (--keep-c)";
+    }
+    if (dsym) {
+        if (names_same_file(c, dsym, input)) {
+            Diagnostic *d = diag_report(&c->diag, DIAG_E0632, span_none(),
+                                        "-g would write the debug symbols `%s`, which is the input file; refusing "
+                                        "to overwrite the source", dsym);
+            diag_help(&c->diag, d, "pick a different name with `-o`");
+            return false;
+        }
+        path[n] = dsym;
+        what[n++] = "the debug symbols (-g)";
+    }
+    for (i = 0; i < n; i++) id[i] = output_identity(c, path[i]);
+    for (i = 0; i < n; i++)
+        for (k = i + 1; k < n; k++) {
+            Diagnostic *d;
+            if (strcmp(id[i], id[k]) != 0 && !path_same_file(path[i], path[k]) &&
+                !same_name_ignoring_case(c, id[i], id[k]))
+                continue;
+            d = diag_report(&c->diag, DIAG_E0637, span_none(), "%s `%s` and %s `%s` are the same file", what[i],
+                            path[i], what[k], path[k]);
+            diag_note(&c->diag, d, span_none(), "one would overwrite the other");
+            diag_help(&c->diag, d, "give each output its own path");
+            ok = false;
+        }
+    return ok;
 }
 
 static int run_program(Compiler *c, const char *exe) {
@@ -270,10 +603,14 @@ static int compile_file(Compiler *c, bool *keep_temp) {
     const char *out = NULL;
     const char *dump_out = NULL;
     const SourceFile *src;
-    AstModule *m;
+    AstProgram *prog;
     LProgram *p;
     StrBuf sb;
     int err = 0;
+    /* M6: --emit-header alone (a build without -o, -c or --emit; main.c
+     * sets Options.header_only) writes only the header */
+    bool header_only = o->header_only;
+    const char *keep = NULL;
 
     if (!input) {
         Diagnostic *d = diag_report(&c->diag, DIAG_E0637, span_none(), "no input file");
@@ -286,32 +623,52 @@ static int compile_file(Compiler *c, bool *keep_temp) {
         if (o->output_path && strcmp(o->output_path, "-") != 0 &&
             !(dump_out = driver_output_path(c, input, o->output_path)))
             return 1;
-    } else if (o->command == CMD_BUILD) {
+    } else if (o->command == CMD_BUILD && o->compile_only) {
+        out = object_output_path(c, input, o->output_path); /* M6 -c */
+        if (!out || !check_output_path(c, out)) return 1;
+    } else if (o->command == CMD_BUILD && !header_only) {
         out = driver_output_path(c, input, o->output_path);
         if (!out || !check_output_path(c, out)) return 1;
+    } else if (o->command == CMD_RUN && o->output_path) {
+        if (!(out = driver_output_path(c, input, o->output_path)) || !check_output_path(c, out)) return 1;
     }
-
-    src = source_load(&c->sources, input, &err);
-    if (!src) {
-        diag_report(&c->diag, DIAG_E0630, span_none(), "cannot read `%s`: %s", input, strerror(err));
-        return 1;
+    if (o->keep_c && o->emit == EMIT_EXE && (o->command == CMD_BUILD || o->command == CMD_RUN) && !header_only) {
+        /* `run` without -o keeps the C next to the derived name */
+        const char *derived = out ? out : driver_output_path(c, input, NULL);
+        if (!derived || !(keep = keep_c_path_for(c, input, derived))) return 1;
     }
+    if (!outputs_distinct(c, input, dump_out, out, keep)) return 1;
 
     strbuf_init(&sb, &c->arena);
-    if (o->emit == EMIT_TOKENS) {
-        lex_dump_tokens(c, src, &sb);
+    if (o->emit == EMIT_TOKENS || o->emit == EMIT_AST) {
+        /* the ROOT file only, imports are not loaded (driver/loader.h) */
+        src = source_load(&c->sources, input, &err);
+        if (!src) {
+            diag_report(&c->diag, DIAG_E0630, span_none(), "cannot read `%s`: %s", input, strerror(err));
+            return 1;
+        }
+        if (o->emit == EMIT_TOKENS) lex_dump_tokens(c, src, &sb);
+        else ast_dump(parse_module(c, src), &sb);
         if (!write_dump(c, dump_out, &sb)) return 1;
         return diag_has_errors(&c->diag) ? 1 : 0;
     }
-    m = parse_module(c, src);
-    if (o->emit == EMIT_AST) {
-        ast_dump(m, &sb);
-        if (!write_dump(c, dump_out, &sb)) return 1;
-        return diag_has_errors(&c->diag) ? 1 : 0;
+    /* M6: the whole program (loader: parse + comptime per module, imports
+     * followed), then sema, lowering and emission of one TU */
+    prog = loader_load_program(c, input);
+    if (!prog || diag_has_errors(&c->diag)) return 1;
+    {
+        /* M6: the outputs, against every imported module's source */
+        const char *outs[5];
+        size_t n = 0;
+        outs[n++] = dump_out;
+        outs[n++] = out;
+        outs[n++] = o->emit_header_path;
+        outs[n++] = keep;
+        outs[n++] = dsym_path(c, out);
+        if (!outputs_spare_modules(c, prog, outs, n)) return 1;
     }
-    if (diag_has_errors(&c->diag)) return 1;
-    if (!sema_check(c, m) || diag_has_errors(&c->diag)) return 1;
-    p = lower_program(c, m);
+    if (!sema_check_program(c, prog) || diag_has_errors(&c->diag)) return 1;
+    p = lower_program_ast(c, prog);
     if (o->emit == EMIT_LIR) {
         lir_dump(p, &sb);
         if (!write_dump(c, dump_out, &sb)) return 1;
@@ -320,31 +677,26 @@ static int compile_file(Compiler *c, bool *keep_temp) {
     if (diag_has_errors(&c->diag)) return 1;
     if (o->command == CMD_CHECK) return 0;
     if (!emit_c_program(c, p, &sb) || diag_has_errors(&c->diag)) return 1;
+    if (!write_header(c, p)) return 1;
     if (o->emit == EMIT_C) return write_dump(c, dump_out, &sb) ? 0 : 1;
+    if (header_only) return 0;
 
     if (o->command == CMD_BUILD) {
-        const char *keep = NULL;
-        if (o->keep_c && !(keep = keep_c_path_for(c, input, out))) return 1;
-        return build_executable(c, input, &sb, out, keep, keep_temp) ? 0 : 1;
+        if (o->compile_only) return build_object(c, input, &sb, out, keep, keep_temp) ? 0 : 1;
+        return build_executable(c, input, p, &sb, out, keep, true, keep_temp) ? 0 : 1;
     }
 
     /* CMD_RUN: build into the temp dir (or -o), then run. */
     {
         const char *tmp = driver_temp_dir(c);
-        const char *exe, *keep = NULL;
+        const char *exe = out;
         if (!tmp) return 1;
-        if (o->output_path) {
-            if (!(exe = driver_output_path(c, input, o->output_path)) || !check_output_path(c, exe)) return 1;
-        } else {
+        if (!exe) {
             const char *pdir = program_dir(c, tmp);
             if (!pdir) return 1;
             exe = path_join(&c->arena, pdir, program_stem(c, input));
         }
-        if (o->keep_c) {
-            const char *derived = o->output_path ? exe : driver_output_path(c, input, NULL);
-            if (!derived || !(keep = keep_c_path_for(c, input, derived))) return 1;
-        }
-        if (!build_executable(c, input, &sb, exe, keep, keep_temp)) return 1;
+        if (!build_executable(c, input, p, &sb, exe, keep, out != NULL, keep_temp)) return 1;
         return run_program(c, exe);
     }
 }
@@ -355,7 +707,7 @@ static int print_runtime(Compiler *c, bool *keep_temp) {
     if (!cc_probe(c, &cc)) return 1;
     tmp = driver_temp_dir(c);
     if (!tmp) return 1;
-    rt = rtcache_runtime_object(c, &cc, tmp);
+    rt = rtcache_runtime_archive(c, &cc, tmp); /* M6: libarnold_rt.a */
     if (!rt) return 1;
     /* A runtime built in the temp dir (no cache) must outlive this process. */
     if (strncmp(rt, tmp, strlen(tmp)) == 0) *keep_temp = true;

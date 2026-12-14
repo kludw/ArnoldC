@@ -1,0 +1,20 @@
+// Paths are bytes: directories with spaces and non-ASCII names, and a
+// module found through a -I directory with a space in it.
+// FLAGS: -I "$SRC/an include dir"
+COME WITH ME IF YOU WANT TO LIVE "dir with spaces/zürich mod" AS z
+COME WITH ME IF YOU WANT TO LIVE "found"
+
+IT'S SHOWTIME
+TALK TO THE HAND z.hello(), " ", found.hello()
+YOU HAVE BEEN TERMINATED
+// MODULE: dir with spaces/zürich mod.arnoldc
+// LISTEN TO ME VERY CAREFULLY hello() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "grüezi"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: an include dir/found.arnoldc
+// LISTEN TO ME VERY CAREFULLY hello() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "found"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT: grüezi found

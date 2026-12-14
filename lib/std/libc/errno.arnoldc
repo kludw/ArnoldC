@@ -1,0 +1,80 @@
+// std/libc/errno - C's errno (ArnoldC 2, M6). `errno` is a macro in C (a
+// per-thread location), so it is reached through the runtime shims
+// ar_errno_get / ar_errno_set (arnold_rt_api.h, API 6):
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+//   DO IT NOW errno.set(0)
+//   HEY CHRISTMAS TREE f YOU SET US UP stdio.fopen("/no/such/file", "r")
+//   BECAUSE I'M GOING TO SAY PLEASE errno.get() == errno.ENOENT ...
+//
+// The error numbers differ between the C libraries, so the constants are
+// chosen per @os with a compile-time if (values from macOS's <sys/errno.h>
+// and Linux's <asm-generic/errno*.h>, the same on arm64 and x86-64; `make
+// test-headers` compares every one with the host's <errno.h>).
+
+I'M A FRIEND OF SARAH CONNOR ar_errno_get() GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR ar_errno_set(value: c_int)
+
+LISTEN TO ME VERY CAREFULLY get() GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK ar_errno_get()
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY set(value: c_int)
+    DO IT NOW ar_errno_set(value)
+HASTA LA VISTA, BABY
+
+// the same number on every supported C library
+ICE TO SEE YOU EPERM: c_int YOU SET US UP 1
+ICE TO SEE YOU ENOENT: c_int YOU SET US UP 2
+ICE TO SEE YOU ESRCH: c_int YOU SET US UP 3
+ICE TO SEE YOU EINTR: c_int YOU SET US UP 4
+ICE TO SEE YOU EIO: c_int YOU SET US UP 5
+ICE TO SEE YOU EBADF: c_int YOU SET US UP 9
+ICE TO SEE YOU ECHILD: c_int YOU SET US UP 10
+ICE TO SEE YOU ENOMEM: c_int YOU SET US UP 12
+ICE TO SEE YOU EACCES: c_int YOU SET US UP 13
+ICE TO SEE YOU EFAULT: c_int YOU SET US UP 14
+ICE TO SEE YOU EBUSY: c_int YOU SET US UP 16
+ICE TO SEE YOU EEXIST: c_int YOU SET US UP 17
+ICE TO SEE YOU EXDEV: c_int YOU SET US UP 18
+ICE TO SEE YOU ENOTDIR: c_int YOU SET US UP 20
+ICE TO SEE YOU EISDIR: c_int YOU SET US UP 21
+ICE TO SEE YOU EINVAL: c_int YOU SET US UP 22
+ICE TO SEE YOU ENFILE: c_int YOU SET US UP 23
+ICE TO SEE YOU EMFILE: c_int YOU SET US UP 24
+ICE TO SEE YOU ENOTTY: c_int YOU SET US UP 25
+ICE TO SEE YOU EFBIG: c_int YOU SET US UP 27
+ICE TO SEE YOU ENOSPC: c_int YOU SET US UP 28
+ICE TO SEE YOU ESPIPE: c_int YOU SET US UP 29
+ICE TO SEE YOU EROFS: c_int YOU SET US UP 30
+ICE TO SEE YOU EPIPE: c_int YOU SET US UP 32
+ICE TO SEE YOU EDOM: c_int YOU SET US UP 33
+ICE TO SEE YOU ERANGE: c_int YOU SET US UP 34
+
+// numbers that differ between macOS and glibc
+BECAUSE I'M GOING TO SAY PLEASE @os YOU ARE NOT YOU YOU ARE ME "macos"
+    ICE TO SEE YOU EDEADLK: c_int YOU SET US UP 11
+    ICE TO SEE YOU EAGAIN: c_int YOU SET US UP 35
+    ICE TO SEE YOU EWOULDBLOCK: c_int YOU SET US UP 35
+    ICE TO SEE YOU EINPROGRESS: c_int YOU SET US UP 36
+    ICE TO SEE YOU ETIMEDOUT: c_int YOU SET US UP 60
+    ICE TO SEE YOU ELOOP: c_int YOU SET US UP 62
+    ICE TO SEE YOU ENAMETOOLONG: c_int YOU SET US UP 63
+    ICE TO SEE YOU ENOTEMPTY: c_int YOU SET US UP 66
+    ICE TO SEE YOU ENOSYS: c_int YOU SET US UP 78
+    ICE TO SEE YOU EOVERFLOW: c_int YOU SET US UP 84
+    ICE TO SEE YOU EILSEQ: c_int YOU SET US UP 92
+BULLSHIT
+    ICE TO SEE YOU EDEADLK: c_int YOU SET US UP 35
+    ICE TO SEE YOU EAGAIN: c_int YOU SET US UP 11
+    ICE TO SEE YOU EWOULDBLOCK: c_int YOU SET US UP 11
+    ICE TO SEE YOU EINPROGRESS: c_int YOU SET US UP 115
+    ICE TO SEE YOU ETIMEDOUT: c_int YOU SET US UP 110
+    ICE TO SEE YOU ELOOP: c_int YOU SET US UP 40
+    ICE TO SEE YOU ENAMETOOLONG: c_int YOU SET US UP 36
+    ICE TO SEE YOU ENOTEMPTY: c_int YOU SET US UP 39
+    ICE TO SEE YOU ENOSYS: c_int YOU SET US UP 38
+    ICE TO SEE YOU EOVERFLOW: c_int YOU SET US UP 75
+    ICE TO SEE YOU EILSEQ: c_int YOU SET US UP 84
+YOU HAVE NO RESPECT FOR LOGIC

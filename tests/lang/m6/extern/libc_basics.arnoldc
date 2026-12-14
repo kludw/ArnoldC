@@ -1,0 +1,49 @@
+// Extern functions and variables (§4.10, decision (e)): C library
+// functions called with c_* types, a string literal passed as *const
+// c_char (NUL-terminated), an extern with no parameters and one returning
+// nothing, a libc variable, and a record returned BY VALUE from C (div_t).
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR atoi(s: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR abs(n: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR labs(n: c_long) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR getchar() GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR putchar(ch: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fflush(stream: *void) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR srand(seed: c_uint)
+I'M A FRIEND OF SARAH CONNOR optind: c_int
+
+I'M A CYBERNETIC ORGANISM DivT
+    HEY CHRISTMAS TREE quot: c_int
+    HEY CHRISTMAS TREE rem: c_int
+LIVING TISSUE OVER A METAL ENDOSKELETON
+I'M A FRIEND OF SARAH CONNOR div(num: c_int, den: c_int) GIVE THESE PEOPLE AIR DivT
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n YOU SET US UP strlen("T-800")
+HEY CHRISTMAS TREE wide: u64 YOU SET US UP n
+TALK TO THE HAND "strlen ", n, " ", wide, " ", strlen("")
+TALK TO THE HAND "atoi ", atoi("1984") + 1, " abs ", abs(-7), " labs ", labs(-5000000000)
+HEY CHRISTMAS TREE ch YOU SET US UP getchar()
+TALK TO THE HAND "getchar ", ch, " ", getchar(), " ", getchar()
+DO IT NOW srand(42)
+TALK TO THE HAND "optind ", optind
+GET TO THE CHOPPER optind HERE IS MY INVITATION 3
+TALK TO THE HAND "optind ", optind
+HEY CHRISTMAS TREE q: DivT YOU SET US UP div(17, 5)
+TALK TO THE HAND "div ", q.quot, " ", q.rem
+WHISPER TO THE HAND "putchar: "
+DO IT NOW fflush(@PLAIN ZERO)
+DO IT NOW putchar(65)
+DO IT NOW putchar(10)
+YOU HAVE BEEN TERMINATED
+// STDIN-NO-EOL: AZ
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// strlen 5 5 0
+// atoi 1985 abs 7 labs 5000000000
+// getchar 65 90 -1
+// optind 1
+// optind 3
+// div 3 2
+// putchar: A
+// EXPECT-STDOUT-END

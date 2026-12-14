@@ -1,0 +1,33 @@
+// Names starting with `_` are private to their module (§4.9): the module
+// itself uses them freely; naming one through a qualifier is E0607 (with a
+// note at the declaration), for functions, globals, consts and types.
+COME WITH ME IF YOU WANT TO LIVE "vault"
+
+IT'S SHOWTIME
+TALK TO THE HAND vault.open()
+TALK TO THE HAND vault._code()
+TALK TO THE HAND vault._secret
+TALK TO THE HAND vault._KEY
+HEY CHRISTMAS TREE b: vault._Box
+YOU HAVE BEEN TERMINATED
+// MODULE: vault.arnoldc
+// ICE TO SEE YOU _KEY: i32 YOU SET US UP 1234
+// HEY CHRISTMAS TREE _secret: i32 YOU SET US UP 42
+//
+// I'M A CYBERNETIC ORGANISM _Box
+//     HEY CHRISTMAS TREE v: i32
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+//
+// LISTEN TO ME VERY CAREFULLY _code() GIVE THESE PEOPLE AIR i32
+//     HEY CHRISTMAS TREE b: _Box YOU SET US UP _Box{v: _KEY}
+//     I'LL BE BACK b.v
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY open() GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK _code() + _secret
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-ERROR E0607 @8
+// EXPECT-ERROR E0607 @9
+// EXPECT-ERROR E0607 @10
+// EXPECT-ERROR E0607 @11

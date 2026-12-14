@@ -70,6 +70,7 @@ const char *ltype_name(LType t) {
     case LT_PTR: return "ptr";
     case LT_AGG: return "agg"; /* M4: the dump prints sty where it matters */
     case LT_FN: return "fn";   /* M5 */
+    case LT_VA_LIST: return "va_list"; /* M6 */
     case LT_COUNT_: break;
     }
     return "?";
@@ -80,10 +81,22 @@ typedef struct LDumper {
     StrBuf *out;
 } LDumper;
 
+/* A function's name in the dump; M6: a function of a module other than the
+ * root is qualified by its mangling path ("net/proto::send"), externs and
+ * exports by nothing (their C name is the name). */
+static const char *func_display_name(const LDumper *d, const LFunc *f) {
+    const char *root = d->p->ast && d->p->ast->root && d->p->ast->root->mangle_path ? d->p->ast->root->mangle_path : "";
+    if (f->is_main) return "main";
+    if (f->linkage == LLINK_STATIC && f->module_path && *f->module_path && strcmp(f->module_path, root) != 0 && f->name)
+        return arena_printf(d->out->arena, "%s::%s", f->module_path, f->name);
+    return f->name ? f->name : "?";
+}
+
 /* M4: the name of a value's type: the sema type of a pointer / aggregate,
  * else the LType. */
 static const char *vt_name(LType t, const struct Type *sty) {
     if ((t == LT_PTR || t == LT_AGG || t == LT_FN) && sty) return type_name(sty);
+    if (sty && type_is_c_int(type_unqual(sty))) return type_name(type_unqual(sty)); /* M6: c_long */
     return ltype_name(t);
 }
 
@@ -277,7 +290,10 @@ static void dump_expr(LDumper *d, const LFunc *f, const LExpr *e) {
         break;
     }
     case LE_FUNC:
-        strbuf_printf(d->out, "(func @%s)", e->func.fn && e->func.fn->name ? e->func.fn->name : "?");
+        strbuf_printf(d->out, "(func @%s)", e->func.fn ? func_display_name(d, e->func.fn) : "?");
+        break;
+    case LE_VA_LIST: /* M6 */
+        strbuf_printf(d->out, "(va_list #%u)", (unsigned)e->va.slot);
         break;
     }
 }
@@ -303,10 +319,6 @@ static void comment_pos(LDumper *d, size_t line_start, Span s) {
     }
 }
 
-static const char *func_display_name(const LFunc *f) {
-    if (f->is_main) return "main";
-    return f->name ? f->name : "?";
-}
 
 static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
     size_t line_start = d->out->len;
@@ -350,7 +362,7 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
             dump_expr(d, f, s->call.callee_value);
             strbuf_push(d->out, ')');
         } else {
-            strbuf_puts(d->out, s->call.callee ? func_display_name(s->call.callee) : "?");
+            strbuf_puts(d->out, s->call.callee ? func_display_name(d, s->call.callee) : "?");
         }
         strbuf_push(d->out, '(');
         for (i = 0; i < vec_len(s->call.args); i++) {
@@ -456,6 +468,17 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
         strbuf_puts(d->out, s->print_bytes.stream == LPRINT_STDERR ? "print_bytes stderr " : "print_bytes ");
         dump_expr(d, f, s->print_bytes.value);
         break;
+    /* M6 (lir.h "DUMP"; P3 may refine the text) */
+    case LS_VA_START: strbuf_puts(d->out, "va_start"); break;
+    case LS_VA_END: strbuf_puts(d->out, "va_end"); break;
+    case LS_VA_ARG:
+        strbuf_printf(d->out, "set %%t%u = va_arg %s", (unsigned)s->va.dst,
+                      s->va.dst < vec_len(f->temp_types)
+                          ? vt_name(f->temp_types[s->va.dst], s->va.dst < vec_len(f->temp_stys) ? f->temp_stys[s->va.dst] : NULL)
+                          : "?");
+        break;
+    case LS_VA_COPY: strbuf_printf(d->out, "va_copy #%u", (unsigned)s->va.slot); break;
+    case LS_VA_END_COPY: strbuf_printf(d->out, "va_end #%u", (unsigned)s->va.slot); break;
     }
     comment_pos(d, line_start, s->span);
     strbuf_push(d->out, '\n');
@@ -464,13 +487,31 @@ static void dump_stmt(LDumper *d, const LFunc *f, const LStmt *s) {
 static void dump_func(LDumper *d, const LFunc *f) {
     size_t line_start = d->out->len;
     size_t i;
-    strbuf_printf(d->out, "func %s(", func_display_name(f));
+    if (f->linkage == LLINK_EXTERN) {
+        /* M6: `extern func printf(*const c_char, ...) c_int` (no body) */
+        uint32_t k;
+        strbuf_printf(d->out, "extern func %s(", func_display_name(d, f));
+        for (k = 0; f->sig && k < f->sig->nparams; k++) {
+            if (k) strbuf_puts(d->out, ", ");
+            strbuf_puts(d->out, type_name(f->sig->params[k]));
+        }
+        if (f->variadic) strbuf_puts(d->out, f->sig && f->sig->nparams ? ", ..." : "...");
+        strbuf_printf(d->out, ") %s", f->sig && f->sig->ret ? type_name(f->sig->ret) : "void");
+        for (k = 0; k < vec_len(f->links); k++) strbuf_printf(d->out, " link \"%s\"", f->links[k]);
+        comment_pos(d, line_start, f->span);
+        strbuf_push(d->out, '\n');
+        return;
+    }
+    strbuf_printf(d->out, "%sfunc %s(", f->linkage == LLINK_EXPORT ? "export " : "", func_display_name(d, f));
     for (i = 0; i < f->nparams && i < vec_len(f->locals); i++) {
         if (i) strbuf_puts(d->out, ", ");
         strbuf_printf(d->out, "%s ", vt_name(f->locals[i].type, f->locals[i].sty));
         dump_local_name(d, f, (LLocalId)i);
     }
+    if (f->variadic) strbuf_puts(d->out, f->nparams ? ", ..." : "..."); /* M6 */
     strbuf_printf(d->out, ") %s", vt_name(f->ret, f->ret_sty));
+    if (f->linkage == LLINK_EXPORT && f->c_name && f->name && strcmp(f->c_name, f->name) != 0)
+        strbuf_printf(d->out, " as \"%s\"", f->c_name);
     comment_pos(d, line_start, f->span);
     strbuf_push(d->out, '\n');
     for (i = f->nparams; i < vec_len(f->locals); i++) {
@@ -492,8 +533,10 @@ static void dump_globals(LDumper *d) {
     for (i = 0; i < vec_len(d->p->globals); i++) {
         const LGlobal *g = &d->p->globals[i];
         size_t line_start = d->out->len;
-        strbuf_printf(d->out, "%s %s%s @%s", g->is_const ? "const" : "global",
-                      (g->quals & TQ_VOLATILE) ? "volatile " : "", vt_name(g->type, g->sty), g->name ? g->name : "?");
+        strbuf_printf(d->out, "%s%s %s%s%s @%s", g->linkage == LLINK_EXTERN ? "extern " : "",
+                      g->is_const ? "const" : "global", (g->quals & TQ_VOLATILE) ? "volatile " : "",
+                      (g->linkage == LLINK_EXTERN && (g->quals & TQ_CONST)) ? "const " : "", vt_name(g->type, g->sty),
+                      g->name ? g->name : "?");
         if (g->init) {
             strbuf_puts(d->out, " = ");
             dump_expr(d, NULL, g->init);
@@ -516,7 +559,7 @@ void lir_dump(const LProgram *p, StrBuf *out) {
     }
     /* program-level annotations (only when present, so ordinary dumps are
      * unchanged): the 1.x entry method and the --std=t1 load failure */
-    if (p->legacy_entry) strbuf_printf(out, "\nentry %s\n", func_display_name(p->legacy_entry));
+    if (p->legacy_entry) strbuf_printf(out, "\nentry %s\n", func_display_name(&d, p->legacy_entry));
     if (p->load_failure) {
         strbuf_puts(out, "\nload-failure \"");
         strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_SHOW);

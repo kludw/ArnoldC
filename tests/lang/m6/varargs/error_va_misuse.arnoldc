@@ -1,0 +1,42 @@
+// The variadic intrinsics outside a variadic function are E0619;
+// c_va_list is opaque (E0621): no locals, globals, fields, results or
+// ArnoldC parameters of that type, and @va_rest() only directly as an
+// argument whose parameter is c_va_list (not stored, returned, compared,
+// printed, passed to `...` or to an ArnoldC function).
+I'M A FRIEND OF SARAH CONNOR vprintf(fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+
+HEY CHRISTMAS TREE saved: c_va_list
+
+I'M A CYBERNETIC ORGANISM Holder
+    HEY CHRISTMAS TREE ap: c_va_list
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY take(ap: c_va_list)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY plain(x: c_int) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE a: c_int YOU SET US UP @va_arg(c_int)
+    DO IT NOW vprintf("x", @va_rest())
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY v(fmt: *const c_char, ...)
+    HEY CHRISTMAS TREE copy YOU SET US UP @va_rest()
+    DO IT NOW printf(fmt, @va_rest())
+    TALK TO THE HAND @va_rest()
+    DO IT NOW vprintf(fmt, @va_rest())
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW v("x")
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0621 @9
+// EXPECT-ERROR E0621 @12
+// EXPECT-ERROR E0621 @15
+// EXPECT-ERROR E0619 @19
+// EXPECT-ERROR E0619 @20
+// EXPECT-ERROR E0621 @25
+// EXPECT-ERROR E0621 @26
+// EXPECT-ERROR E0621 @27
+// FLAGS: --error-limit=0

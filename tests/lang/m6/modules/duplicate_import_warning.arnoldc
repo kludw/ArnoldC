@@ -1,0 +1,19 @@
+// The same module imported twice with the same qualifier is redundant:
+// warning W0613, not E0602 (decision (c)); a self-import is W0612 and does
+// nothing.
+COME WITH ME IF YOU WANT TO LIVE "tools"
+COME WITH ME IF YOU WANT TO LIVE "./tools"
+
+IT'S SHOWTIME
+TALK TO THE HAND tools.twice(21)
+YOU HAVE BEEN TERMINATED
+// MODULE: tools.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "tools"
+// LISTEN TO ME VERY CAREFULLY twice(x: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK x * 2
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-WARNING W0613 @5
+// EXPECT-WARNING W0612 @tools.arnoldc:1
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 42

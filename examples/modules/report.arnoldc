@@ -1,0 +1,24 @@
+// NOT-A-TEST: a module of examples/modules/main.arnoldc
+// Printing, and the hunted counter that targets.add bumps (report and
+// targets import each other).
+COME WITH ME IF YOU WANT TO LIVE "targets"
+
+HEY CHRISTMAS TREE hunted: i32
+
+LISTEN TO ME VERY CAREFULLY count_hunted()
+    IT'S TURBO TIME hunted
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY print_all(list: []targets.Target)
+    TWO WEEKS i FROM 0 UNTIL list.len
+        HEY CHRISTMAS TREE t: targets.Target YOU SET US UP list[i]
+        TALK TO THE HAND "#", t.id, " ", t.name, " [", label(t.status), "]"
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY label(s: targets.Status) GIVE THESE PEOPLE AIR str
+    BECAUSE I'M GOING TO SAY PLEASE s == targets.Status.HUNTED
+        I'LL BE BACK "hunted"
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK "spared"
+HASTA LA VISTA, BABY

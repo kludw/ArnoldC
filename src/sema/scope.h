@@ -71,6 +71,25 @@
  *                                local of fn type is called with the
  *                                parenthesised form only).
  *
+ * M6 MODULES (sema/module.h). Every module has its OWN module scope
+ * (AstModule.scope: its globals, constants, types and extern variables)
+ * and its OWN function namespace (AstModule.funcs: its functions and extern
+ * functions). Unqualified names see only the file's own module plus the
+ * universe; `q.name` sees module q's top-level declarations (never its
+ * `_private` ones, E0607). Function bodies' scope chains end at THEIR
+ * module's scope. Kinds stay as in M5:
+ *   extern function   SYM_FUNC whose owner->kind is DECL_EXTERN_FUNC (sig
+ *                     set; callable, usable as a fn value; never lowered as
+ *                     a body)
+ *   extern variable   SYM_GLOBAL whose owner->kind is DECL_EXTERN_VAR (var =
+ *                     &owner->var; a place, never in a const context)
+ * Symbol.index of top-level symbols is PROGRAM-WIDE: the position of the
+ * owner in AstProgram.funcs (SYM_FUNC of a DECL_MAIN / DECL_FUNC),
+ * AstProgram.globals (SYM_GLOBAL / top-level SYM_CONST), AstProgram.types
+ * (SYM_TYPE) or AstProgram.externs (SYM_FUNC / SYM_GLOBAL of an extern).
+ * For a one-module program these are the module's own vecs, so the M0-M5
+ * meaning is unchanged. Lowering derives LIR ids from it (lir.h "M6").
+ *
  * Symbols are arena-allocated and never freed; Scope maps are keyed by the
  * interned StrId (pointer identity).
  */

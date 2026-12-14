@@ -1,0 +1,26 @@
+// AST golden (M6, §4.5): a top-level compile-time if with an else-if, an
+// else, and a nested compile-time if with its own else. Every arm holds
+// declarations only; the dump shows the arms (the taken one is chosen by
+// sema/comptime.c, not by the parser). The output is the same on every
+// supported target: the first arm is taken on macOS and Linux, and -D
+// LEVEL=3 selects the nested arm.
+// FLAGS: -D LEVEL=3
+BECAUSE I'M GOING TO SAY PLEASE @os == "macos" CONSIDER THAT A DIVORCE @os == "linux"
+    ICE TO SEE YOU OS YOU SET US UP 1
+    BECAUSE I'M GOING TO SAY PLEASE @has_flag("LEVEL")
+        ICE TO SEE YOU LEVEL YOU SET US UP @flag("LEVEL")
+    BULLSHIT
+        ICE TO SEE YOU LEVEL YOU SET US UP 0
+    YOU HAVE NO RESPECT FOR LOGIC
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @debug
+    ICE TO SEE YOU OS YOU SET US UP 2
+    ICE TO SEE YOU LEVEL YOU SET US UP 2
+BULLSHIT
+    ICE TO SEE YOU OS YOU SET US UP 3
+    ICE TO SEE YOU LEVEL YOU SET US UP 3
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND OS, " ", LEVEL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 1 3

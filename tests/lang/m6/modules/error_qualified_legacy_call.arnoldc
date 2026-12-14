@@ -1,0 +1,20 @@
+// A legacy atom-list call cannot name a qualified function: E0609, with
+// the help `DO IT NOW q.f(a, b)` (the parenthesised form works; a legacy
+// atom list never contained `.`, so no 1.x program changes).
+COME WITH ME IF YOU WANT TO LIVE "calc"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a YOU SET US UP 1
+HEY CHRISTMAS TREE r
+DO IT NOW calc.add a 2
+GET YOUR ASS TO MARS r
+DO IT NOW calc.add a 2
+DO IT NOW calc.add(a, 2)
+YOU HAVE BEEN TERMINATED
+// MODULE: calc.arnoldc
+// LISTEN TO ME VERY CAREFULLY add(x: i32, y: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK x + y
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-ERROR E0609 @9
+// EXPECT-ERROR E0609 @11

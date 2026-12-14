@@ -1,0 +1,19 @@
+// Only declarations may stand inside a top-level compile-time if: a
+// statement line is E0626 (once per line; a block statement is skipped
+// with its whole block).
+BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+TALK TO THE HAND "hi"
+GET TO THE CHOPPER x HERE IS MY INVITATION 1
+STICK AROUND @NO PROBLEMO
+    TALK TO THE HAND "skipped with its block"
+CHILL
+HEY CHRISTMAS TREE fine: i32
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND fine
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0626 @5
+// EXPECT-ERROR E0626 @6
+// EXPECT-ERROR E0626 @7
+// FLAGS: --error-limit=0

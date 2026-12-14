@@ -1,0 +1,8 @@
+(module "qualified_literal_cast.arnoldc"
+  (import @6:1 "mods/geo")
+  (main @8:1
+    (decl @9:1 p (type geo.Point) (brace geo.Point (named x (int 1))))
+    (decl @10:1 q (ptr (type geo.Point)) (unary addr (name p)))
+    (print @11:1 (member (cast (type geo.Point) (name p)) x) (string " ") (member (name q) y))
+    (print @12:1 (sizeof (type geo.Point)) (string " ") (@offset_of (type geo.Point) y))
+    (print @13:1 (cast (type i32) (member (member (name geo) Mood) ANGRY)))))

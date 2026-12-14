@@ -1,0 +1,33 @@
+// AST golden (M6, keywords.def "M6 PHRASES"): a 1.x program whose
+// variables and parameters are named COME, WITH, AS and c_int, and whose
+// method is named ME, parses exactly as before M6: the import phrase needs
+// all eight words, AS is contextual and c_* names are type names only in
+// type position. (legacy_identifiers_t1 is the same program under t1.)
+IT'S SHOWTIME
+HEY CHRISTMAS TREE COME
+YOU SET US UP 1
+HEY CHRISTMAS TREE WITH
+YOU SET US UP 2
+HEY CHRISTMAS TREE AS
+YOU SET US UP 3
+HEY CHRISTMAS TREE c_int
+YOU SET US UP 4
+GET TO THE CHOPPER c_int
+HERE IS MY INVITATION COME
+GET UP WITH
+GET UP AS
+ENOUGH TALK
+GET YOUR ASS TO MARS AS
+DO IT NOW ME WITH c_int
+TALK TO THE HAND c_int
+TALK TO THE HAND AS
+YOU HAVE BEEN TERMINATED
+
+LISTEN TO ME VERY CAREFULLY ME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE COME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE AS
+GIVE THESE PEOPLE AIR
+I'LL BE BACK COME
+HASTA LA VISTA, BABY
+// EXPECT-STDOUT: 6
+// EXPECT-STDOUT: 2

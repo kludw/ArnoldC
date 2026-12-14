@@ -1,0 +1,7 @@
+// A program with no IT'S SHOWTIME builds (as a library with -c; see the
+// tests/ffi hosts) or, without -c, as an executable that does nothing, with
+// the legacy warning W0504.
+LISTEN TO ME VERY CAREFULLY helper() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+// EXPECT-WARNING W0504

@@ -1,0 +1,12 @@
+(module "legacy_identifiers_t1.arnoldc"
+  (main @4:1
+    (decl @5:1 COME (int 1))
+    (decl @7:1 WITH (int 2))
+    (decl @9:1 AS (int 3))
+    (decl @11:1 c_int (int 4))
+    (assign @13:1 chain (name c_int) (chain (name COME) (add (name WITH)) (add (name AS))))
+    (call-stmt @18:1 (target (name AS)) (call legacy (name ME) (name WITH) (name c_int)))
+    (print @20:1 (name c_int))
+    (print @21:1 (name AS)))
+  (func @24:1 ME (params COME AS) (returns) legacy
+    (return @28:1 (name COME))))

@@ -1,0 +1,12 @@
+// An extern that no linked library defines: the linker's undefined-symbol
+// error (Apple ld64 or GNU ld / lld wording) is translated back to E0610
+// at the I'M A FRIEND OF SARAH CONNOR line (decision (j)), with a -l help.
+// Externs that are declared but never used are not linked at all.
+I'M A FRIEND OF SARAH CONNOR arnoldc_no_such_function_xyz(x: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR arnoldc_no_such_variable_xyz: c_int
+
+IT'S SHOWTIME
+TALK TO THE HAND arnoldc_no_such_function_xyz(1) + arnoldc_no_such_variable_xyz
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0610 @5
+// EXPECT-ERROR E0610 @6

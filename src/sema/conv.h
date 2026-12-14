@@ -306,6 +306,46 @@
  *   Handle  opaque struct (I'M A FRIEND OF SARAH CONNOR ...)
  * ======================================================================
  */
+/*
+ * ======================================================================
+ * M6 C INTEROP CONVERSIONS (the c_* integer kinds, sema/types.h "M6
+ * KINDS"; decision (f) of the M6 brief). conv_cell answers every pair of
+ * concrete scalars of which at least one is a c_* integer, from the
+ * per-target table (type_c_lossless), with the usual cells:
+ *   '='  same type
+ *   'W'  integer -> integer, LOSSLESS ON EVERY SUPPORTED TARGET (implicit):
+ *        c_int <-> i32, c_long <-> i64, c_longlong <-> i64, c_size <->
+ *        usize, c_size <-> u64, c_ptrdiff <-> isize, c_ssize <-> isize /
+ *        i64, u32 -> c_size, c_int -> c_long, u8 -> c_int, ... Note that
+ *        isize / usize are 64-bit on every supported target in this rule,
+ *        so c_size <-> u64 is implicit while usize <-> u64 stays a cast (the
+ *        M2 table keeps its "isize/usize may be 32 bits" portability rule
+ *        for the fixed-width pairs).
+ *   'c'  any other integer pair (cast only), INCLUDING every pair with
+ *        c_char other than c_char -> c_char: c_char's signedness is
+ *        target-defined, so it converts implicitly to nothing and from
+ *        nothing but an untyped integer constant or a char literal in
+ *        0..127 (intconst_fits(v, c_char) is [0, 127]; the char-literal
+ *        case is check_expr's: an INTLIT_CHAR u8 literal <= 127 meeting
+ *        c_char is materialised as c_char, a sema rule, not a cell)
+ *   'B'  bool -> c_* integer (implicit), except bool -> c_char 'c'
+ *   'T'  c_* -> bool (cast)      'I' c_* -> f32/f64      'S' f32/f64 -> c_*
+ *   '-'  c_va_list with anything (it has no values; sema E0621)
+ * Reference cells: a string literal converts implicitly to *const c_char
+ * ('P', NUL-terminated) as to *const u8; pointers to distinct types never
+ * convert implicitly (*c_char vs *u8 vs *i8, *c_long vs *i64: 'X').
+ * Untyped constants: as for every integer type (E0310 when out of range;
+ * c_char: 0..127).
+ * COMMON TYPE (conv_common) of a c_* integer and a DIFFERENT integer type:
+ * the other type when the c_* operand converts to it losslessly ('W'), else
+ * the c_* type when the other converts to it, else NULL with E0315 (mixed
+ * signedness) or E0313 (the c_char cases, c_long + u64 ...); sema adds the
+ * cast help. bool next to c_char is E0313 (no 'B'). Two different c_*
+ * types follow the generic rule (the one the other widens to).
+ * The examples are conv_c_rows (conv_c_rules), tools/gen_conv_tests.py's M6
+ * input; test_conv.c checks them and every pair of the table.
+ * ======================================================================
+ */
 #ifndef ARNOLDC_SEMA_CONV_H
 #define ARNOLDC_SEMA_CONV_H
 
@@ -352,9 +392,13 @@ typedef enum ConvCell {
 /* Number of rows (and columns) of the table: bool, 10 integers, f32, f64. */
 #define CONV_TABLE_SIZE 13
 
-/* The table cell for two CONCRETE scalar types (bool, integers, M3 floats);
- * CONV_NONE for anything else (pseudo types, void, later kinds). */
+/* The table cell for two CONCRETE scalar types (bool, integers, M3 floats;
+ * M6: also the c_* integers, "M6 C INTEROP CONVERSIONS"); CONV_NONE for
+ * anything else (pseudo types, void, later kinds). */
 ConvCell conv_cell(const Type *from, const Type *to);
+/* M6: conv_ref_cell when it applies, else conv_cell of the unqualified
+ * types: the cell of ANY row of conv_ref_rows or conv_c_rows. */
+ConvCell conv_cell_any(const Type *from, const Type *to);
 
 /* M4: the reference-conversion cell (legend above) when either side is a
  * pointer, array, slice, str, string literal (TY_UNTYPED_STR) or @PLAIN
@@ -372,6 +416,10 @@ typedef struct ConvRefRow {
 } ConvRefRow;
 /* The enumeration hook: every row, in table order; *n = the count. */
 const ConvRefRow *conv_ref_rules(size_t *n);
+/* M6: the C interop rows (conv.c conv_c_rows; same ConvRefRow shape and
+ * line format, a separate table so the M4 / M5 generators are unchanged).
+ * Cells are conv_cell_any's. */
+const ConvRefRow *conv_c_rules(size_t *n);
 /* M5: is it an M5 row, naming a fixture type (Mood, Hue, Point, Pair, Bits,
  * Handle) or a function type `fn(...) R`? Such rows need
  * type_from_spelling_in with conv_ref_fixtures to instantiate their

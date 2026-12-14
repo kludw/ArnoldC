@@ -465,6 +465,8 @@ bool i128_fits(I128 v, const Type *t) {
     I128 lo, hi;
     if (type_is_bool(t)) return v.hi == 0 && v.lo <= 1;
     if (!type_is_integer(t)) return false;
+    /* M6 decision (f): c_char constants are 0 to 127 on every target */
+    if (type_unqual(t)->kind == TY_C_CHAR) return v.hi == 0 && v.lo <= 127;
     lo = i128_of_bits(t, type_min_bits(t));
     hi = i128_of_bits(t, type_max_bits(t));
     if (type_is_unsigned(t)) hi = i128_make(0, type_max_bits(t));
@@ -688,6 +690,21 @@ static void report_wrap_site(Folder *f, const WrapSite *w) {
     bool count_neg;
     if (f->reported) return;
     f->reported = true;
+    if (w->type && type_unqual(w->type)->kind == TY_C_CHAR && !masked_shift(w, &count, &width, &count_neg)) {
+        /* M6 decision (f): a c_char constant must be in 0 to 127, the range
+         * it holds whatever the target's char signedness; outside it the
+         * run-time value would differ between targets (-1 on macOS, 255 on
+         * Linux arm64), so constant arithmetic is held to it like a literal */
+        dg = diag_report(de, DIAG_E0310, w->span,
+                         "constant expression `%s` is %s, outside `c_char`'s portable range 0 to 127", w->what,
+                         exact_str(a, w->exact));
+        diag_primary_label(de, dg, "`c_char` cannot hold this on every target");
+        diag_note(de, dg, span_none(), "`c_char` is C's `char`: signed on some targets (macOS, x86-64 Linux) and "
+                                       "unsigned on others (Linux arm64), so only 0 to 127 means the same everywhere");
+        diag_help(de, dg, "use `c_schar` or `c_uchar` for a byte with a known signedness (and cast the result: "
+                          "`I'M A COP YOU IDIOT(c_char, ...)`)");
+        return;
+    }
     if (f->konst) {
         /* M3 const context: the constant must be the exact value */
         if (masked_shift(w, &count, &width, &count_neg)) {

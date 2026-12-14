@@ -1,0 +1,47 @@
+// std/libc/stdlib - bindings for <stdlib.h> (ArnoldC 2, M6). Prototypes
+// match the C standard declarations exactly (`make test-headers`).
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+//   HEY CHRISTMAS TREE p: *i32 YOU SET US UP stdlib.malloc(64)
+//   DO IT NOW stdlib.qsort(&xs, 4, PUMPING IRON(i32), by_value)
+//
+// ArnoldC's own heap (REMEMBER IT FOR YOU WHOLESALE / YOU'VE JUST BEEN
+// ERASED) is checked and zeroed; these are the raw C functions, for memory
+// shared with C code. exit() does not flush ArnoldC's pending defers (there
+// are none before M7) but does flush stdio, like I WON'T BE BACK.
+
+ICE TO SEE YOU EXIT_SUCCESS: c_int YOU SET US UP 0
+ICE TO SEE YOU EXIT_FAILURE: c_int YOU SET US UP 1
+ICE TO SEE YOU RAND_MAX: c_int YOU SET US UP 2147483647
+
+// memory
+I'M A FRIEND OF SARAH CONNOR malloc(size: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR calloc(n: c_size, size: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR realloc(p: *void, size: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR free(p: *void)
+
+// process
+I'M A FRIEND OF SARAH CONNOR exit(status: c_int)
+I'M A FRIEND OF SARAH CONNOR abort()
+I'M A FRIEND OF SARAH CONNOR getenv(name: *const c_char) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR system(command: *const c_char) GIVE THESE PEOPLE AIR c_int
+
+// numbers from text
+I'M A FRIEND OF SARAH CONNOR atoi(s: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR atol(s: *const c_char) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR strtol(s: *const c_char, end: **c_char, base: c_int) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR strtoul(s: *const c_char, end: **c_char, base: c_int) GIVE THESE PEOPLE AIR c_ulong
+I'M A FRIEND OF SARAH CONNOR strtoll(s: *const c_char, end: **c_char, base: c_int) GIVE THESE PEOPLE AIR c_longlong
+I'M A FRIEND OF SARAH CONNOR strtoull(s: *const c_char, end: **c_char, base: c_int) GIVE THESE PEOPLE AIR c_ulonglong
+I'M A FRIEND OF SARAH CONNOR strtod(s: *const c_char, end: **c_char) GIVE THESE PEOPLE AIR f64
+
+// sorting and searching (the comparator may be an ArnoldC function)
+I'M A FRIEND OF SARAH CONNOR qsort(base: *void, n: c_size, size: c_size, cmp: fn(*const void, *const void) c_int)
+I'M A FRIEND OF SARAH CONNOR bsearch(key: *const void, base: *const void, n: c_size, size: c_size, cmp: fn(*const void, *const void) c_int) GIVE THESE PEOPLE AIR *void
+
+// pseudo-random numbers and integer arithmetic
+I'M A FRIEND OF SARAH CONNOR rand() GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR srand(seed: c_uint)
+I'M A FRIEND OF SARAH CONNOR abs(n: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR labs(n: c_long) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR llabs(n: c_longlong) GIVE THESE PEOPLE AIR c_longlong

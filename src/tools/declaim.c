@@ -41,6 +41,18 @@
  * expression as DO IT NOW then the callee; @align_of / @offset_of as
  * ALIGN OF / OFFSET OF with the type (and the field words).
  *
+ * M6: imports first (COME WITH ME IF YOU WANT TO LIVE, the path, AS and the
+ * qualifier), then the type declarations, the externs (I'M A FRIEND OF
+ * SARAH CONNOR with the name, one I NEED YOUR CLOTHES ... per parameter,
+ * AND THE REST for `...`, GIVE THESE PEOPLE AIR and the result; LINK and
+ * the library per @link line), the globals, the top-level compile-time ifs
+ * (BECAUSE I'M GOING TO SAY PLEASE / the condition / the declarations of
+ * each arm / BULLSHIT ... / YOU HAVE NO RESPECT FOR LOGIC), then the
+ * functions (EXPORT and the C name before an @export one, AND THE REST for
+ * a variadic one); a qualified type as its qualifier and its name; the M6
+ * intrinsics as VA ARG (with the type), VA REST, OS, ARCH, DEBUG, FLAG /
+ * HAS FLAG (with the name).
+ *
  * The text is then spoken into a file next to the input, with the first tool
  * that works: `say -o <stem>.aiff -f text` (macOS), `espeak-ng -w <stem>.wav
  * -f text` (Linux; also plain `espeak`), else the text itself is written to
@@ -97,6 +109,7 @@ static void say_type(StrBuf *out, const TypeExpr *t) {
     while (t) {
         switch (t->kind) {
         case TYPEX_NAME:
+            if (t->qualifier.name) say(out, t->qualifier.name); /* M6: `q.T` */
             if (t->alias != TK_NONE) say(out, phrase(t->alias));
             else if (t->name.name) say(out, t->name.name);
             return;
@@ -123,6 +136,7 @@ static void say_type(StrBuf *out, const TypeExpr *t) {
             size_t i;
             say(out, "FUNCTION TAKING");
             for (i = 0; i < vec_len(t->fn.params); i++) say_type(out, t->fn.params[i]);
+            if (t->fn.variadic) say(out, "AND THE REST"); /* M6 */
             say(out, "GIVING");
             t = t->fn.result;
             break;
@@ -175,7 +189,10 @@ static void say_expr(StrBuf *out, const Expr *e) {
         strbuf_puts(out, "!\n");
         break;
     }
-    case EXPR_NAME: say(out, e->name.name); break;
+    case EXPR_NAME:
+        if (e->qualifier.name) say(out, e->qualifier.name); /* M6 [sema]: `q.name` */
+        say(out, e->name.name);
+        break;
     case EXPR_CHAIN: {
         size_t i;
         say_expr(out, e->chain.init);
@@ -233,10 +250,18 @@ static void say_expr(StrBuf *out, const Expr *e) {
                  : e->intrinsic.which == INTR_MAX      ? "MAX"
                  : e->intrinsic.which == INTR_ALIGN_OF ? "ALIGN OF"
                  : e->intrinsic.which == INTR_OFFSET_OF ? "OFFSET OF"
+                 : e->intrinsic.which == INTR_VA_ARG    ? "VA ARG" /* M6 */
+                 : e->intrinsic.which == INTR_VA_REST   ? "VA REST"
+                 : e->intrinsic.which == INTR_OS        ? "OS"
+                 : e->intrinsic.which == INTR_ARCH      ? "ARCH"
+                 : e->intrinsic.which == INTR_DEBUG     ? "DEBUG"
+                 : e->intrinsic.which == INTR_FLAG      ? "FLAG"
+                 : e->intrinsic.which == INTR_HAS_FLAG  ? "HAS FLAG"
                                                         : "INTRINSIC");
         say_type(out, e->intrinsic.type_arg);
         for (i = 0; i < vec_len(e->intrinsic.path); i++)
             if (e->intrinsic.path[i].name) say(out, e->intrinsic.path[i].name);
+        for (i = 0; i < vec_len(e->intrinsic.args); i++) say_expr(out, e->intrinsic.args[i]);
         break;
     case EXPR_CONV:
         say_expr(out, e->conv.operand);
@@ -502,37 +527,111 @@ static void say_type_decl(StrBuf *out, const Decl *d) {
     }
 }
 
-void declaim_text(Compiler *c, const AstModule *m, StrBuf *out) {
-    size_t i, k;
-    (void)c;
-    for (i = 0; i < vec_len(m->types); i++) say_type_decl(out, m->types[i]);
-    for (i = 0; i < vec_len(m->globals); i++)
-        if (m->globals[i]->kind == DECL_VAR) say_var(out, &m->globals[i]->var);
-    for (i = 0; i < vec_len(m->decls); i++) {
-        const Decl *d = m->decls[i];
-        const FuncDecl *f = &d->func;
-        if (d->kind == DECL_MAIN) {
-            say(out, phrase(TK_ITS_SHOWTIME));
-            if (f->returns_value) {
-                say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
-                say_type(out, f->ret_type);
-            }
-            say_block(out, &f->body);
-            say(out, phrase(TK_YOU_HAVE_BEEN_TERMINATED));
-            continue;
-        }
-        say2(out, phrase(TK_LISTEN_TO_ME_VERY_CAREFULLY), f->name.name ? f->name.name : "");
-        for (k = 0; k < vec_len(f->params); k++) {
-            say2(out, phrase(TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE), f->params[k].name.name);
-            say_type(out, f->params[k].type);
-        }
+/* M6: a function's header and body (main or a method; @export as EXPORT
+ * and its C name). */
+static void say_func(StrBuf *out, const Decl *d) {
+    const FuncDecl *f = &d->func;
+    size_t k;
+    if (d->kind == DECL_MAIN) {
+        say(out, phrase(TK_ITS_SHOWTIME));
         if (f->returns_value) {
             say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
             say_type(out, f->ret_type);
         }
         say_block(out, &f->body);
-        say(out, phrase(TK_HASTA_LA_VISTA_BABY));
+        say(out, phrase(TK_YOU_HAVE_BEEN_TERMINATED));
+        return;
     }
+    if (d->ffi.export_) {
+        say(out, "EXPORT");
+        if (d->ffi.export_name) say(out, d->ffi.export_name);
+    }
+    say2(out, phrase(TK_LISTEN_TO_ME_VERY_CAREFULLY), f->name.name ? f->name.name : "");
+    for (k = 0; k < vec_len(f->params); k++) {
+        say2(out, phrase(TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE), f->params[k].name.name);
+        say_type(out, f->params[k].type);
+    }
+    if (f->variadic) say(out, "AND THE REST");
+    if (f->returns_value) {
+        say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
+        say_type(out, f->ret_type);
+    }
+    say_block(out, &f->body);
+    say(out, phrase(TK_HASTA_LA_VISTA_BABY));
+}
+
+/* M6: an import, an extern function or variable. */
+static void say_m6_decl(StrBuf *out, const Decl *d) {
+    size_t k;
+    switch (d->kind) {
+    case DECL_IMPORT:
+        say(out, phrase(TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE));
+        say(out, d->import_.path ? d->import_.path : "");
+        if (d->import_.as_name.name) say2(out, "AS", d->import_.as_name.name);
+        break;
+    case DECL_EXTERN_FUNC:
+    case DECL_EXTERN_VAR:
+        for (k = 0; k < vec_len(d->ffi.links); k++) say2(out, "LINK", d->ffi.links[k]);
+        if (d->kind == DECL_EXTERN_VAR) {
+            say2(out, phrase(TK_IM_A_FRIEND_OF_SARAH_CONNOR), d->var.name.name ? d->var.name.name : "");
+            say_type(out, d->var.type);
+            break;
+        }
+        say2(out, phrase(TK_IM_A_FRIEND_OF_SARAH_CONNOR), d->func.name.name ? d->func.name.name : "");
+        for (k = 0; k < vec_len(d->func.params); k++) {
+            say2(out, phrase(TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE), d->func.params[k].name.name);
+            say_type(out, d->func.params[k].type);
+        }
+        if (d->func.variadic) say(out, "AND THE REST");
+        if (d->func.returns_value) {
+            say(out, phrase(TK_GIVE_THESE_PEOPLE_AIR));
+            say_type(out, d->func.ret_type);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* M6: one declaration of any kind, in a compile-time if's arm (nested ones
+ * recurse: at most MAX_BLOCK_DEPTH levels, the parser's E0111). */
+static void say_any_decl(StrBuf *out, const Decl *d) {
+    size_t i, j;
+    switch (d->kind) {
+    case DECL_MAIN:
+    case DECL_FUNC: say_func(out, d); break;
+    case DECL_VAR: say_var(out, &d->var); break;
+    case DECL_RECORD:
+    case DECL_ENUM:
+    case DECL_TYPEDEF: say_type_decl(out, d); break;
+    case DECL_IMPORT:
+    case DECL_EXTERN_FUNC:
+    case DECL_EXTERN_VAR: say_m6_decl(out, d); break;
+    case DECL_COMPTIME_IF: {
+        const ComptimeIf *ci = &d->comptime_if;
+        for (i = 0; i < vec_len(ci->arms); i++) {
+            const ComptimeArm *arm = &ci->arms[i];
+            if (i == 0) say(out, phrase(TK_BECAUSE_IM_GOING_TO_SAY_PLEASE));
+            else say(out, phrase(arm->cond ? TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE : TK_BULLSHIT));
+            say_expr(out, arm->cond);
+            for (j = 0; j < vec_len(arm->items); j++) say_any_decl(out, arm->items[j]);
+        }
+        say(out, phrase(TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC));
+        break;
+    }
+    }
+}
+
+void declaim_text(Compiler *c, const AstModule *m, StrBuf *out) {
+    size_t i;
+    (void)c;
+    for (i = 0; i < vec_len(m->imports); i++) say_m6_decl(out, m->imports[i]);
+    for (i = 0; i < vec_len(m->types); i++) say_type_decl(out, m->types[i]);
+    for (i = 0; i < vec_len(m->externs); i++) say_m6_decl(out, m->externs[i]);
+    for (i = 0; i < vec_len(m->globals); i++)
+        if (m->globals[i]->kind == DECL_VAR) say_var(out, &m->globals[i]->var);
+    for (i = 0; i < vec_len(m->comptime_ifs); i++) say_any_decl(out, m->comptime_ifs[i]);
+    for (i = 0; i < vec_len(m->decls); i++) say_func(out, m->decls[i]);
 }
 
 /* ---- speaking ------------------------------------------------------------------- */

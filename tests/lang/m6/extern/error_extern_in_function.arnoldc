@@ -1,0 +1,6 @@
+// An extern declaration inside a function body is E0126, as every type and
+// declaration form there (M5); externs are top-level lines.
+IT'S SHOWTIME
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0126 @4

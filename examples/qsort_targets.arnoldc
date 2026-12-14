@@ -1,0 +1,60 @@
+// qsort with an ArnoldC comparator (§8 M6 exit): C's qsort and bsearch
+// from std/libc/stdlib sort an array of ArnoldC records; the comparator is
+// an ordinary ArnoldC function passed as a fn value (a C function pointer).
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: *const c_char
+    HEY CHRISTMAS TREE threat: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+SHUT UP most dangerous first; ties by name, alphabetically
+LISTEN TO ME VERY CAREFULLY by_threat(a: *const void, b: *const void) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE x: *const Target YOU SET US UP a
+    HEY CHRISTMAS TREE y: *const Target YOU SET US UP b
+    BECAUSE I'M GOING TO SAY PLEASE x.threat != y.threat
+        I'LL BE BACK y.threat - x.threat
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK by_name(a, b)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY by_name(a: *const void, b: *const void) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE x: *const Target YOU SET US UP a
+    HEY CHRISTMAS TREE y: *const Target YOU SET US UP b
+    HEY CHRISTMAS TREE i: usize
+    STICK AROUND x.name[i] == y.name[i] KNOCK KNOCK x.name[i] != 0
+        IT'S TURBO TIME i
+    CHILL
+    I'LL BE BACK I'M A COP YOU IDIOT(c_int, x.name[i]) - I'M A COP YOU IDIOT(c_int, y.name[i])
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE hits: [6]Target YOU SET US UP {
+        {"Sarah Connor", 10},
+        {"John Connor", 10},
+        {"Miles Dyson", 7},
+        {"Kyle Reese", 8},
+        {"T-1000", 2},
+        {"Dr. Silberman", 1},
+    }
+    DO IT NOW stdlib.qsort(&hits, hits.len, PUMPING IRON(Target), by_threat)
+    TWO WEEKS i FROM 0 UNTIL hits.len
+        DO IT NOW stdio.printf("%2d  %s\n", hits[i].threat, hits[i].name)
+    CHILL
+
+    SHUT UP bsearch needs the comparator the array is sorted by
+    HEY CHRISTMAS TREE key: Target YOU SET US UP Target{"Kyle Reese", 8}
+    HEY CHRISTMAS TREE found: *Target YOU SET US UP stdlib.bsearch(&key, &hits, hits.len, PUMPING IRON(Target), by_threat)
+    TALK TO THE HAND "Kyle Reese is number ", (I'M A COP YOU IDIOT(usize, found) - I'M A COP YOU IDIOT(usize, &hits)) / PUMPING IRON(Target) + 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 10  John Connor
+// 10  Sarah Connor
+//  8  Kyle Reese
+//  7  Miles Dyson
+//  2  T-1000
+//  1  Dr. Silberman
+// Kyle Reese is number 3
+// EXPECT-STDOUT-END

@@ -1,0 +1,10 @@
+// @flag of an undefined name in an ordinary expression is E0625 too; and
+// outside a compile-time condition @os is a plain str, so `==` on it is
+// E0336 (str comparison).
+// FLAGS: -D GIVEN=1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND @flag("GIVEN"), @flag("ALSO_MISSING")
+TALK TO THE HAND @os == "macos"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0625 @6
+// EXPECT-ERROR E0336 @7

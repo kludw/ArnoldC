@@ -13,7 +13,7 @@
  *
  * str is the runtime's ar_str and []str its ar_str_slice (arnold_rt_api.h),
  * never emitted here. Long pointer chains are cut by named pointer
- * typedefs (t_P<id>, every PTR_TYPEDEF_EVERY levels), emitted in the same
+ * typedefs (t_P_<h>, every PTR_TYPEDEF_EVERY levels), emitted in the same
  * order. Every array typedef is followed by a static assertion
  * of the PUMPING IRON layout table (types.h), and so is every type whose
  * size a PUMPING IRON in the program folded (LProgram.sizeof_types), so the
@@ -68,21 +68,165 @@ static void qual_prefix(StrBuf *sb, unsigned q) {
 
 static bool is_str_slice(const Type *u) { return u->kind == TY_SLICE && u->elem && type_unqual(u->elem)->kind == TY_STR; }
 
+static void user_type_name(StrBuf *sb, const Type *u);
+
+/* ---- M6: structural names ----------------------------------------------------------
+ * Array, slice and fn wrappers and pointer-chain cuts are named by their
+ * STRUCTURE, not by a per-program Type.id: `t_A_<h>`, `t_S_<h>`, `t_F_<h>`,
+ * `t_P_<h>`, h = 16 hex digits of a Merkle hash over the type (kind, count,
+ * qualifiers and the hashes of its components; a scalar hashes its name, a
+ * record or enum its mangled C name - records are nominal, never walked).
+ * So two objects that use [3]f32 both call it the same, and an
+ * --emit-header header of each defines the same name with the same body
+ * (emit_header.c guards every body), while different shapes never share a
+ * name. A 64-bit collision inside one program (never seen) falls back to
+ * appending the Type.id. Hashes and names are cached per compilation in
+ * Compiler.emit_names; the hash is computed with an explicit stack (types
+ * nest 10^4 deep). */
+typedef struct EmitNames {
+    Map hash;  /* const Type* (qualified or not) -> uint64_t* */
+    Map name;  /* unqualified structural Type* -> const char* */
+    Map taken; /* hash ^ prefix -> the Type* that has the plain name */
+} EmitNames;
+
+static EmitNames *names_of(Compiler *c) {
+    if (!c->emit_names) {
+        EmitNames *n = ARENA_NEW(&c->arena, EmitNames);
+        map_init(&n->hash, &c->arena);
+        map_init(&n->name, &c->arena);
+        map_init(&n->taken, &c->arena);
+        c->emit_names = n;
+    }
+    return c->emit_names;
+}
+
+static uint64_t str_hash(const char *s) { return hash_bytes(s, strlen(s)); }
+
+/* The hash of a type with no structural components (scalars, str, records,
+ * enums); NULL is void. */
+static uint64_t leaf_hash(Compiler *c, const Type *u) {
+    StrBuf sb;
+    if (!u) return str_hash("void");
+    if (type_is_record(u) || u->kind == TY_ENUM) {
+        strbuf_init(&sb, &c->scratch);
+        strbuf_puts(&sb, u->kind == TY_UNION ? "union " : u->kind == TY_ENUM ? "enum " : "struct ");
+        user_type_name(&sb, u);
+        return hash_bytes(sb.data, sb.len);
+    }
+    return str_hash(type_name(u));
+}
+
+static bool hash_known(EmitNames *n, const Type *t, uint64_t *out) {
+    void *v;
+    if (!t) {
+        *out = str_hash("void");
+        return true;
+    }
+    if (!map_get_ex(&n->hash, t, &v)) return false;
+    *out = *(const uint64_t *)v;
+    return true;
+}
+
+static uint64_t structural_hash(Compiler *c, const Type *t) {
+    EmitNames *n = names_of(c);
+    const Type **stack = NULL;
+    uint64_t h;
+    if (hash_known(n, t, &h)) return h;
+    vec_push(&c->arena, stack, t);
+    while (vec_len(stack)) {
+        const Type *x = stack[vec_len(stack) - 1];
+        const Type *u = type_unqual(x);
+        unsigned q = type_quals(x);
+        uint64_t *slot, ch;
+        bool missing = false;
+        uint32_t i;
+        if (map_has(&n->hash, x)) {
+            vec_truncate(stack, vec_len(stack) - 1);
+            continue;
+        }
+        if (q && u != x) {
+            if (!hash_known(n, u, &ch)) {
+                vec_push(&c->arena, stack, u);
+                continue;
+            }
+            h = hash_combine(hash_combine(str_hash("Q"), q), ch);
+        } else if (u->kind == TY_PTR || u->kind == TY_ARRAY || u->kind == TY_SLICE) {
+            if (!hash_known(n, u->elem, &ch)) {
+                vec_push(&c->arena, stack, u->elem);
+                continue;
+            }
+            h = str_hash(u->kind == TY_PTR ? "P" : u->kind == TY_ARRAY ? "A" : "S");
+            if (u->kind == TY_ARRAY) h = hash_combine(h, u->count);
+            h = hash_combine(h, ch);
+        } else if (u->kind == TY_FN) {
+            for (i = 0; i < u->nparams; i++)
+                if (!hash_known(n, u->params[i], &ch)) {
+                    vec_push(&c->arena, stack, u->params[i]);
+                    missing = true;
+                }
+            if (!hash_known(n, u->elem, &ch)) {
+                vec_push(&c->arena, stack, u->elem);
+                missing = true;
+            }
+            if (missing) continue;
+            h = hash_combine(hash_combine(str_hash("F"), u->variadic ? 1u : 0u), u->nparams);
+            for (i = 0; i < u->nparams; i++) {
+                (void)hash_known(n, u->params[i], &ch);
+                h = hash_combine(h, ch);
+            }
+            (void)hash_known(n, u->elem, &ch);
+            h = hash_combine(h, ch);
+        } else {
+            h = leaf_hash(c, u);
+        }
+        slot = ARENA_NEW(&c->arena, uint64_t);
+        *slot = h;
+        map_put(&n->hash, x, slot);
+        vec_truncate(stack, vec_len(stack) - 1);
+    }
+    (void)hash_known(n, t, &h);
+    return h;
+}
+
+/* The C name of an unqualified array, slice, fn or (cut) pointer type. */
+static const char *struct_name(Compiler *c, const Type *u) {
+    EmitNames *n = names_of(c);
+    const char *name;
+    char pre;
+    uint64_t h, key;
+    void *prev;
+    u = type_unqual(u);
+    if ((name = (const char *)map_get(&n->name, u)) != NULL) return name;
+    pre = u->kind == TY_ARRAY ? 'A' : u->kind == TY_SLICE ? 'S' : u->kind == TY_FN ? 'F' : 'P';
+    h = structural_hash(c, u);
+    key = hash_combine(h, (uint64_t)(unsigned char)pre);
+    name = arena_printf(&c->arena, "t_%c_%016llx", pre, (unsigned long long)h);
+    if (map_get_u64(&n->taken, key, &prev) && prev != (void *)u)
+        name = arena_printf(&c->arena, "t_%c_%016llx_%u", pre, (unsigned long long)h, (unsigned)u->id);
+    else
+        map_put_u64(&n->taken, key, (void *)u);
+    map_put(&n->name, u, (void *)name);
+    return name;
+}
+
 /* M5: the C typedef name of a record or enum (mangle_user_type, e.g.
  * t___5Point; the module path is "" until modules exist, M6). An anonymous
  * member's record has no name and is only ever written inline (emit.h), so
  * it is never spelled here. */
 static void user_type_name(StrBuf *sb, const Type *u) {
     StrId name = u->kind == TY_ENUM ? (u->enm ? u->enm->name : NULL) : (u->rec ? u->rec->name : NULL);
+    /* M6: the declaring module's mangling path (records / enums are nominal
+     * per module) */
+    const char *mod = u->kind == TY_ENUM ? (u->enm ? u->enm->module_path : NULL) : (u->rec ? u->rec->module_path : NULL);
     if (!name) {
         strbuf_puts(sb, "int"); /* unreachable: see above */
         return;
     }
-    strbuf_puts(sb, mangle_user_type(sb->arena, "", name));
+    strbuf_puts(sb, mangle_user_type(sb->arena, mod ? mod : "", name));
 }
 
 /* The spelling of an unqualified type that is not a pointer. */
-static void base_spelling(StrBuf *sb, const Type *u) {
+static void base_spelling(Compiler *c, StrBuf *sb, const Type *u) {
     switch (u->kind) {
     case TY_VOID: strbuf_puts(sb, "void"); return;
     case TY_BOOL: strbuf_puts(sb, "bool"); return;
@@ -101,12 +245,21 @@ static void base_spelling(StrBuf *sb, const Type *u) {
     case TY_STR: strbuf_puts(sb, "ar_str"); return;
     case TY_SLICE:
         if (is_str_slice(u)) strbuf_puts(sb, "ar_str_slice");
-        else strbuf_printf(sb, "t_S%u", (unsigned)u->id);
+        else strbuf_puts(sb, struct_name(c, u));
         return;
-    case TY_ARRAY: strbuf_printf(sb, "t_A%u", (unsigned)u->id); return;
+    case TY_ARRAY: strbuf_puts(sb, struct_name(c, u)); return;
     /* M5 */
     case TY_STRUCT: case TY_UNION: case TY_ENUM: user_type_name(sb, u); return;
-    case TY_FN: strbuf_printf(sb, "t_F%u", (unsigned)u->id); return;
+    case TY_FN: strbuf_puts(sb, struct_name(c, u)); return;
+    /* M6: the exact C spellings of the C interop types */
+    case TY_C_CHAR: case TY_C_SCHAR: case TY_C_UCHAR: case TY_C_SHORT: case TY_C_USHORT: case TY_C_INT:
+    case TY_C_UINT: case TY_C_LONG: case TY_C_ULONG: case TY_C_LONGLONG: case TY_C_ULONGLONG: case TY_C_SIZE:
+    case TY_C_SSIZE: case TY_C_PTRDIFF: {
+        const CTypeInfo *ci = type_c_info(u->kind);
+        strbuf_puts(sb, ci && ci->c_spelling ? ci->c_spelling : "int");
+        return;
+    }
+    case TY_C_VA_LIST: strbuf_puts(sb, "va_list"); return;
     default:
         /* pseudo types never reach emission (sema S26); keep the TU
          * well-formed so the ICE elsewhere is the only symptom */
@@ -116,7 +269,7 @@ static void base_spelling(StrBuf *sb, const Type *u) {
 }
 
 /* Pointer chains are cut every PTR_TYPEDEF_EVERY levels by a named typedef
- * (t_P<id>), so no declarator nests deeper than that: clang's recursive
+ * (t_P_<h>), so no declarator nests deeper than that: clang's recursive
  * declarator parser overflows its stack on a few thousand `*`. A pointer
  * type is named iff its depth - the number of consecutive pointer levels
  * down to its first non-pointer - is a nonzero multiple of it. */
@@ -136,7 +289,8 @@ static bool named_ptr(size_t d) { return d >= PTR_TYPEDEF_EVERY && d % PTR_TYPED
 /* Append the C spelling of t, whose pointer depth is d (see emit.h). With
  * expand, a named pointer type t is spelled out (its typedef's body)
  * instead of by name. */
-static void spell_d(StrBuf *sb, Arena *scratch, const Type *t, size_t d, bool expand) {
+static void spell_d(Compiler *c, StrBuf *sb, const Type *t, size_t d, bool expand) {
+    Arena *scratch = &c->arena;
     const Type *x;
     uint8_t *quals = NULL; /* vec: quals[0] = t's own, ..., quals[n] = the base's */
     size_t n = 0, i;
@@ -146,11 +300,11 @@ static void spell_d(StrBuf *sb, Arena *scratch, const Type *t, size_t d, bool ex
     }
     if (d == 0) {
         qual_prefix(sb, type_quals(t));
-        base_spelling(sb, type_unqual(t));
+        base_spelling(c, sb, type_unqual(t));
         return;
     }
     if (!expand && named_ptr(d)) {
-        strbuf_printf(sb, "t_P%u", (unsigned)type_unqual(t)->id);
+        strbuf_puts(sb, struct_name(c, type_unqual(t)));
         qual_suffix(sb, type_quals(t));
         return;
     }
@@ -163,8 +317,8 @@ static void spell_d(StrBuf *sb, Arena *scratch, const Type *t, size_t d, bool ex
         x = type_unqual(x)->elem;
         n++;
     }
-    if (type_is_ptr(type_unqual(x))) strbuf_printf(sb, "t_P%u", (unsigned)type_unqual(x)->id);
-    else base_spelling(sb, type_unqual(x));
+    if (type_is_ptr(type_unqual(x))) strbuf_puts(sb, struct_name(c, type_unqual(x)));
+    else base_spelling(c, sb, type_unqual(x));
     qual_suffix(sb, quals[n]);
     for (i = n; i > 0; i--) {
         strbuf_puts(sb, " *");
@@ -172,12 +326,12 @@ static void spell_d(StrBuf *sb, Arena *scratch, const Type *t, size_t d, bool ex
     }
 }
 
-static void spell(StrBuf *sb, Arena *scratch, const Type *t) { spell_d(sb, scratch, t, ptr_depth(t), false); }
+static void spell(Compiler *c, StrBuf *sb, const Type *t) { spell_d(c, sb, t, ptr_depth(t), false); }
 
 const char *emit_c_type(Compiler *c, const Type *t) {
     StrBuf sb;
     strbuf_init(&sb, &c->arena);
-    spell(&sb, &c->arena, t);
+    spell(c, &sb, t);
     return strbuf_cstr(&sb);
 }
 
@@ -194,6 +348,8 @@ typedef struct TCollect {
     const Type **todo;   /* M5 vec: types whose components are still to walk */
     const LExpr **stack; /* vec: LExpr work list */
     const Type **run;    /* vec: scratch, a run of new pointer levels */
+    bool guard;          /* M6 --emit-header: every body in its own guard
+                            (emit_header_guarded) */
 } TCollect;
 
 /* Give the pointer levels collected in tc->run (outermost first) their
@@ -314,7 +470,7 @@ static void add_expr(TCollect *tc, const LExpr *root) {
             for (i = 0; i < vec_len(e->record_lit.inits); i++) push_expr(tc, e->record_lit.inits[i].value);
             break;
         case LE_INT: case LE_TEMP: case LE_LOCAL: case LE_FLOAT: case LE_GLOBAL: case LE_ADDR: case LE_ZERO:
-        case LE_STRLIT: case LE_FUNC:
+        case LE_STRLIT: case LE_FUNC: case LE_VA_LIST:
             break;
         }
     }
@@ -353,6 +509,8 @@ static void add_stmt(TCollect *tc, const LStmt *s) {
     case LS_PRINT_PTR: add_expr(tc, s->print_ptr.value); break;
     case LS_PRINT_BYTES: add_expr(tc, s->print_bytes.value); break;
     case LS_PRINT_STR: case LS_PRINT_NEWLINE: case LS_READ_INT: case LS_LABEL: case LS_JUMP: case LS_PANIC:
+        break;
+    case LS_VA_START: case LS_VA_END: case LS_VA_ARG: case LS_VA_COPY: case LS_VA_END_COPY: /* M6 */
         break;
     }
 }
@@ -394,25 +552,49 @@ static void assert_msg(StrBuf *out, const char *prefix, const Type *t) {
 /* A cut in a long pointer chain (see PTR_TYPEDEF_EVERY). */
 static void emit_ptr_cut(Compiler *c, StrBuf *out, const Type *u) {
     strbuf_puts(out, "typedef ");
-    spell_d(out, &c->arena, u, ptr_depth(u), true);
-    strbuf_printf(out, " t_P%u;\n", (unsigned)u->id);
+    spell_d(c, out, u, ptr_depth(u), true);
+    strbuf_printf(out, " %s;\n", struct_name(c, u));
 }
 
 static void emit_array_body(Compiler *c, StrBuf *out, const Type *u) {
-    strbuf_printf(out, "typedef struct t_A%u { ", (unsigned)u->id);
-    spell(out, &c->arena, u->elem);
-    strbuf_printf(out, " a[%llu]; } t_A%u;\n", (unsigned long long)u->count, (unsigned)u->id);
+    const char *n = struct_name(c, u);
+    strbuf_printf(out, "typedef struct %s { ", n);
+    spell(c, out, u->elem);
+    strbuf_printf(out, " a[%llu]; } %s;\n", (unsigned long long)u->count, n);
 }
 
 static void emit_slice_body(Compiler *c, StrBuf *out, const Type *u) {
-    strbuf_printf(out, "typedef struct t_S%u { ", (unsigned)u->id);
-    spell(out, &c->arena, u->elem);
-    strbuf_printf(out, " *ptr; size_t len; } t_S%u;\n", (unsigned)u->id);
+    const char *n = struct_name(c, u);
+    strbuf_printf(out, "typedef struct %s { ", n);
+    spell(c, out, u->elem);
+    strbuf_printf(out, " *ptr; size_t len; } %s;\n", n);
 }
 
 static void emit_size_assert(StrBuf *out, const char *cname, const Type *u) {
     strbuf_printf(out, "_Static_assert(sizeof(%s) == %lluu", cname, (unsigned long long)u->size);
     assert_msg(out, "", u);
+}
+
+static void emit_record_body(Compiler *c, StrBuf *out, const Type *u);
+
+/* The body of an array, slice or record; with guard (--emit-header) inside
+ * its own definition guard, so two headers that both define it can be
+ * included together (emit.h "M6"). */
+static void emit_body(Compiler *c, StrBuf *out, const Type *u, bool guard) {
+    StrBuf b;
+    StrBuf nb;
+    strbuf_init(&b, &c->arena);
+    if (u->kind == TY_ARRAY) emit_array_body(c, &b, u);
+    else if (u->kind == TY_SLICE) emit_slice_body(c, &b, u);
+    else emit_record_body(c, &b, u);
+    if (!guard) {
+        strbuf_append(out, b.data ? b.data : "", b.len);
+        return;
+    }
+    strbuf_init(&nb, &c->arena);
+    if (u->kind == TY_ARRAY || u->kind == TY_SLICE) strbuf_puts(&nb, struct_name(c, u));
+    else user_type_name(&nb, u);
+    emit_header_guarded(c, out, strbuf_cstr(&nb), strbuf_cstr(&b));
 }
 
 /* The M4 section: arrays, slices and pointer cuts in ascending id. */
@@ -422,12 +604,9 @@ static void emit_m4_section(Compiler *c, TCollect *tc, StrBuf *out) {
         const Type *u = tc->aggs[i];
         if (u->kind == TY_PTR) {
             emit_ptr_cut(c, out, u);
-        } else if (u->kind == TY_ARRAY) {
-            emit_array_body(c, out, u);
-            emit_size_assert(out, arena_printf(&c->arena, "t_A%u", (unsigned)u->id), u);
         } else {
-            emit_slice_body(c, out, u);
-            emit_size_assert(out, arena_printf(&c->arena, "t_S%u", (unsigned)u->id), u);
+            emit_body(c, out, u, tc->guard);
+            emit_size_assert(out, struct_name(c, u), u);
         }
     }
 }
@@ -490,7 +669,7 @@ static void emit_members(Compiler *c, StrBuf *out, const Type *u, unsigned inden
             strbuf_puts(out, "};\n");
             continue;
         }
-        spell(out, &c->arena, f->type);
+        spell(c, out, f->type);
         strbuf_printf(out, " %s;\n", mangle_field(&c->arena, f->name ? f->name : ""));
     }
 }
@@ -514,7 +693,7 @@ static void emit_record_body(Compiler *c, StrBuf *out, const Type *u) {
 /* Phase 3: every body after the bodies it contains by value, iteratively
  * (depth-first post-order with an explicit stack; sema guarantees there is
  * no by-value cycle, E0320, and a cycle here would only stop the walk). */
-static void emit_bodies(Compiler *c, StrBuf *out, const Type **nodes) {
+static void emit_bodies(Compiler *c, StrBuf *out, const Type **nodes, bool guard) {
     typedef struct Frame {
         const Type *t;
         const Type **deps;
@@ -552,9 +731,7 @@ static void emit_bodies(Compiler *c, StrBuf *out, const Type **nodes) {
                 const Type *t = top->t;
                 vec_truncate(stack, vec_len(stack) - 1);
                 map_put(&state, t, (void *)(uintptr_t)2);
-                if (t->kind == TY_ARRAY) emit_array_body(c, out, t);
-                else if (t->kind == TY_SLICE) emit_slice_body(c, out, t);
-                else emit_record_body(c, out, t);
+                emit_body(c, out, t, guard);
             }
         }
     }
@@ -602,10 +779,10 @@ static void emit_m5_section(Compiler *c, TCollect *tc, StrBuf *out) {
             strbuf_printf(out, "typedef %s %s %s;\n", kw, strbuf_cstr(&nb), strbuf_cstr(&nb));
             if (!u->rec->opaque) vec_push(a, bodies, u);
         } else if (u->kind == TY_ARRAY) {
-            strbuf_printf(out, "typedef struct t_A%u t_A%u;\n", (unsigned)u->id, (unsigned)u->id);
+            strbuf_printf(out, "typedef struct %s %s;\n", struct_name(c, u), struct_name(c, u));
             vec_push(a, bodies, u);
         } else if (u->kind == TY_SLICE) {
-            strbuf_printf(out, "typedef struct t_S%u t_S%u;\n", (unsigned)u->id, (unsigned)u->id);
+            strbuf_printf(out, "typedef struct %s %s;\n", struct_name(c, u), struct_name(c, u));
             vec_push(a, bodies, u);
         } else {
             vec_push(a, phase2, u);
@@ -618,8 +795,17 @@ static void emit_m5_section(Compiler *c, TCollect *tc, StrBuf *out) {
             StrBuf nb;
             strbuf_init(&nb, a);
             user_type_name(&nb, u);
+            if (tc->guard) { /* --emit-header: a second header's identical one is skipped */
+                StrBuf b;
+                strbuf_init(&b, a);
+                strbuf_puts(&b, "typedef ");
+                spell(c, &b, u->elem);
+                strbuf_printf(&b, " %s;\n", strbuf_cstr(&nb));
+                emit_header_guarded(c, out, strbuf_cstr(&nb), strbuf_cstr(&b));
+                continue;
+            }
             strbuf_puts(out, "typedef ");
-            spell(out, a, u->elem);
+            spell(c, out, u->elem);
             strbuf_printf(out, " %s;\n", strbuf_cstr(&nb));
         }
     }
@@ -630,32 +816,34 @@ static void emit_m5_section(Compiler *c, TCollect *tc, StrBuf *out) {
         } else if (u->kind == TY_FN) {
             uint32_t k;
             strbuf_puts(out, "typedef ");
-            spell(out, a, u->elem);
-            strbuf_printf(out, " (*t_F%u)(", (unsigned)u->id);
+            spell(c, out, u->elem);
+            strbuf_printf(out, " (*%s)(", struct_name(c, u));
             if (u->nparams == 0) strbuf_puts(out, "void");
             for (k = 0; k < u->nparams; k++) {
                 if (k) strbuf_puts(out, ", ");
-                spell(out, a, u->params[k]);
+                spell(c, out, u->params[k]);
             }
+            if (u->variadic && u->nparams) strbuf_puts(out, ", ..."); /* M6 */
             strbuf_puts(out, ");\n");
         }
     }
     /* 3. bodies in by-value dependency order */
-    emit_bodies(c, out, bodies);
+    emit_bodies(c, out, bodies, tc->guard);
     /* 4. static assertions */
     for (i = 0; i < vec_len(bodies); i++) {
         const Type *u = bodies[i];
-        if (u->kind == TY_ARRAY) emit_size_assert(out, arena_printf(a, "t_A%u", (unsigned)u->id), u);
-        else if (u->kind == TY_SLICE) emit_size_assert(out, arena_printf(a, "t_S%u", (unsigned)u->id), u);
+        if (u->kind == TY_ARRAY) emit_size_assert(out, struct_name(c, u), u);
+        else if (u->kind == TY_SLICE) emit_size_assert(out, struct_name(c, u), u);
         else if (type_record_complete(u)) emit_record_asserts(c, out, u);
     }
 }
 
-void emit_types_section(Compiler *c, const LProgram *p, StrBuf *out) {
+static void types_section(Compiler *c, const LProgram *p, StrBuf *out, bool guard) {
     TCollect tc;
     size_t i, j, k;
     memset(&tc, 0, sizeof tc);
     tc.c = c;
+    tc.guard = guard;
     map_init(&tc.seen, &c->arena);
     for (i = 0; i < vec_len(p->globals); i++) {
         add_type(&tc, p->globals[i].sty);
@@ -666,6 +854,11 @@ void emit_types_section(Compiler *c, const LProgram *p, StrBuf *out) {
     for (i = 0; i < vec_len(p->funcs); i++) {
         const LFunc *f = p->funcs[i];
         add_type(&tc, f->ret_sty);
+        /* M6: an extern's prototype names its signature's types */
+        if (f->linkage == LLINK_EXTERN && f->sig) {
+            add_type(&tc, f->sig->ret);
+            for (j = 0; j < f->sig->nparams; j++) add_type(&tc, f->sig->params[j]);
+        }
         for (j = 0; j < vec_len(f->locals); j++) add_type(&tc, f->locals[j].sty);
         for (j = 0; j < vec_len(f->temp_stys); j++) add_type(&tc, f->temp_stys[j]);
         for (k = 0; k < vec_len(f->body); k++) add_stmt(&tc, f->body[k]);
@@ -685,7 +878,7 @@ void emit_types_section(Compiler *c, const LProgram *p, StrBuf *out) {
             (type_record_complete(u) && u->rec->name))
             continue; /* already asserted above */
         strbuf_puts(out, "_Static_assert(sizeof(");
-        spell(out, &c->arena, t);
+        spell(c, out, t);
         strbuf_printf(out, ") == %lluu", (unsigned long long)t->size);
         assert_msg(out, "PUMPING IRON ", t);
     }
@@ -695,9 +888,13 @@ void emit_types_section(Compiler *c, const LProgram *p, StrBuf *out) {
         const Type *t = p->layout_types[i];
         if (!t || type_is_record(type_unqual(t))) continue;
         strbuf_puts(out, "_Static_assert(_Alignof(");
-        spell(out, &c->arena, t);
+        spell(c, out, t);
         strbuf_printf(out, ") == %uu", (unsigned)t->align);
         assert_msg(out, "@align_of ", t);
     }
     strbuf_push(out, '\n');
 }
+
+void emit_types_section(Compiler *c, const LProgram *p, StrBuf *out) { types_section(c, p, out, false); }
+
+void emit_types_section_guarded(Compiler *c, const LProgram *p, StrBuf *out) { types_section(c, p, out, true); }

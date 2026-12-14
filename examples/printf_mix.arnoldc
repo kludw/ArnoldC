@@ -1,0 +1,30 @@
+// printf with mixed int / double / string / char arguments (§8 M6 exit):
+// the extern is declared by hand here (std/libc/stdio has the same one).
+// ArnoldC applies C's default argument promotions itself - narrow integers
+// and bools become c_int, f32 becomes f64 - so every value arrives in the
+// form the format expects, including on Apple arm64, where variadic
+// arguments travel on the stack.
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE model: *const c_char YOU SET US UP "T-800"
+    HEY CHRISTMAS TREE series: c_int YOU SET US UP 101
+    HEY CHRISTMAS TREE power: f64 YOU SET US UP 120.5
+    HEY CHRISTMAS TREE grade: c_char YOU SET US UP 'A'
+    HEY CHRISTMAS TREE units: u8 YOU SET US UP 3
+    HEY CHRISTMAS TREE ratio: f32 YOU SET US UP 0.25
+    HEY CHRISTMAS TREE armed: bool YOU SET US UP @NO PROBLEMO
+    HEY CHRISTMAS TREE serial: c_long YOU SET US UP 2029000000000
+
+    HEY CHRISTMAS TREE n YOU SET US UP printf("%s series %d: %.1f years of power, grade %c\n", model, series, power, grade)
+    DO IT NOW printf("%d units at %.2f, armed=%d, serial %ld\n", units, ratio, armed, serial)
+    DO IT NOW printf("%-8s|%8.3f|%c%c|%x|%%\n", "left", 3.14159, 'O', 'K', 255)
+    DO IT NOW printf("the first line was %d bytes\n", n)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// T-800 series 101: 120.5 years of power, grade A
+// 3 units at 0.25, armed=1, serial 2029000000000
+// left    |   3.142|OK|ff|%
+// the first line was 48 bytes
+// EXPECT-STDOUT-END

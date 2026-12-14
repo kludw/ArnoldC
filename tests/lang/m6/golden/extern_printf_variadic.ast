@@ -1,0 +1,4 @@
+(module "extern_printf_variadic.arnoldc"
+  (extern @4:1 printf (params (fmt (ptr (qual const (type c_char)))) ...) (returns (type c_int)))
+  (main @6:1
+    (call-stmt @7:1 (call paren (name printf) (string "%d %s\n") (int 42) (string "hasta la vista")))))

@@ -1,0 +1,19 @@
+// The Linux arm64 twin of os_arch_macos (the container's gcc 14 build).
+// REQUIRES: linux arm64
+BECAUSE I'M GOING TO SAY PLEASE @os YOU ARE NOT YOU YOU ARE ME "macos"
+LISTEN TO ME VERY CAREFULLY platform() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "apple"
+HASTA LA VISTA, BABY
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @os == "linux" KNOCK KNOCK @arch != "x86_64"
+LISTEN TO ME VERY CAREFULLY platform() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "penguin on arm"
+HASTA LA VISTA, BABY
+BULLSHIT
+HEY CHRISTMAS TREE never: NoSuchType
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND platform(), " ", @os, " ", @arch
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: penguin on arm linux arm64

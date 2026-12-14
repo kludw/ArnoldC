@@ -1,0 +1,36 @@
+// std/libc/stdio (decision (m)): printf / fprintf / puts / putchar /
+// fputs / snprintf, and the standard streams through the runtime shims:
+// stdio.stdout() and stdio.stderr() (macros in C). TALK TO THE HAND shares
+// stdout's buffer with printf, so the lines interleave in order.
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+
+IT'S SHOWTIME
+TALK TO THE HAND "talk first"
+DO IT NOW stdio.printf("%s %d %.2f\n", "printf", 42, 0.5)
+DO IT NOW stdio.fprintf(stdio.stdout(), "fprintf to %s\n", "stdout")
+DO IT NOW stdio.fprintf(stdio.stderr(), "fprintf to stderr %d\n", 2)
+DO IT NOW stdio.fputs("fputs\n", stdio.stdout())
+DO IT NOW stdio.puts("puts")
+DO IT NOW stdio.putchar(65)
+DO IT NOW stdio.fputc(10, stdio.stdout())
+HEY CHRISTMAS TREE buf: [32]c_char
+HEY CHRISTMAS TREE n YOU SET US UP stdio.snprintf(&buf[0], buf.len, "%05d|%-4s|", 42, "ab")
+DO IT NOW stdio.printf("snprintf %d [%s]\n", n, &buf[0])
+WHISPER TO THE HAND "whisper, then "
+DO IT NOW stdio.printf("printf on the same line\n")
+TALK TO THE HAND "EOF ", stdio.EOF, " SEEK_END ", stdio.SEEK_END, " same stream ", stdio.stdout() == stdio.stdout()
+DO IT NOW stdio.fflush(stdio.stdout())
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDERR: fprintf to stderr 2
+// EXPECT-STDOUT-BEGIN
+// talk first
+// printf 42 0.50
+// fprintf to stdout
+// fputs
+// puts
+// A
+// snprintf 11 [00042|ab  |]
+// whisper, then printf on the same line
+// EOF -1 SEEK_END 2 same stream 1
+// EXPECT-STDOUT-END

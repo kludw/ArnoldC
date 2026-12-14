@@ -1,0 +1,12 @@
+// The arms that are not taken are still PARSED: a syntax error there is
+// reported; a name error is not (they are never resolved).
+BECAUSE I'M GOING TO SAY PLEASE @I LIED
+LISTEN TO ME VERY CAREFULLY ok() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK undefined_name
+HASTA LA VISTA, BABY
+HEY CHRISTMAS TREE broken: i32 YOU SET US UP 1 GET UP
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0112 @7

@@ -74,8 +74,56 @@ LType ltype_of(const struct Type *t) {
     case TY_STRUCT: case TY_UNION: return LT_AGG;   /* M5: records by value */
     case TY_ENUM: return ltype_of(t->elem);        /* M5: the base integer */
     case TY_FN: return LT_FN;                      /* M5: a function pointer */
+    /* M6 (lir.h "c types"): the fixed-width class of the host width and
+     * signedness; the exact C spelling travels in sty */
+    case TY_C_CHAR: return TYPE_HOST_CHAR_SIGNED ? LT_I8 : LT_U8;
+    case TY_C_SCHAR: return LT_I8;
+    case TY_C_UCHAR: return LT_U8;
+    case TY_C_SHORT: return LT_I16;
+    case TY_C_USHORT: return LT_U16;
+    case TY_C_INT: return LT_I32;
+    case TY_C_UINT: return LT_U32;
+    case TY_C_LONG: case TY_C_LONGLONG: return LT_I64;
+    case TY_C_ULONG: case TY_C_ULONGLONG: return LT_U64;
+    case TY_C_SIZE: return LT_USIZE;
+    case TY_C_SSIZE: case TY_C_PTRDIFF: return LT_ISIZE;
+    case TY_C_VA_LIST: return LT_VA_LIST;
     default: return LT_VOID;
     }
+}
+
+/* ---- M6: program-wide symbol resolution (lir.h "M6") ---------------------------- */
+
+LFunc *lower_func_of(Lowerer *L, const Symbol *fs) {
+    LFunc *f;
+    if (!fs || fs->kind != SYM_FUNC) return NULL;
+    if (fs->owner && fs->owner->kind == DECL_EXTERN_FUNC) {
+        if (!L->ap || fs->index >= vec_len(L->ap->externs) || !L->by_extern) return NULL;
+        return L->by_extern[fs->index];
+    }
+    if (!L->ap || fs->index >= vec_len(L->ap->funcs) || !L->by_decl) return NULL;
+    f = L->by_decl[fs->index];
+    return f && !f->is_main ? f : NULL;
+}
+
+uint32_t lower_global_of(Lowerer *L, const Symbol *sym) {
+    if (!sym || (sym->kind != SYM_GLOBAL && sym->kind != SYM_CONST)) return UINT32_MAX;
+    if (sym->owner && sym->owner->kind == DECL_EXTERN_VAR) {
+        if (!L->ap || sym->index >= vec_len(L->ap->externs) || !L->extern_gid) return UINT32_MAX;
+        return L->extern_gid[sym->index];
+    }
+    /* AstProgram.globals: also while LProgram.globals is being filled (an
+     * initialiser may take the address of a later global) */
+    if (L->ap) return sym->index < vec_len(L->ap->globals) ? sym->index : UINT32_MAX;
+    return sym->index < vec_len(L->prog->globals) ? sym->index : UINT32_MAX;
+}
+
+LType lower_param_ltype(const LFunc *callee, size_t i) {
+    if (callee->linkage == LLINK_EXTERN) {
+        if (callee->sig && i < callee->sig->nparams) return ltype_of(callee->sig->params[i]);
+        return LT_VOID;
+    }
+    return i < vec_len(callee->locals) ? callee->locals[i].type : LT_VOID;
 }
 
 void lower_unsupported(Lowerer *L, Span span, const char *what) {
@@ -116,12 +164,13 @@ LTarget lower_target(Lowerer *L, const Expr *name) {
     t.id = UINT32_MAX;
     t.type = LT_I32;
     if (name && name->kind == EXPR_NAME && name->sym && name->sym->kind == SYM_GLOBAL) {
-        if (name->sym->index >= vec_len(L->prog->globals) || L->prog->globals[name->sym->index].is_const) {
+        uint32_t gid = lower_global_of(L, name->sym); /* M6: externs too */
+        if (gid == UINT32_MAX || L->prog->globals[gid].is_const) {
             lower_ice(L, name->span, "global without its table entry (sema guarantee S18)");
             return t;
         }
         t.global = true;
-        t.id = name->sym->index;
+        t.id = gid;
         t.type = L->prog->globals[t.id].type;
         return t;
     }
@@ -448,6 +497,9 @@ static void lower_return(Lowerer *L, const Stmt *s) {
         return;
     }
     if (s->ret.value) v = coerce(L, L->fn->ret, lower_expr(L, s->ret.value));
+    /* M6: a variadic function ends its va_list on every return (the
+     * value is pure here: anything @va_arg read is already in a temp) */
+    if (L->fn->uses_va) lir_stmt(arena(L), L->fn, LS_VA_END, s->span);
     ls = lir_stmt(arena(L), L->fn, LS_RETURN, s->span);
     ls->ret.value = v;
 }
@@ -825,6 +877,21 @@ static LType func_ret(Lowerer *L, const FuncDecl *fd, bool is_main) {
     return t;
 }
 
+/* M6: the mangling path of a declaration's module ("" without one). */
+static const char *decl_module_path(const Decl *d) {
+    return d && d->module && d->module->mangle_path ? d->module->mangle_path : "";
+}
+
+/* M6 (lir.h "c types"): the sema type a value of LType t must carry so emit
+ * spells it exactly: pointers, aggregates and fn values as M4 / M5, and c_*
+ * integers. NULL otherwise. */
+static const Type *sty_for(const Type *t, LType lt) {
+    const Type *u = type_unqual(t);
+    if (!u) return NULL;
+    if (lt == LT_PTR || lt == LT_AGG || lt == LT_FN || type_is_c_int(u)) return u;
+    return NULL;
+}
+
 /* Create the LFunc for a declaration: name, return type and every local
  * (params first, typed by their symbols), so that calls can target it
  * before its body is lowered. */
@@ -836,9 +903,17 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     f->name = is_main ? NULL : fd->name.name;
     f->is_main = is_main;
     f->ret = func_ret(L, fd, is_main);
-    if ((f->ret == LT_PTR || f->ret == LT_AGG || f->ret == LT_FN) && fd->sig)
-        f->ret_sty = type_unqual(fd->sig->ret); /* M4; M5: records, fn values */
+    if (fd->sig) f->ret_sty = sty_for(fd->sig->ret, f->ret); /* M4; M5: records, fn values; M6: c_* */
     f->span = fd->open_span;
+    /* M6: module, linkage, signature */
+    f->module_path = decl_module_path(d);
+    f->sig = fd->sig;
+    f->variadic = fd->variadic || (fd->sig && fd->sig->variadic);
+    f->uses_va = f->variadic && fd->uses_va;
+    if (d->kind == DECL_FUNC && d->ffi.export_) {
+        f->linkage = LLINK_EXPORT;
+        f->c_name = d->ffi.c_name ? d->ffi.c_name : d->ffi.export_name ? d->ffi.export_name : fd->name.name;
+    }
     if (fd->sig && fd->sig->nparams != vec_len(fd->params))
         lower_ice(L, fd->open_span, "signature does not match the parameters (sema guarantee S14)");
     for (i = 0; i < vec_len(fd->locals); i++) {
@@ -866,6 +941,30 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
     return f;
 }
 
+/* M6: the LFunc of an extern function (LLINK_EXTERN: no body, no locals;
+ * parameter types come from its signature, S59). */
+static LFunc *declare_extern_func(Lowerer *L, const Decl *d) {
+    Arena *a = &L->c->arena;
+    const FuncDecl *fd = &d->func;
+    LFunc *f = ARENA_NEW(a, LFunc);
+    f->name = fd->name.name;
+    f->span = span_is_none(d->ext.kw_span) ? d->span : d->ext.kw_span;
+    f->module_path = decl_module_path(d);
+    f->linkage = LLINK_EXTERN;
+    f->c_name = d->ext.c_name ? d->ext.c_name : fd->name.name;
+    f->sig = fd->sig;
+    f->variadic = fd->sig ? fd->sig->variadic : fd->variadic;
+    if (!fd->sig) {
+        lower_ice(L, f->span, "extern without a signature (sema guarantee S59)");
+        f->ret = LT_VOID;
+        return f;
+    }
+    f->ret = fd->sig->ret ? ltype_of(fd->sig->ret) : LT_VOID;
+    f->ret_sty = sty_for(fd->sig->ret, f->ret);
+    f->nparams = fd->sig->nparams;
+    return f;
+}
+
 /* The value a function returns when control reaches its closing line. */
 static LExpr *fall_off_value(Lowerer *L, const FuncDecl *fd, const LFunc *f) {
     Arena *a = &L->c->arena;
@@ -889,23 +988,28 @@ static void lower_body(Lowerer *L, const Decl *d, LFunc *f) {
     L->fn = f;
     L->decl = d;
     L->loops = NULL;
+    /* M6: a variadic definition that reads its extra arguments starts its
+     * va_list first (lir.h "variadic bodies") */
+    if (f->uses_va) lir_stmt(&L->c->arena, f, LS_VA_START, fd->open_span);
     lower_block(L, &fd->body);
     /* Fallthrough return, emitted even after an explicit return (dead code
      * is harmless in C). */
+    if (f->uses_va) lir_stmt(&L->c->arena, f, LS_VA_END, end);
     ret = lir_stmt(&L->c->arena, f, LS_RETURN, end);
     ret->ret.value = fall_off_value(L, fd, f);
     L->fn = NULL;
     L->decl = NULL;
 }
 
-/* M3: LProgram.globals, one entry per AstModule.globals (LGlobalId ==
+/* M3: LProgram.globals, one entry per AstProgram.globals (LGlobalId ==
  * Symbol.index), constants included; initialisers are folded constants of
- * the global's type (sema.h S17 / S18). */
+ * the global's type (sema.h S17 / S18). M6: every module's globals in load
+ * order, then one LLINK_EXTERN entry per distinct extern variable. */
 static void declare_globals(Lowerer *L) {
     Arena *a = &L->c->arena;
     size_t i;
-    for (i = 0; i < vec_len(L->m->globals); i++) {
-        const Decl *d = L->m->globals[i];
+    for (i = 0; i < vec_len(L->ap->globals); i++) {
+        const Decl *d = L->ap->globals[i];
         const VarDecl *v = &d->var;
         const Symbol *sym = v->sym;
         LGlobal g;
@@ -913,6 +1017,7 @@ static void declare_globals(Lowerer *L) {
         g.name = v->name.name;
         g.span = d->span;
         g.is_const = v->is_const;
+        g.module_path = decl_module_path(d); /* M6 */
         g.type = sym && sym->type ? ltype_of(sym->type) : LT_VOID;
         g.sty = sym && sym->type ? type_unqual(sym->type) : NULL; /* M4 */
         g.quals = sym ? (uint8_t)type_quals(sym->type) : 0;
@@ -937,38 +1042,162 @@ static void declare_globals(Lowerer *L) {
     }
 }
 
+/* M6: one LLINK_EXTERN LGlobal per distinct extern variable (canonical
+ * declaration, AstProgram.externs order); duplicates map to it. Their ids
+ * follow the ArnoldC globals (LGlobalId == Symbol.index for those) and are
+ * assigned BEFORE any initialiser is lowered (an initialiser may take
+ * `&ext`); the entries are returned and appended after the globals. */
+static LGlobal *plan_extern_vars(Lowerer *L) {
+    LGlobal *out = NULL;
+    Arena *a = &L->c->arena;
+    size_t i, n = vec_len(L->ap->externs);
+    uint32_t base = (uint32_t)vec_len(L->ap->globals);
+    for (i = 0; i < n; i++) {
+        const Decl *d = L->ap->externs[i];
+        const Decl *canon = d->ext.canonical ? d->ext.canonical : d;
+        const Symbol *sym = d->var.sym;
+        LGlobal g;
+        size_t k;
+        if (d->kind != DECL_EXTERN_VAR) continue;
+        if (canon != d) {
+            for (k = 0; k < i; k++)
+                if (L->ap->externs[k] == canon) break;
+            if (k < i && L->extern_gid[k] != UINT32_MAX) {
+                L->extern_gid[i] = L->extern_gid[k];
+                continue;
+            }
+        }
+        memset(&g, 0, sizeof g);
+        g.name = d->var.name.name;
+        g.span = span_is_none(d->ext.kw_span) ? d->span : d->ext.kw_span;
+        g.module_path = decl_module_path(d);
+        g.linkage = LLINK_EXTERN;
+        g.c_name = d->ext.c_name ? d->ext.c_name : d->var.name.name;
+        g.type = sym && sym->type ? ltype_of(sym->type) : LT_VOID;
+        g.sty = sym && sym->type ? type_unqual(sym->type) : NULL;
+        g.quals = sym ? (uint8_t)type_quals(sym->type) : 0;
+        if (!sym || sym->kind != SYM_GLOBAL || g.type == LT_VOID) {
+            lower_ice(L, d->span, "extern variable without a resolved symbol and type (sema guarantee S59)");
+            g.type = LT_I32;
+            g.sty = NULL;
+        }
+        L->extern_gid[i] = base + (uint32_t)vec_len(out);
+        vec_push(a, out, g);
+    }
+    return out;
+}
+
+/* M6: LProgram.link_libs: the @link libraries of every extern, deduped, in
+ * first-seen order (AstProgram.externs order, lines in order). */
+static void collect_link_libs(Lowerer *L) {
+    size_t i, k, j;
+    for (i = 0; i < vec_len(L->ap->externs); i++) {
+        const Decl *d = L->ap->externs[i];
+        for (k = 0; k < vec_len(d->ffi.links); k++) {
+            StrId lib = d->ffi.links[k];
+            bool seen = false;
+            if (!lib) continue;
+            for (j = 0; j < vec_len(L->prog->link_libs); j++)
+                if (L->prog->link_libs[j] == lib) seen = true;
+            if (!seen) vec_push(&L->c->arena, L->prog->link_libs, lib);
+        }
+    }
+}
+
+/* M6: the LFuncs of the externs: one per distinct C symbol (canonical
+ * declaration, AstProgram.externs order), after the ArnoldC functions. */
+static void declare_extern_funcs(Lowerer *L) {
+    Arena *a = &L->c->arena;
+    size_t i, n = vec_len(L->ap->externs);
+    for (i = 0; i < n; i++) {
+        const Decl *d = L->ap->externs[i];
+        const Decl *canon = d->ext.canonical ? d->ext.canonical : d;
+        size_t k;
+        if (d->kind != DECL_EXTERN_FUNC) continue;
+        if (canon != d) {
+            for (k = 0; k < i; k++)
+                if (L->ap->externs[k] == canon) break;
+            if (k < i && L->by_extern[k]) {
+                L->by_extern[i] = L->by_extern[k];
+                /* the duplicate's own @link lines count too */
+                continue;
+            }
+        }
+        L->by_extern[i] = declare_extern_func(L, d);
+        vec_push(a, L->prog->funcs, L->by_extern[i]);
+    }
+    for (i = 0; i < n; i++) {
+        const Decl *d = L->ap->externs[i];
+        size_t k;
+        if (!L->by_extern[i] || !vec_len(d->ffi.links)) continue;
+        for (k = 0; k < vec_len(d->ffi.links); k++) vec_push(a, L->by_extern[i]->links, d->ffi.links[k]);
+    }
+}
+
 LProgram *lower_program(Compiler *c, const AstModule *m) {
+    /* a one-module view of m that does not touch m (hand-built ASTs of the
+     * unit tests have no module fields): the program-wide vecs are m's */
+    AstProgram *p = ARENA_NEW(&c->arena, AstProgram);
+    vec_push(&c->arena, p->modules, (AstModule *)m);
+    p->root = (AstModule *)m;
+    p->funcs = m->decls;
+    p->globals = m->globals;
+    p->types = m->types;
+    p->externs = m->externs;
+    return lower_program_ast(c, p);
+}
+
+LProgram *lower_program_ast(Compiler *c, const AstProgram *p) {
     Lowerer L;
-    const Decl *main_decl = m->main;
-    size_t i, n = vec_len(m->decls);
+    const AstModule *m = p->root ? p->root : vec_len(p->modules) ? p->modules[0] : NULL;
+    const Decl *main_decl;
+    size_t i, n = vec_len(p->funcs), ne = vec_len(p->externs);
     memset(&L, 0, sizeof L);
     L.c = c;
     L.m = m;
+    L.ap = p;
     L.checked = compiler_checks_enabled(c); /* M4: read by lower_checks.c only */
     L.fn = NULL;
     L.decl = NULL;
     L.stmt_span = span_none();
     L.prog = ARENA_NEW(&c->arena, LProgram);
-    L.prog->src = m->src;
+    L.prog->src = m ? m->src : NULL;
     L.prog->module_path = "";
+    L.prog->ast = p;
+    /* M6: no C `main` with -c unless --main (contract "names") */
+    L.prog->emit_c_main = !c->opts.compile_only || c->opts.emit_main;
     L.by_decl = n ? ARENA_NEW_ARRAY(&c->arena, LFunc *, n) : NULL;
+    L.by_extern = ne ? ARENA_NEW_ARRAY(&c->arena, LFunc *, ne) : NULL;
+    L.extern_gid = ne ? ARENA_NEW_ARRAY(&c->arena, uint32_t, ne) : NULL;
+    for (i = 0; i < ne; i++) L.extern_gid[i] = UINT32_MAX;
+    if (!m) return L.prog;
+    main_decl = m->main;
     /* Without sema (unit tests of the M0 subset) m->main is unset: the
-     * first IT'S SHOWTIME is the main, as sema would decide (G1). */
+     * first IT'S SHOWTIME of the root is the main, as sema would decide
+     * (G1). IT'S SHOWTIME of another module never reaches lowering (E0606). */
     for (i = 0; !main_decl && i < n; i++)
-        if (m->decls[i]->kind == DECL_MAIN) main_decl = m->decls[i];
+        if (p->funcs[i]->kind == DECL_MAIN && (!p->funcs[i]->module || p->funcs[i]->module == m))
+            main_decl = p->funcs[i];
     for (i = 0; i < n; i++) {
-        const Decl *d = m->decls[i];
-        if (d->kind == DECL_MAIN && d != main_decl) continue; /* E0204 (sema); never reached from the driver */
+        const Decl *d = p->funcs[i];
+        if (d->kind == DECL_MAIN && d != main_decl) continue; /* E0204 / E0606 (sema); never reached from the driver */
         L.by_decl[i] = declare_func(&L, d, d->kind == DECL_MAIN);
         vec_push(&c->arena, L.prog->funcs, L.by_decl[i]);
         if (d == main_decl) L.prog->main = L.by_decl[i];
     }
-    /* M5: after the functions, whose values a global may hold (S54) */
-    declare_globals(&L);
+    declare_extern_funcs(&L); /* M6 */
+    collect_link_libs(&L);
+    {
+        /* M5: after the functions, whose values a global may hold (S54);
+         * M6: then the extern variables, whose ids are known up front */
+        LGlobal *ext = plan_extern_vars(&L);
+        declare_globals(&L);
+        for (i = 0; i < vec_len(ext); i++) vec_push(&c->arena, L.prog->globals, ext[i]);
+    }
     for (i = 0; i < n; i++) {
-        if (m->decls[i] == m->legacy_entry && L.by_decl[i]) L.prog->legacy_entry = L.by_decl[i];
+        if (p->funcs[i] == m->legacy_entry && L.by_decl[i]) L.prog->legacy_entry = L.by_decl[i];
         if (diag_should_stop(&c->diag)) break;
-        if (L.by_decl[i]) lower_body(&L, m->decls[i], L.by_decl[i]);
+        if (L.by_decl[i]) lower_body(&L, p->funcs[i], L.by_decl[i]);
     }
     if (m->load_failure) {
         L.prog->load_failure = compiler_intern(c, m->load_failure, strlen(m->load_failure));

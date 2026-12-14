@@ -1,0 +1,70 @@
+// Different modules declare the same names - a record, a global, a
+// function - without clashing (module-path mangling, §4.9 decision (d));
+// unqualified names see only the file's own module (no import-all), so
+// a.greet() calls a's describe, not the root's.
+COME WITH ME IF YOU WANT TO LIVE "a"
+COME WITH ME IF YOU WANT TO LIVE "b"
+
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE count: i32 YOU SET US UP 100
+
+LISTEN TO ME VERY CAREFULLY describe() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "root"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND describe(), " ", a.describe(), " ", b.describe()
+TALK TO THE HAND count, " ", a.count, " ", b.count
+TALK TO THE HAND PUMPING IRON(Point), " ", PUMPING IRON(a.Point), " ", PUMPING IRON(b.Point)
+HEY CHRISTMAS TREE pa: a.Point YOU SET US UP a.make(5)
+TALK TO THE HAND pa.v, " ", pa.w
+TALK TO THE HAND "a says ", a.greet(), ", b says ", b.greet()
+HEY CHRISTMAS TREE q: Point YOU SET US UP Point{x: 7}
+TALK TO THE HAND q.x
+YOU HAVE BEEN TERMINATED
+// MODULE: a.arnoldc
+// I'M A CYBERNETIC ORGANISM Point
+//     HEY CHRISTMAS TREE v: i32
+//     HEY CHRISTMAS TREE w: i32
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+//
+// HEY CHRISTMAS TREE count: i32 YOU SET US UP 1
+//
+// LISTEN TO ME VERY CAREFULLY describe() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "a"
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY make(v: i32) GIVE THESE PEOPLE AIR Point
+//     I'LL BE BACK Point{v: v, w: count}
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY greet() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK describe()
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: b.arnoldc
+// I'M A CYBERNETIC ORGANISM Point
+//     HEY CHRISTMAS TREE z: u8
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+//
+// HEY CHRISTMAS TREE count: i32 YOU SET US UP 2
+//
+// LISTEN TO ME VERY CAREFULLY describe() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "b"
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY greet() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK describe()
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT-BEGIN
+// root a b
+// 100 1 2
+// 8 8 1
+// 5 1
+// a says a, b says b
+// 7
+// EXPECT-STDOUT-END

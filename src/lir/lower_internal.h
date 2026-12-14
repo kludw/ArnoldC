@@ -51,6 +51,14 @@ typedef struct Lowerer {
                          LProgram.sizeof_types */
     Map layout_seen;  /* M5: Type* of every @align_of / @offset_of already in
                          LProgram.layout_types */
+    /* M6 (lir.h "M6 LOWERING CONTRACT") */
+    const AstProgram *ap; /* the whole program (lower_program builds a
+                         one-module view); m is its root */
+    LFunc **by_extern;    /* per ap->externs[i]: the LFunc of its canonical
+                         declaration (DECL_EXTERN_FUNC), else NULL */
+    uint32_t *extern_gid; /* per ap->externs[i]: the LGlobalId of its
+                         canonical declaration (DECL_EXTERN_VAR), else
+                         UINT32_MAX */
 } Lowerer;
 
 /* E0199: a construct of a later milestone reached lowering (kept so that a
@@ -61,6 +69,22 @@ void lower_ice(Lowerer *L, Span span, const char *what);
 
 /* LType of a symbol (Symbol.type; NULL = the legacy int, LT_I32). lower.c. */
 LType lower_sym_ltype(const Symbol *sym);
+
+/* M6 (lower.c): the LFunc a SYM_FUNC names (an ArnoldC function through
+ * AstProgram.funcs, an extern through its canonical declaration), or NULL
+ * when the annotation is inconsistent (the caller reports an ICE). Never
+ * main. */
+LFunc *lower_func_of(Lowerer *L, const Symbol *fs);
+/* M6 (lower.c): the LGlobalId of a SYM_GLOBAL / top-level SYM_CONST (an
+ * extern variable through its canonical declaration), or UINT32_MAX. */
+uint32_t lower_global_of(Lowerer *L, const Symbol *sym);
+/* M6 (lower.c): the LType of parameter i of a direct callee (its locals for
+ * an ArnoldC function, its signature for an extern). */
+LType lower_param_ltype(const LFunc *callee, size_t i);
+/* M6: wrap a value of c_* sema type `cty` so that emit_c spells its C type
+ * exactly ((long)x): an LE_CONV to the same LType carrying sty = cty. x is
+ * returned unchanged when cty is not a c_* integer type. lower_expr.c. */
+LExpr *lower_c_spelled(Lowerer *L, LExpr *x, const struct Type *cty);
 
 /* ---- lower_checks.c (M4; P3) -------------------------------------------------
  * Every run-time access check goes through these three functions. Under

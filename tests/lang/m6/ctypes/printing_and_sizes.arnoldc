@@ -1,0 +1,44 @@
+// The c_* integer types (§4.2, decision (f)): distinct primitives that
+// print in decimal (c_char prints its integer value), with LP64 sizes on
+// every supported target; c_float / c_double are transparent aliases of
+// f32 / f64; arithmetic on them is ordinary integer arithmetic.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE ch: c_char YOU SET US UP 'A'
+HEY CHRISTMAS TREE sc: c_schar YOU SET US UP -128
+HEY CHRISTMAS TREE uc: c_uchar YOU SET US UP 255
+HEY CHRISTMAS TREE sh: c_short YOU SET US UP -32768
+HEY CHRISTMAS TREE us: c_ushort YOU SET US UP 65535
+HEY CHRISTMAS TREE i: c_int YOU SET US UP -2147483648
+HEY CHRISTMAS TREE ui: c_uint YOU SET US UP 4294967295
+HEY CHRISTMAS TREE l: c_long YOU SET US UP -9223372036854775808
+HEY CHRISTMAS TREE ul: c_ulong YOU SET US UP 18446744073709551615
+HEY CHRISTMAS TREE ll: c_longlong YOU SET US UP 9223372036854775807
+HEY CHRISTMAS TREE ull: c_ulonglong YOU SET US UP 1
+HEY CHRISTMAS TREE sz: c_size YOU SET US UP 18446744073709551615
+HEY CHRISTMAS TREE ss: c_ssize YOU SET US UP -1
+HEY CHRISTMAS TREE pd: c_ptrdiff YOU SET US UP -2
+TALK TO THE HAND ch, " ", sc, " ", uc, " ", sh, " ", us, " ", i, " ", ui
+TALK TO THE HAND l, " ", ul, " ", ll, " ", ull, " ", sz, " ", ss, " ", pd
+TALK TO THE HAND PUMPING IRON(c_char), PUMPING IRON(c_schar), PUMPING IRON(c_uchar), " ", PUMPING IRON(c_short), PUMPING IRON(c_ushort), " ", PUMPING IRON(c_int), PUMPING IRON(c_uint), " ", PUMPING IRON(c_long), PUMPING IRON(c_ulong), PUMPING IRON(c_longlong), PUMPING IRON(c_ulonglong), PUMPING IRON(c_size), PUMPING IRON(c_ssize), PUMPING IRON(c_ptrdiff)
+TALK TO THE HAND @min(c_int), " ", @max(c_int), " ", @max(c_uint), " ", @min(c_long), " ", @max(c_size)
+HEY CHRISTMAS TREE d: c_double YOU SET US UP 2.5
+HEY CHRISTMAS TREE f: c_float YOU SET US UP 0.5
+HEY CHRISTMAS TREE d2: f64 YOU SET US UP d
+HEY CHRISTMAS TREE f2: f32 YOU SET US UP f
+TALK TO THE HAND d2 + f2, " ", PUMPING IRON(c_double), " ", PUMPING IRON(c_float)
+HEY CHRISTMAS TREE x: c_int YOU SET US UP 7
+TALK TO THE HAND x * 6, " ", x / 2, " ", x % 4, " ", x << 2, " ", -x >> 1, " ", ch + 1, " ", ui + 1
+IT'S TURBO TIME x
+GET TO THE CHOPPER x GET UP 10
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 65 -128 255 -32768 65535 -2147483648 4294967295
+// -9223372036854775808 18446744073709551615 9223372036854775807 1 18446744073709551615 -1 -2
+// 111 22 44 8888888
+// -2147483648 2147483647 4294967295 -9223372036854775808 18446744073709551615
+// 3 8 4
+// 42 3 3 28 -4 66 0
+// 18
+// EXPECT-STDOUT-END

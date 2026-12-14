@@ -1,0 +1,38 @@
+// One module, many spellings (decision (b)): "lib/counter", the same path
+// through `..`, through `./`, through a symbolic link to its directory and
+// with the .arnoldc extension spelled out are ONE module (identity is the
+// canonical real path), loaded and emitted once: its global is shared.
+COME WITH ME IF YOU WANT TO LIVE "lib/counter"
+COME WITH ME IF YOU WANT TO LIVE "lib/../lib/counter" AS c2
+COME WITH ME IF YOU WANT TO LIVE "./lib/counter" AS c3
+COME WITH ME IF YOU WANT TO LIVE "link/counter" AS c4
+COME WITH ME IF YOU WANT TO LIVE "lib/counter.arnoldc" AS c5
+COME WITH ME IF YOU WANT TO LIVE "lib/user"
+
+IT'S SHOWTIME
+DO IT NOW counter.bump()
+DO IT NOW c2.bump()
+DO IT NOW c3.bump()
+DO IT NOW c4.bump()
+DO IT NOW c5.bump()
+DO IT NOW user.bump_twice()
+TALK TO THE HAND "count ", counter.value, " ", c4.value, " loads ", counter.LOADS
+YOU HAVE BEEN TERMINATED
+// MODULE: lib/counter.arnoldc
+// ICE TO SEE YOU LOADS: i32 YOU SET US UP 1
+// HEY CHRISTMAS TREE value: i32
+//
+// LISTEN TO ME VERY CAREFULLY bump()
+//     IT'S TURBO TIME value
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: lib/user.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "counter"
+//
+// LISTEN TO ME VERY CAREFULLY bump_twice()
+//     DO IT NOW counter.bump()
+//     DO IT NOW counter.bump()
+// HASTA LA VISTA, BABY
+// END-MODULE
+// SYMLINK: link -> lib
+// EXPECT-STDOUT: count 7 7 loads 1

@@ -1,0 +1,55 @@
+// A logging function written with @va_rest() (§8 M6 exit): log_line takes
+// printf-style arguments and forwards them - several times - to C's
+// v-functions. Each @va_rest() is a fresh va_copy of the function's own
+// argument list, so the rest can be forwarded repeatedly and mixed with
+// @va_arg reads.
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+
+HEY CHRISTMAS TREE lines: i32
+
+LISTEN TO ME VERY CAREFULLY log_line(level: *const c_char, fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+    IT'S TURBO TIME lines
+    DO IT NOW stdio.printf("[%03d %s] ", lines, level)
+    HEY CHRISTMAS TREE n YOU SET US UP stdio.vprintf(fmt, @va_rest())
+    DO IT NOW stdio.putchar(10)
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+SHUT UP formats once to measure, once into a buffer, once to stdout
+LISTEN TO ME VERY CAREFULLY boxed(fmt: *const c_char, ...)
+    HEY CHRISTMAS TREE width YOU SET US UP stdio.vsnprintf(@PLAIN ZERO, 0, fmt, @va_rest())
+    HEY CHRISTMAS TREE buf: [80]c_char
+    DO IT NOW stdio.vsnprintf(&buf[0], buf.len, fmt, @va_rest())
+    DO IT NOW stdio.printf("+%.*s+\n|%s|\n+%.*s+\n", width, "--------------------------------------------------", &buf[0], width, "--------------------------------------------------")
+HASTA LA VISTA, BABY
+
+SHUT UP the first argument says how many numbers follow; the rest is forwarded
+LISTEN TO ME VERY CAREFULLY tally(fmt: *const c_char, ...)
+    HEY CHRISTMAS TREE count: c_int YOU SET US UP @va_arg(c_int)
+    HEY CHRISTMAS TREE sum: c_long
+    TWO WEEKS i FROM 0 UNTIL count
+        GET TO THE CHOPPER sum GET UP @va_arg(c_int)
+    CHILL
+    DO IT NOW stdio.printf("sum %ld, then: ", sum)
+    DO IT NOW stdio.vprintf(fmt, @va_rest())
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    DO IT NOW log_line("INFO", "target %s acquired at %d m", "Sarah Connor", 150)
+    HEY CHRISTMAS TREE n YOU SET US UP log_line("WARN", "ammo %.1f%%, %c%c", 12.5, 'O', 'K')
+    DO IT NOW log_line("INFO", "previous message was %d bytes", n)
+    DO IT NOW log_line("DONE", "no arguments at all")
+    DO IT NOW boxed("%s %d", "Skynet goes online", 1997)
+    DO IT NOW tally("%s!\n", 3, 10, 20, 12, "hasta la vista")
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// [001 INFO] target Sarah Connor acquired at 150 m
+// [002 WARN] ammo 12.5%, OK
+// [003 INFO] previous message was 14 bytes
+// [004 DONE] no arguments at all
+// +-----------------------+
+// |Skynet goes online 1997|
+// +-----------------------+
+// sum 42, then: hasta la vista!
+// EXPECT-STDOUT-END

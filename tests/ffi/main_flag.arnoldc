@@ -1,0 +1,15 @@
+// -c --main: the object also carries the C main (IT'S SHOWTIME), so a C
+// file with only helpers links with it into a program (decision (k)).
+// FLAGS: --main
+// HOST-C: main_flag_helpers.c
+// ARGS: one two
+I'M A FRIEND OF SARAH CONNOR helper_add(a: c_int, b: c_int) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+GIVE THESE PEOPLE AIR i32
+TALK TO THE HAND "main from the object: ", helper_add(40, 2), " ", args.len, " ", args[1]
+I'LL BE BACK 3
+YOU HAVE BEEN TERMINATED
+// EXPECT-EXIT 3
+// EXPECT-STDOUT: main from the object: 42 3 one

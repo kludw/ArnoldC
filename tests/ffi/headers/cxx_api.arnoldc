@@ -1,0 +1,66 @@
+// NOT-A-TEST: the @export library of tests/ffi/headers/check_headers.sh (make
+// test-headers): its --emit-header header must compile as C11, C17 and C23 and
+// as C++11/14/17/20 (-Wall -Wextra -Wpedantic -Werror), and cxx_host.cpp, a C++
+// host, must link with the object and run. It covers what the header can
+// contain: @packed and @align records, an array field, an anonymous union
+// and an anonymous struct member, a union, enums at both ends of i64 / u64,
+// an opaque record, a fn-pointer field, str by pointer, a variadic export.
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Opaque
+
+@packed
+I'M A CYBERNETIC ORGANISM Packed
+    HEY CHRISTMAS TREE a: u8
+    HEY CHRISTMAS TREE b: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@align(16)
+I'M A CYBERNETIC ORGANISM Rec
+    HEY CHRISTMAS TREE tag: u8
+    HEY CHRISTMAS TREE ok: bool
+    HEY CHRISTMAS TREE arr: [3]i16
+    HEY CHRISTMAS TREE name: *const c_char
+    HEY CHRISTMAS TREE cb: fn(i32) i32
+    WE'RE TWINS
+        HEY CHRISTMAS TREE i: i32
+        HEY CHRISTMAS TREE f: f32
+    SEPARATED AT BIRTH
+    I'M A CYBERNETIC ORGANISM
+        HEY CHRISTMAS TREE s: i8
+        HEY CHRISTMAS TREE t: i64
+    LIVING TISSUE OVER A METAL ENDOSKELETON
+    HEY CHRISTMAS TREE p: Packed
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+WE'RE TWINS Num
+    HEY CHRISTMAS TREE i: i64
+    HEY CHRISTMAS TREE d: f64
+SEPARATED AT BIRTH
+
+CRUSH YOUR ENEMIES Big: i64
+    LOW YOU SET US UP -9223372036854775808
+    HIGH YOU SET US UP 9223372036854775807
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+CRUSH YOUR ENEMIES Wide: u64
+    TOP YOU SET US UP 18446744073709551615
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+@export("api_sum")
+LISTEN TO ME VERY CAREFULLY sum(r: *const Rec, n: Num, b: Big, w: Wide, o: *Opaque, s: *str) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE t: i64 YOU SET US UP I'M A COP YOU IDIOT(i64, r.tag) + I'M A COP YOU IDIOT(i64, r.arr[2]) + r.t + n.i
+    BECAUSE I'M GOING TO SAY PLEASE r.ok && o == @PLAIN ZERO && s != @PLAIN ZERO && b == Big.LOW && w == Wide.TOP
+        GET TO THE CHOPPER t GET UP I'M A COP YOU IDIOT(i64, r.cb(5)) + I'M A COP YOU IDIOT(i64, s.len)
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND "api_sum ", t
+    I'LL BE BACK t
+HASTA LA VISTA, BABY
+
+@export("api_count")
+LISTEN TO ME VERY CAREFULLY count(first: c_int, ...) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK first
+HASTA LA VISTA, BABY
+
+@export("api_pack")
+LISTEN TO ME VERY CAREFULLY pack(x: i64) GIVE THESE PEOPLE AIR Packed
+    I'LL BE BACK Packed{a: 1, b: x}
+HASTA LA VISTA, BABY

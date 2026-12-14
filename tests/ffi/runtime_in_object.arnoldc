@@ -1,0 +1,21 @@
+// The runtime works inside a -c object without the generated main
+// (decision (k)): TALK TO THE HAND, float printing, the checked heap, and
+// a panic (integer division by zero) that flushes stdout, reports on
+// stderr and exits with status 1. (The SIGSEGV handler and main's args are
+// set up only by the generated main.)
+// HOST-C: runtime_in_object_host.c
+@export("arnold_divide")
+LISTEN TO ME VERY CAREFULLY divide(a: i32, b: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE box: *i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32)
+    GET TO THE CHOPPER *box HERE IS MY INVITATION a / b
+    HEY CHRISTMAS TREE r: i32 YOU SET US UP *box
+    YOU'VE JUST BEEN ERASED box
+    TALK TO THE HAND a, " / ", b, " = ", r, " (", I'M A COP YOU IDIOT(f64, a) / I'M A COP YOU IDIOT(f64, b), ")"
+    I'LL BE BACK r
+HASTA LA VISTA, BABY
+// EXPECT-EXIT 1
+// EXPECT-STDERR-CONTAINS: HE HAD TO SPLIT BY ZERO
+// EXPECT-STDOUT-BEGIN
+// 10 / 4 = 2 (2.5)
+// host got 2
+// EXPECT-STDOUT-END

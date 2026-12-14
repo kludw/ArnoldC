@@ -1,0 +1,23 @@
+// A small multi-module program (§4.9): main imports targets and report;
+// targets and report import each other (a cycle is fine). Qualified names
+// reach functions, types, enum members and constants; `_` names stay
+// private to their module. Build it with `arnoldc examples/modules/main.arnoldc`.
+COME WITH ME IF YOU WANT TO LIVE "targets"
+COME WITH ME IF YOU WANT TO LIVE "report" AS rep
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE list: [targets.MAX]targets.Target
+    HEY CHRISTMAS TREE n: usize YOU SET US UP 0
+    GET TO THE CHOPPER n HERE IS MY INVITATION targets.add(list, n, "Sarah Connor", targets.Status.HUNTED)
+    GET TO THE CHOPPER n HERE IS MY INVITATION targets.add(list, n, "Kyle Reese", targets.Status.HUNTED)
+    GET TO THE CHOPPER n HERE IS MY INVITATION targets.add(list, n, "Miles Dyson", targets.Status.SPARED)
+    DO IT NOW rep.print_all(list[0:n])
+    TALK TO THE HAND "capacity ", targets.MAX, ", tracked ", n, ", hunted ", rep.hunted
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// #1 Sarah Connor [hunted]
+// #2 Kyle Reese [hunted]
+// #3 Miles Dyson [spared]
+// capacity 4, tracked 3, hunted 2
+// EXPECT-STDOUT-END

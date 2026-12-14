@@ -1,0 +1,21 @@
+// `_name` C names that are not the compiler's are usable: an @export named
+// `_lower_ok`, and the old spelling of the runtime header's include guard,
+// ARNOLD_RT_API_H (now AR_RT_API_H, inside the reserved AR_ prefix), as an
+// @export name. The generated C compiles (`#undef` before a `_name`
+// declaration) and the exports stay callable from ArnoldC.
+@export("_lower_ok")
+LISTEN TO ME VERY CAREFULLY f7() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 7
+HASTA LA VISTA, BABY
+
+@export("ARNOLD_RT_API_H")
+LISTEN TO ME VERY CAREFULLY f8() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 8
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND f7() + f8()
+YOU HAVE BEEN TERMINATED
+// EXPECT-C-CONTAINS: #undef _lower_ok
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 15

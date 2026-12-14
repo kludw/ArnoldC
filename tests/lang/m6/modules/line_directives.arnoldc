@@ -1,0 +1,16 @@
+// With -g every statement carries a #line naming ITS module's file
+// (decision (n)), so debuggers and backtraces show the right .arnoldc.
+// FLAGS: -g
+// EXPECT-C-CONTAINS: lib/helpers.arnoldc"
+// EXPECT-C-CONTAINS: line_directives.arnoldc"
+COME WITH ME IF YOU WANT TO LIVE "lib/helpers"
+
+IT'S SHOWTIME
+TALK TO THE HAND helpers.twice(4)
+YOU HAVE BEEN TERMINATED
+// MODULE: lib/helpers.arnoldc
+// LISTEN TO ME VERY CAREFULLY twice(x: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK x * 2
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT: 8

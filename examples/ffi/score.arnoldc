@@ -1,0 +1,43 @@
+// Calling ArnoldC from C (§4.10): build an object and a header, then link
+// a C program against them and the runtime archive:
+//
+//   arnoldc -c examples/ffi/score.arnoldc -o score.o --emit-header=score.h
+//   cc -I. examples/ffi/score_host.c score.o "$(arnoldc --print-runtime)" -lm -o score
+//   ./score
+//
+// (after `make install`: cc host.c score.o -L/usr/local/lib -larnold_rt -lm).
+// Only @export functions are external symbols; everything else is static.
+// HOST-C: score_host.c
+// EMIT-HEADER: score.h
+I'M A CYBERNETIC ORGANISM Shot
+    HEY CHRISTMAS TREE distance: f64
+    HEY CHRISTMAS TREE hits: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@export("arnold_score")
+LISTEN TO ME VERY CAREFULLY score(s: Shot) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE points: i32 YOU SET US UP s.hits * 10
+    BECAUSE I'M GOING TO SAY PLEASE s.distance > 100.0
+        GET TO THE CHOPPER points YOU'RE FIRED 2
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK points
+HASTA LA VISTA, BABY
+
+@export("arnold_best")
+LISTEN TO ME VERY CAREFULLY best(shots: *const Shot, n: c_size) GIVE THESE PEOPLE AIR Shot
+    HEY CHRISTMAS TREE top: Shot YOU SET US UP shots[0]
+    TWO WEEKS i FROM 1 UNTIL n
+        BECAUSE I'M GOING TO SAY PLEASE score(shots[i]) > score(top)
+            GET TO THE CHOPPER top HERE IS MY INVITATION shots[i]
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND "ArnoldC picked the shot at ", top.distance, " m"
+    I'LL BE BACK top
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// score 30
+// score 40
+// ArnoldC picked the shot at 150.5 m
+// best: 150.5 m, 2 hits
+// EXPECT-STDOUT-END

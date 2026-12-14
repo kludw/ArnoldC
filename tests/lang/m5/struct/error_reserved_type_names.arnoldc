@@ -1,7 +1,7 @@
 // A type cannot be declared under a name that type position never reads as
 // a name (E0220, like the builtin type names): the qualifier words `const`
 // and `volatile`, the soft keywords CHILL and BULLSHIT, and the C interop
-// type names reserved for M6 (`c_int`, ...). Members named CHILL and
+// type names that are builtin since M6 (`c_int`, ...). Members named CHILL and
 // BULLSHIT stay fine. One error each: the uses of a refused name report
 // what the parser sees there.
 // FLAGS: --error-limit=0
@@ -35,4 +35,4 @@ YOU HAVE BEEN TERMINATED
 // EXPECT-ERROR E0220 @12 "`BULLSHIT` cannot name a type"
 // EXPECT-ERROR E0220 @16 "`const` cannot name a type"
 // EXPECT-ERROR E0220 @20 "`volatile` cannot name a type"
-// EXPECT-ERROR E0220 @22 "`c_int` cannot name a type"
+// EXPECT-ERROR E0220 @22 "`c_int` is a builtin type name"

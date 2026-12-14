@@ -62,6 +62,7 @@
 #include <string.h>
 
 #include "front/operators.h"
+#include "sema/comptime.h"
 #include "sema/sema_internal.h"
 #include "util/vec.h"
 
@@ -96,6 +97,10 @@ static Symbol *declare_value(Sema *s, SymbolKind kind, const Ident *name, const 
             type = s->t_poison;
         }
     }
+    /* M6 E0603: `name.x` would name the module */
+    (void)sema_report_qualifier_clash(s, name, kind == SYM_PARAM   ? "a parameter"
+                                               : kind == SYM_CONST ? "a local constant"
+                                                                   : "a local variable");
     prev = scope_lookup_value(s->scope, name->name);
     if (prev && prev->scope_id == 0) prev = NULL; /* M3: a local shadows a global silently (M5: a type: E0217) */
     if (prev && prev->scope_id == s->scope->id) {
@@ -529,7 +534,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
             diag_label(&s->c->diag, dg, st->assign.value->span, "this is %s",
                        vt->kind == TY_UNTYPED_FLOAT ? "an untyped floating-point constant"
                                                     : arena_printf(&s->c->arena, "`%s`", type_name(vt)));
-            diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+            diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", sema_spell_type(s, T, NULL),
                       sema_span_text(s, st->assign.value->span));
             return;
         }
@@ -545,7 +550,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
                              assign_op_text(s, st), type_name(T), type_name(vt));
             diag_label(&s->c->diag, dg, target->span, "this is `%s`", type_name(T));
             diag_label(&s->c->diag, dg, st->assign.value->span, "this is `%s`", type_name(vt));
-            diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+            diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", sema_spell_type(s, T, NULL),
                       sema_span_text(s, st->assign.value->span));
         }
         return;
@@ -554,7 +559,11 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
         sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, ty.rhs, span_none(), NULL, NULL, NULL});
         return;
     }
-    if (ty.lhs != T) {
+    /* M6: a c_* target mixed with a fixed-width operand of the same width
+     * and signedness computes in the other type (conv_common), which
+     * converts back implicitly (c_int GET UP i32, c_long YOU'RE FIRED i64):
+     * both have one LIR type, so the step is the same as for T itself */
+    if (ty.lhs != T && !(type_is_integer(ty.lhs) && type_is_integer(T) && conv_implicit(ty.lhs, T))) {
         dg = diag_report(&s->c->diag, DIAG_E0302, st->assign.value->span,
                          "mismatched types: `%s %s %s` computes in `%s`, which cannot be stored in `%s`",
                          sema_span_text(s, target->span), assign_op_text(s, st),
@@ -562,7 +571,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
         diag_primary_label(&s->c->diag, dg, "this is `%s`", type_name(vt));
         diag_label(&s->c->diag, dg, target->span, "this is `%s`", type_name(T));
         if (t->sym) diag_note(&s->c->diag, dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
-        diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+        diag_help(&s->c->diag, dg, "convert the right-hand side: `I'M A COP YOU IDIOT(%s, %s)`", sema_spell_type(s, T, NULL),
                   sema_span_text(s, st->assign.value->span));
         return;
     }
@@ -650,6 +659,10 @@ static void check_print(Sema *s, Stmt *st) {
         const Type *t;
         Diagnostic *dg;
         if (!*pa) continue;
+        if ((*pa)->kind == EXPR_INTRINSIC && !comptime_rewrite_intrinsic(s->c, *pa, s->build)) { /* M6: @os ... */
+            (*pa)->type = s->t_poison;
+            continue;
+        }
         if ((*pa)->kind == EXPR_STRING) {
             (*pa)->type = s->t_ustr;
             continue;
@@ -696,6 +709,16 @@ static void check_print(Sema *s, Stmt *st) {
             }
             (*pa)->type = s->t_poison;
             continue;
+        }
+        if (type_is_ptr(t) && type_unqual(t->elem)->kind == TY_C_CHAR) { /* M6 (S65) */
+            dg = diag_report(&s->c->diag, DIAG_W0409, (*pa)->span, "printing `%s` prints its address, not text",
+                             type_name(t));
+            diag_primary_label(&s->c->diag, dg, "printed as a hex address");
+            diag_help(&s->c->diag, dg, "to print the C string, call printf: `COME WITH ME IF YOU WANT TO LIVE "
+                                       "\"std/libc/stdio\"`, then `DO IT NOW stdio.printf(\"%%s\\n\", %s)`",
+                      sema_span_text(s, (*pa)->span));
+            diag_help(&s->c->diag, dg, "to print the address, cast it: `I'M A COP YOU IDIOT(*void, %s)`",
+                      sema_span_text(s, (*pa)->span));
         }
         if (type_is_ptr(t) && type_unqual(t->elem)->kind == TY_U8) {
             dg = diag_report(&s->c->diag, DIAG_W0409, (*pa)->span, "printing `%s` prints its address, not text",

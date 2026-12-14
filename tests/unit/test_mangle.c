@@ -319,6 +319,182 @@ static void test_user_types(TestState *ts, Arena *a) {
     CHECK(ts, strcmp(mangle_type(a, "A12"), "t_A12") == 0); /* why mangle_type is not used for records */
 }
 
+/* M6 (decision (d)): whole-program module paths. Natural paths that
+ * collide (two `util` modules, the root `main` and an imported `main`) are
+ * disambiguated deterministically in load order with extra "/." components,
+ * and the mangled C names of every (module, name) pair of a program are
+ * pairwise distinct: injective across the whole program. */
+static void test_module_paths(TestState *ts, Arena *a) {
+    static const char *const natural[] = {
+        "main", "util", "net/proto", "util", "std/libc/stdio", "main", "util", "../shared/util",
+        "a/b", "a__b", "a_b", "a/b-c", "a/b_x2dc", "x", "x", "_",
+    };
+    static const char *const names[] = {"f", "util", "x", "main", "_", "a__b", "b", "x2e", "send_all"};
+    enum { NP = sizeof natural / sizeof natural[0], NN = sizeof names / sizeof names[0] };
+    const char *paths[NP];
+    Map seen;
+    size_t i, j;
+    for (i = 0; i < NP; i++) paths[i] = natural[i];
+    mangle_disambiguate_module_paths(a, paths, NP);
+    /* first occurrences keep their natural path; later ones get k "/." */
+    CHECK_STR(ts, paths[0], "main");
+    CHECK_STR(ts, paths[1], "util");
+    CHECK_STR(ts, paths[3], "util/.");
+    CHECK_STR(ts, paths[5], "main/.");
+    CHECK_STR(ts, paths[6], "util/./.");
+    CHECK_STR(ts, paths[2], "net/proto");
+    CHECK_STR(ts, paths[13], "x");
+    CHECK_STR(ts, paths[14], "x/.");
+    /* every path distinct */
+    for (i = 0; i < NP; i++)
+        for (j = i + 1; j < NP; j++) CHECK(ts, strcmp(paths[i], paths[j]) != 0);
+    /* deterministic: the same input gives the same output */
+    {
+        const char *again[NP];
+        for (i = 0; i < NP; i++) again[i] = natural[i];
+        mangle_disambiguate_module_paths(a, again, NP);
+        for (i = 0; i < NP; i++) CHECK_STR(ts, again[i], paths[i]);
+    }
+    /* injective C names over modules x names, globals and types */
+    map_init(&seen, a);
+    for (i = 0; i < NP; i++)
+        for (j = 0; j < NN; j++) {
+            const char *g = mangle_global(a, paths[i], names[j]);
+            const char *v = mangle_global_var(a, paths[i], names[j]);
+            const char *t = mangle_user_type(a, paths[i], names[j]);
+            const char *mod = NULL, *nm = NULL;
+            CHECK(ts, g && v && t && strcmp(g, v) != 0 && strcmp(g, t) != 0);
+            /* round trip names the same module path and name */
+            CHECK(ts, mangle_parse_global(a, g, &mod, &nm));
+            CHECK(ts, mod && nm && strcmp(mod, paths[i]) == 0 && strcmp(nm, names[j]) == 0);
+            {
+                uint64_t h = hash_bytes(g, strlen(g));
+                void *prev = NULL;
+                /* collisions are checked by string, the hash only buckets */
+                if (map_get_u64(&seen, h, &prev)) CHECK(ts, strcmp((const char *)prev, g) != 0);
+                map_put_u64(&seen, h, (void *)g);
+            }
+        }
+    /* a 10^4-module program: every path unique after disambiguation */
+    {
+        enum { BIG = 10000 };
+        const char **big = (const char **)arena_alloc(a, sizeof(char *) * BIG);
+        Map uniq;
+        size_t dups = 0;
+        for (i = 0; i < BIG; i++) big[i] = (i % 3 == 0) ? "util" : arena_printf(a, "m/%zu", i % 97);
+        mangle_disambiguate_module_paths(a, big, BIG);
+        map_init(&uniq, a);
+        for (i = 0; i < BIG; i++) {
+            uint64_t h = hash_bytes(big[i], strlen(big[i]));
+            void *prev = NULL;
+            if (map_get_u64(&uniq, h, &prev) && strcmp((const char *)prev, big[i]) == 0) dups++;
+            map_put_u64(&uniq, h, (void *)big[i]);
+        }
+        CHECK(ts, dups == 0);
+    }
+}
+
+/* M6 E0623: reasons for reserved extern / @export names; std modules are
+ * exempt from the ar_ rule only. */
+static void test_reserved_reasons(TestState *ts) {
+    static const char *const bad[] = {"ar_x", "AR_EXPORT", "a_x", "v_x", "f_x", "t_x", "main", "int", "_Bool",
+                                      "bool", "true", "NULL", "offsetof", "va_list", "va_start", "int32_t",
+                                      "SIZE_MAX", "size_t", "ptrdiff_t", "wchar_t", "INT64_C", ""};
+    static const char *const good[] = {"printf", "qsort", "sqrt", "strlen", "errno_get", "score", "arnold_score",
+                                       "a", "v", "ar", "Main", "x_ar_"};
+    size_t i;
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        CHECK(ts, mangle_reserved_c_name_reason(bad[i], false) != NULL);
+        CHECK(ts, mangle_is_reserved_c_name(bad[i]));
+    }
+    for (i = 0; i < sizeof good / sizeof good[0]; i++) CHECK(ts, mangle_reserved_c_name_reason(good[i], false) == NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("ar_stdout", true) == NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("ar_errno_get", true) == NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("v_x", true) != NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("main", true) != NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("AR_EXPORT", true) != NULL);
+    CHECK(ts, strstr(mangle_reserved_c_name_reason("ar_x", false), "ar_") != NULL);
+    CHECK(ts, strstr(mangle_reserved_c_name_reason("main", false), "main") != NULL);
+    CHECK(ts, strstr(mangle_reserved_c_name_reason("int32_t", false), "stdint") != NULL);
+}
+
+/* M6 E0623 (finding: C23 keywords): every C23 keyword (N3096 6.4.1, the
+ * full list, independent of mangle.c's tables) is reserved as an extern and
+ * an @export name, as are the names C23's <stddef.h> / <stdint.h> add; every
+ * C++20 keyword is reserved as an @export name (the header is C++-clean),
+ * but a C++-only keyword stays bindable as an extern (`new` is a fine C
+ * symbol). */
+static void test_reserved_c23_cxx(TestState *ts) {
+    static const char *const c23_keywords[] = {
+        "alignas", "alignof", "auto", "bool", "break", "case", "char", "const", "constexpr", "continue",
+        "default", "do", "double", "else", "enum", "extern", "false", "float", "for", "goto", "if", "inline",
+        "int", "long", "nullptr", "register", "restrict", "return", "short", "signed", "sizeof", "static",
+        "static_assert", "struct", "switch", "thread_local", "true", "typedef", "typeof", "typeof_unqual",
+        "union", "unsigned", "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_BitInt", "_Bool",
+        "_Complex", "_Decimal128", "_Decimal32", "_Decimal64", "_Generic", "_Imaginary", "_Noreturn",
+        "_Static_assert", "_Thread_local",
+        /* C23 header additions */
+        "nullptr_t", "unreachable", "INT8_WIDTH", "UINT64_WIDTH", "INT_LEAST32_WIDTH", "UINT_FAST16_WIDTH",
+        "INTPTR_WIDTH", "UINTMAX_WIDTH", "SIZE_WIDTH", "PTRDIFF_WIDTH", "WCHAR_WIDTH", "WINT_WIDTH",
+        "SIG_ATOMIC_WIDTH",
+    };
+    static const char *const cxx_keywords[] = {
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch",
+        "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const", "consteval", "constexpr",
+        "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default",
+        "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float",
+        "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not",
+        "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register",
+        "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert",
+        "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef",
+        "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
+        "xor", "xor_eq",
+    };
+    size_t i, n;
+    const char *const *v;
+    for (i = 0; i < sizeof c23_keywords / sizeof c23_keywords[0]; i++) {
+        if (!mangle_reserved_c_name_reason(c23_keywords[i], false) || !mangle_export_c_name_reason(c23_keywords[i]))
+            fprintf(stderr, "C23 name not reserved: %s\n", c23_keywords[i]);
+        CHECK(ts, mangle_reserved_c_name_reason(c23_keywords[i], false) != NULL);
+        CHECK(ts, mangle_reserved_c_name_reason(c23_keywords[i], true) != NULL);
+        CHECK(ts, mangle_export_c_name_reason(c23_keywords[i]) != NULL);
+    }
+    for (i = 0; i < sizeof cxx_keywords / sizeof cxx_keywords[0]; i++) {
+        if (!mangle_export_c_name_reason(cxx_keywords[i])) fprintf(stderr, "C++ keyword exportable: %s\n", cxx_keywords[i]);
+        CHECK(ts, mangle_export_c_name_reason(cxx_keywords[i]) != NULL);
+    }
+    CHECK(ts, strstr(mangle_reserved_c_name_reason("constexpr", false), "C23") != NULL);
+    CHECK(ts, strstr(mangle_reserved_c_name_reason("unreachable", false), "C23") != NULL);
+    CHECK(ts, strstr(mangle_export_c_name_reason("class"), "C++") != NULL);
+    /* C++-only keywords are ordinary C symbols for externs */
+    CHECK(ts, mangle_reserved_c_name_reason("new", false) == NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("class", false) == NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("delete", false) == NULL);
+    /* the exposed tables are non-empty and every entry is reserved */
+    v = mangle_c23_names(&n);
+    CHECK(ts, n >= 40);
+    for (i = 0; i < n; i++) CHECK(ts, mangle_reserved_c_name_reason(v[i], false) != NULL);
+    v = mangle_cxx_keywords(&n);
+    CHECK(ts, n >= 45);
+    for (i = 0; i < n; i++) CHECK(ts, mangle_export_c_name_reason(v[i]) != NULL);
+    /* the --emit-header header's own macros (guards, ARNOLDC_DEF_<type>,
+     * ARNOLDC_H_*): the ARNOLDC_ prefix is reserved for @export names; an
+     * extern may still bind a C symbol so named (it is not in the header) */
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ASSERT_") != NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ALIGNOF_") != NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ANON_") != NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_DEF_ar_str") != NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_LIB_H_0123456789abcdef") != NULL);
+    CHECK(ts, strstr(mangle_export_c_name_reason("ARNOLDC_H_ANON_"), "ARNOLDC_") != NULL);
+    CHECK(ts, mangle_reserved_c_name_reason("ARNOLDC_H_ANON_", false) == NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC") == NULL);
+    CHECK(ts, mangle_export_c_name_reason("arnoldc_h") == NULL);
+    /* still fine */
+    CHECK(ts, mangle_export_c_name_reason("arnold_score") == NULL);
+    CHECK(ts, mangle_export_c_name_reason("classify") == NULL);
+    CHECK(ts, mangle_export_c_name_reason("newer") == NULL);
+}
+
 int main(void) {
     TestState ts = {0, 0};
     Arena a;
@@ -330,6 +506,9 @@ int main(void) {
     test_prefixes(&ts, &a);
     test_reserved(&ts);
     test_user_types(&ts, &a);
+    test_module_paths(&ts, &a);
+    test_reserved_reasons(&ts);
+    test_reserved_c23_cxx(&ts);
     arena_free(&a);
     printf("test_mangle: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;

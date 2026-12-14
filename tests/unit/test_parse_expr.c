@@ -564,7 +564,7 @@ static void test_casts_and_types(TestState *ts) {
                   "TALK TO THE HAND @min(5)\n"                      /* 6: E0114 */
                   "TALK TO THE HAND @min(i8\n"                      /* 7: E0113 */
                   "TALK TO THE HAND @frobnicate(i8)\n"              /* 8: E0009 */
-                  "TALK TO THE HAND @va_arg(i8)\n"                  /* 9: E0199 (M6; @align_of is M5) */
+                  "TALK TO THE HAND @noreturn(i8)\n"                /* 9: E0199 (after M8; @va_arg is M6) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT(*, y)\n"    /* 10: E0114 (M4: `*i8` is a type) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT([4 i8, y)\n" /* 11: E0122 (M4: `[4]i8` is a type) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT(fn(i8), y)\n" /* 12: E0129 (M5: fn types) */
@@ -839,7 +839,7 @@ static void test_guidance(TestState *ts) {
     parse_t2(&fx, "IT'S SHOWTIME\n"
                   "TALK TO THE HAND a GET UP\n"         /* 2: E0112 after GET UP */
                   "TALK TO THE HAND a GET UP TRUE LIES\n" /* 3: E0112, a type */
-                  "TALK TO THE HAND @va_rest()\n"       /* 4: E0199 an M6 intrinsic (M5: `(f)(1)` calls) */
+                  "TALK TO THE HAND @inline()\n"        /* 4: E0199 a later intrinsic (M6: @va_rest()) */
                   "TALK TO THE HAND a[1\n"              /* 5: E0122 (M4: `a[1]` indexes) */
                   "TALK TO THE HAND s.I'M A COP YOU IDIOT\n" /* 6: E0107 (M5: `s.GET UP` is s.GET, then UP) */
                   "TALK TO THE HAND *\n"                /* 7: E0112 (M4: `*p` dereferences) */
@@ -1177,21 +1177,15 @@ static void test_later_syntax(TestState *ts) {
     } cases[] = {
         /* M3 forms (typed headers, main's exit status, calls in
          * expressions) are tested in test_parse_m3.c; these stay later */
-        /* M5 accepts function types, but not variadic ones (M6) */
-        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn(i32, ...) i32\nTALK TO THE HAND \"a\"\n"
-         "HASTA LA VISTA, BABY\n",
-         1, 75},
-        {"IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []*c_char\nTALK TO THE HAND \"a\"\n"
-         "YOU HAVE BEEN TERMINATED\n",
-         2, 61},
+        /* M6 accepts variadic function types, the C interop types and the
+         * M6 intrinsics; @inline / @noreturn stay later */
+        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18},
         {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 13},
         {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
         {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
-        /* M5 calls any operand (`(f)(1)`, `s.f(1)` as a target); the M6
-         * intrinsics, variadic fn types and C interop types stay later */
-        {"IT'S SHOWTIME\nTALK TO THE HAND @os\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18},
-        {"IT'S SHOWTIME\nHEY CHRISTMAS TREE p: *fn(...) void\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 27},
-        {"IT'S SHOWTIME\nHEY CHRISTMAS TREE v: c_va_list\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 23},
+        /* M5 calls any operand (`(f)(1)`, `s.f(1)` as a target); attribute
+         * lines of later milestones are E0199 and dropped */
+        {"IT'S SHOWTIME\n@noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
     };
     size_t i;
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {

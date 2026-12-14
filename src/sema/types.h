@@ -129,7 +129,7 @@
  *               as in a C prototype), Type.elem is the RESULT (void
  *               included). Size 8, align 8 (a C function pointer). Spelled
  *               "fn(i32, *u8) void" (bounded like every structural name).
- *   TY_C_INT    still a placeholder (M6).
+ *   (M5 had a TY_C_INT placeholder here; M6 replaced it by the kinds below.)
  * DEPENDENCY ORDER (amends M4): Type.id order is still a dependency order
  * among structural types built over non-record types, but records are
  * created BEFORE their field types (a record may point to itself), so
@@ -160,9 +160,84 @@
  *   enums: the base's size and alignment; fn: 8 / 8; bool 1 / 1; slices
  *   and str 16 / 8; arrays N * size / align of the element (M4).
  */
+/*
+ * M6 KINDS ("I'M A FRIEND OF SARAH CONNOR"; §4.2 "C interop types"). Owner
+ * of the data below: the M6 contract (types.h / types.c CTypeInfo table);
+ * of the rules built on it: sema (P2).
+ *   TY_C_CHAR ... TY_C_PTRDIFF   DISTINCT integer primitives, scalar
+ *               singletons like i32 (types_get creates them; universe names
+ *               c_char c_schar c_uchar c_short c_ushort c_int c_uint c_long
+ *               c_ulong c_longlong c_ulonglong c_size c_ssize c_ptrdiff).
+ *               They ARE integers: type_is_integer / type_is_signed /
+ *               type_is_unsigned / type_bits / type_min_bits /
+ *               type_max_bits / type_wrap_bits all answer for them from
+ *               the HOST row of the per-target table (type_c_info), so
+ *               arithmetic, comparisons, shifts, casts, printing, folding
+ *               and switch work unchanged. What differs is CONVERSION
+ *               (conv.h "M6": implicit only when lossless on EVERY
+ *               supported target; c_char never implicitly except from an
+ *               untyped constant / char literal in 0..127) and the C
+ *               SPELLING (CTypeInfo.c_spelling, exact: "char", "signed
+ *               char", "long", "size_t", "ptrdiff_t", c_ssize "long", ...),
+ *               which emit uses for every declaration, prototype, cast and
+ *               pointee, so `*c_long` is `long *`, never `int64_t *`.
+ *               Spelled by their names ("c_int").
+ *   c_float / c_double   NOT kinds: universe names of the f32 / f64
+ *               singletons (transparent aliases, like `int` for i32).
+ *   TY_C_VA_LIST  `c_va_list`: an OPAQUE scalar singleton (size 0, align 1:
+ *               never laid out, never a field, local, global, result,
+ *               element or ArnoldC parameter: E0621). It may appear only as
+ *               the type of an EXTERN function parameter (and inside fn
+ *               types used only for such externs is E0621 too); its only
+ *               value is `@va_rest()` written directly as that argument. C
+ *               spelling "va_list" (<stdarg.h>, pasted by arnold_rt_api.h).
+ *               type_is_integer is false; type_is_value is false.
+ *
+ * PER-TARGET TABLE (CTypeInfo, types.c c_type_table). Supported targets
+ * (all LP64): macOS arm64, Linux arm64, Linux x86-64, macOS x86-64.
+ *                 bits  signed           C spelling
+ *   c_char           8  target-defined:  "char"  (signed on macOS arm64,
+ *                                         x86-64 Linux and macOS; UNSIGNED
+ *                                         on Linux arm64)
+ *   c_schar          8  yes              "signed char"
+ *   c_uchar          8  no               "unsigned char"
+ *   c_short         16  yes              "short"
+ *   c_ushort        16  no               "unsigned short"
+ *   c_int           32  yes              "int"
+ *   c_uint          32  no               "unsigned int"
+ *   c_long          64  yes              "long"
+ *   c_ulong         64  no               "unsigned long"
+ *   c_longlong      64  yes              "long long"
+ *   c_ulonglong     64  no               "unsigned long long"
+ *   c_size          64  no               "size_t"
+ *   c_ssize         64  yes              "long" (ssize_t on both libcs; the
+ *                                         user TU never includes
+ *                                         <sys/types.h>)
+ *   c_ptrdiff       64  yes              "ptrdiff_t"
+ * For the conversion rule the fixed-width types are rows of the same table
+ * (i8..i64, u8..u64: their width everywhere; isize / usize: pointer width,
+ * 64 on every supported target). The compiler TARGETS THE HOST (no
+ * cross-compilation in M6): the host row (c_char's signedness from the
+ * compiler's own CHAR_MIN, which is the host C ABI's) types folding and
+ * printing; the all-target rows decide implicit conversions
+ * (type_c_lossless).
+ *
+ * M6 FUNCTION TYPES: TY_FN gains `variadic` (Type.variadic): `fn(*const
+ * c_char, ...) c_int`, hash-consed WITH the bit (type_fn_v), spelled
+ * "fn(*const c_char, ...) c_int". type_fn(...) is type_fn_v(..., false).
+ * FuncSig gains `variadic` (a definition or extern with a final `...`);
+ * sig->fn_type is then a variadic fn type. A variadic fn type needs at
+ * least one fixed parameter (E0616).
+ *
+ * M6 MODULES: records and enums carry the MANGLING module path of their
+ * declaring module (RecordInfo.module_path / EnumInfo.module_path, set by
+ * sema from Decl.module->mangle_path; "" for single-module programs built
+ * without the loader), which emit_types.c passes to mangle_user_type.
+ */
 #ifndef ARNOLDC_SEMA_TYPES_H
 #define ARNOLDC_SEMA_TYPES_H
 
+#include <limits.h> /* CHAR_MIN (TYPE_HOST_CHAR_SIGNED) */
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -181,6 +256,11 @@ typedef enum TypeKind {
     TY_I8, TY_I16, TY_I32, TY_I64, TY_ISIZE,
     TY_U8, TY_U16, TY_U32, TY_U64, TY_USIZE,
     TY_F32, TY_F64,                             /* M3 */
+    /* M6: C interop integer primitives (see "M6 KINDS"); keep this order:
+     * it is the order of the CTypeInfo table and of the universe names */
+    TY_C_CHAR, TY_C_SCHAR, TY_C_UCHAR, TY_C_SHORT, TY_C_USHORT, TY_C_INT, TY_C_UINT,
+    TY_C_LONG, TY_C_ULONG, TY_C_LONGLONG, TY_C_ULONGLONG, TY_C_SIZE, TY_C_SSIZE, TY_C_PTRDIFF,
+    TY_C_VA_LIST,                               /* M6: opaque c_va_list */
     /* pseudo types */
     TY_UNTYPED_INT,
     TY_UNTYPED_BOOL,
@@ -192,7 +272,6 @@ typedef enum TypeKind {
     TY_PTR, TY_ARRAY, TY_SLICE, TY_STR,         /* M4 */
     /* later milestones (placeholders: no Type of these kinds exists in M4) */
     TY_STRUCT, TY_UNION, TY_ENUM, TY_FN,        /* M5 */
-    TY_C_INT,                                   /* M6: c_* primitives (a subkind field will say which) */
     TY_KIND_COUNT_
 } TypeKind;
 
@@ -230,6 +309,9 @@ typedef struct Type {
     struct EnumInfo *enm;      /* TY_ENUM: members; NULL otherwise */
     const struct Type *const *params; /* TY_FN: nparams parameter types */
     uint32_t nparams;
+    /* M6 */
+    bool variadic;       /* TY_FN: a final `...` after the nparams fixed
+                            parameters (part of the hash-consing key) */
 } Type;
 
 /* ---- M5: records ------------------------------------------------------------ */
@@ -281,6 +363,10 @@ typedef struct RecordInfo {
     const Type *parent;  /* anonymous member: the record containing it */
     Span span;           /* the declared name (anonymous: the opener phrase) */
     const struct RecordDecl *decl; /* its AST declaration (sema sets it) */
+    const char *module_path; /* M6 [sema]: the declaring module's MANGLING
+                            path (AstModule.mangle_path; NULL / "" for a
+                            single-module program): emit_types.c spells the
+                            record mangle_user_type(module_path, name) */
     /* [layout] */
     FieldHit *flat;      /* every FieldHit in declaration order, anonymous
                             members expanded in place */
@@ -304,6 +390,7 @@ typedef struct EnumInfo {
     Span span;
     const struct EnumDecl *decl; /* its AST declaration (sema sets it) */
     Map by_name;         /* StrId -> (uintptr_t)(index + 1) */
+    const char *module_path; /* M6 [sema]: as RecordInfo.module_path */
 } EnumInfo;
 
 /* M5: hard limit of @align(n) (E0342; MAX_ANON_DEPTH is the parser's, in
@@ -418,6 +505,10 @@ const EnumMemberInfo *type_enum_lookup(const Type *e, StrId name, uint32_t *inde
  * incomplete ones included); result any of those or void. NULL if a
  * pointer argument is NULL. */
 const Type *type_fn(struct Compiler *c, const Type *const *params, uint32_t nparams, const Type *result);
+/* M6: the same with the variadic bit (`fn(A, ...) R`; nparams >= 1 when
+ * variadic, else NULL). type_fn(c, p, n, r) == type_fn_v(c, p, n, r, false). */
+const Type *type_fn_v(struct Compiler *c, const Type *const *params, uint32_t nparams, const Type *result,
+                      bool variadic);
 
 /* "Name (aka T)" for a typedef name and its target (messages, §7); just T
  * when alias is NULL. Arena string. */
@@ -431,8 +522,26 @@ const Type *type_from_spelling_in(struct Compiler *c, const char *spelling, cons
 
 /* ---- queries (all accept NULL and return false / 0) ------------------------ */
 static inline bool type_is_bool(const Type *t) { return t && t->kind == TY_BOOL; }
-static inline bool type_is_signed(const Type *t) { return t && t->kind >= TY_I8 && t->kind <= TY_ISIZE; }
-static inline bool type_is_unsigned(const Type *t) { return t && t->kind >= TY_U8 && t->kind <= TY_USIZE; }
+/* M6: one of the fourteen C interop integer kinds (not c_va_list). */
+static inline bool type_is_c_int(const Type *t) { return t && t->kind >= TY_C_CHAR && t->kind <= TY_C_PTRDIFF; }
+static inline bool type_is_c_va_list(const Type *t) { return t && t->kind == TY_C_VA_LIST; }
+/* M6: c_char's signedness on the host (the compiler's own char: the host C
+ * ABI's, which the generated code is compiled for). */
+#define TYPE_HOST_CHAR_SIGNED (CHAR_MIN < 0)
+static inline bool type_c_kind_signed(TypeKind k) {
+    switch (k) {
+    case TY_C_CHAR: return TYPE_HOST_CHAR_SIGNED;
+    case TY_C_SCHAR: case TY_C_SHORT: case TY_C_INT: case TY_C_LONG: case TY_C_LONGLONG: case TY_C_SSIZE:
+    case TY_C_PTRDIFF: return true;
+    default: return false;
+    }
+}
+static inline bool type_is_signed(const Type *t) {
+    return t && ((t->kind >= TY_I8 && t->kind <= TY_ISIZE) || (type_is_c_int(t) && type_c_kind_signed(t->kind)));
+}
+static inline bool type_is_unsigned(const Type *t) {
+    return t && ((t->kind >= TY_U8 && t->kind <= TY_USIZE) || (type_is_c_int(t) && !type_c_kind_signed(t->kind)));
+}
 /* A concrete integer type (not bool, not untyped). */
 static inline bool type_is_integer(const Type *t) { return type_is_signed(t) || type_is_unsigned(t); }
 /* M3: f32 or f64 (concrete). */
@@ -494,6 +603,33 @@ static inline bool type_is_poison(const Type *t) { return t && t->kind == TY_POI
 static inline bool type_is_scalar_value(const Type *t) {
     return type_is_bool(t) || type_is_integer(t) || (t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL));
 }
+
+/* ---- M6: the per-target C integer table ("M6 KINDS") ------------------------ */
+typedef enum CTarget {
+    CTARGET_MACOS_ARM64,
+    CTARGET_LINUX_ARM64,
+    CTARGET_LINUX_X86_64,
+    CTARGET_MACOS_X86_64,
+    CTARGET_COUNT_
+} CTarget;
+/* One integer type (fixed-width, isize / usize, or c_*) on every target. */
+typedef struct CTypeInfo {
+    TypeKind kind;
+    const char *name;        /* "c_long", "i64", ... (the universe name) */
+    const char *c_spelling;  /* exact C spelling: "long", "int64_t", "size_t" */
+    uint8_t bits[CTARGET_COUNT_];
+    bool is_signed[CTARGET_COUNT_];
+} CTypeInfo;
+/* The row of an integer kind (TY_I8..TY_USIZE, TY_C_CHAR..TY_C_PTRDIFF), or
+ * NULL for any other kind. types.c. */
+const CTypeInfo *type_c_info(TypeKind kind);
+/* The target the compiler runs on (and generates code for). */
+CTarget type_host_target(void);
+/* M6 conversion rule: is every value of integer type `from` representable
+ * in integer type `to` on EVERY supported target (bits and signedness of
+ * both rows, per target)? False when either is not an integer kind of the
+ * table. c_char is NOT special here (conv.c applies the c_char rule). */
+bool type_c_lossless(TypeKind from, TypeKind to);
 
 /* Width in bits on the current targets: bool 8 (its storage; values are
  * 0/1), i8/u8 8, ..., isize/usize TYPE_PTR_BITS; 0 for anything else
@@ -568,6 +704,10 @@ typedef struct FuncSig {
     const Type *fn_type;        /* M5 [sema]: the TY_FN of this function's
                                    values (parameter types unqualified); NULL
                                    for main (never a value) */
+    /* M6 */
+    bool variadic;              /* a final `...` (variadic definition or
+                                   extern); params are the FIXED ones;
+                                   fn_type is then variadic too */
 } FuncSig;
 
 /* "i32", "bool", "untyped integer constant", ... (for messages: callers add

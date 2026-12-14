@@ -56,8 +56,8 @@
  *
  * M4 (lir.h "M4 LOWERING CONTRACT"; types spelled by emit_types.c):
  *   values     pointers are C pointers spelled from their sty (`uint8_t
- *              const *`); arrays, slices and str are C structs (t_A<id>,
- *              t_S<id>, ar_str) copied, passed and returned by value. Every
+ *              const *`); arrays, slices and str are C structs (t_A_<h>,
+ *              t_S_<h>, ar_str) copied, passed and returned by value. Every
  *              local / temp / global starts zeroed: `= 0`, or `= {0}` for a
  *              struct (the universal zero initialiser, exempt from
  *              -Wmissing-braces / -Wmissing-field-initializers). A volatile
@@ -158,6 +158,7 @@ const char *ltype_c_name(LType t) {
     case LT_PTR: return "void *";
     case LT_AGG: break; /* M4: no single C name; emit_c_type(sty) (emit.h) */
     case LT_FN: break;  /* M5: no single C name; emit_c_type(sty) (emit.h) */
+    case LT_VA_LIST: return "va_list"; /* M6 */
     case LT_COUNT_: break;
     }
     return "void";
@@ -176,6 +177,8 @@ typedef struct Emitter {
     unsigned nstr;        /* a_s<k> counter */
     /* M5 */
     Map nesting;          /* const Type* -> 1 + agg_nesting (memo) */
+    /* M6 */
+    Map file_lits;        /* (uintptr_t)SourceFile.id -> escaped #line name */
 } Emitter;
 
 static void ice(Emitter *E, Span span, const char *what) {
@@ -205,6 +208,9 @@ static const char *sty_c(Emitter *E, const Type *t) {
  * and LT_AGG). */
 static const char *val_c(Emitter *E, LType t, const Type *sty) {
     if (t == LT_PTR || t == LT_AGG || t == LT_FN) return sty_c(E, sty);
+    /* M6 (lir.h "c types"): a c_* value is declared with its exact C
+     * spelling, so `&x` of a c_long local is a `long *` */
+    if (sty && type_is_c_int(type_unqual(sty))) return sty_c(E, type_unqual(sty));
     return ltype_c_name(t);
 }
 
@@ -379,13 +385,25 @@ static const char *obj_type(Emitter *E, unsigned quals, LType t, const Type *sty
     return arena_printf(&E->c->arena, "volatile %s", c);
 }
 
-/* Line and column of a span in the main source (0, 0 when unknown). */
+/* M6: the SourceFile of a span: the program's main source, or any module
+ * of a multi-module program (NULL when unknown). */
+static const SourceFile *span_file(Emitter *E, Span s) {
+    const SourceFile *sf;
+    if (span_is_none(s)) return NULL;
+    if (E->p->src && s.file == E->p->src->id) return E->p->src;
+    if (!E->p->ast) return NULL; /* a hand-built LProgram: its src only */
+    sf = source_get(&E->c->sources, s.file);
+    return sf && sf->id == s.file ? sf : NULL;
+}
+
+/* Line and column of a span in its source (0, 0 when unknown). */
 static LineCol span_pos(Emitter *E, Span s) {
     LineCol lc;
+    const SourceFile *sf = span_file(E, s);
     lc.line = 0;
     lc.col = 0;
-    if (span_is_none(s) || !E->p->src || s.file != E->p->src->id) return lc;
-    return source_line_col(E->p->src, s.lo);
+    if (!sf) return lc;
+    return source_line_col(sf, s.lo);
 }
 
 /* `, __FILE__, <line>, <col>` (a known span) or `, __FILE__, __LINE__, <col>`
@@ -398,21 +416,48 @@ static void emit_pos_args(Emitter *E, Span line_span, Span col_span) {
     else strbuf_printf(E->out, ", __FILE__, __LINE__, %u", (unsigned)(c.line ? c.col : 0));
 }
 
+/* M6: the escaped #line name of a module's file (each statement names ITS
+ * module's file, emit.h "M6"). */
+static const char *file_lit_of(Emitter *E, const SourceFile *sf) {
+    const char *lit;
+    StrBuf sb;
+    if (sf == E->p->src) return E->file_lit;
+    lit = (const char *)map_get(&E->file_lits, (const void *)(uintptr_t)sf->id);
+    if (lit) return lit;
+    strbuf_init(&sb, &E->c->arena);
+    strbuf_append_escaped(&sb, sf->path ? sf->path : "<input>", strlen(sf->path ? sf->path : "<input>"), ESC_C);
+    lit = strbuf_cstr(&sb);
+    map_put(&E->file_lits, (const void *)(uintptr_t)sf->id, (void *)lit);
+    return lit;
+}
+
 static void line_directive(Emitter *E, Span s) {
     LineCol lc;
-    if (span_is_none(s) || !E->p->src || s.file != E->p->src->id) return;
-    lc = source_line_col(E->p->src, s.lo);
-    strbuf_printf(E->out, "#line %u \"%s\"\n", (unsigned)lc.line, E->file_lit);
+    const SourceFile *sf = span_file(E, s);
+    if (!sf) return;
+    lc = source_line_col(sf, s.lo);
+    strbuf_printf(E->out, "#line %u \"%s\"\n", (unsigned)lc.line, file_lit_of(E, sf));
+}
+
+/* M6: a declaration's mangling module path (LFunc / LGlobal.module_path),
+ * falling back to the program's for hand-built LIR. */
+static const char *mod_path(Emitter *E, const char *own) {
+    if (own) return own;
+    return E->p->module_path ? E->p->module_path : "";
 }
 
 static const char *func_c_name(Emitter *E, const LFunc *f) {
     if (f->is_main) return MANGLE_MAIN_FUNC;
-    return mangle_global(&E->c->arena, E->p->module_path, f->name ? f->name : "");
+    /* M6: externs and exports are their unmangled C symbol */
+    if (f->linkage != LLINK_STATIC && f->c_name) return f->c_name;
+    return mangle_global(&E->c->arena, mod_path(E, f->module_path), f->name ? f->name : "");
 }
 
 static const char *global_c_name(Emitter *E, LGlobalId g) {
-    const char *name = g < vec_len(E->p->globals) && E->p->globals[g].name ? E->p->globals[g].name : "";
-    return mangle_global_var(&E->c->arena, E->p->module_path, name);
+    const LGlobal *gl = g < vec_len(E->p->globals) ? &E->p->globals[g] : NULL;
+    const char *name = gl && gl->name ? gl->name : "";
+    if (gl && gl->linkage == LLINK_EXTERN && gl->c_name) return gl->c_name; /* M6 */
+    return mangle_global_var(&E->c->arena, mod_path(E, gl ? gl->module_path : NULL), name);
 }
 
 /* v_<name> for the first local of a name; a_l<id>_<name> for later
@@ -723,6 +768,9 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
     case LE_FIELD_ADDR: case LE_RECORD_LIT: case LE_FUNC:
         emit_m5_expr(E, f, e); /* M5 */
         return;
+    case LE_VA_LIST: /* M6 contract (lir.h "variadic bodies"); P3 completes M6 emission */
+        strbuf_printf(E->out, "a_va%u", (unsigned)e->va.slot);
+        return;
     case LE_INT:
         emit_imm(E, e->type, e->imm);
         return;
@@ -836,7 +884,9 @@ static void emit_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             emit_expr(E, f, e->conv.a);
             strbuf_puts(E->out, "))");
         } else {
-            strbuf_printf(E->out, "((%s)(", ltype_c_name(e->type));
+            /* M6: a c_* result is spelled exactly ((long)x: variadic
+             * extras, lir.h "c types") */
+            strbuf_printf(E->out, "((%s)(", val_c(E, e->type, e->sty));
             emit_expr(E, f, e->conv.a);
             strbuf_puts(E->out, "))");
         }
@@ -1908,12 +1958,42 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
         strbuf_printf(E->out, "; ar_write_bytes(%s, a_sv.ptr, a_sv.len); }\n",
                       s->print_bytes.stream == LPRINT_STDERR ? "AR_STREAM_STDERR" : "AR_STREAM_STDOUT");
         return;
+    /* M6 (lir.h "variadic bodies"; emit.h "M6") */
+    case LS_VA_START:
+        if (!f || !f->variadic || f->nparams == 0) {
+            ice(E, s->span, "va_start outside a variadic function with a fixed parameter");
+            return;
+        }
+        strbuf_printf(E->out, "    va_start(a_ap, %s);\n", local_c_name(E, f, (LLocalId)(f->nparams - 1)));
+        return;
+    case LS_VA_END:
+        strbuf_puts(E->out, "    va_end(a_ap);\n");
+        return;
+    case LS_VA_ARG: {
+        LTempId t = s->va.dst;
+        const Type *ts = t < vec_len(f->temp_stys) ? f->temp_stys[t] : NULL;
+        if (!t || t >= vec_len(f->temp_types)) {
+            ice(E, s->span, "va_arg without its temp");
+            return;
+        }
+        strbuf_printf(E->out, "    a_t%u = va_arg(a_ap, %s);\n", (unsigned)t, val_c(E, f->temp_types[t], ts));
+        return;
+    }
+    case LS_VA_COPY:
+        strbuf_printf(E->out, "    va_copy(a_va%u, a_ap);\n", (unsigned)s->va.slot);
+        return;
+    case LS_VA_END_COPY:
+        strbuf_printf(E->out, "    va_end(a_va%u);\n", (unsigned)s->va.slot);
+        return;
     }
 }
 
 static void emit_signature(Emitter *E, const LFunc *f) {
     size_t i;
-    strbuf_printf(E->out, "static AR_UNUSED %s %s(", val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
+    /* M6: an @export function has external linkage (AR_EXPORT) under its C
+     * name; everything else is static (§2 translation unit model) */
+    if (f->linkage == LLINK_EXPORT) strbuf_printf(E->out, "AR_EXPORT %s %s(", val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
+    else strbuf_printf(E->out, "static AR_UNUSED %s %s(", val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
     if (f->nparams == 0) {
         strbuf_puts(E->out, "void");
     } else {
@@ -1923,8 +2003,56 @@ static void emit_signature(Emitter *E, const LFunc *f) {
             strbuf_printf(E->out, "%s %s", obj_type(E, v->quals, v->type, v->sty),
                           local_c_name(E, f, (LLocalId)i));
         }
+        if (f->variadic) strbuf_puts(E->out, ", ..."); /* M6 */
     }
     strbuf_push(E->out, ')');
+}
+
+/* M6: the C type of a signature type (prototypes of externs, emit.h "M6"):
+ * the exact spelling of its unqualified type, void for none. */
+static const char *proto_type(Emitter *E, const Type *t) {
+    const Type *u = type_unqual(t);
+    if (!u || u->kind == TY_VOID) return "void";
+    return sty_c(E, u);
+}
+
+/* M6: `#undef name` before the declaration of an extern or @export whose C
+ * name starts with `_`: such names are the C implementation's (C11 7.1.3),
+ * and the freestanding headers may define one as a macro (the macOS SDK's
+ * <sys/cdefs.h> defines __unused, __dead2, __va_copy, ...; glibc's
+ * __always_inline, __wur, ...), which would expand inside the prototype.
+ * The names the compiler itself owns (keywords, its predefined macros,
+ * libc-internal typedefs) are E0623 in sema and never get here; the macros
+ * the generated code expands later are all of those kinds. */
+static void undef_c_name(Emitter *E, const char *name) {
+    if (name && name[0] == '_') strbuf_printf(E->out, "#undef %s\n", name);
+}
+
+/* M6: `R c_name(T1, T2, ...);` of an extern function: exact C spellings,
+ * no parameter names, `(void)` when empty (lir.h "M6 ... LLINK_EXTERN"). */
+static void emit_extern_proto(Emitter *E, const LFunc *f) {
+    uint32_t i;
+    const FuncSig *sig = f->sig;
+    if (!sig) {
+        ice(E, f->span, "extern without its signature");
+        return;
+    }
+    strbuf_printf(E->out, "%s %s(", proto_type(E, sig->ret), func_c_name(E, f));
+    if (sig->nparams == 0) strbuf_puts(E->out, "void");
+    for (i = 0; i < sig->nparams; i++) {
+        if (i) strbuf_puts(E->out, ", ");
+        strbuf_puts(E->out, proto_type(E, sig->params[i]));
+    }
+    if (sig->variadic && sig->nparams) strbuf_puts(E->out, ", ...");
+    strbuf_puts(E->out, ");\n");
+}
+
+/* M6: `extern T [const] [volatile] c_name;` of an extern variable. */
+static void emit_extern_var(Emitter *E, const LGlobal *g, LGlobalId id) {
+    strbuf_printf(E->out, "extern %s", val_c(E, g->type, g->sty));
+    if (g->quals & TQ_CONST) strbuf_puts(E->out, " const");
+    if (g->quals & TQ_VOLATILE) strbuf_puts(E->out, " volatile");
+    strbuf_printf(E->out, " %s;\n", global_c_name(E, id));
 }
 
 /* The zero initialiser of a declared object: `0`, or `{0}` for a struct. */
@@ -1992,14 +2120,14 @@ static void emit_globals(Emitter *E) {
         /* M4: `&g` in an initialiser may name a later global */
         for (i = 0; i < vec_len(E->p->globals); i++) {
             const LGlobal *g = &E->p->globals[i];
-            if (g->is_const) continue;
+            if (g->is_const || g->linkage == LLINK_EXTERN) continue; /* M6: declared up front */
             strbuf_printf(E->out, "static AR_UNUSED %s%s %s;\n", align_spec(E, g->align),
                           obj_type(E, g->quals, g->type, g->sty), global_c_name(E, (LGlobalId)i));
         }
     }
     for (i = 0; i < vec_len(E->p->globals); i++) {
         const LGlobal *g = &E->p->globals[i];
-        if (g->is_const) continue;
+        if (g->is_const || g->linkage == LLINK_EXTERN) continue; /* M6: declared up front */
         line_directive(E, g->span);
         if ((g->type == LT_AGG || g->type == LT_FN) &&
             (!g->init || g->init->kind == LE_ZERO || (g->init->kind == LE_RECORD_LIT && const_zero(g->init)))) {
@@ -2051,6 +2179,11 @@ static void emit_func(Emitter *E, const LFunc *f) {
             strbuf_printf(E->out, "    %s a_t%u = %s;\n", val_c(E, f->temp_types[i], ts), (unsigned)i,
                           zero_init(E, f->temp_types[i], ts));
     }
+    /* M6: the variadic definition's va_list and its copies */
+    if (f->uses_va) {
+        strbuf_puts(E->out, "    va_list a_ap;\n");
+        for (i = 0; i < f->nva_copies; i++) strbuf_printf(E->out, "    va_list a_va%u;\n", (unsigned)i);
+    }
     /* `(void)&x` for a volatile object: `(void)x` would be a volatile read
      * the program never asked for (of a deep array before it is zeroed) */
     for (i = 0; i < vec_len(f->locals); i++)
@@ -2068,6 +2201,19 @@ static void emit_func(Emitter *E, const LFunc *f) {
             strbuf_printf(E->out, "    ar_zero_bytes(&a_t%u, sizeof a_t%u);\n", (unsigned)i, (unsigned)i);
     for (i = 0; i < vec_len(f->body); i++) emit_stmt(E, f, f->body[i]);
     strbuf_puts(E->out, "}\n\n");
+}
+
+/* M6: prototypes of the static functions (not externs, not exports: those
+ * are declared before the typedef-dependent body, see emit_c_program). */
+static void emit_static_protos(Emitter *E) {
+    size_t i, n = 0;
+    for (i = 0; i < vec_len(E->p->funcs); i++) {
+        if (E->p->funcs[i]->linkage != LLINK_STATIC) continue;
+        emit_signature(E, E->p->funcs[i]);
+        strbuf_puts(E->out, ";\n");
+        n++;
+    }
+    if (n) strbuf_push(E->out, '\n');
 }
 
 /* Source path for the header comment: printable ASCII only, and nothing
@@ -2093,6 +2239,7 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     E.ok = true;
     map_init(&E.ctypes, &c->arena);
     map_init(&E.nesting, &c->arena);
+    map_init(&E.file_lits, &c->arena);
     strbuf_init(&body, &c->arena);
     strbuf_init(&strtab, &c->arena);
     E.strtab = &strtab;
@@ -2126,6 +2273,26 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
      * p[i] or p + i with a huge constant i on a pointer is never checked)
      * and both compilers' returned-local warnings must not turn it into a
      * compile error either. */
+    /* M6: arguments of a call to a C variadic function (printf) carry the
+     * exact C type of their ArnoldC type; whether they match a format
+     * string is the program's business, as in any C program, and the
+     * compilers' format checking of builtin printf / scanf must not turn a
+     * portable-but-loose program (an i64 for %lld on Linux) into a compile
+     * error under -Werror, so it is off for the generated TU. */
+    /* Likewise clang's -Wbuiltin-requires-header: a user extern of a libc
+     * builtin that takes a FILE * (fprintf, fopen, ...) is declared with
+     * std/libc/stdio's opaque FILE record, which clang cannot match
+     * against <stdio.h>'s type without the header; the extern is the
+     * user's claim, like the redeclaration warnings the driver disables
+     * (§4.10). */
+    strbuf_puts(out, "#if defined(__clang__)\n"
+                     "#pragma clang diagnostic ignored \"-Wbuiltin-requires-header\"\n"
+                     "#pragma clang diagnostic ignored \"-Wformat\"\n"
+                     "#pragma clang diagnostic ignored \"-Wformat-security\"\n"
+                     "#elif defined(__GNUC__)\n"
+                     "#pragma GCC diagnostic ignored \"-Wformat\"\n"
+                     "#pragma GCC diagnostic ignored \"-Wformat-security\"\n"
+                     "#endif\n");
     strbuf_puts(out, "#if defined(__clang__)\n"
                      "#pragma STDC FP_CONTRACT OFF\n"
                      "#pragma clang diagnostic ignored \"-Winfinite-recursion\"\n"
@@ -2152,26 +2319,45 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
      * first, so the long string literals they use (a_s<k>) can be declared
      * before them */
     emit_types_section(c, p, out);
+    /* M6 (emit.h "M6"): the extern prototypes (functions, then extern
+     * variables, LProgram order) before everything that uses them, then
+     * the @export prototypes */
+    {
+        size_t nproto = 0;
+        for (i = 0; i < vec_len(p->funcs); i++)
+            if (p->funcs[i]->linkage == LLINK_EXTERN) {
+                undef_c_name(&E, func_c_name(&E, p->funcs[i]));
+                emit_extern_proto(&E, p->funcs[i]);
+                nproto++;
+            }
+        for (i = 0; i < vec_len(p->globals); i++)
+            if (p->globals[i].linkage == LLINK_EXTERN) {
+                undef_c_name(&E, global_c_name(&E, (LGlobalId)i));
+                emit_extern_var(&E, &p->globals[i], (LGlobalId)i);
+                nproto++;
+            }
+        for (i = 0; i < vec_len(p->funcs); i++)
+            if (p->funcs[i]->linkage == LLINK_EXPORT) {
+                undef_c_name(&E, func_c_name(&E, p->funcs[i]));
+                emit_signature(&E, p->funcs[i]);
+                strbuf_puts(out, ";\n");
+                nproto++;
+            }
+        if (nproto) strbuf_push(out, '\n');
+    }
     E.out = &body;
     /* M5: prototypes before the globals, whose initialisers may name
      * functions (dispatch tables); globals without any fn value keep the
-     * M4 order */
+     * M4 order. M6: static functions only (externs and exports above) */
     if (globals_name_functions(p, &c->arena)) {
-        for (i = 0; i < vec_len(p->funcs); i++) {
-            emit_signature(&E, p->funcs[i]);
-            strbuf_puts(&body, ";\n");
-        }
-        if (vec_len(p->funcs)) strbuf_push(&body, '\n');
+        emit_static_protos(&E);
         emit_globals(&E);
     } else {
         emit_globals(&E);
-        for (i = 0; i < vec_len(p->funcs); i++) {
-            emit_signature(&E, p->funcs[i]);
-            strbuf_puts(&body, ";\n");
-        }
-        if (vec_len(p->funcs)) strbuf_push(&body, '\n');
+        emit_static_protos(&E);
     }
-    for (i = 0; i < vec_len(p->funcs); i++) emit_func(&E, p->funcs[i]);
+    for (i = 0; i < vec_len(p->funcs); i++)
+        if (p->funcs[i]->linkage != LLINK_EXTERN) emit_func(&E, p->funcs[i]);
     E.out = out;
     if (strtab.len) {
         strbuf_append(out, strtab.data, strtab.len);
@@ -2179,6 +2365,9 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     }
     strbuf_append(out, body.data, body.len);
 
+    /* M6: no C main in a -c object unless --main (a hand-built LProgram,
+     * ast == NULL, always has one, as in M5) */
+    if (p->ast && !p->emit_c_main) return E.ok;
     if (p->main) line_directive(&E, p->main->span);
     else if (p->legacy_entry) line_directive(&E, p->legacy_entry->span);
     strbuf_puts(out, "int main(int argc, char **argv) {\n");

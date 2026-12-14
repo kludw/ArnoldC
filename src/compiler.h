@@ -25,7 +25,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m5"
+#define ARNOLDC_VERSION "2.0.0-m6"
 
 struct Trie;
 struct TypeTable;
@@ -98,7 +98,67 @@ typedef struct Options {
     size_t nrun_args;
     const char *explain_code;   /* `explain E0302` */
     bool legacy_cli;            /* invoked as `-run` / `-declaim` (jar syntax) */
+    /* ---- M6 (§4.10, §2 CLI; main.c parses, P3) ----
+     * Every list keeps command-line order. A flag value may be glued or
+     * separate (`-Idir` / `-I dir`, `-lm` / `-l m`, `-DX=1` / `-D X=1`);
+     * --emit-header takes `=FILE`. */
+    bool compile_only;          /* -c: write an object (default output: the
+                                   input's stem + ".o"); IT'S SHOWTIME is a
+                                   static function and no C main is emitted
+                                   unless --main */
+    bool emit_main;             /* --main (only with -c: E0637 otherwise) */
+    const char *emit_header_path; /* --emit-header=FILE: also write the C header
+                                   of every @export (with -c, with -o (an
+                                   executable), with --emit=c, or alone) */
+    bool header_only;           /* derived by main.c: --emit-header with no
+                                   -o, -c or --emit (a `build`): only the header
+                                   is written, nothing is compiled; like -c, no
+                                   entry point is required (no W0504) */
+    const char **include_dirs;  /* -I DIR: module search directories, in order */
+    size_t ninclude_dirs;
+    const char **defines;       /* -D NAME / -D NAME=VALUE, raw (validated by
+                                   define_check in main.c; E0637) */
+    size_t ndefines;
+    const char **link_libs;     /* -l NAME (passed as -lNAME, in order) */
+    size_t nlink_libs;
+    const char **lib_dirs;      /* -L DIR */
+    size_t nlib_dirs;
 } Options;
+
+/* ---- M6: the build configuration of compile-time conditionals (§4.5) -----
+ * comptime.c evaluates top-level compile-time ifs against it, and sema
+ * rewrites @os / @arch / @debug / @flag / @has_flag in ordinary expressions
+ * from it (sema/comptime.h). The target is the HOST (no cross-compilation
+ * in M6): os/arch come from the compiler's own build (sema/types.h
+ * type_host_target). */
+typedef enum FlagKind {
+    FLAG_BOOL,                  /* -D NAME (true), -D NAME=true / =false */
+    FLAG_INT,                   /* -D NAME=<integer literal>: optional '-', then
+                                   decimal, 0x hex or 0b binary digits with `_`
+                                   between digits, at most UINT64_MAX in
+                                   magnitude (an untyped integer constant) */
+    FLAG_STR                    /* -D NAME=anything else (also `NAME=`: "") */
+} FlagKind;
+
+typedef struct DefineFlag {
+    StrId name;                 /* an identifier [A-Za-z_][A-Za-z0-9_]* */
+    FlagKind kind;
+    bool b;                     /* FLAG_BOOL */
+    uint64_t mag;               /* FLAG_INT: magnitude ... */
+    bool neg;                   /* ... and sign (never "-0") */
+    StrId str;                  /* FLAG_STR: the bytes after '=' (interned) */
+    size_t len;
+} DefineFlag;
+
+typedef struct BuildConfig {
+    const char *os;             /* "macos" or "linux" */
+    const char *arch;           /* "arm64" or "x86_64" */
+    bool debug;                 /* run-time checks on (compiler_checks_enabled) */
+    DefineFlag *flags;          /* vec: one entry per distinct NAME, in order of
+                                   first appearance; a later -D of the same
+                                   NAME replaces the value (the last wins, as
+                                   with cc) */
+} BuildConfig;
 
 typedef struct Compiler {
     Options opts;
@@ -110,6 +170,8 @@ typedef struct Compiler {
     const struct Trie *trie;    /* keyword trie, built lazily by trie_get() */
     struct TypeTable *types;    /* type table, built lazily by types_get() (sema/types.h) */
     const char *temp_dir;       /* driver_temp_dir() cache; NULL until created */
+    const BuildConfig *build;   /* M6: compiler_build_config() cache */
+    struct EmitNames *emit_names; /* M6: emit_types.c's structural type names (lazy) */
 } Compiler;
 
 /* Dialect switches (§1.1, §2 "Legacy strategy"). Every phase that behaves
@@ -193,6 +255,17 @@ static inline Dialect compiler_dialect(const Compiler *c) { return dialect_for(c
 static inline bool compiler_checks_enabled(const Compiler *c) {
     return c->opts.checks == CHECKS_ON || (c->opts.checks == CHECKS_DEFAULT && c->opts.opt_level == 0);
 }
+
+/* ---- M6 (compiler.c) ---- */
+/* Is `arg` a valid -D argument ("NAME" or "NAME=VALUE", NAME an identifier,
+ * VALUE anything)? On false *why is a static message for E0637. A VALUE
+ * that looks like an integer but overflows UINT64_MAX is invalid. */
+bool define_check(const char *arg, const char **why);
+/* The build configuration from c->opts (built once, cached in c->build).
+ * Invalid -D arguments (main.c already rejected them) are skipped. */
+const BuildConfig *compiler_build_config(Compiler *c);
+/* The flag named `name` (interned), or NULL when no -D gave it. */
+const DefineFlag *build_config_flag(const BuildConfig *b, StrId name);
 
 /* Convenience: intern a C string / byte range in c->strs. */
 static inline StrId compiler_intern(Compiler *c, const char *s, size_t len) {

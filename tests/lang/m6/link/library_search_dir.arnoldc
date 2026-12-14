@@ -1,0 +1,10 @@
+// -L DIR and -l NAME pass through to the link (decision (j)): the runner
+// builds nothing here, so the C library used is libm found by name.
+// FLAGS: -L $SRC -lm
+@link("m")
+I'M A FRIEND OF SARAH CONNOR pow(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+
+IT'S SHOWTIME
+TALK TO THE HAND pow(2.0, 0.5) * pow(2.0, 0.5) > 1.99
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 1

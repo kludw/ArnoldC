@@ -1,0 +1,16 @@
+// `...` must be the last parameter after at least one named parameter
+// (E0616, a syntax error), in definitions, externs and fn types alike.
+LISTEN TO ME VERY CAREFULLY none(...)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY middle(a: c_int, ..., b: c_int)
+HASTA LA VISTA, BABY
+
+HEY CHRISTMAS TREE fp: fn(...) c_int
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0616 @3
+// EXPECT-ERROR E0616 @6
+// EXPECT-ERROR E0616 @9
+// FLAGS: --error-limit=0

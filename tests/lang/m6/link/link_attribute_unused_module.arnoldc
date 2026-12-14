@@ -1,0 +1,18 @@
+// An @link line counts only when its extern's module is part of the
+// program (decision (j)): "unused" binds a library that does not exist,
+// but it is never imported (its import sits in a compile-time if that is
+// not taken), so no -lno_such_arnold_library reaches the link and the
+// program builds and runs.
+BECAUSE I'M GOING TO SAY PLEASE @has_flag("NEVER_GIVEN")
+COME WITH ME IF YOU WANT TO LIVE "unused"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND "linked without it"
+YOU HAVE BEEN TERMINATED
+// MODULE: unused.arnoldc
+// @link("no_such_arnold_library")
+// I'M A FRIEND OF SARAH CONNOR missing_fn() GIVE THESE PEOPLE AIR c_int
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: linked without it

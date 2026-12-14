@@ -1535,11 +1535,14 @@ static void test_review_helps(TestState *ts) {
     CHECK_STR(ts, codes(&fx), "E0337:4");
     CHECK(ts, !has_note(&fx, DIAG_E0337, "to print what it returns"));
     compiler_free(&fx.c);
-    /* E0305 lists the M5 type universe */
+    /* E0305 lists the type universe (M6: with the C types and `q.T`) */
     fx_run(ts, &fx, MAIN("HEY CHRISTMAS TREE r: Qqqqqqqq\n"));
     CHECK(ts, has_note(&fx, DIAG_E0305, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32), bool, "
-                                        "f32, f64, str, the records, unions, enums and typedefs declared at the top "
-                                        "level, and *T, [N]T, []T and fn(A) R built from them"));
+                                        "f32, f64, str, the C types c_char c_schar c_uchar c_short c_ushort c_int "
+                                        "c_uint c_long c_ulong c_longlong c_ulonglong c_size c_ssize c_ptrdiff "
+                                        "c_float c_double c_va_list, the records, unions, enums and typedefs "
+                                        "declared at the top level (another module's as `q.T`), and *T, [N]T, []T "
+                                        "and fn(A) R built from them"));
     compiler_free(&fx.c);
     /* one cause, one error: an undeclared enum named in a type and as
      * `Mood.A` is reported once, whichever comes first (exit audit) */

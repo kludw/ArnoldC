@@ -1045,6 +1045,211 @@
  *   - In a global initialiser a reference to a global record that has an
  *     error is poison (no second E0316).
  */
+/*
+ * ======================================================================
+ * M6 "I'M A FRIEND OF SARAH CONNOR": MODULES, FFI, C TYPES, VARIADICS,
+ * COMPILE-TIME IF (P2: src/sema incl. module.{c,h} and comptime.{c,h}).
+ * Inputs: an AstProgram from the loader (driver/loader.h): every module
+ * parsed, comptime_apply run on each (taken arms merged, conditions
+ * checked: E0412 / E0625 / E0626), imports resolved (ImportDecl.target),
+ * ast_program_index done. Names: scope.h "M6 MODULES". Types: types.h "M6
+ * KINDS". Conversions: conv.h "M6 C INTEROP CONVERSIONS".
+ *
+ * M6 PASSES (sema_check_program; every walk ITERATIVE or bounded: import
+ * graphs may be 10^4 modules long and cyclic)
+ *   0.  modules (module.c, module_check_imports): per module, each active
+ *       import's qualifier (AS name, else the last path component without
+ *       ".arnoldc"; E0604 when that is not an identifier, help adding AS);
+ *       two imports of DIFFERENT modules with one qualifier in one file:
+ *       E0602 at the second with a fix-it inserting ` AS <name>` after its
+ *       path and a note at the first; the same module twice with the same
+ *       qualifier: W0613 (redundant); a self-import: W0612 (redundant);
+ *       IT'S SHOWTIME in a non-root module: E0606 at it, note at
+ *       AstModule.imported_from ("imported here"). Fills
+ *       AstModule.qualifiers and ImportDecl.qualifier / redundant.
+ *   1a. collect (resolve.c sema_collect), per module in load order:
+ *       functions and extern functions (the module's function namespace),
+ *       the ROOT's entry point (W0504 / W0505 only without -c, or with
+ *       --main), types; then every enum base (typedef chains may cross
+ *       modules); then globals, constants and extern variables (the
+ *       module's scope, scope.h "M6"). The M5 duplicate rules apply PER
+ *       MODULE (E0203 / E0214 / E0201; an extern function named like a
+ *       function of its module is E0203, an extern repeated in one module
+ *       shares the first one's entry and is checked by E0614). A value
+ *       (function, extern, global, constant) named like one of its file's
+ *       qualifiers: E0603 (note at the import); also an ENUM (`E.X` would
+ *       name the module); locals, parameters and loop variables: E0603 too
+ *       (pass 2). The same name in two modules is never a clash.
+ *   1q. qualified references: every `q.name` (an UNPARENTHESISED EXPR_NAME q
+ *       directly followed by `.`, where q is a qualifier of the file) is
+ *       resolved in q's target module's top-level declarations (types in
+ *       type position, values / functions in expressions; E0608 unknown
+ *       with a suggestion, E0607 for a `_` name with a note at its
+ *       declaration) and the EXPR_MEMBER is rewritten in place (ast.h "M6
+ *       shapes"); q never resolves against values or types. TYPEX_NAME with
+ *       a qualifier likewise (a value there: E0608 with a note; a q that is
+ *       no qualifier of the file: E0305 "unknown type `q.T`"). A redundant
+ *       import's qualifier still works (it names the same module). The
+ *       rewrite happens before anything is resolved (module.c
+ *       sema_qualify_program walks every declaration of every module;
+ *       untaken compile-time arms are not in the vecs), so every later pass
+ *       sees EXPR_NAME / TYPEX_NAME with `qualifier` and a preset `sym`.
+ *   1b. the M5 dependency graph over the WHOLE program (cross-module edges:
+ *       a global initialiser naming q.K, a record holding q.T by value,
+ *       ...; M6 adds one node per extern for externs named as function
+ *       values in global initialisers); cycles across modules are reported
+ *       exactly as within one, their names qualified by the modules'
+ *       mangling paths when the cycle crosses modules ("records contain
+ *       each other by value: prog.Outer -> b.Inner -> prog.Outer").
+ *   1e. signatures (functions, variadic definitions, externs), extern
+ *       variables and exports; then the C-signature rules below.
+ *   2.  bodies of every module's functions, in AstProgram.funcs order.
+ *   3.  flow as M5. 4. t1 load as M5 (a t1 program is always one module).
+ *
+ * M6 TYPING RULES
+ *   - Externs (DECL_EXTERN_FUNC / _VAR) and @export functions: parameter
+ *     and result types are value types (results may be void) with these
+ *     restrictions at ANY position of the signature (fn-type parameters and
+ *     results included, records by value searched through every field):
+ *     no [N]T as a parameter or result (E0622, help: a pointer to the first
+ *     element / a slice's .ptr; an array FIELD of a record passed by value
+ *     is fine, C lays it out the same), no str / []T and no record
+ *     containing one by value at any depth (E0615, help: pass .ptr and
+ *     .len); c_va_list only as a DIRECT parameter of an extern (E0621
+ *     elsewhere, @export included: reported where the type is resolved,
+ *     sema_type_expr_in). Pointers to anything are fine; records, enums (as
+ *     their base), bool, fn types fine. One error per parameter. Names:
+ *     mangle_reserved_c_name_reason(name, module->is_std) must be NULL
+ *     (E0623, the reason in the message), for externs and extern
+ *     variables; an @export C name must be a C identifier (E0627) and
+ *     mangle_export_c_name_reason(name) NULL (also no `__x` / `_X`).
+ *   - One C symbol, many declarations: externs with one C name in several
+ *     modules (or twice in one) must have IDENTICAL C signatures (same
+ *     parameter and result types after typedef resolution, same variadic
+ *     bit; extern variables: same type), else E0614 naming both; the first
+ *     in AstProgram.externs order is ExternInfo.canonical. Two @export
+ *     functions with one C name: E0614. An @export C name equal to an
+ *     extern's C name: E0614 (whatever the signatures: the program would
+ *     define a symbol it also imports).
+ *   - @export (FfiAttrs.export_): only on a DECL_FUNC (E0618 on IT'S
+ *     SHOWTIME, externs, globals, types: reported by the parser where it is
+ *     syntactic); FfiAttrs.c_name = export_name or the function's name;
+ *     any module may export. @link: only on externs (E0624 from the
+ *     parser).
+ *   - Variadic definitions: `...` last with >= 1 named parameter (E0616,
+ *     parser); the LAST named parameter's type must be unchanged by
+ *     default promotion (C11 7.16.1.4; E0616 with a note naming the
+ *     promoted type: clang -Wvarargs would reject the C otherwise).
+ *     @va_arg(T) / @va_rest() outside a variadic function: E0619. @va_arg(T)
+ *     where default promotion changes T (bool, i8, i16, u8, u16, c_char,
+ *     c_schar, c_uchar, c_short, c_ushort, f32, an enum whose base is one of
+ *     those): E0620 with a note "read `c_int` (or `f64`) and cast". T may be
+ *     an integer or c_* type at least as wide as c_int, f64, a pointer, a fn
+ *     type, an enum with such a base, or a record; str, slices and arrays
+ *     can never be passed to `...`: E0617. @va_arg in a const context:
+ *     E0316. @va_rest() only DIRECTLY
+ *     as a call argument whose parameter type is c_va_list (E0621 anywhere
+ *     else: stored, returned, compared, printed, passed to `...` or to an
+ *     ArnoldC function); its type is c_va_list. FuncDecl.uses_va [sema]
+ *     is set when the body contains either intrinsic. --checked cannot
+ *     check variadic argument counts or types (documented).
+ *   - Variadic CALLS (externs, ArnoldC variadic functions, variadic fn
+ *     values): fixed arguments convert as in M5 calls; each extra argument
+ *     gets C's default promotion, made explicit: bool, i8, i16, u8, u16,
+ *     c_char, c_schar, c_uchar, c_short, c_ushort and enums whose base is
+ *     narrower than c_int -> c_int (wider enums -> their base type); f32 ->
+ *     f64; an untyped integer constant -> c_int if it fits, else c_long if
+ *     it fits, else E0310; an untyped float -> f64; an untyped bool ->
+ *     c_int; a string literal -> *const c_char; @PLAIN ZERO -> a null
+ *     *void; pointers, fn values and integers of c_int width or wider pass
+ *     unchanged. A str, slice, array or record by value, or a brace literal:
+ *     E0617 (str: help `printf("%.*s", I'M A COP YOU IDIOT(c_int, s.len),
+ *     s.ptr)` and a note that str is not NUL-terminated); c_va_list
+ *     (@va_rest) to `...`: E0621. Too few fixed arguments: E0207 ("EXPECTED:
+ *     AT LEAST n"). A c_va_list PARAMETER takes only `@va_rest()` written
+ *     directly (anything else E0621).
+ *   - c_* types are integers for every operator (conv.h "M6": common type,
+ *     E0315 / E0313 with a cast help and a note); a char literal 0..127
+ *     converts to c_char (its EXPR_INT simply gets the type c_char: as a
+ *     value converted to a c_char target, and as an operand next to a
+ *     c_char, `c == 'A'`); printing a c_* integer prints its decimal value;
+ *     printing a *c_char / *const c_char is W0409 with the help
+ *     `printf("%s", p)` through std/libc/stdio. c_* names are universe
+ *     TYPE names (type position only): a type declared with one is E0220,
+ *     a variable named c_int is fine.
+ *   - Reading an extern variable in a const context is E0316 (S59); its
+ *     address (of the variable, a constant-index element or a field) is an
+ *     address constant like a global's (§4.3), and the global-ordering graph
+ *     has an edge to the extern for its type. An extern VARIABLE may be an
+ *     array ([N]T: the wrapper has C's layout); str / slices stay E0615.
+ *   - @os / @arch / @debug / @flag / @has_flag in ordinary expressions:
+ *     rewritten in place to the literal they stand for (comptime.h
+ *     comptime_rewrite_intrinsic: EXPR_STRING / EXPR_BOOL / EXPR_INT;
+ *     E0625 for @flag of an undefined name), then checked as that literal,
+ *     except that a string (@os, @arch, a string -D value) is materialised
+ *     at `str` at once: it is a `str` value, so `@os == "macos"` outside a
+ *     compile-time if is a str comparison, E0336 as for any str; @debug /
+ *     @has_flag / a bool flag are untyped bools, an integer flag an
+ *     untyped integer constant.
+ *   - Imports inside a function: E0605 (parser). A legacy atom-list call
+ *     naming `q.f` (`DO IT NOW q.f a b`, GET YOUR ASS TO MARS r / DO IT
+ *     NOW q.f a): E0609 (parser) with the help `DO IT NOW q.f(a, b)`.
+ *   - --std=t1: every M6 form is E0109 in the parser; c_* names stay
+ *     identifiers outside type position (legacy variables named c_int).
+ *   - Diagnostics in an imported module carry its own SourceFile (spans
+ *     are per file), so they show its path; the error limit is global.
+ *
+ * M6 GUARANTEES TO LOWERING (in addition to G1-G8, S1-S56; when
+ * sema_check_program returns true):
+ *   S57 calls (S13 / S48 extended): call.variadic iff the callee is
+ *       variadic; call.nfixed = its fixed parameter count; args[i] for i <
+ *       nfixed as S13; args[i] for i >= nfixed have a PROMOTED type (never
+ *       bool, i8, i16, u8, u16, c_char, c_schar, c_uchar, c_short,
+ *       c_ushort, f32, a narrow enum, untyped, str, slice, array, record,
+ *       c_va_list) - an EXPR_CONV to c_int / f64 / the enum's base / *void
+ *       inserted where needed (these EXPR_CONVs may convert from an enum
+ *       ('K' semantics) or from c_char, exceptions to S49); a string
+ *       literal there is an EXPR_STRING of type *const c_char.
+ *   S58 variadic definitions: FuncDecl.variadic == sig->variadic; the last
+ *       fixed parameter has a promotion-stable type; every EXPR_INTRINSIC
+ *       INTR_VA_ARG lies in a variadic function, has type == type_arg->type
+ *       (unqualified, promotion-stable) and cv unknown; every INTR_VA_REST
+ *       is directly an argument of a call whose corresponding parameter
+ *       type is c_va_list, inside a variadic function; FuncDecl.uses_va is
+ *       set iff the body contains one of them.
+ *   S59 externs: every DECL_EXTERN_FUNC has func.sig (params named; types
+ *       per the C-signature rules; variadic as written), func.sym (SYM_FUNC,
+ *       index into AstProgram.externs), ext.c_name and ext.canonical (same
+ *       C signature); every DECL_EXTERN_VAR has var.sym (SYM_GLOBAL, type a
+ *       complete value type, possibly `const T` / `volatile T` at the top,
+ *       emitted `extern T const c_name;`), ext.c_name, ext.canonical.
+ *       An EXPR_NAME of an extern SYM_GLOBAL is a place (PL_PLACE plus the
+ *       type's qualifiers); read in a const context: E0316 (its address
+ *       is an address constant).
+ *   S60 exports: every DECL_FUNC with ffi.export_ has ffi.c_name, unique
+ *       among exports and distinct from every extern C name; its signature
+ *       obeys the C-signature rules.
+ *   S61 qualified references: no EXPR_MEMBER whose base is an
+ *       unparenthesised EXPR_NAME naming a qualifier of its file remains;
+ *       such a reference is an EXPR_NAME with `qualifier` and `sym` set
+ *       (any top-level kind of the target module, SYM_TYPE only as the base
+ *       of MEMBER_ENUM or as brace.type) and is otherwise exactly like an
+ *       unqualified reference to that symbol (S47 / S13 / S18 ...). Every
+ *       TYPEX_NAME with a qualifier has type (and sym for a user type).
+ *   S62 build constants: no EXPR_INTRINSIC INTR_OS / INTR_ARCH / INTR_DEBUG
+ *       / INTR_FLAG / INTR_HAS_FLAG remains (rewritten, S2 applies).
+ *   S63 C types: wherever S1-S56 allow "a concrete integer type", a c_*
+ *       integer type is allowed too (it has an LType by width and
+ *       signedness, lir.h "c types"); c_va_list appears only as the type of
+ *       an INTR_VA_REST argument and as an extern parameter type.
+ *   S64 modules: every Decl has module; every AstModule has scope; every
+ *       RecordInfo / EnumInfo has module_path = its module's mangle_path;
+ *       the only DECL_MAIN of the program is the root's (m->main of the
+ *       root; other modules' main is NULL); every DECL_IMPORT is resolved or
+ *       inactive. No DECL_COMPTIME_IF arm is consulted by lowering (taken
+ *       arms were merged; untaken ones are unchecked and never lowered).
+ *   S65 W0409 extended; c_* print arguments are LS_PRINT_INT values.
+ */
 #ifndef ARNOLDC_SEMA_SEMA_H
 #define ARNOLDC_SEMA_SEMA_H
 
@@ -1061,5 +1266,11 @@ struct Compiler;
  * STMT_ERROR / EXPR_ERROR without further reports), but the driver only
  * calls it when parsing succeeded. */
 bool sema_check(struct Compiler *c, AstModule *m);
+
+/* M6: check (and annotate) a whole program (the "M6 PASSES" above). Returns
+ * true iff no error was reported by sema. sema_check(c, m) is the
+ * one-module case. Until P2 lands it, a one-module program is checked with
+ * sema_check and a larger one reports E0199. sema.c. */
+bool sema_check_program(struct Compiler *c, AstProgram *p);
 
 #endif

@@ -1,0 +1,123 @@
+// std/libc/math - bindings for <math.h> (ArnoldC 2, M6). Every function
+// carries @link("m"), so a program that uses one links with -lm (part of
+// libSystem on macOS, a separate libm on glibc). Prototypes match the C
+// standard declarations exactly (`make test-headers`).
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/math"
+//   TALK TO THE HAND math.sqrt(2.0)          // 1.4142135623730951
+//
+// The f32 variants carry the C names (sqrtf, powf, ...). Domain errors give
+// NaN (and may set errno: see std/libc/errno), as in C.
+
+ICE TO SEE YOU PI: f64 YOU SET US UP 3.141592653589793
+ICE TO SEE YOU E: f64 YOU SET US UP 2.718281828459045
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sin(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR cos(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR tan(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR asin(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR acos(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR atan(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR exp(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR log(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR log10(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR log2(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR floor(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR ceil(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR fabs(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR round(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR trunc(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR cbrt(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR pow(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR atan2(y: f64, x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR fmod(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR hypot(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+
+// f32 variants
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sqrtf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sinf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR cosf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR tanf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR expf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR logf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR floorf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR ceilf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR fabsf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR roundf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR truncf(x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR powf(x: f32, y: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR atan2f(y: f32, x: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR fmodf(x: f32, y: f32) GIVE THESE PEOPLE AIR f32
+
+@link("m")
+I'M A FRIEND OF SARAH CONNOR hypotf(x: f32, y: f32) GIVE THESE PEOPLE AIR f32

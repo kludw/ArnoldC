@@ -1,0 +1,18 @@
+// One C symbol, two different C signatures: E0614 naming both declarations
+// (across modules and within one); extern variables too.
+COME WITH ME IF YOU WANT TO LIVE "other"
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR atoi(s: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR atoi(s: *const c_char) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR optind: c_int
+
+IT'S SHOWTIME
+TALK TO THE HAND strlen("x")
+YOU HAVE BEEN TERMINATED
+// MODULE: other.arnoldc
+// I'M A FRIEND OF SARAH CONNOR strlen(s: *const u8) GIVE THESE PEOPLE AIR c_size
+// I'M A FRIEND OF SARAH CONNOR optind: c_long
+// END-MODULE
+// EXPECT-ERROR E0614 @6
+// EXPECT-ERROR E0614 @other.arnoldc:1
+// EXPECT-ERROR E0614 @other.arnoldc:2

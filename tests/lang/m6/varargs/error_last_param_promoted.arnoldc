@@ -1,0 +1,21 @@
+// In a variadic DEFINITION the last named parameter must keep its type
+// under default promotion (C11 7.16.1.4: va_start needs it): E0616 with a
+// note naming the promoted type.
+LISTEN TO ME VERY CAREFULLY narrow(a: i8, ...)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY single(a: f32, ...)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY flag(a: c_int, b: bool, ...)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fine(a: i8, b: c_int, ...)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0616 @4
+// EXPECT-ERROR E0616 @7
+// EXPECT-ERROR E0616 @10
+// FLAGS: --error-limit=0

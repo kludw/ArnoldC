@@ -1,0 +1,19 @@
+// --std=t1 rejects every M6-only construct with E0109 (decision (a)):
+// imports, externs, attribute lines, a top-level compile-time if (skipped
+// with its block); 1.x programs keep their exact behaviour.
+// FLAGS: --std=t1 --error-limit=0
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+@export
+LISTEN TO ME VERY CAREFULLY f
+HASTA LA VISTA, BABY
+BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+HEY CHRISTMAS TREE x
+YOU HAVE NO RESPECT FOR LOGIC
+IT'S SHOWTIME
+TALK TO THE HAND "t1"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @5
+// EXPECT-ERROR E0109 @6
+// EXPECT-ERROR E0109 @7
+// EXPECT-ERROR E0109 @10

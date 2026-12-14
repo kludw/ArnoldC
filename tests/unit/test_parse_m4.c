@@ -419,8 +419,8 @@ static void test_type_errors(TestState *ts) {
                   "HEY CHRISTMAS TREE g: EVERYTHING FREEZES const i32\n"       /* 8: E0101 (decl kept) */
                   "HEY CHRISTMAS TREE h: []\n"                                 /* 9: E0114 after `[]` */
                   "HEY CHRISTMAS TREE i: [:]i32\n"                             /* 10: E0112 */
-                  "HEY CHRISTMAS TREE j: *fn(...) i8\n"                        /* 11: E0199 M6 variadic */
-                  "HEY CHRISTMAS TREE k: []c_char\n"                           /* 12: E0199 M6 */
+                  "HEY CHRISTMAS TREE j: *fn(...) i8\n"                        /* 11: E0616 (M6: `...` alone) */
+                  "HEY CHRISTMAS TREE k: []q.\n"                               /* 12: E0102 (M6: `q.T` needs T) */
                   "HEY CHRISTMAS TREE l: WATT RANGE i32\n"                     /* 13: E0114 */
                   "HEY CHRISTMAS TREE m: [3]\n"                                /* 14: E0114 */
                   "HEY CHRISTMAS TREE n: [3 GET UP]i32\n"                      /* 15: E0112 */
@@ -432,7 +432,7 @@ static void test_type_errors(TestState *ts) {
         static const WantDiag want[] = {
             {DIAG_E0114, 2, 24}, {DIAG_E0114, 3, 26}, {DIAG_E0122, 4, 26}, {DIAG_E0122, 5, 52},
             {DIAG_E0114, 6, 28}, {DIAG_E0101, 7, 29}, {DIAG_E0101, 8, 42}, {DIAG_E0114, 9, 25},
-            {DIAG_E0112, 10, 24}, {DIAG_E0199, 11, 27}, {DIAG_E0199, 12, 25}, {DIAG_E0114, 13, 23},
+            {DIAG_E0112, 10, 24}, {DIAG_E0616, 11, 27}, {DIAG_E0102, 12, 26}, {DIAG_E0114, 13, 23},
             {DIAG_E0114, 14, 26}, {DIAG_E0112, 15, 32}, {DIAG_E0122, 16, 51}, {DIAG_E0122, 17, 25},
         };
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "type errors");

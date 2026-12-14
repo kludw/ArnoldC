@@ -1,14 +1,14 @@
-// Syntax from later milestones (M6's variadic intrinsic `@va_arg`) is a
-// clean E0199 "not supported yet in this milestone" error, never a crash,
-// and checking goes on after it; lines 12-13 (float literal, call in an
-// expression) were E0199 through M2 and parse cleanly since M3. (At M0 this
-// test used a legacy declaration, M1 supports it; at M1 M2's same-line
-// initialiser, compound assignment and multi-argument print; through M3 line
-// 11 was M4's `&x`, M4 member access on an int is E0334 since M4, and through
-// M4 line 11 was M5's typed composite literal `Point{x, 1}`.)
+// Syntax from later milestones (M7's panic statement) is a clean E0199
+// "not supported yet in this milestone" error, never a crash, and checking
+// goes on after it; lines 12-13 (float literal, call in an expression) were
+// E0199 through M2 and parse cleanly since M3. (At M0 this test used a
+// legacy declaration, M1 supports it; at M1 M2's same-line initialiser,
+// compound assignment and multi-argument print; through M3 line 11 was M4's
+// `&x`; through M4 M5's typed composite literal `Point{x, 1}`; through M5
+// M6's variadic intrinsic `@va_arg(i32)`, E0619 outside a variadic function.)
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x YOU SET US UP 5
-TALK TO THE HAND @va_arg(i32)
+WHAT THE FUCK DID I DO WRONG "not yet"
 TALK TO THE HAND 2.5
 GET TO THE CHOPPER x HERE IS MY INVITATION m(1) GET UP 1
 TALK TO THE HAND "x", x

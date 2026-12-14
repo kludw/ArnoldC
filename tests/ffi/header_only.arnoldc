@@ -1,0 +1,53 @@
+// --emit-header=FILE alone (no -c) writes only the header (decision (k)):
+// include guard, the three freestanding headers, every type reachable from
+// the exported signatures with the object's own names - records with their
+// fields in dependency order, opaque records as incomplete types, enums as
+// a typedef of their base plus one macro per member - and the prototypes.
+// The runner compiles it on its own with -Wall -Wextra -Wpedantic -Werror.
+// A library has no IT'S SHOWTIME, and header-only mode builds no
+// executable: no W0504, so -Werror still writes the header.
+// FLAGS: -Werror
+// EXPECT-NO-OTHER-WARNINGS
+// EMIT-HEADER: robots.h
+// EXPECT-HEADER-CONTAINS: #ifndef ARNOLDC_ROBOTS_H
+// EXPECT-HEADER-CONTAINS: #include <stdint.h>
+// EXPECT-HEADER-CONTAINS: typedef struct t_12header__only__4Core t_12header__only__4Core;
+// EXPECT-HEADER-CONTAINS: typedef uint16_t t_12header__only__5Model;
+// EXPECT-HEADER-CONTAINS: t_12header__only__5Model_T1000
+// EXPECT-HEADER-CONTAINS: f_core;
+// EXPECT-HEADER-CONTAINS: robot_build(
+// EXPECT-HEADER-CONTAINS: robot_count(
+// EXPECT-HEADER-CONTAINS: #define ARNOLDC_H_ASSERT_(e, m) static_assert(e, m)
+// EXPECT-HEADER-CONTAINS: #undef ARNOLDC_H_ASSERT_
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Core
+
+CRUSH YOUR ENEMIES Model: u16
+    T800 YOU SET US UP 800
+    T1000 YOU SET US UP 1000
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Part
+    HEY CHRISTMAS TREE weight: f32
+    HEY CHRISTMAS TREE serial: c_ulong
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Robot
+    HEY CHRISTMAS TREE model: Model
+    HEY CHRISTMAS TREE arm: Part
+    HEY CHRISTMAS TREE core: *Core
+    HEY CHRISTMAS TREE next: *Robot
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@export("robot_build")
+LISTEN TO ME VERY CAREFULLY build(m: Model, core: *Core) GIVE THESE PEOPLE AIR Robot
+    I'LL BE BACK Robot{model: m, core: core}
+HASTA LA VISTA, BABY
+
+@export("robot_count")
+LISTEN TO ME VERY CAREFULLY count(first: *const Robot, ...) GIVE THESE PEOPLE AIR c_size
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY not_exported() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY

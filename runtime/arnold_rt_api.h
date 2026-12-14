@@ -79,15 +79,15 @@
  * No libc header may be included here. Every runtime symbol starts with ar_
  * (reserved: user externs/exports may not use it).
  */
-#ifndef ARNOLD_RT_API_H
-#define ARNOLD_RT_API_H
+#ifndef AR_RT_API_H
+#define AR_RT_API_H
 
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdarg.h>
 
-#define AR_RT_API_VERSION 5 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
+#define AR_RT_API_VERSION 6 /* 2 (M2): column in panics, isize/usize helpers, ar_write_*;
                                3 (M3): ar_f2i_<t>_f32/_f64, float compare and bits
                                helpers, ar_fmod_*, float printing, ar_exit;
                                4 (M4): ar_str / ar_str_slice, ar_args, ar_write_ptr,
@@ -97,7 +97,10 @@
                                5 (M5): AR_PANIC_NULL_FN and ar_chk_fn; AR_PACKED /
                                AR_ALIGNED(n) / AR_PACKED_BEGIN / _END are now
                                used by generated record types (§4.7);
-                               ar_alloc / _s / _u take the alignment */
+                               ar_alloc / _s / _u take the alignment;
+                               6 (M6): ar_errno_get / ar_errno_set; AR_EXPORT marks
+                               @export functions; the runtime also ships as the
+                               static archive libarnold_rt.a (rtcache.h) */
 
 /* ---- attribute macros ------------------------------------------------------ *
  * M5: generated record types use AR_PACKED and AR_ALIGNED(n) (`struct
@@ -110,7 +113,7 @@
 #if defined(__GNUC__) || defined(__clang__)
 #  define AR_PACKED          __attribute__((packed))
 #  define AR_ALIGNED(n)      __attribute__((aligned(n)))
-#  define AR_EXPORT          __attribute__((visibility("default")))
+#  define AR_EXPORT          __attribute__((visibility("default"))) /* M6: @export */
 #  define AR_NOINLINE        __attribute__((noinline))
 #  define AR_ALWAYS_INLINE   inline __attribute__((always_inline))
 #  define AR_UNUSED          __attribute__((unused))
@@ -334,11 +337,20 @@ void ar_free(void *p);
 /* stdio / errno shims: the generated TU has no libc headers, so `stdout`,
  * `stderr`, `stdin` (macros or differently named objects in each libc) and
  * `errno` are reached through these. The FILE pointers are returned as
- * void *; ar_errno_location() is the address of the calling thread's errno. */
+ * void *; ar_errno_location() is the address of the calling thread's errno.
+ * M6 (API 6): std/libc/stdio binds ar_stdin / ar_stdout / ar_stderr and
+ * std/libc/errno binds ar_errno_get / ar_errno_set as externs (std modules
+ * are exempt from the ar_ rule of E0623). Their extern declarations MUST
+ * spell exactly these C types (`void *` results, `int`: *void and c_int in
+ * ArnoldC) - the user TU contains both this prototype and the extern's,
+ * so a different spelling is a conflicting-types C error; the std wrapper
+ * casts *void to *FILE. */
 void *ar_stdin(void);
 void *ar_stdout(void);
 void *ar_stderr(void);
 int *ar_errno_location(void);
+int ar_errno_get(void);
+void ar_errno_set(int value);
 
 /* ---- arithmetic helpers -------------------------------------------------------- */
 /* Saturating float -> integer (M3, see the header comment). LIM is 2^(BITS-1)
@@ -539,4 +551,4 @@ static inline AR_UNUSED void ar_zero_bytes_v(volatile void *d, size_t n) {
     while (n--) *dp++ = 0;
 }
 
-#endif /* ARNOLD_RT_API_H */
+#endif /* AR_RT_API_H */

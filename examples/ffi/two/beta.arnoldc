@@ -1,0 +1,21 @@
+// NOT-A-TEST: the second object of examples/ffi/two/alpha.arnoldc
+I'M A CYBERNETIC ORGANISM Unit
+    HEY CHRISTMAS TREE model: str
+    HEY CHRISTMAS TREE liquid: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE calls: i32
+
+LISTEN TO ME VERY CAREFULLY describe() GIVE THESE PEOPLE AIR Unit
+    I'LL BE BACK Unit{"T-1000", @NO PROBLEMO}
+HASTA LA VISTA, BABY
+
+@export("beta_report")
+LISTEN TO ME VERY CAREFULLY report() GIVE THESE PEOPLE AIR i32
+    IT'S TURBO TIME calls
+    HEY CHRISTMAS TREE u: Unit YOU SET US UP describe()
+    BECAUSE I'M GOING TO SAY PLEASE u.liquid
+        TALK TO THE HAND "beta: ", u.model, ", liquid metal (call ", calls, ")"
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK calls
+HASTA LA VISTA, BABY

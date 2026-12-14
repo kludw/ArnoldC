@@ -14,7 +14,8 @@
  *     globals and locals; AstModule.types holds them (never decls /
  *     globals); spans;
  *   - declaration errors with recovery: E0123 E0124 E0125 E0126 E0127 E0103
- *     E0104 E0107 E0110 E0111 E0114 E0199 (extern forms, M6);
+ *     E0104 E0107 E0110 E0111 E0114 (M6: E0101 for a malformed extern form,
+ *     whose valid forms test_parse_m6.c covers);
  *   - fn types (nesting inside arrays, pointers, slices, qualifiers, fn
  *     results and parameters) and their errors E0129 E0101 E0113 E0199;
  *     `fn` stays an ordinary name outside a type;
@@ -24,8 +25,9 @@
  *     literal chains, and their precedence against the prefix operators;
  *   - member words after `.` (CHILL, BULLSHIT, the first word of a phrase
  *     with the rest re-lexed) and E0107;
- *   - @align_of / @offset_of (paths), attributes in expressions (E0127),
- *     M6 intrinsics (E0199), unknown ones (E0009);
+ *   - @align_of / @offset_of (paths), attributes in expressions (E0127;
+ *     M6: E0618 for @export), later intrinsics (E0199), unknown ones
+ *     (E0009);
  *   - `DO IT NOW <postfix>` call statements (with and without GET YOUR ASS
  *     TO MARS) and E0101 for a postfix that is not a call; legacy call forms
  *     unchanged;
@@ -639,8 +641,8 @@ static void test_decl_errors(TestState *ts) {
     /* typedefs, opaque lines, extern forms, misplaced attributes, names */
     parse_t2(&fx, "IF I'M NOT ME THEN WHO THE HELL AM I T\n"                  /* 1: E0114 */
                   "IF I'M NOT ME THEN WHO THE HELL AM I U: \n"                /* 2: E0114 */
-                  "I'M A FRIEND OF SARAH CONNOR LISTEN TO ME VERY CAREFULLY f\n" /* 3: E0199 M6 */
-                  "I'M A FRIEND OF SARAH CONNOR HEY CHRISTMAS TREE v: i32\n"  /* 4: E0199 M6 */
+                  "I'M A FRIEND OF SARAH CONNOR LISTEN TO ME VERY CAREFULLY f\n" /* 3: E0101 (M6) */
+                  "I'M A FRIEND OF SARAH CONNOR HEY CHRISTMAS TREE v: i32\n"  /* 4: E0101 (M6) */
                   "I'M A FRIEND OF SARAH CONNOR WE'RE TWINS H extra\n"        /* 5: E0102 */
                   "@align(4)\n"                                               /* 6: E0127 */
                   "LISTEN TO ME VERY CAREFULLY g\n"
@@ -662,13 +664,13 @@ static void test_decl_errors(TestState *ts) {
                   "@align(4)\n"                                               /* 23: E0127 at EOF */
                   "\n");
     {
-        static const WantDiag want[] = {{DIAG_E0114, 1, 39},  {DIAG_E0114, 2, 40},  {DIAG_E0199, 3, 1},
-                                        {DIAG_E0199, 4, 1},   {DIAG_E0102, 5, 44},  {DIAG_E0127, 6, 1},
+        static const WantDiag want[] = {{DIAG_E0114, 1, 39},  {DIAG_E0114, 2, 40},  {DIAG_E0101, 3, 30},
+                                        {DIAG_E0101, 4, 30},  {DIAG_E0102, 5, 44},  {DIAG_E0127, 6, 1},
                                         {DIAG_E0127, 9, 1},   {DIAG_E0127, 11, 1},  {DIAG_E0101, 15, 7},
                                         {DIAG_E0127, 17, 1},  {DIAG_E0127, 19, 1},  {DIAG_E0127, 23, 1}};
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "typedef / opaque / attribute errors");
         if (ndiags(&fx) == sizeof want / sizeof want[0]) {
-            CHECK(ts, diag_mentions(&fx, 2, "M6"));
+            CHECK(ts, diag_mentions(&fx, 2, "an extern is written without `LISTEN TO ME VERY CAREFULLY`"));
             CHECK(ts, diag_mentions(&fx, 7, "`@packed` must be directly before a record"));
             CHECK(ts, diag_mentions(&fx, 9, "written twice") && has_fixit(&fx, 9, ""));
             CHECK(ts, diag_mentions(&fx, 11, "end of file"));
@@ -820,7 +822,7 @@ static void test_fn_type_errors(TestState *ts) {
                   "HEY CHRISTMAS TREE b: fn() YOU SET US UP c\n"        /* 3: E0129 */
                   "TALK TO THE HAND I'M A COP YOU IDIOT(fn(u8), x)\n"   /* 4: E0129 */
                   "HEY CHRISTMAS TREE d: fn(x: i32, y: u8) void\n"      /* 5: E0101 x2? one per name */
-                  "HEY CHRISTMAS TREE e: fn(i32, ...) void\n"           /* 6: E0199 */
+                  "HEY CHRISTMAS TREE e: fn(..., i32) void\n"           /* 6: E0616 (M6: `...` first) */
                   "HEY CHRISTMAS TREE f: fn(i32 u8) void\n"             /* 7: E0113 */
                   "HEY CHRISTMAS TREE g: fn(i32\n"                      /* 8: E0113 */
                   "HEY CHRISTMAS TREE h: fn(, i32) void\n"              /* 9: E0114 */
@@ -829,7 +831,7 @@ static void test_fn_type_errors(TestState *ts) {
                   "YOU HAVE BEEN TERMINATED\n");
     {
         static const WantDiag want[] = {{DIAG_E0129, 2, 30}, {DIAG_E0129, 3, 27}, {DIAG_E0129, 4, 44},
-                                        {DIAG_E0101, 5, 26}, {DIAG_E0101, 5, 34}, {DIAG_E0199, 6, 31},
+                                        {DIAG_E0101, 5, 26}, {DIAG_E0101, 5, 34}, {DIAG_E0616, 6, 26},
                                         {DIAG_E0113, 7, 30}, {DIAG_E0113, 8, 29}, {DIAG_E0114, 9, 26},
                                         {DIAG_E0114, 10, 29}};
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "fn type errors");
@@ -837,7 +839,7 @@ static void test_fn_type_errors(TestState *ts) {
             CHECK(ts, has_fixit(&fx, 0, " void") && diag_mentions(&fx, 0, "`fn(i32)` has no result type"));
             CHECK(ts, diag_mentions(&fx, 1, "found `YOU SET US UP`"));
             CHECK(ts, diag_mentions(&fx, 3, "no parameter names") && has_fixit(&fx, 3, ""));
-            CHECK(ts, diag_mentions(&fx, 5, "M6"));
+            CHECK(ts, diag_mentions(&fx, 5, "needs a parameter type before it"));
             CHECK(ts, has_fixit(&fx, 7, ")"));
         }
     }
@@ -1088,8 +1090,8 @@ static void test_intrinsics(TestState *ts) {
                       "TALK TO THE HAND @align_of R\n"        /* 7: E0101 */
                       "TALK TO THE HAND @packed\n"            /* 8: E0127 */
                       "TALK TO THE HAND 1 GET UP @align(4)\n" /* 9: E0127 */
-                      "TALK TO THE HAND @va_arg(i32)\n"       /* 10: E0199 M6 */
-                      "TALK TO THE HAND @export\n"            /* 11: E0199 M6 */
+                      "TALK TO THE HAND @inline(i32)\n"       /* 10: E0199 after M8 */
+                      "TALK TO THE HAND @export\n"            /* 11: E0618 (M6: an attribute) */
                       "TALK TO THE HAND @sizeof(i32)\n"       /* 12: E0009 */
                       "TALK TO THE HAND 1\n"
                       "YOU HAVE BEEN TERMINATED\n");
@@ -1097,11 +1099,12 @@ static void test_intrinsics(TestState *ts) {
             static const WantDiag want[] = {{DIAG_E0101, 2, 30},  {DIAG_E0107, 3, 32},  {DIAG_E0107, 4, 34},
                                             {DIAG_E0113, 5, 34},  {DIAG_E0113, 6, 29},  {DIAG_E0101, 7, 28},
                                             {DIAG_E0127, 8, 18},  {DIAG_E0127, 9, 27},  {DIAG_E0199, 10, 18},
-                                            {DIAG_E0199, 11, 18}, {DIAG_E0009, 12, 18}};
+                                            {DIAG_E0618, 11, 18}, {DIAG_E0009, 12, 18}};
             expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "intrinsic errors");
             if (ndiags(&fx) == sizeof want / sizeof want[0]) {
                 CHECK(ts, diag_mentions(&fx, 6, "attribute"));
-                CHECK(ts, diag_mentions(&fx, 8, "M6"));
+                CHECK(ts, diag_mentions(&fx, 8, "after M8"));
+                CHECK(ts, diag_mentions(&fx, 9, "attribute"));
             }
         }
         CHECK(ts, main_len(&fx) == 12 && main_stmt(&fx, 11)->kind == STMT_PRINT);
@@ -1152,7 +1155,7 @@ static void test_call_statements(TestState *ts) {
     compiler_free(&fx.c);
     /* errors */
     parse_t2(&fx, "IT'S SHOWTIME\n"
-                  "DO IT NOW s.cb\n"           /* 2: E0101 not a call */
+                  "DO IT NOW s.cb\n"           /* 2: E0609 (M6: `q.f` without arguments) */
                   "DO IT NOW ops[0]\n"         /* 3: E0101 */
                   "DO IT NOW (f)\n"            /* 4: E0101 */
                   "DO IT NOW f(1).x\n"         /* 5: E0101 */
@@ -1162,12 +1165,13 @@ static void test_call_statements(TestState *ts) {
                   "TALK TO THE HAND 1\n"
                   "YOU HAVE BEEN TERMINATED\n");
     {
-        static const WantDiag want[] = {{DIAG_E0101, 2, 11}, {DIAG_E0101, 3, 11}, {DIAG_E0101, 4, 11},
+        static const WantDiag want[] = {{DIAG_E0609, 2, 11}, {DIAG_E0101, 3, 11}, {DIAG_E0101, 4, 11},
                                         {DIAG_E0101, 5, 11}, {DIAG_E0102, 6, 19}, {DIAG_E0113, 7, 16},
                                         {DIAG_E0107, 8, 13}};
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "call statement errors");
         if (ndiags(&fx) == sizeof want / sizeof want[0]) {
-            CHECK(ts, diag_mentions(&fx, 0, "`DO IT NOW` needs a call, but `s.cb` is not one"));
+            CHECK(ts, diag_mentions(&fx, 0, "cannot call `s.cb`") && has_fixit(&fx, 0, "()"));
+            CHECK(ts, diag_mentions(&fx, 1, "`DO IT NOW` needs a call, but `ops[0]` is not one"));
             CHECK(ts, diag_mentions(&fx, 2, "`(f)`"));
         }
     }

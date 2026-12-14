@@ -1,0 +1,39 @@
+// std/libc/string - bindings for <string.h> (ArnoldC 2, M6). Prototypes
+// match the C standard declarations exactly (`make test-headers`).
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+//   HEY CHRISTMAS TREE n YOU SET US UP string.strlen("T-800")   // c_size 5
+//
+// These work on NUL-terminated C strings (*const c_char). A string literal
+// converts to *const c_char implicitly (literals are NUL-terminated); an
+// ArnoldC `str` is a pointer and a length and is NOT NUL-terminated, so
+// pass it to C as its .ptr only when you know a NUL follows (std/str.from_c
+// and friends arrive in M7).
+
+// lengths and comparisons
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR strcmp(a: *const c_char, b: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR strncmp(a: *const c_char, b: *const c_char, n: c_size) GIVE THESE PEOPLE AIR c_int
+
+// copying and concatenation
+I'M A FRIEND OF SARAH CONNOR strcpy(dst: *c_char, src: *const c_char) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strncpy(dst: *c_char, src: *const c_char, n: c_size) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strcat(dst: *c_char, src: *const c_char) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strncat(dst: *c_char, src: *const c_char, n: c_size) GIVE THESE PEOPLE AIR *c_char
+
+// searching
+I'M A FRIEND OF SARAH CONNOR strchr(s: *const c_char, ch: c_int) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strrchr(s: *const c_char, ch: c_int) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strstr(hay: *const c_char, needle: *const c_char) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR strspn(s: *const c_char, accept: *const c_char) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR strcspn(s: *const c_char, reject: *const c_char) GIVE THESE PEOPLE AIR c_size
+
+// raw memory
+I'M A FRIEND OF SARAH CONNOR memcpy(dst: *void, src: *const void, n: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR memmove(dst: *void, src: *const void, n: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR memset(dst: *void, ch: c_int, n: c_size) GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR memcmp(a: *const void, b: *const void, n: c_size) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR memchr(s: *const void, ch: c_int, n: c_size) GIVE THESE PEOPLE AIR *void
+
+// errors
+I'M A FRIEND OF SARAH CONNOR strerror(errnum: c_int) GIVE THESE PEOPLE AIR *c_char

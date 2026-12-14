@@ -34,7 +34,7 @@ To create some "audible" output you can try the -declaim option. It speaks throu
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -167,3 +167,30 @@ Functions are values: `HEY CHRISTMAS TREE ops: [4]fn(i32, i32) i32 YOU SET US UP
 Layout `@packed`, `@align(16)`, `@align_of(T)`, `@offset_of(T, field)`; `make gen-layout` checks them against C on arm64 and x86-64
 
 An index out of range is `WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (prog.arnoldc:9:50)` at `-O0` (`--checked`); `-O1` / `-O2` turn the checks off (`--unchecked`), except for division by zero, which is always checked
+
+Import `COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"` (then `stdio.printf(...)`; `... "net/proto" AS p` for another name). Modules may import each other in circles - it's not a tumor - and names starting with `_` stay in their module
+
+Extern `I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size` (C functions and variables, `c_int`, `c_long`, `c_char`, `c_size` and friends spelled exactly as C does), `@link("m")` on the line before pulls in a library
+
+Varargs `LISTEN TO ME VERY CAREFULLY log(fmt: *const c_char, ...)`, read with `@va_arg(c_int)`, hand the rest to C with `vprintf(fmt, @va_rest())`
+
+Export `@export("arnold_score")` on the line before a function makes it callable from C; `arnoldc -c score.arnoldc --emit-header=score.h` writes the object and its header
+
+CompileTimeIf a top-level `BECAUSE I'M GOING TO SAY PLEASE @os == "linux"` (also `@arch`, `@debug`, `@flag("NAME")` and `@has_flag("NAME")` from `-D NAME=value`) keeps only the declarations of the branch that is true
+
+### Talking to C
+
+Calling C needs only an extern line, or one of the bindings that ship inside the compiler: `std/libc/stdio`, `stdlib`, `string`, `math` and `errno` (`make test-headers` proves every prototype against your system's headers).
+
+	COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+	IT'S SHOWTIME
+	DO IT NOW stdio.printf("%s has %d targets\n", "T-800", 3)
+	YOU HAVE BEEN TERMINATED
+
+Calling ArnoldC from C: export the functions, build an object and a header, and link with the runtime archive (`make install` installs it as `/usr/local/lib/libarnold_rt.a`; `arnoldc --print-runtime` prints where the compiler keeps its own copy). Only exported functions are visible outside the object, so any number of ArnoldC objects fit into one program:
+
+	./arnoldc -c examples/ffi/score.arnoldc -o score.o --emit-header=score.h
+	cc -I. examples/ffi/score_host.c score.o "$(./arnoldc --print-runtime)" -lm -o score
+	./score
+
+The header is plain C11 that is also valid C23 and C++11 or later (the prototypes sit inside `extern "C"`), so a C++ host includes it unchanged. `--emit-header=FILE` alone writes just the header, also for a library without `IT'S SHOWTIME`. A flag that does not fit the command (`-l` with `-c`, `-o` with `check`, `--print-runtime` with `run`, ...) is an error rather than silently ignored, and so are two outputs of one run that name the same file (also `out.o` and `OUT.O` on macOS's case-insensitive disks); [docs/MIGRATION.md](docs/MIGRATION.md) has the full flag table. With `-g` a debugger stops on `.arnoldc` lines (on macOS arnoldc writes `OUT.dSYM` next to the executable for it).

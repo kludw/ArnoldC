@@ -63,6 +63,28 @@
  *   (call paren CALLEE A ...)                  CALLEE any expression
  *   (@align_of (type T))  (@offset_of (type T) inner.x)
  *
+ * M6 forms (imports, externs and compile-time ifs are printed among the
+ * other top-level declarations in source order; the items of a
+ * compile-time if only inside it, never twice even after comptime.c merged
+ * the taken arm):
+ *   (import @l:c "std/libc/stdio")  (import @l:c "net/proto" (as p))
+ *   (extern @l:c printf (link "c") (params (fmt (ptr (qual const (type
+ *     c_char)))) ...) (returns (type c_int)))   `...`: variadic
+ *   (extern-var @l:c environ (ptr (ptr (type c_char))))
+ *   (func @l:c f (export) ...)  (func @l:c f (export "c_name") ...)
+ *   (func @l:c f (params (fmt T) ...) ... compact)   a variadic definition
+ *   (fn ((type i32) ...) (type c_int))             a variadic fn type
+ *   (type q.T)  (brace q.T (named x E))  (name q.f) (the last after sema)
+ *   (@va_arg (type i32)) (@va_rest) (@os) (@arch) (@debug)
+ *   (@flag (string "N")) (@has_flag (string "N"))
+ *   (comptime-if @l:c
+ *     (arm @l:c COND
+ *       ITEM ...)
+ *     (arm @l:c COND ...)                       a BULLSHIT BECAUSE arm
+ *     (else @l:c ...))                          the final BULLSHIT arm
+ *   Nested compile-time ifs recurse (at most MAX_BLOCK_DEPTH levels: the
+ *   parser's E0111).
+ *
  * Declarations and statements get one line each, indented by two spaces per
  * level and tagged with "@line:col" of their span start; expressions are
  * printed inline after their statement. The module is named by the basename
@@ -140,6 +162,10 @@ static void dump_type(Dumper *d, const TypeExpr *t) {
         }
         if (t->kind == TYPEX_NAME) {
             strbuf_puts(d->out, "(type ");
+            if (t->qualifier.name) { /* M6: `q.T` */
+                ident(d, t->qualifier);
+                strbuf_push(d->out, '.');
+            }
             ident(d, t->name);
             if (t->alias != TK_NONE) strbuf_printf(d->out, " %s", token_kind_name(t->alias));
             strbuf_push(d->out, ')');
@@ -170,6 +196,7 @@ static void dump_type(Dumper *d, const TypeExpr *t) {
                 if (i) strbuf_push(d->out, ' ');
                 dump_type(d, t->fn.params[i]); /* nesting bounded by the parser */
             }
+            if (t->fn.variadic) strbuf_puts(d->out, " ..."); /* M6 */
             strbuf_puts(d->out, ") ");
             break;
         }
@@ -274,6 +301,10 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
         break;
     case EXPR_NAME:
         strbuf_puts(d->out, "(name ");
+        if (e->qualifier.name) { /* M6 [sema]: a rewritten `q.name` */
+            ident(d, e->qualifier);
+            strbuf_push(d->out, '.');
+        }
         ident(d, e->name);
         strbuf_push(d->out, ')');
         break;
@@ -380,8 +411,15 @@ static void dump_expr_inner(Dumper *d, const Expr *e) {
         strbuf_puts(d->out, "(brace");
         if (e->brace.type) { /* M5: `T{...}` */
             strbuf_push(d->out, ' ');
-            if (e->brace.type->kind == TYPEX_NAME) ident(d, e->brace.type->name);
-            else dump_type(d, e->brace.type);
+            if (e->brace.type->kind == TYPEX_NAME) {
+                if (e->brace.type->qualifier.name) { /* M6: `q.T{...}` */
+                    ident(d, e->brace.type->qualifier);
+                    strbuf_push(d->out, '.');
+                }
+                ident(d, e->brace.type->name);
+            } else {
+                dump_type(d, e->brace.type);
+            }
         }
         for (i = 0; i < vec_len(e->brace.elems); i++) {
             strbuf_push(d->out, ' ');
@@ -659,6 +697,36 @@ static void dump_params(Dumper *d, const FuncDecl *f) {
             ident(d, f->params[i].name);
         }
     }
+    if (f->variadic) strbuf_puts(d->out, " ..."); /* M6 */
+    strbuf_push(d->out, ')');
+}
+
+/* M6: the FFI attribute lines before a declaration: " (export)",
+ * " (export \"c_name\")", " (link \"m\")" per @link line. */
+static void dump_ffi(Dumper *d, const FfiAttrs *f) {
+    size_t i;
+    if (f->export_) {
+        strbuf_puts(d->out, " (export");
+        if (f->export_name) {
+            strbuf_push(d->out, ' ');
+            quoted(d, f->export_name, intern_len(f->export_name));
+        }
+        strbuf_push(d->out, ')');
+    }
+    for (i = 0; i < vec_len(f->links); i++) {
+        strbuf_puts(d->out, " (link ");
+        quoted(d, f->links[i], intern_len(f->links[i]));
+        strbuf_push(d->out, ')');
+    }
+}
+
+static void dump_returns(Dumper *d, const FuncDecl *f) {
+    if (!f->returns_value) return;
+    strbuf_puts(d->out, " (returns");
+    if (f->ret_type) {
+        strbuf_push(d->out, ' ');
+        dump_type(d, f->ret_type);
+    }
     strbuf_push(d->out, ')');
 }
 
@@ -703,32 +771,76 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         strbuf_puts(d->out, "(main");
         pos(d, f->open_span);
         if (vec_len(f->params) > 0) dump_params(d, f); /* M4: args: []str */
-        if (f->returns_value) { /* M3: GIVE THESE PEOPLE AIR i32 */
-            strbuf_puts(d->out, " (returns");
-            if (f->ret_type) {
-                strbuf_push(d->out, ' ');
-                dump_type(d, f->ret_type);
-            }
-            strbuf_push(d->out, ')');
-        }
+        dump_returns(d, f);                            /* M3: GIVE THESE PEOPLE AIR i32 */
         break;
     case DECL_FUNC:
         strbuf_puts(d->out, "(func");
         pos(d, f->open_span);
         strbuf_push(d->out, ' ');
         ident(d, f->name);
+        dump_ffi(d, &decl->ffi); /* M6: @export */
         dump_params(d, f);
-        if (f->returns_value) {
-            strbuf_puts(d->out, " (returns");
-            if (f->ret_type) {
-                strbuf_push(d->out, ' ');
-                dump_type(d, f->ret_type);
-            }
-            strbuf_push(d->out, ')');
-        }
+        dump_returns(d, f);
         if (f->legacy_header) strbuf_puts(d->out, " legacy");
         if (f->header == FUNC_HEADER_COMPACT) strbuf_puts(d->out, " compact");
         break;
+    case DECL_IMPORT: { /* M6 */
+        const ImportDecl *im = &decl->import_;
+        strbuf_puts(d->out, "(import");
+        pos(d, im->kw_span);
+        strbuf_push(d->out, ' ');
+        quoted(d, im->path ? im->path : "", im->path ? intern_len(im->path) : 0);
+        if (im->as_name.name) {
+            strbuf_puts(d->out, " (as ");
+            ident(d, im->as_name);
+            strbuf_push(d->out, ')');
+        }
+        strbuf_push(d->out, ')');
+        return;
+    }
+    case DECL_EXTERN_FUNC:
+        strbuf_puts(d->out, "(extern");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        ident(d, f->name);
+        dump_ffi(d, &decl->ffi);
+        dump_params(d, f);
+        dump_returns(d, f);
+        strbuf_push(d->out, ')');
+        return;
+    case DECL_EXTERN_VAR:
+        strbuf_puts(d->out, "(extern-var");
+        pos(d, decl->span);
+        strbuf_push(d->out, ' ');
+        ident(d, decl->var.name);
+        dump_ffi(d, &decl->ffi);
+        strbuf_push(d->out, ' ');
+        dump_type(d, decl->var.type);
+        strbuf_push(d->out, ')');
+        return;
+    case DECL_COMPTIME_IF: {
+        const ComptimeIf *ci = &decl->comptime_if;
+        size_t i, j;
+        strbuf_puts(d->out, "(comptime-if");
+        pos(d, decl->span);
+        for (i = 0; i < vec_len(ci->arms); i++) {
+            const ComptimeArm *arm = &ci->arms[i];
+            newline_indent(d, depth + 1);
+            strbuf_puts(d->out, arm->cond ? "(arm" : "(else");
+            pos(d, arm->kw_span);
+            if (arm->cond) {
+                strbuf_push(d->out, ' ');
+                dump_expr(d, arm->cond);
+            }
+            for (j = 0; j < vec_len(arm->items); j++) {
+                newline_indent(d, depth + 2);
+                dump_decl(d, arm->items[j], depth + 2); /* nesting bounded by the parser (E0111) */
+            }
+            strbuf_push(d->out, ')');
+        }
+        strbuf_push(d->out, ')');
+        return;
+    }
     case DECL_RECORD:
         strbuf_push(d->out, '(');
         if (decl->record.opaque) {
@@ -804,6 +916,21 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
     strbuf_push(d->out, ')');
 }
 
+/* M6: the source range of a top-level compile-time if (its BECAUSE
+ * through its closer, or its last item when it was never closed). */
+static void ctif_range(const Decl *ct, uint32_t *lo, uint32_t *hi) {
+    const ComptimeIf *ci = &ct->comptime_if;
+    *lo = ct->span.lo;
+    *hi = ct->span.hi;
+    if (!span_is_none(ci->end_span)) {
+        *hi = ci->end_span.hi;
+    } else if (vec_len(ci->arms) > 0) {
+        const ComptimeArm *last = &vec_last(ci->arms);
+        if (last->kw_span.hi > *hi) *hi = last->kw_span.hi;
+        if (vec_len(last->items) > 0 && vec_last(last->items)->span.hi > *hi) *hi = vec_last(last->items)->span.hi;
+    }
+}
+
 void ast_dump(const AstModule *m, StrBuf *out) {
     Dumper d;
     d.src = m->src;
@@ -816,25 +943,50 @@ void ast_dump(const AstModule *m, StrBuf *out) {
         strbuf_puts(out, "\"<input>\"");
     }
     {
-        /* functions, (M3) globals / constants and (M5) type declarations,
-         * merged by source position */
-        const Decl *const *vecs[3];
-        size_t pos_[3] = {0, 0, 0}, len[3];
+        /* functions, (M3) globals / constants, (M5) type declarations and
+         * (M6) imports, externs and compile-time ifs, merged by source
+         * position. A declaration inside a top-level compile-time if (in
+         * a module vec only after comptime.c merged its arm) is printed in
+         * the compile-time if, not again here. */
+        enum { NV = 6 };
+        const Decl *const *vecs[NV];
+        size_t pos_[NV] = {0, 0, 0, 0, 0, 0}, len[NV], ct = 0;
         vecs[0] = (const Decl *const *)m->decls;
         vecs[1] = (const Decl *const *)m->globals;
         vecs[2] = (const Decl *const *)m->types;
+        vecs[3] = (const Decl *const *)m->imports;
+        vecs[4] = (const Decl *const *)m->externs;
+        vecs[5] = (const Decl *const *)m->comptime_ifs;
         len[0] = vec_len(m->decls);
         len[1] = vec_len(m->globals);
         len[2] = vec_len(m->types);
+        len[3] = vec_len(m->imports);
+        len[4] = vec_len(m->externs);
+        len[5] = vec_len(m->comptime_ifs);
         for (;;) {
             int best = -1, k;
-            for (k = 0; k < 3; k++) {
+            const Decl *dc;
+            for (k = 0; k < NV; k++) {
                 if (pos_[k] >= len[k]) continue;
                 if (best < 0 || vecs[k][pos_[k]]->span.lo < vecs[best][pos_[best]]->span.lo) best = k;
             }
             if (best < 0) break;
+            dc = vecs[best][pos_[best]++];
+            if (dc->kind != DECL_COMPTIME_IF) {
+                /* the compile-time ifs are sorted too: skip the ones that end
+                 * before dc, then test whether dc lies in the next one */
+                uint32_t lo = 0, hi = 0;
+                bool inside = false;
+                while (ct < len[5]) {
+                    ctif_range(vecs[5][ct], &lo, &hi);
+                    if (hi > dc->span.lo) break;
+                    ct++;
+                }
+                if (ct < len[5]) inside = lo <= dc->span.lo && dc->span.lo < hi;
+                if (inside) continue;
+            }
             newline_indent(&d, 1);
-            dump_decl(&d, vecs[best][pos_[best]++], 1);
+            dump_decl(&d, dc, 1);
         }
     }
     strbuf_puts(out, ")\n");

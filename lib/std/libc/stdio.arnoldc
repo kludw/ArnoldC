@@ -1,0 +1,73 @@
+// std/libc/stdio - bindings for <stdio.h> (ArnoldC 2, M6 "I'M A FRIEND OF
+// SARAH CONNOR"). Every prototype spells the C standard declaration exactly
+// (const placement, c_* types), which `make test-headers` proves against the
+// real <stdio.h> of the host (tests/ffi/headers/check_headers.sh).
+//
+//   COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+//   DO IT NOW stdio.printf("%d targets, %.2f%% done\n", n, pct)
+//   DO IT NOW stdio.fprintf(stdio.stderr(), "oops: %s\n", what)
+//
+// `stdout`, `stderr` and `stdin` are macros (or differently named objects)
+// in C, so they are reached through the runtime shims ar_stdout & co:
+// stdio.stdout(), stdio.stderr(), stdio.stdin(). FILE is opaque: use it
+// only behind a pointer. sprintf, gets and the scanf family are left out
+// on purpose (use snprintf; there is no safe scanf binding without
+// pointers-to-anything varargs that ArnoldC cannot check).
+
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE
+
+ICE TO SEE YOU EOF: c_int YOU SET US UP -1
+ICE TO SEE YOU SEEK_SET: c_int YOU SET US UP 0
+ICE TO SEE YOU SEEK_CUR: c_int YOU SET US UP 1
+ICE TO SEE YOU SEEK_END: c_int YOU SET US UP 2
+
+// formatted output
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fprintf(stream: *FILE, fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR snprintf(buf: *c_char, size: c_size, fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR vprintf(fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR vfprintf(stream: *FILE, fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR vsnprintf(buf: *c_char, size: c_size, fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+
+// characters and lines
+I'M A FRIEND OF SARAH CONNOR puts(s: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR putchar(ch: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fputs(s: *const c_char, stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fputc(ch: c_int, stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fgets(buf: *c_char, n: c_int, stream: *FILE) GIVE THESE PEOPLE AIR *c_char
+I'M A FRIEND OF SARAH CONNOR fgetc(stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR getchar() GIVE THESE PEOPLE AIR c_int
+
+// files
+I'M A FRIEND OF SARAH CONNOR fopen(path: *const c_char, mode: *const c_char) GIVE THESE PEOPLE AIR *FILE
+I'M A FRIEND OF SARAH CONNOR fclose(stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fflush(stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR fread(buf: *void, size: c_size, n: c_size, stream: *FILE) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR fwrite(buf: *const void, size: c_size, n: c_size, stream: *FILE) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR fseek(stream: *FILE, offset: c_long, whence: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR ftell(stream: *FILE) GIVE THESE PEOPLE AIR c_long
+I'M A FRIEND OF SARAH CONNOR rewind(stream: *FILE)
+I'M A FRIEND OF SARAH CONNOR feof(stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR ferror(stream: *FILE) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR clearerr(stream: *FILE)
+I'M A FRIEND OF SARAH CONNOR perror(s: *const c_char)
+I'M A FRIEND OF SARAH CONNOR remove(path: *const c_char) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR rename(from: *const c_char, to: *const c_char) GIVE THESE PEOPLE AIR c_int
+
+// the standard streams (runtime shims: arnold_rt_api.h spells them
+// `void *ar_stdout(void)`, so these externs must say *void)
+I'M A FRIEND OF SARAH CONNOR ar_stdin() GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR ar_stdout() GIVE THESE PEOPLE AIR *void
+I'M A FRIEND OF SARAH CONNOR ar_stderr() GIVE THESE PEOPLE AIR *void
+
+LISTEN TO ME VERY CAREFULLY stdin() GIVE THESE PEOPLE AIR *FILE
+    I'LL BE BACK ar_stdin()
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY stdout() GIVE THESE PEOPLE AIR *FILE
+    I'LL BE BACK ar_stdout()
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY stderr() GIVE THESE PEOPLE AIR *FILE
+    I'LL BE BACK ar_stderr()
+HASTA LA VISTA, BABY

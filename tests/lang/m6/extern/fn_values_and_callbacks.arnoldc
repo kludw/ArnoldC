@@ -1,0 +1,51 @@
+// Extern functions are values (decision (e)): stored in fn variables and
+// tables, compared, and passed to C as callbacks - qsort and bsearch
+// sorting and searching ArnoldC records with an ArnoldC comparator.
+I'M A FRIEND OF SARAH CONNOR abs(n: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR qsort(base: *void, n: c_size, size: c_size, cmp: fn(*const void, *const void) c_int)
+I'M A FRIEND OF SARAH CONNOR bsearch(key: *const void, base: *const void, n: c_size, size: c_size, cmp: fn(*const void, *const void) c_int) GIVE THESE PEOPLE AIR *void
+
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE id: i32
+    HEY CHRISTMAS TREE threat: i64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY by_threat(a: *const void, b: *const void) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE x: *const Target YOU SET US UP a
+    HEY CHRISTMAS TREE y: *const Target YOU SET US UP b
+    BECAUSE I'M GOING TO SAY PLEASE x.threat < y.threat
+        I'LL BE BACK -1
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE x.threat > y.threat
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY negate(n: c_int) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK -n
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE f: fn(c_int) c_int YOU SET US UP abs
+HEY CHRISTMAS TREE table: [2]fn(c_int) c_int YOU SET US UP {abs, negate}
+TALK TO THE HAND "values ", f(-3), " ", table[0](-4), " ", table[1](-4), " ", f == abs, " ", f == table[1]
+HEY CHRISTMAS TREE ts: [5]Target YOU SET US UP {{1, 50}, {2, -3}, {3, 9000000000}, {4, 7}, {5, 0}}
+DO IT NOW qsort(&ts, ts.len, PUMPING IRON(Target), by_threat)
+WHISPER TO THE HAND "sorted"
+TWO WEEKS i FROM 0 UNTIL ts.len
+    WHISPER TO THE HAND " ", ts[i].id, ":", ts[i].threat
+CHILL
+TALK TO THE HAND ""
+HEY CHRISTMAS TREE key: Target YOU SET US UP Target{threat: 7}
+HEY CHRISTMAS TREE hit: *Target YOU SET US UP bsearch(&key, &ts, ts.len, PUMPING IRON(Target), by_threat)
+TALK TO THE HAND "found ", hit.id
+GET TO THE CHOPPER key.threat HERE IS MY INVITATION 8
+TALK TO THE HAND "missing ", bsearch(&key, &ts, ts.len, PUMPING IRON(Target), by_threat) == @PLAIN ZERO
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// values 3 4 4 1 0
+// sorted 2:-3 5:0 4:7 1:50 3:9000000000
+// found 4
+// missing 1
+// EXPECT-STDOUT-END

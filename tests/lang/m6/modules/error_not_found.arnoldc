@@ -1,0 +1,17 @@
+// A missing module is E0600 at the import string, listing every location
+// searched (relative, -I, $ARNOLDC_PATH, std); a directory named like the
+// module does not count.
+// FLAGS: -I $SRC/inc
+COME WITH ME IF YOU WANT TO LIVE "no/such/module"
+COME WITH ME IF YOU WANT TO LIVE "dironly"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/nonexistent"
+COME WITH ME IF YOU WANT TO LIVE ""
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0600 @5
+// EXPECT-ERROR E0600 @6
+// EXPECT-ERROR E0600 @7
+// EXPECT-ERROR E0600 @8
+// MKDIR: dironly.arnoldc
+// MKDIR: inc

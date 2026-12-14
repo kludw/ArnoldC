@@ -1,0 +1,5 @@
+// --main only applies with -c (E0637, a command-line error).
+// FLAGS: --main
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0637

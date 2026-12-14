@@ -11,7 +11,7 @@
  *   - §4.1: soft BULLSHIT / CHILL, atom-list re-splitting with W0001 and its
  *     fix-it (default dialect only), negative-literal atoms, E0011, E0107,
  *     E0008, and the --std=t1 rejections (E0109);
- *   - M6+ syntax: exactly one E0199 per construct, with recovery (the M2
+ *   - M7+ syntax: exactly one E0199 per construct, with recovery (the M2
  *     syntax is tested in test_parse_expr.c, which also checks that every
  *     ArnoldC 2 form is one E0109 under --std=t1);
  *   - block-stack errors (E0103 naming the opener and what was found,
@@ -692,7 +692,7 @@ static void test_resplit(TestState *ts) {
     compiler_free(&fx.c);
 }
 
-/* ---- M6+ syntax: one E0199 each, with recovery ------------------------------------------ */
+/* ---- M7+ syntax: one E0199 each, with recovery ------------------------------------------ */
 
 static size_t count_prints(const Block *b) {
     size_t i, n = 0;
@@ -718,19 +718,19 @@ static void test_unsupported(TestState *ts) {
          * E0103): in M2 it is an expression missing its operand */
         {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 19, 1},
         {"IT'S SHOWTIME\nTALK TO THE HAND (1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0113, 2, 20, 1},
-        /* intrinsics of M6 (M5 calls any operand, `(f)(1)`, and accepts
-         * @align_of / @offset_of) */
-        {"IT'S SHOWTIME\nTALK TO THE HAND @debug\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 18,
+        /* intrinsics after M8 (M6 accepts @va_arg, @va_rest, @os, @arch,
+         * @debug, @flag and @has_flag) */
+        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 18,
          1},
-        /* M3 accepts typed headers, main's exit status and THERE IS NO BATHROOM
-         * (void), M4 `*void` and main's `args: []str`, M5 function types;
-         * these stay later (variadic function types and C interop types M6) */
-        {"LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn(i32, ...) i32\nTALK TO THE HAND \"a\"\n"
-         "HASTA LA VISTA, BABY\n",
-         DIAG_E0199, 1, 75, 1},
-        {"IT'S SHOWTIME\nI NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []*c_char\nTALK TO THE HAND \"a\"\n"
+        /* M6 accepts variadic function types and the C interop types; the
+         * attribute lines @inline / @noreturn stay later (the line is
+         * dropped, the function after it parsed) */
+        {"@noreturn\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn(i32, ...) c_int\nTALK TO THE "
+         "HAND \"a\"\nHASTA LA VISTA, BABY\n",
+         DIAG_E0199, 1, 1, 1},
+        {"IT'S SHOWTIME\n@inline\nHEY CHRISTMAS TREE args: []*c_char\nTALK TO THE HAND \"a\"\n"
          "YOU HAVE BEEN TERMINATED\n",
-         DIAG_E0199, 2, 61, 1},
+         DIAG_E0199, 2, 1, 1},
         {"IT'S SHOWTIME\nTWO WEEKS x IN xs\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 13,
          1},
         {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 1, 1},
@@ -1421,7 +1421,7 @@ static const char *emit_compile_run(TestState *ts, EmitEnv *env, const char *nam
     CHECK(ts, ndiags(&fx) == 0);
     /* structural properties of the TU */
     CHECK(ts, strstr(c_out.data, "#include <stdio.h>") == NULL);
-    CHECK(ts, strstr(c_out.data, "#define ARNOLD_RT_API_H") != NULL);
+    CHECK(ts, strstr(c_out.data, "#define AR_RT_API_H") != NULL);
     CHECK(ts, strstr(c_out.data, "static AR_UNUSED void " MANGLE_MAIN_FUNC "(void)") != NULL);
     CHECK(ts, strstr(c_out.data, "int main(int argc, char **argv) {\n    ar_rt_init(argc, argv);\n") != NULL);
     if (env->have_cc) {

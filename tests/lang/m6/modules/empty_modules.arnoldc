@@ -1,0 +1,24 @@
+// An imported module may be empty: E0108 "empty program" is only for the
+// root file. `blank` has no lines at all, `notes` only a comment, and
+// `nothing_here` only a compile-time if whose taken arm is empty.
+COME WITH ME IF YOU WANT TO LIVE "blank"
+COME WITH ME IF YOU WANT TO LIVE "notes"
+COME WITH ME IF YOU WANT TO LIVE "nothing_here"
+
+IT'S SHOWTIME
+TALK TO THE HAND "still here"
+YOU HAVE BEEN TERMINATED
+// MODULE: blank.arnoldc
+// END-MODULE
+// MODULE: notes.arnoldc
+// SHUT UP nothing to see
+// END-MODULE
+// MODULE: nothing_here.arnoldc
+// BECAUSE I'M GOING TO SAY PLEASE @has_flag("NEVER_DEFINED")
+// LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK 1
+// HASTA LA VISTA, BABY
+// YOU HAVE NO RESPECT FOR LOGIC
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: still here

@@ -1,0 +1,17 @@
+// Only the file on the command line may have IT'S SHOWTIME: one in an
+// imported module is E0606 at it, with a note at the import.
+COME WITH ME IF YOU WANT TO LIVE "tool"
+
+IT'S SHOWTIME
+TALK TO THE HAND tool.f()
+YOU HAVE BEEN TERMINATED
+// MODULE: tool.arnoldc
+// LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK 1
+// HASTA LA VISTA, BABY
+//
+// IT'S SHOWTIME
+// TALK TO THE HAND "not me"
+// YOU HAVE BEEN TERMINATED
+// END-MODULE
+// EXPECT-ERROR E0606 @tool.arnoldc:5

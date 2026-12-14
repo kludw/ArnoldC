@@ -1,0 +1,79 @@
+// The names the C compiler itself owns are E0623 too, never an internal
+// compiler error: C11 _Pragma and __func__, its predefined macros
+// (`__` + an upper-case letter, `__name__`, Apple's TARGET_OS_*), GNU / clang
+// keywords (__asm, __typeof, __int128, __attribute__), libc-internal
+// typedefs (`__..._t`) and builtins (`__builtin_`). An @export C name is
+// DEFINED by the program, so it may not be any `__name` or `_Name` (C11
+// 7.1.3, E0623), and must be a C identifier (E0627). Other `_name` externs
+// stay bindable (`#undef` keeps a same-named header macro out of the way).
+I'M A FRIEND OF SARAH CONNOR __func__(x: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR _Pragma(x: c_int)
+I'M A FRIEND OF SARAH CONNOR __FILE__: c_int
+I'M A FRIEND OF SARAH CONNOR __LINE__: c_int
+I'M A FRIEND OF SARAH CONNOR __STDC_VERSION__: c_int
+I'M A FRIEND OF SARAH CONNOR __attribute__: c_int
+I'M A FRIEND OF SARAH CONNOR __asm: c_int
+I'M A FRIEND OF SARAH CONNOR __typeof: c_int
+I'M A FRIEND OF SARAH CONNOR __int128: c_int
+I'M A FRIEND OF SARAH CONNOR __extension__: c_int
+I'M A FRIEND OF SARAH CONNOR __builtin_trap()
+I'M A FRIEND OF SARAH CONNOR TARGET_OS_MAC() GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR __uint32_t: c_int
+I'M A FRIEND OF SARAH CONNOR AR_RT_API_H: c_int
+I'M A FRIEND OF SARAH CONNOR _my_hook: c_int
+
+@export("1abc")
+LISTEN TO ME VERY CAREFULLY f1()
+HASTA LA VISTA, BABY
+
+@export("foo bar")
+LISTEN TO ME VERY CAREFULLY f2()
+HASTA LA VISTA, BABY
+
+@export("x-y")
+LISTEN TO ME VERY CAREFULLY f3()
+HASTA LA VISTA, BABY
+
+@export("__builtin_trap")
+LISTEN TO ME VERY CAREFULLY f4()
+HASTA LA VISTA, BABY
+
+@export("__mine")
+LISTEN TO ME VERY CAREFULLY f5()
+HASTA LA VISTA, BABY
+
+@export("_Exit")
+LISTEN TO ME VERY CAREFULLY f6()
+HASTA LA VISTA, BABY
+
+@export("_lower_ok")
+LISTEN TO ME VERY CAREFULLY f7()
+HASTA LA VISTA, BABY
+
+@export("ARNOLD_RT_API_H")
+LISTEN TO ME VERY CAREFULLY f8()
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0623 @9
+// EXPECT-ERROR E0623 @10
+// EXPECT-ERROR E0623 @11
+// EXPECT-ERROR E0623 @12
+// EXPECT-ERROR E0623 @13
+// EXPECT-ERROR E0623 @14
+// EXPECT-ERROR E0623 @15
+// EXPECT-ERROR E0623 @16
+// EXPECT-ERROR E0623 @17
+// EXPECT-ERROR E0623 @18
+// EXPECT-ERROR E0623 @19
+// EXPECT-ERROR E0623 @20
+// EXPECT-ERROR E0623 @21
+// EXPECT-ERROR E0623 @22
+// EXPECT-ERROR E0627 @25:9 "not a C identifier"
+// EXPECT-ERROR E0627 @29:9
+// EXPECT-ERROR E0627 @33:9
+// EXPECT-ERROR E0623 @37:9 "reserved to the C implementation"
+// EXPECT-ERROR E0623 @41:9
+// EXPECT-ERROR E0623 @45:9
+// FLAGS: --error-limit=0

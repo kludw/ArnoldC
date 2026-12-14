@@ -1,0 +1,45 @@
+// Extern variables of array type bind C arrays (`extern T name[N]` has the
+// layout of ArnoldC's [N]T, like an array field: only C SIGNATURES exclude
+// arrays, E0622), and the address of an extern variable - of the whole
+// variable, an element or a field - is an address constant, so it may
+// initialise a global (§4.3, as `&g` of an ArnoldC global). Reading one in
+// a const context stays E0316 (test_sema_m6).
+// HOST-LIB: cdata data.c
+// FLAGS: -L $TMP -l cdata
+I'M A CYBERNETIC ORGANISM S
+    HEY CHRISTMAS TREE a: i32
+    HEY CHRISTMAS TREE b: [3]i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A FRIEND OF SARAH CONNOR c_table: [4]i32
+I'M A FRIEND OF SARAH CONNOR c_grid: const [2][3]i16
+I'M A FRIEND OF SARAH CONNOR c_counter: i32
+I'M A FRIEND OF SARAH CONNOR c_rec: S
+
+HEY CHRISTMAS TREE pc: *i32 YOU SET US UP &c_counter
+HEY CHRISTMAS TREE pt: *i32 YOU SET US UP &c_table[2]
+HEY CHRISTMAS TREE pa: *[4]i32 YOU SET US UP &c_table
+HEY CHRISTMAS TREE pb: *i32 YOU SET US UP &c_rec.b[1]
+HEY CHRISTMAS TREE ps: *S YOU SET US UP &c_rec
+
+IT'S SHOWTIME
+TALK TO THE HAND c_table[0], " ", c_table[3], " ", c_table.len, " ", c_grid[1][2]
+GET TO THE CHOPPER c_table[2] HERE IS MY INVITATION 33
+GET TO THE CHOPPER *pc HERE IS MY INVITATION 70
+TALK TO THE HAND *pt, " ", (*pa)[2], " ", c_counter, " ", *pb, " ", ps.a, " ", c_sum()
+YOU HAVE BEEN TERMINATED
+
+I'M A FRIEND OF SARAH CONNOR c_sum() GIVE THESE PEOPLE AIR c_int
+// MODULE: data.c
+// #include <stdint.h>
+// int32_t c_table[4] = {1, 2, 3, 4};
+// const int16_t c_grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+// int32_t c_counter = 7;
+// struct S { int32_t a; int32_t b[3]; } c_rec = {5, {6, 7, 8}};
+// int c_sum(void) { return c_table[0] + c_table[1] + c_table[2] + c_table[3] + c_counter; }
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1 4 4 6
+// 33 33 70 7 5 110
+// EXPECT-STDOUT-END

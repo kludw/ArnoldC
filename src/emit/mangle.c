@@ -2,6 +2,7 @@
 #include "emit/mangle.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool is_alpha(unsigned char ch) { return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'); }
@@ -247,13 +248,191 @@ static const char *const RESERVED_C_NAMES[] = {
     "INTMAX_C", "UINTMAX_C",
 };
 
-bool mangle_is_reserved_c_name(const char *name) {
+/* Index of the first name of each group in RESERVED_C_NAMES (for the
+ * E0623 reason): keywords, main, stdbool, stddef, stdarg, stdint. */
+static const char *reserved_group(size_t i) {
+    if (i < 44) return "is a C keyword";
+    if (i == 44) return "is the generated C entry point `main`";
+    if (i < 49) return "is defined by <stdbool.h>";
+    if (i < 55) return "is defined by <stddef.h>";
+    if (i < 60) return "is defined by <stdarg.h>";
+    return "is defined by <stdint.h>";
+}
+
+/* M6: names the C compilers themselves reserve or predefine in -std=c11
+ * (checked against `cc -std=c11 -dM -E` of an empty TU on Apple clang and
+ * gcc 14 / glibc): keywords beyond C11's list (C11 _Pragma, later and
+ * vendor `_X` keywords), GNU / clang keywords spelled with two leading
+ * underscores, and the few predefined macros that fit no pattern below. A
+ * declaration with such a name breaks the generated C (a macro expands
+ * inside the prototype, a keyword is a syntax error), which would otherwise
+ * be reported as an internal compiler error. */
+static const char *const COMPILER_NAMES[] = {
+    "_Pragma", "_BitInt", "_Decimal32", "_Decimal64", "_Decimal128", "_Float16", "_Float32", "_Float64",
+    "_Float128", "_Float32x", "_Float64x", "_Float128x", "_Nonnull", "_Nullable", "_Null_unspecified",
+    "_Nullable_result", "_Accum", "_Fract", "_Sat", "_LP64", "_ILP32", "_STDC_PREDEF_H",
+    "_HAS_BUILTIN_AVAILABLE_FEATS",
+    "__asm", "__attribute", "__typeof", "__restrict", "__inline", "__int128", "__int128_t", "__uint128_t",
+    "__const", "__volatile", "__signed", "__alignof", "__thread", "__auto_type", "__complex", "__real",
+    "__imag", "__fp16", "__bf16", "__float128", "__float80", "__ibm128", "__arm64", "__block", "__nonnull",
+    "__null_unspecified", "__nullable", "__strong", "__unsafe_unretained", "__weak", "__autoreleasing",
+    "__kindof", "__covariant", "__contravariant", "__linux", "__unix", "__amd64", "__x86_64", "__k8",
+    "__i386", "__ptr32", "__ptr64", "__sptr", "__uptr", "__unaligned", "__w64", "__seg_fs", "__seg_gs",
+    /* typedefs of the freestanding headers not shaped `__..._t` (glibc, gcc, macOS) */
+    "__u_char", "__u_short", "__u_int", "__u_long", "__gnuc_va_list", "__darwin_va_list",
+};
+
+/* M6: C23 (and C2x as gcc 15 / clang accept it by default) keywords and the
+ * names C23's <stdint.h> / <stddef.h> add. The generated C is compiled with
+ * -std=c11, but the --emit-header header, and the C side of a program that
+ * binds externs, may be compiled as C23 (gcc 15's default): a symbol
+ * spelled like a C23 keyword cannot be declared there. (bool, true, false,
+ * _BitInt and _Decimal32/64/128 are in the tables above.) */
+static const char *const C23_NAMES[] = {
+    /* C23 keywords */
+    "alignas", "alignof", "constexpr", "nullptr", "static_assert", "thread_local", "typeof", "typeof_unqual",
+    /* C23 <stddef.h> */
+    "nullptr_t", "unreachable",
+    /* C23 <stdint.h> width macros */
+    "INT8_WIDTH", "INT16_WIDTH", "INT32_WIDTH", "INT64_WIDTH", "UINT8_WIDTH", "UINT16_WIDTH", "UINT32_WIDTH",
+    "UINT64_WIDTH", "INT_LEAST8_WIDTH", "INT_LEAST16_WIDTH", "INT_LEAST32_WIDTH", "INT_LEAST64_WIDTH",
+    "UINT_LEAST8_WIDTH", "UINT_LEAST16_WIDTH", "UINT_LEAST32_WIDTH", "UINT_LEAST64_WIDTH", "INT_FAST8_WIDTH",
+    "INT_FAST16_WIDTH", "INT_FAST32_WIDTH", "INT_FAST64_WIDTH", "UINT_FAST8_WIDTH", "UINT_FAST16_WIDTH",
+    "UINT_FAST32_WIDTH", "UINT_FAST64_WIDTH", "INTPTR_WIDTH", "UINTPTR_WIDTH", "INTMAX_WIDTH", "UINTMAX_WIDTH",
+    "PTRDIFF_WIDTH", "SIG_ATOMIC_WIDTH", "SIZE_WIDTH", "WCHAR_WIDTH", "WINT_WIDTH",
+};
+
+/* M6: C++ keywords and alternative operator spellings (C++20, which
+ * includes every earlier one): an @export name is declared in the
+ * --emit-header header, which C++ hosts include (inside extern "C"). The
+ * C keywords and C23 names among them are matched by the tables above
+ * first. */
+static const char *const CXX_KEYWORDS[] = {
+    "and", "and_eq", "asm", "bitand", "bitor", "catch", "char8_t", "char16_t", "char32_t", "class", "compl",
+    "concept", "consteval", "constinit", "const_cast", "co_await", "co_return", "co_yield", "decltype", "delete",
+    "dynamic_cast", "explicit", "export", "friend", "mutable", "namespace", "new", "noexcept", "not", "not_eq",
+    "operator", "or", "or_eq", "private", "protected", "public", "reinterpret_cast", "requires", "static_cast",
+    "template", "this", "throw", "try", "typeid", "typename", "using", "virtual", "xor", "xor_eq",
+};
+
+const char *const *mangle_c23_names(size_t *n) {
+    *n = sizeof C23_NAMES / sizeof C23_NAMES[0];
+    return C23_NAMES;
+}
+
+const char *const *mangle_cxx_keywords(size_t *n) {
+    *n = sizeof CXX_KEYWORDS / sizeof CXX_KEYWORDS[0];
+    return CXX_KEYWORDS;
+}
+
+/* Prefixes of compiler builtins, operators and target macros. */
+static const char *const COMPILER_PREFIXES[] = {
+    "__builtin_", "__has_", "__is_", "__arm_", "__sync_", "__atomic_", "__c11_atomic_", "__darwin_",
+    "TARGET_OS_", "TARGET_IPHONE_", "TARGET_CPU_", "TARGET_RT_",
+};
+
+static bool is_upper(unsigned char ch) { return ch >= 'A' && ch <= 'Z'; }
+
+/* Why the C compiler owns `name` (COMPILER_NAMES above and the shapes of
+ * its predefined macros and typedefs), or NULL. */
+static const char *compiler_reserved(const char *name) {
+    size_t i, n = strlen(name);
+    for (i = 0; i < sizeof COMPILER_NAMES / sizeof COMPILER_NAMES[0]; i++)
+        if (strcmp(name, COMPILER_NAMES[i]) == 0)
+            return "is a keyword or predefined macro of the C compiler";
+    for (i = 0; i < sizeof COMPILER_PREFIXES / sizeof COMPILER_PREFIXES[0]; i++)
+        if (strncmp(name, COMPILER_PREFIXES[i], strlen(COMPILER_PREFIXES[i])) == 0)
+            return "starts with a prefix of the C compiler's builtins and predefined macros";
+    if (name[0] == '_' && name[1] == '_') {
+        if (is_upper((unsigned char)name[2])) /* __FILE__, __LINE__, __STDC__, __GNUC__, __ARM_ARCH */
+            return "is reserved for the C compiler's predefined macros (`__` and an upper-case letter)";
+        if (n > 4 && name[n - 1] == '_' && name[n - 2] == '_') /* __func__, __attribute__, __clang__ */
+            return "is reserved for the C compiler (`__name__`: its keywords and predefined macros)";
+        if (n > 4 && name[n - 2] == '_' && name[n - 1] == 't') /* __int8_t, __uint32_t, __mbstate_t */
+            return "is reserved for the C library's internal types (`__..._t`)";
+    }
+    return NULL;
+}
+
+const char *mangle_reserved_c_name_reason(const char *name, bool allow_runtime_prefix) {
     size_t i;
-    if (!name) return true;
-    if (strncmp(name, "ar_", 3) == 0 || strncmp(name, "a_", 2) == 0 || strncmp(name, "v_", 2) == 0 ||
-        strncmp(name, "f_", 2) == 0 || strncmp(name, "t_", 2) == 0)
-        return true;
+    const char *why;
+    if (!name || !*name) return "is empty";
+    if (strncmp(name, "ar_", 3) == 0 && !allow_runtime_prefix) return "starts with `ar_`, the runtime's prefix";
+    if (strncmp(name, "AR_", 3) == 0) return "starts with `AR_`, the runtime's macro prefix";
+    if (strncmp(name, "a_", 2) == 0 || strncmp(name, "v_", 2) == 0 || strncmp(name, "f_", 2) == 0 ||
+        strncmp(name, "t_", 2) == 0)
+        return "starts with a prefix of generated names (`a_`, `v_`, `f_`, `t_`)";
     for (i = 0; i < sizeof RESERVED_C_NAMES / sizeof RESERVED_C_NAMES[0]; i++)
-        if (strcmp(name, RESERVED_C_NAMES[i]) == 0) return true;
-    return false;
+        if (strcmp(name, RESERVED_C_NAMES[i]) == 0) return reserved_group(i);
+    if ((why = compiler_reserved(name)) != NULL) return why;
+    for (i = 0; i < sizeof C23_NAMES / sizeof C23_NAMES[0]; i++)
+        if (strcmp(name, C23_NAMES[i]) == 0)
+            return i < 8 ? "is a C23 keyword (a header or C file compiled as C23 cannot declare it)"
+                         : "is defined by C23's <stddef.h> / <stdint.h> (a header or C file compiled as C23 "
+                           "cannot declare it)";
+    return NULL;
+}
+
+bool mangle_is_c_identifier(const char *name) { return is_identifier(name); }
+
+const char *mangle_export_c_name_reason(const char *name) {
+    if (!name || !*name) return "is empty";
+    if (name[0] == '_' && (name[1] == '_' || is_upper((unsigned char)name[1])))
+        return "is reserved to the C implementation (C11 7.1.3: `__name` and `_Name`), so a program may not "
+               "define it";
+    /* the --emit-header header's own macros (include guard, ARNOLDC_DEF_<type>
+     * guards, ARNOLDC_H_* compatibility macros) */
+    if (strncmp(name, "ARNOLDC_", 8) == 0)
+        return "starts with `ARNOLDC_`, the prefix of the --emit-header header's own macros";
+    {
+        const char *why = mangle_reserved_c_name_reason(name, false);
+        size_t i;
+        if (why) return why;
+        for (i = 0; i < sizeof CXX_KEYWORDS / sizeof CXX_KEYWORDS[0]; i++)
+            if (strcmp(name, CXX_KEYWORDS[i]) == 0)
+                return "is a C++ keyword (the --emit-header header declares every @export, and C++ hosts "
+                       "include it)";
+    }
+    return NULL;
+}
+
+bool mangle_is_reserved_c_name(const char *name) { return mangle_reserved_c_name_reason(name, false) != NULL; }
+
+/* (natural path, load index) pairs, sorted by path then index (O(n log n):
+ * programs may have 10^4 modules). */
+typedef struct PathIdx {
+    const char *path;
+    size_t index;
+} PathIdx;
+
+static int path_idx_cmp(const void *x, const void *y) {
+    const PathIdx *a = (const PathIdx *)x, *b = (const PathIdx *)y;
+    int c = strcmp(a->path, b->path);
+    if (c) return c;
+    return a->index < b->index ? -1 : a->index > b->index ? 1 : 0;
+}
+
+void mangle_disambiguate_module_paths(Arena *a, const char **paths, size_t n) {
+    PathIdx *v;
+    size_t i, run = 0;
+    if (n < 2) return;
+    v = ARENA_NEW_ARRAY(a, PathIdx, n);
+    for (i = 0; i < n; i++) {
+        v[i].path = paths[i] ? paths[i] : "";
+        v[i].index = i;
+    }
+    qsort(v, n, sizeof v[0], path_idx_cmp);
+    for (i = 0; i < n; i++) {
+        /* run = how many earlier (in load order) modules share this path */
+        run = i > 0 && strcmp(v[i].path, v[i - 1].path) == 0 ? run + 1 : 0;
+        if (run) {
+            StrBuf sb;
+            size_t k;
+            strbuf_init(&sb, a);
+            strbuf_puts(&sb, v[i].path);
+            for (k = 0; k < run; k++) strbuf_puts(&sb, "/.");
+            paths[v[i].index] = strbuf_cstr(&sb);
+        }
+    }
 }

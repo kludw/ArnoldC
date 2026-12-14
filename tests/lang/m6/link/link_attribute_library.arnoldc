@@ -1,0 +1,22 @@
+// @link("w") adds -lw to the link by itself (decision (j)): the runner
+// builds libw.a from w.c into the test's temp dir, and only -L points at it
+// - no -l on the command line. The extern lives in an imported module, so
+// its @link is part of the program because the module is.
+// HOST-LIB: w w.c
+// FLAGS: -L $TMP
+COME WITH ME IF YOU WANT TO LIVE "wlib"
+
+IT'S SHOWTIME
+TALK TO THE HAND wlib.w_twice(21), " ", wlib.w_base
+YOU HAVE BEEN TERMINATED
+// MODULE: wlib.arnoldc
+// @link("w")
+// I'M A FRIEND OF SARAH CONNOR w_twice(x: c_int) GIVE THESE PEOPLE AIR c_int
+// I'M A FRIEND OF SARAH CONNOR w_base: c_int
+// END-MODULE
+// MODULE: w.c
+// int w_base = 7;
+// int w_twice(int x) { return 2 * x; }
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 42 7

@@ -1,0 +1,29 @@
+// std/libc/errno: errno.get() / errno.set() through the runtime shims, and
+// the per-@os constants: a failing fopen sets ENOENT, a strtol overflow
+// ERANGE; strerror's text is the same on macOS and glibc for these.
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+
+IT'S SHOWTIME
+DO IT NOW errno.set(0)
+TALK TO THE HAND "cleared ", errno.get()
+HEY CHRISTMAS TREE f: *stdio.FILE YOU SET US UP stdio.fopen("/nonexistent-arnoldc-dir/hitlist.txt", "r")
+HEY CHRISTMAS TREE e YOU SET US UP errno.get()
+TALK TO THE HAND "fopen null ", f == @PLAIN ZERO, ", ENOENT ", e == errno.ENOENT, " (", errno.ENOENT, ")"
+DO IT NOW stdio.printf("strerror: %s\n", string.strerror(e))
+DO IT NOW errno.set(0)
+HEY CHRISTMAS TREE v YOU SET US UP stdlib.strtol("99999999999999999999999", @PLAIN ZERO, 10)
+TALK TO THE HAND "strtol ", v, " ERANGE ", errno.get() == errno.ERANGE
+DO IT NOW errno.set(errno.EDOM)
+TALK TO THE HAND "set ", errno.get()
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// cleared 0
+// fopen null 1, ENOENT 1 (2)
+// strerror: No such file or directory
+// strtol 9223372036854775807 ERANGE 1
+// set 33
+// EXPECT-STDOUT-END

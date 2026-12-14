@@ -162,9 +162,13 @@ X(W0406, WARNING, 1, "logical-mix",        "`KNOCK KNOCK` and `CONSIDER THAT A D
 X(W0407, WARNING, 1, "chain-step-mix",     "legacy chain step mixes operators: the step applies to the whole operand")
 X(E0408, ERROR,   1, "",                   "a ternary used as an operand must be parenthesised")
 /* M4 */
-X(W0409, WARNING, 1, "print-byte-pointer", "printing a `*u8` / `*const u8` prints its address in hex, not text (slice it to a `str`)")
+/* M6 extends W0409 to `*c_char` / `*const c_char` (help: printf("%s", p)
+ * through std/libc/stdio; std/str.from_c arrives in M7). */
+X(W0409, WARNING, 1, "print-byte-pointer", "printing a `*u8` / `*const u8` / `*const c_char` prints its address in hex, not text (slice it to a `str`, or printf(\"%s\") through std/libc/stdio)")
 X(E0410, ERROR,   1, "",                   "`TWO WEEKS ... BY 0`: the step of a counting loop is the constant zero")
 X(W0411, WARNING, 1, "compound-precedence","compound assignment right-hand side contains a lower-precedence operator")
+/* M6 (§4.5): sema/comptime.c */
+X(E0412, ERROR,   1, "",                   "a compile-time `if` condition may use only literals, operators, @os, @arch, @debug, @flag and @has_flag (no constants, globals or calls)")
 X(W0413, WARNING, 0, "symbols",            "C symbol operator used instead of its Arnold phrase (`arnoldc fmt --arnold`)")
 /* M3 */
 X(E0414, ERROR,   1, "",                   "a counting loop (`TWO WEEKS`) needs an integer type")
@@ -186,6 +190,38 @@ X(E0508, ERROR,   1, "",                   "`GET OUT` / `DON'T DISTURB MY FRIEND
 X(W0509, WARNING, 1, "return-local-address","returning the address of a local variable or parameter (it dangles after the return)")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
+/* M6 (§4.9, §4.10, §4.6, §4.5). 0600-0629: modules and FFI; 0630+: driver.
+ * Owners: loader (P3) E0600 E0601; parser (P1) E0605 E0609 E0616 E0618
+ * E0624 E0626 (syntax side); sema (P2) the rest; driver (P3) E0610 E0611. */
+X(E0600, ERROR,   1, "",                   "module not found (the error lists every location searched)")
+X(E0601, ERROR,   1, "",                   "cannot read module (a directory, an unreadable file, or not a source file)")
+X(E0602, ERROR,   1, "",                   "two imports in one file have the same qualifier (add `AS name` to one of them)")
+X(E0603, ERROR,   1, "",                   "a value is declared with the same name as one of its file's module qualifiers")
+X(E0604, ERROR,   1, "",                   "the import has no usable qualifier: its last path component is not an identifier (add `AS name`), or the path is empty")
+X(E0605, ERROR,   1, "",                   "`COME WITH ME IF YOU WANT TO LIVE` is a top-level line (not inside a function or a record body)")
+X(E0606, ERROR,   1, "",                   "`IT'S SHOWTIME` in an imported module (only the file on the command line may have one)")
+X(E0607, ERROR,   1, "",                   "a name starting with `_` is private to its module and cannot be named through a qualifier")
+X(E0608, ERROR,   1, "",                   "the module has no top-level declaration with this name (`q.name`)")
+X(E0609, ERROR,   1, "",                   "a legacy atom-list call cannot name a qualified function: write `DO IT NOW q.f(a, b)`")
+X(E0610, ERROR,   1, "",                   "undefined symbol at link time: an extern (`I'M A FRIEND OF SARAH CONNOR`) that no linked library defines (add `-l<lib>` or `@link`)")
+X(E0611, ERROR,   1, "",                   "the link failed (duplicate symbols, a missing library, ...)")
+X(W0612, WARNING, 1, "self-import",        "a module imports itself (the import does nothing)")
+X(W0613, WARNING, 1, "duplicate-import",   "the same module is imported twice with the same qualifier")
+X(E0614, ERROR,   1, "",                   "two declarations of one C symbol (externs, @export functions) disagree, or an @export name is defined twice")
+X(E0615, ERROR,   1, "",                   "`str`, slices and records containing them cannot cross a C signature (extern or @export): pass `.ptr` and `.len` separately")
+X(E0616, ERROR,   1, "",                   "`...` must be the last parameter, after at least one named parameter (in a definition, one whose type default promotion leaves unchanged)")
+X(E0617, ERROR,   1, "",                   "this value cannot be passed to a variadic `...` (str, slices, arrays and records by value)")
+X(E0618, ERROR,   1, "",                   "`@export` applies only to a function (`LISTEN TO ME VERY CAREFULLY`), not to IT'S SHOWTIME, externs, globals or types")
+X(E0619, ERROR,   1, "",                   "the variadic intrinsics `@va_arg` / `@va_rest` are only valid inside a variadic function")
+X(E0620, ERROR,   1, "",                   "`@va_arg(T)` with a type that default argument promotion changes (read the promoted type and cast)")
+X(E0621, ERROR,   1, "",                   "`c_va_list` is opaque: only an extern parameter type, and `@va_rest()` only directly as such an argument")
+X(E0622, ERROR,   1, "",                   "an array `[N]T` cannot be a parameter or result of an extern or @export function (pass a pointer to the first element)")
+X(E0623, ERROR,   1, "",                   "reserved C name for an extern or @export symbol (ar_ / AR_ / a_ / v_ / f_ / t_ prefixes, main, C11 and C23 keywords, the C compiler's keywords and predefined macros, freestanding-header names; for @export also C++ keywords, `__name` / `_Name` and the header's `ARNOLDC_` prefix)")
+X(E0624, ERROR,   1, "",                   "`@link(\"lib\")` applies only to an extern declaration and takes one non-empty string")
+X(E0625, ERROR,   1, "",                   "`@flag(\"NAME\")` names a flag that was not given with -D (test it with @has_flag first)")
+X(E0626, ERROR,   1, "",                   "a top-level compile-time `if` may contain only declarations, not statements")
+X(E0627, ERROR,   1, "",                   "an `@export(\"name\")` C name is not a C identifier (ASCII letters, digits and `_`, not starting with a digit)")
+X(W0628, WARNING, 1, "debug-symbols",      "-g on macOS: dsymutil could not write the executable's .dSYM, so a debugger finds no debug info (the executable itself is fine)")
 X(E0630, ERROR,   1, "",                   "cannot read input file")
 X(E0631, ERROR,   1, "",                   "cannot write output file")
 X(E0632, ERROR,   1, "",                   "output path would overwrite the input")

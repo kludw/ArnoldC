@@ -32,4 +32,7 @@ project/plugins/project/
 # outputs of `./arnoldc examples/*.arnoldc`
 /examples/hello
 /examples/*.out
+# ...but this one is a test sidecar: the expected output of the verbatim
+# REWRITE_PLAN §6 sample (M6 exit), which cannot carry directives itself
+!/examples/hitlist.out
 /examples/*.c

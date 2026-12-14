@@ -1,0 +1,9 @@
+// AST golden (M6): an extern variadic printf line - named parameters with
+// C types, `...` last, the result after GIVE THESE PEOPLE AIR - and a call
+// whose extra arguments get C's default promotions (sema).
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+DO IT NOW printf("%d %s\n", 42, "hasta la vista")
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 42 hasta la vista

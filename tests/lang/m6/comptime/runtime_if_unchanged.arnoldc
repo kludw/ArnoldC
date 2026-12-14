@@ -1,0 +1,10 @@
+// Inside a function BECAUSE I'M GOING TO SAY PLEASE is the run-time if, as
+// always; only the top level is compile time.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 3
+BECAUSE I'M GOING TO SAY PLEASE x > 2
+    TALK TO THE HAND "run time ", x, " ", @debug == @debug
+YOU HAVE NO RESPECT FOR LOGIC
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: run time 3 1

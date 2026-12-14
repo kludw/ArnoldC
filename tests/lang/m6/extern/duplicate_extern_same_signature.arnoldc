@@ -1,0 +1,17 @@
+// The same extern declared in two modules (and twice in one) with the same
+// C signature is fine and emitted once (decision (e)); both modules call it.
+COME WITH ME IF YOU WANT TO LIVE "other"
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+I'M A FRIEND OF SARAH CONNOR strlen(text: *const c_char) GIVE THESE PEOPLE AIR c_size
+
+IT'S SHOWTIME
+TALK TO THE HAND strlen("abc"), " ", other.len("hello")
+YOU HAVE BEEN TERMINATED
+// MODULE: other.arnoldc
+// I'M A FRIEND OF SARAH CONNOR strlen(p: *const c_char) GIVE THESE PEOPLE AIR c_size
+//
+// LISTEN TO ME VERY CAREFULLY len(p: *const c_char) GIVE THESE PEOPLE AIR c_size
+//     I'LL BE BACK strlen(p)
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT: 3 5

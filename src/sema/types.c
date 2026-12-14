@@ -23,6 +23,77 @@ static void add_name(TypeTable *tt, Interner *strs, const char *name, TypeKind k
     map_put(&tt->by_name, intern_cstr(strs, name), &tt->scalars[kind]);
 }
 
+/* ---- M6: the per-target integer table (types.h "M6 KINDS") ------------------
+ * Columns: macOS arm64, Linux arm64, Linux x86-64, macOS x86-64 (CTarget
+ * order). Every supported target is LP64; c_char is unsigned on Linux arm64
+ * (AAPCS64) and signed elsewhere. Rows in TypeKind order: the fixed-width
+ * types, isize / usize, then the c_* kinds. */
+#define ROW4(b) {b, b, b, b}
+#define SGN4(v) {v, v, v, v}
+static const CTypeInfo c_type_table[] = {
+    {TY_I8, "i8", "int8_t", ROW4(8), SGN4(true)},
+    {TY_I16, "i16", "int16_t", ROW4(16), SGN4(true)},
+    {TY_I32, "i32", "int32_t", ROW4(32), SGN4(true)},
+    {TY_I64, "i64", "int64_t", ROW4(64), SGN4(true)},
+    {TY_ISIZE, "isize", "ptrdiff_t", ROW4(64), SGN4(true)},
+    {TY_U8, "u8", "uint8_t", ROW4(8), SGN4(false)},
+    {TY_U16, "u16", "uint16_t", ROW4(16), SGN4(false)},
+    {TY_U32, "u32", "uint32_t", ROW4(32), SGN4(false)},
+    {TY_U64, "u64", "uint64_t", ROW4(64), SGN4(false)},
+    {TY_USIZE, "usize", "size_t", ROW4(64), SGN4(false)},
+    {TY_C_CHAR, "c_char", "char", ROW4(8), {true, false, true, true}},
+    {TY_C_SCHAR, "c_schar", "signed char", ROW4(8), SGN4(true)},
+    {TY_C_UCHAR, "c_uchar", "unsigned char", ROW4(8), SGN4(false)},
+    {TY_C_SHORT, "c_short", "short", ROW4(16), SGN4(true)},
+    {TY_C_USHORT, "c_ushort", "unsigned short", ROW4(16), SGN4(false)},
+    {TY_C_INT, "c_int", "int", ROW4(32), SGN4(true)},
+    {TY_C_UINT, "c_uint", "unsigned int", ROW4(32), SGN4(false)},
+    {TY_C_LONG, "c_long", "long", ROW4(64), SGN4(true)},
+    {TY_C_ULONG, "c_ulong", "unsigned long", ROW4(64), SGN4(false)},
+    {TY_C_LONGLONG, "c_longlong", "long long", ROW4(64), SGN4(true)},
+    {TY_C_ULONGLONG, "c_ulonglong", "unsigned long long", ROW4(64), SGN4(false)},
+    {TY_C_SIZE, "c_size", "size_t", ROW4(64), SGN4(false)},
+    {TY_C_SSIZE, "c_ssize", "long", ROW4(64), SGN4(true)},
+    {TY_C_PTRDIFF, "c_ptrdiff", "ptrdiff_t", ROW4(64), SGN4(true)},
+};
+#undef ROW4
+#undef SGN4
+
+const CTypeInfo *type_c_info(TypeKind kind) {
+    size_t i;
+    for (i = 0; i < sizeof c_type_table / sizeof c_type_table[0]; i++)
+        if (c_type_table[i].kind == kind) return &c_type_table[i];
+    return NULL;
+}
+
+CTarget type_host_target(void) {
+#if defined(__APPLE__) && (defined(__x86_64__) || defined(_M_X64))
+    return CTARGET_MACOS_X86_64;
+#elif defined(__APPLE__)
+    return CTARGET_MACOS_ARM64;
+#elif defined(__x86_64__)
+    return CTARGET_LINUX_X86_64;
+#else
+    return CTARGET_LINUX_ARM64;
+#endif
+}
+
+/* Range of (bits, signed) within range of (bits2, signed2)? */
+static bool int_range_within(unsigned bits, bool sgn, unsigned bits2, bool sgn2) {
+    if (sgn == sgn2) return bits <= bits2;
+    if (!sgn && sgn2) return bits < bits2; /* unsigned into strictly wider signed */
+    return false;                          /* signed into unsigned: negatives */
+}
+
+bool type_c_lossless(TypeKind from, TypeKind to) {
+    const CTypeInfo *a = type_c_info(from), *b = type_c_info(to);
+    unsigned t;
+    if (!a || !b) return false;
+    for (t = 0; t < CTARGET_COUNT_; t++)
+        if (!int_range_within(a->bits[t], a->is_signed[t], b->bits[t], b->is_signed[t])) return false;
+    return true;
+}
+
 const TypeTable *types_get(Compiler *c) {
     TypeTable *tt;
     Interner *s = &c->strs;
@@ -43,6 +114,16 @@ const TypeTable *types_get(Compiler *c) {
     add_scalar(tt, s, TY_USIZE, "usize", TYPE_PTR_BITS / 8);
     add_scalar(tt, s, TY_F32, "f32", 4);
     add_scalar(tt, s, TY_F64, "f64", 8);
+    /* M6: the C interop scalars (types.h "M6 KINDS"; sizes from the host row) */
+    {
+        CTarget host = type_host_target();
+        unsigned k;
+        for (k = TY_C_CHAR; k <= TY_C_PTRDIFF; k++) {
+            const CTypeInfo *ci = type_c_info((TypeKind)k);
+            add_scalar(tt, s, (TypeKind)k, ci->name, ci->bits[host] / 8u);
+        }
+        add_scalar(tt, s, TY_C_VA_LIST, "c_va_list", 0);
+    }
     add_scalar(tt, s, TY_UNTYPED_INT, "untyped integer constant", 0);
     add_scalar(tt, s, TY_UNTYPED_BOOL, "untyped boolean constant", 0);
     add_scalar(tt, s, TY_UNTYPED_FLOAT, "untyped floating-point constant", 0);
@@ -68,6 +149,18 @@ const TypeTable *types_get(Compiler *c) {
     add_name(tt, s, "f32", TY_F32);
     add_name(tt, s, "f64", TY_F64);
     add_name(tt, s, "void", TY_VOID);
+    /* M6: c_* names (type position only: this is the type namespace, so
+     * legacy variables named c_int keep working); c_float / c_double are
+     * transparent aliases of f32 / f64, like int of i32. The parser reports
+     * E0199 for these names until the M6 parser lands, so registering them
+     * changes nothing for M5 input. */
+    {
+        unsigned k;
+        for (k = TY_C_CHAR; k <= TY_C_PTRDIFF; k++) add_name(tt, s, type_c_info((TypeKind)k)->name, (TypeKind)k);
+        add_name(tt, s, "c_va_list", TY_C_VA_LIST);
+        add_name(tt, s, "c_float", TY_F32);
+        add_name(tt, s, "c_double", TY_F64);
+    }
     /* M4: str, the one structural singleton (parse_type.c reports E0199 for
      * the name until the M4 parser lands, so this changes nothing before) */
     map_init(&tt->structural, &c->arena);
@@ -323,8 +416,10 @@ unsigned type_bits(const Type *t) {
     case TY_I32: case TY_U32: return 32;
     case TY_I64: case TY_U64: return 64;
     case TY_ISIZE: case TY_USIZE: return TYPE_PTR_BITS;
-    default: return 0;
+    default: break;
     }
+    if (type_is_c_int(t)) return type_c_info(t->kind)->bits[type_host_target()]; /* M6 */
+    return 0;
 }
 
 unsigned type_float_bits(const Type *t) {
@@ -390,6 +485,8 @@ uint64_t type_max_bits(const Type *t) {
 bool intconst_fits(IntConst v, const Type *t) {
     unsigned w = type_bits(t);
     if (type_is_bool(t)) return !v.neg && v.mag <= 1;
+    /* M6: c_char accepts constants valid for either signedness (conv.h "M6") */
+    if (t && t->kind == TY_C_CHAR) return !v.neg && v.mag <= 127;
     if (type_is_unsigned(t)) return !v.neg && (w >= 64 || v.mag <= ((UINT64_C(1) << w) - 1));
     if (type_is_signed(t)) {
         uint64_t limit = UINT64_C(1) << (w - 1); /* |min|; max = limit - 1 */
@@ -625,16 +722,21 @@ const EnumMemberInfo *type_enum_lookup(const Type *t, StrId name, uint32_t *inde
 }
 
 const Type *type_fn(Compiler *c, const Type *const *params, uint32_t nparams, const Type *result) {
+    return type_fn_v(c, params, nparams, result, false);
+}
+
+const Type *type_fn_v(Compiler *c, const Type *const *params, uint32_t nparams, const Type *result, bool variadic) {
     StrBuf key, name;
     uint32_t i;
     bool created;
     Type *t;
-    if (!result || (nparams && !params)) return NULL;
+    if (!result || (nparams && !params) || (variadic && nparams == 0)) return NULL;
     for (i = 0; i < nparams; i++)
         if (!params[i]) return NULL;
     strbuf_init(&key, &c->scratch);
     strbuf_printf(&key, "F%u", (unsigned)nparams);
     for (i = 0; i < nparams; i++) strbuf_printf(&key, ":%u", (unsigned)type_unqual(params[i])->id);
+    if (variadic) strbuf_puts(&key, ":..."); /* M6 */
     strbuf_printf(&key, ">%u", (unsigned)result->id);
     t = intern_type(c, strbuf_cstr(&key), &created);
     if (created) {
@@ -643,6 +745,7 @@ const Type *type_fn(Compiler *c, const Type *const *params, uint32_t nparams, co
         t->kind = TY_FN;
         t->params = ps;
         t->nparams = nparams;
+        t->variadic = variadic;
         t->elem = result;
         t->size = TYPE_PTR_BITS / 8u;
         t->align = TYPE_PTR_BITS / 8u;
@@ -651,6 +754,7 @@ const Type *type_fn(Compiler *c, const Type *const *params, uint32_t nparams, co
             if (i) strbuf_puts(&name, ", ");
             strbuf_puts(&name, type_name(ps[i]));
         }
+        if (variadic) strbuf_puts(&name, ", ...");
         strbuf_puts(&name, ") ");
         strbuf_puts(&name, type_name(result));
         t->name = bounded_name(c, "fn(", strbuf_cstr(&name));
@@ -722,9 +826,16 @@ static const Type *fn_from_spelling(Compiler *c, const char **sp, const Map *use
     const char *s = *sp + 3; /* after "fn(" */
     const Type **ps = NULL;
     const Type *r;
+    bool variadic = false;
     if (*s != ')') {
         for (;;) {
-            const Type *p = spelling_at(c, &s, user, false);
+            const Type *p;
+            if (strncmp(s, "...", 3) == 0) { /* M6: ", ..." last */
+                variadic = true;
+                s += 3;
+                break;
+            }
+            p = spelling_at(c, &s, user, false);
             if (!p) return NULL;
             vec_push(&c->scratch, ps, p);
             if (strncmp(s, ", ", 2) == 0) {
@@ -738,7 +849,7 @@ static const Type *fn_from_spelling(Compiler *c, const char **sp, const Map *use
     s += 2;
     r = spelling_at(c, &s, user, false);
     *sp = s;
-    return r ? type_fn(c, ps, (uint32_t)vec_len(ps), r) : NULL;
+    return r ? type_fn_v(c, ps, (uint32_t)vec_len(ps), r, variadic) : NULL;
 }
 
 const Type *type_from_spelling_in(Compiler *c, const char *spelling, const Map *user) {

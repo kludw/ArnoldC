@@ -1,0 +1,27 @@
+// No common type: E0315 for mixed signedness (c_size with i64, c_int with
+// u32), E0313 for c_char with any other integer type; a narrower variable
+// cannot take the wider common type (E0302), also in a compound assignment
+// (`c_int GET UP i64` computes in i64; `c_int GET UP u32` has no common
+// type).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE sz: c_size YOU SET US UP 3
+HEY CHRISTMAS TREE w: i64 YOU SET US UP 1
+HEY CHRISTMAS TREE ci: c_int YOU SET US UP 1
+HEY CHRISTMAS TREE u: u32 YOU SET US UP 1
+HEY CHRISTMAS TREE ch: c_char YOU SET US UP 'a'
+HEY CHRISTMAS TREE b: u8 YOU SET US UP 1
+TALK TO THE HAND sz + w
+TALK TO THE HAND ci < u
+TALK TO THE HAND ch == b
+TALK TO THE HAND ch + 1, " ", ch == 'a'
+HEY CHRISTMAS TREE narrow: c_int YOU SET US UP ci + w
+GET TO THE CHOPPER ci GET UP w
+GET TO THE CHOPPER ci GET UP u
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0315 @13
+// EXPECT-ERROR E0315 @14
+// EXPECT-ERROR E0313 @15
+// EXPECT-ERROR E0302 @17
+// EXPECT-ERROR E0302 @18
+// EXPECT-ERROR E0315 @19
+// FLAGS: --error-limit=0

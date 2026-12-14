@@ -156,8 +156,11 @@ bool lower_needs_stmts(const Expr *e) {
     case EXPR_CALL: return true; /* M3: LS_CALL */
     case EXPR_CAST: return lower_needs_stmts(e->cast.operand);
     case EXPR_CONV: return lower_needs_stmts(e->conv.operand);
+    case EXPR_INTRINSIC:
+        /* M6: @va_arg reads (LS_VA_ARG), @va_rest copies (LS_VA_COPY) */
+        return e->intrinsic.which == INTR_VA_ARG || e->intrinsic.which == INTR_VA_REST;
     case EXPR_ERROR: case EXPR_INT: case EXPR_BOOL: case EXPR_STRING: case EXPR_NAME:
-    case EXPR_CHAIN: case EXPR_READ_INT: case EXPR_INTRINSIC:
+    case EXPR_CHAIN: case EXPR_READ_INT:
     case EXPR_FLOAT:
         break;
     /* M4: anything that may panic (a check, which must stay behind a
@@ -221,8 +224,11 @@ static void branch(Lowerer *L, LExpr *cond, LLabelId t, LLabelId f) {
 /* A constant (M4: also the address of a whole variable, @PLAIN ZERO and
  * string literals, which no statement can change). */
 static bool is_const_lexpr(const LExpr *e) {
+    /* M6: a va_list copy (LE_VA_LIST) names its own slot, which nothing
+     * changes before the call it is an argument of; it can never be held
+     * in a temp (va_list is not assignable) */
     return e->kind == LE_INT || e->kind == LE_FLOAT || e->kind == LE_ADDR || e->kind == LE_ZERO ||
-           e->kind == LE_STRLIT;
+           e->kind == LE_STRLIT || e->kind == LE_VA_LIST;
 }
 
 LExpr *lower_spill(Lowerer *L, LExpr *e) {
@@ -385,8 +391,55 @@ static LExpr *lower_ternary(Lowerer *L, const Expr *e, LType t) {
     return lir_temp(arena(L), L->fn, r);
 }
 
+/* M6 (lir.h "variadic bodies"): @va_arg(T) -> va_arg into a fresh temp
+ * of T; @va_rest() -> a fresh va_copy slot (ended after the call by
+ * lower_call). Only inside a variadic definition that uses them (S58). */
+static LExpr *lower_va_intrinsic(Lowerer *L, const Expr *e, LType t) {
+    LStmt *s;
+    if (!L->fn || !L->fn->uses_va) {
+        lower_ice(L, e->span, "@va_arg / @va_rest outside a variadic function (sema guarantee S58)");
+        return zero(L, t == LT_VA_LIST ? LT_I32 : t);
+    }
+    if (e->intrinsic.which == INTR_VA_ARG) {
+        const struct Type *ty = e->intrinsic.type_arg ? type_unqual(e->intrinsic.type_arg->type) : NULL;
+        LType lt = ty ? ltype_of(ty) : LT_VOID;
+        LTempId dst;
+        if (lt == LT_VOID || lt == LT_VA_LIST) {
+            lower_ice(L, e->span, "@va_arg of a type without a value (sema guarantee S58)");
+            return zero(L, LT_I32);
+        }
+        dst = lir_new_temp_sty(arena(L), L->fn, lt, (lt == LT_PTR || lt == LT_AGG || lt == LT_FN || type_is_c_int(ty)) ? ty : NULL);
+        s = lir_stmt(arena(L), L->fn, LS_VA_ARG, L->stmt_span);
+        s->va.dst = dst;
+        return lir_temp(arena(L), L->fn, dst);
+    }
+    {
+        uint32_t slot = L->fn->nva_copies++;
+        LExpr *x = ARENA_NEW(arena(L), LExpr);
+        s = lir_stmt(arena(L), L->fn, LS_VA_COPY, L->stmt_span);
+        s->va.slot = slot;
+        x->kind = LE_VA_LIST;
+        x->type = LT_VA_LIST;
+        x->sty = e->type;
+        x->depth = 1;
+        x->va.slot = slot;
+        return x;
+    }
+}
+
+LExpr *lower_c_spelled(Lowerer *L, LExpr *x, const struct Type *cty) {
+    const struct Type *u = type_unqual(cty);
+    LExpr *c;
+    if (!x || !type_is_c_int(u)) return x;
+    if (x->kind == LE_CONV && x->sty == u) return x;
+    c = lir_conv(arena(L), ltype_of(u), x); /* an identity, spelled: (long)x */
+    c->sty = u;
+    return c;
+}
+
 static LExpr *lower_intrinsic(Lowerer *L, const Expr *e, LType t) {
     const struct Type *ty = e->intrinsic.type_arg ? e->intrinsic.type_arg->type : NULL;
+    if (e->intrinsic.which == INTR_VA_ARG || e->intrinsic.which == INTR_VA_REST) return lower_va_intrinsic(L, e, t);
     if (!ty || !(type_is_integer(ty) || type_is_float(ty)) ||
         (e->intrinsic.which != INTR_MIN && e->intrinsic.which != INTR_MAX)) {
         lower_ice(L, e->span, "unresolved intrinsic (sema guarantees S9, S11)");
@@ -1219,13 +1272,12 @@ static LExpr *lower_record_brace(Lowerer *L, const Expr *e) {
 
 /* M5 (S47): a function used as a value. */
 static LExpr *lower_func_value(Lowerer *L, const Expr *e) {
-    const Symbol *fs = e->sym;
-    if (!fs || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] || L->by_decl[fs->index]->is_main ||
-        !type_is_fn(e->type)) {
+    LFunc *fn = lower_func_of(L, e->sym); /* M6: externs and exports too */
+    if (!fn || !type_is_fn(e->type)) {
         lower_ice(L, e->span, "function value without its function (sema guarantee S47)");
         return lir_zero(arena(L), LT_FN, type_is_fn(e->type) ? type_unqual(e->type) : NULL);
     }
-    return lir_func(arena(L), L->by_decl[fs->index], type_unqual(e->type));
+    return lir_func(arena(L), fn, type_unqual(e->type));
 }
 
 /* {e1, e2, ...} (S34): elements left to right; a long literal is stored
@@ -1291,8 +1343,9 @@ static LExpr *global_addr(Lowerer *L, const Expr *x, unsigned *quals) {
         x = x->kind == EXPR_INDEX ? x->index.base : x->member.base;
     }
     if (x->kind != EXPR_NAME || !x->sym || x->sym->kind != SYM_GLOBAL) return NULL;
+    if (lower_global_of(L, x->sym) == UINT32_MAX) return NULL; /* M6: externs through their canonical */
     *quals = type_quals(x->sym->type);
-    a = lir_addr(arena(L), LADDR_GLOBAL, x->sym->index, ptr_to(L, type_unqual(x->sym->type), *quals));
+    a = lir_addr(arena(L), LADDR_GLOBAL, lower_global_of(L, x->sym), ptr_to(L, type_unqual(x->sym->type), *quals));
     for (k = vec_len(chain); k > 0; k--) {
         const Expr *ix = chain[k - 1];
         if (ix->kind == EXPR_MEMBER) {
@@ -1418,7 +1471,7 @@ static LExpr *lower_indirect_call(Lowerer *L, const Expr *call, bool keep, bool 
     LType ret;
     size_t i, n = vec_len(call->call.args);
     bool later = false;
-    if (!type_is_fn(ft) || n != ft->nparams) {
+    if (!type_is_fn(ft) || (ft->variadic ? n < ft->nparams : n != ft->nparams)) {
         lower_ice(L, call->span, "indirect call without a matching fn type (sema guarantee S48)");
         if (ok) *ok = false;
         return NULL;
@@ -1428,7 +1481,12 @@ static LExpr *lower_indirect_call(Lowerer *L, const Expr *call, bool keep, bool 
     fv = lower_expr(L, ce);
     fv = later ? lower_spill(L, fv) : lower_stable(L, fv);
     args = lower_arg_list(L, call->call.args, n);
-    for (i = 0; i < n; i++) args[i] = lower_coerce(L, ltype_of(ft->params[i]), args[i]);
+    for (i = 0; i < n; i++) {
+        /* M6: the variadic extras are already promoted (S57); c_* ones
+         * are spelled exactly */
+        if (i < ft->nparams) args[i] = lower_coerce(L, ltype_of(ft->params[i]), args[i]);
+        else args[i] = lower_c_spelled(L, args[i], call->call.args[i]->type);
+    }
     lower_check_fn(L, fv, span_is_none(call->call.args_span) ? call->span : call->call.args_span);
     ret = ltype_of(ft->elem);
     if (keep && ret != LT_VOID)
@@ -1450,28 +1508,37 @@ LExpr *lower_call(Lowerer *L, const Expr *call, bool keep, bool *ok) {
     LStmt *ls;
     size_t i, n;
     if (call && call->kind == EXPR_CALL && call->call.indirect) return lower_indirect_call(L, call, keep, ok);
-    if (!fs || fs->kind != SYM_FUNC || fs->index >= vec_len(L->m->decls) || !L->by_decl[fs->index] ||
-        L->by_decl[fs->index]->is_main) {
+    callee = lower_func_of(L, fs); /* M6: program-wide, externs included */
+    if (!callee) {
         lower_ice(L, call ? call->span : span_none(), "call to an unresolved method (sema guarantee G3)");
         if (ok) *ok = false;
         return NULL;
     }
-    callee = L->by_decl[fs->index];
     n = vec_len(call->call.args);
-    if (n != callee->nparams) {
+    if (callee->variadic ? n < callee->nparams : n != callee->nparams) {
         lower_ice(L, call->span, "call does not match the method's signature (sema guarantee G4 / S13)");
         if (ok) *ok = false;
         return NULL;
     }
     /* arguments strictly left to right (§4.2); each converted to its
-     * parameter's type (sema already made conversions explicit, S13) */
+     * parameter's type (sema already made conversions explicit, S13); M6:
+     * the extras of a variadic call are already promoted (S57) and keep
+     * their type, c_* ones spelled exactly (lower_c_spelled) */
     args = lower_arg_list(L, call->call.args, n);
-    for (i = 0; i < n; i++) args[i] = lower_coerce(L, callee->locals[i].type, args[i]);
+    for (i = 0; i < n; i++) {
+        if (i < callee->nparams) args[i] = lower_coerce(L, lower_param_ltype(callee, i), args[i]);
+        else args[i] = lower_c_spelled(L, args[i], call->call.args[i]->type);
+    }
     if (keep && callee->ret != LT_VOID) dst = lir_new_temp_sty(a, L->fn, callee->ret, callee->ret_sty);
     ls = lir_stmt(a, L->fn, LS_CALL, L->stmt_span);
     ls->call.dst = dst;
     ls->call.callee = callee;
     ls->call.args = args;
+    /* M6: every @va_rest() copy among the arguments ends right after the
+     * call (lir.h "variadic bodies") */
+    for (i = 0; i < n; i++)
+        if (args[i] && args[i]->kind == LE_VA_LIST)
+            lir_stmt(a, L->fn, LS_VA_END_COPY, L->stmt_span)->va.slot = args[i]->va.slot;
     return dst ? lir_temp(a, L->fn, dst) : NULL;
 }
 

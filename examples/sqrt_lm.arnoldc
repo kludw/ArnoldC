@@ -1,0 +1,22 @@
+// sqrt from -lm (§8 M6 exit): std/libc/math's bindings carry
+// @link("m"), so importing it is enough - arnoldc adds -lm to the link
+// (on glibc libm is a separate library; on macOS it is part of libSystem).
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math"
+
+LISTEN TO ME VERY CAREFULLY distance(x: f64, y: f64) GIVE THESE PEOPLE AIR f64
+    I'LL BE BACK math.sqrt(x * x + y * y)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND "sqrt(2) = ", math.sqrt(2.0)
+    TALK TO THE HAND "distance to the target: ", distance(30.0, 40.0), " m"
+    TALK TO THE HAND "f32: ", math.sqrtf(0.25), ", circle of radius 2: ", math.PI * math.pow(2.0, 2.0)
+    TALK TO THE HAND "sqrt(-1) is not a number: ", math.sqrt(-1.0) != math.sqrt(-1.0)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// sqrt(2) = 1.4142135623730951
+// distance to the target: 50 m
+// f32: 0.5, circle of radius 2: 12.566370614359172
+// sqrt(-1) is not a number: 1
+// EXPECT-STDOUT-END

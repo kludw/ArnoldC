@@ -27,7 +27,17 @@
  *     members, the opaque I'M A FRIEND OF SARAH CONNOR line, enum bodies
  *     with member words, typedefs (all into AstModule.types), and the
  *     @packed / @align attribute lines before records, members, globals
- *     and locals (parse_expr.h "M5 GRAMMAR" and "M5 PARSER NOTES").
+ *     and locals (parse_expr.h "M5 GRAMMAR" and "M5 PARSER NOTES");
+ *   - M6: imports (COME WITH ME IF YOU WANT TO LIVE "path" [AS name]),
+ *     extern functions and variables after I'M A FRIEND OF SARAH CONNOR
+ *     (next to the M5 opaque record line), `...` in compact headers, the
+ *     @export / @link attribute lines (collected with the layout ones), and
+ *     top-level compile-time ifs, parsed by the same top-level loop with an
+ *     explicit stack of open ones (Parser.ctifs: no recursion however deep
+ *     they nest; E0111 past MAX_BLOCK_DEPTH). Every declaration goes
+ *     through add_top_decl, which sets Decl.module and routes it to the
+ *     current compile-time-if arm or to the module vec of its kind
+ *     (parse_expr.h "M6 GRAMMAR" / "M6 PARSER NOTES").
  *
  * Dialects: under --std=t1 (Dialect.new_syntax false) every ArnoldC 2
  * form is E0109, reported once per construct, and legacy operand slots
@@ -73,7 +83,8 @@ void p_skip_line(Parser *p) {
 
 const Token *p_peek_bracket_recover(Parser *p) {
     const Token *t = p_peek(p);
-    if (keyword_is_soft(t->kind) && (t->flags & TF_NL_BEFORE)) {
+    /* (M6: an attribute line too: `@export("a"` then `@link("m")`) */
+    if ((keyword_is_soft(t->kind) || p_is_attr_token(t)) && (t->flags & TF_NL_BEFORE)) {
         lexer_break_line_before_peek(&p->lx);
         t = p_peek(p);
     }
@@ -162,10 +173,11 @@ Stmt *p_error_stmt(Parser *p, Span span) { return ast_new_stmt(&p->c->arena, STM
 Expr *p_error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
 
 #define MILESTONE_NOTE                                                                                      \
-    "this milestone (M5) accepts ArnoldC 1.x plus expressions over typed integers, booleans and floats, typed " \
+    "this milestone (M6) accepts ArnoldC 1.x plus expressions over typed integers, booleans and floats, typed " \
     "functions, globals and constants, the loop, jump, switch and exit statements, pointers, arrays, slices, " \
-    "strings and the heap, and records, unions, enums, typedefs and function types; modules, C interop and "  \
-    "the remaining statements arrive from M6"
+    "strings and the heap, records, unions, enums, typedefs and function types, and modules, C interop "      \
+    "(externs, c_* types, variadics, @export, @link) and compile-time ifs; defer, panics, goto, for-in and "  \
+    "the standard library beyond std/libc arrive in M7"
 
 void p_unsupported(Parser *p, Span span, const char *what, const char *milestone) {
     Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, span, "%s are not supported yet in this milestone", what);
@@ -289,8 +301,16 @@ void p_recover(Parser *p) {
  * E0101. */
 static bool starts_own_line(TokenKind k) { return k == TK_IDENT || k == TK_INT || k == TK_ERROR; }
 
+/* The attribute intrinsics (keywords.def role IR_ATTR): the M5 layout
+ * attributes, the M6 FFI ones, and the later @inline / @noreturn. */
+static const char *const attr_names[] = {"packed", "align", "export", "link", "inline", "noreturn"};
+
 bool p_is_attr_token(const Token *t) {
-    return t->kind == TK_INTRINSIC && t->v.s && (strcmp(t->v.s, "packed") == 0 || strcmp(t->v.s, "align") == 0);
+    size_t i;
+    if (t->kind != TK_INTRINSIC || !t->v.s) return false;
+    for (i = 0; i < sizeof attr_names / sizeof attr_names[0]; i++)
+        if (strcmp(t->v.s, attr_names[i]) == 0) return true;
+    return false;
 }
 
 void p_skip_orphans(Parser *p) {
@@ -852,6 +872,59 @@ void p_unknown_line(Parser *p, const char *expected) {
         diag_help(e, d, "the next line is `YOU SET US UP`: did you mean `HEY CHRISTMAS TREE %s`?", decl_hint);
         diag_fixit(e, d, head, "HEY CHRISTMAS TREE ");
     }
+}
+
+/* ---- M6: statements of later milestones ---------------------------------------------- */
+
+/* M7 statements whose phrases are not lexed yet (keywords.def adds a phrase
+ * in its milestone, so these are runs of identifiers today). A line that
+ * starts with one of them is E0199 naming M7 (the default dialect; under
+ * --std=t1 they stay what they are in 1.x, a line of identifiers). The
+ * defer phrase has an apostrophe word, which the lexer already reported as
+ * E0199 (lexer.c later_defer_word): skipped silently. */
+static const struct {
+    const char *phrase;
+    const char *what;
+} later_lines[] = {
+    {"SEE YOU AT THE PARTY", "goto statements (`SEE YOU AT THE PARTY label`)"},
+    {"REMEMBER WHEN I SAID I'D KILL YOU LAST", "defer statements (`REMEMBER WHEN I SAID I'D KILL YOU LAST`)"},
+    {"TRUST ME", "assertions (`TRUST ME condition`)"},
+    {"STAY HERE", "static locals (`STAY HERE HEY CHRISTMAS TREE ...`)"},
+};
+
+static bool line_starts_with_phrase(const char *s, const char *e, const char *phrase);
+
+/* Is the line at the cursor a later statement (above)? Reports E0199 and
+ * consumes it with its continuation lines (returns true), else nothing. */
+static bool later_statement_line(Parser *p) {
+    const Token *t = p_peek(p);
+    const char *text = p->src->text, *end;
+    size_t i;
+    if (!p->dialect.new_syntax || t->kind != TK_IDENT || !(t->flags & TF_LINE_START) || t->span.file != p->src->id)
+        return false;
+    end = text + t->span.lo;
+    while (end < text + p->src->len && *end != '\n') end++;
+    for (i = 0; i < sizeof later_lines / sizeof later_lines[0]; i++) {
+        const char *ph = later_lines[i].phrase, *q = text + t->span.lo;
+        if (!line_starts_with_phrase(q, end, ph)) continue;
+        if (!strchr(ph, '\'')) {
+            /* the span of the phrase's words as written */
+            const char *w = ph;
+            while (*w) {
+                if (*w == ' ') {
+                    while (q < end && (*q == ' ' || *q == '\t')) q++;
+                    w++;
+                    continue;
+                }
+                q++;
+                w++;
+            }
+            p_unsupported(p, span_make(t->span.file, t->span.lo, (uint32_t)(q - text)), later_lines[i].what, "M7");
+        }
+        p_recover(p);
+        return true;
+    }
+    return false;
 }
 
 /* ---- statements -------------------------------------------------------------------- */
@@ -1923,6 +1996,35 @@ static void misplaced_main_args(Parser *p, const Token *t) {
                     "args: []str`, then the statements");
 }
 
+/* ---- M6: where a top-level declaration goes ------------------------------------------ */
+
+/* Every top-level declaration the parser creates (functions, main, globals,
+ * constants, types, imports, externs, compile-time ifs): Decl.module is set,
+ * and it goes into the current arm of the innermost open compile-time if
+ * (Parser.ctifs), or else into the module vec of its kind (ast.h). */
+static void add_top_decl(Parser *p, Decl *d) {
+    Arena *a = &p->c->arena;
+    d->module = p->m;
+    if (vec_len(p->ctifs) > 0) {
+        Decl *ct = vec_last(p->ctifs);
+        ComptimeArm *arm = &vec_last(ct->comptime_if.arms);
+        vec_push(a, arm->items, d);
+        return;
+    }
+    switch (d->kind) {
+    case DECL_MAIN:
+    case DECL_FUNC: vec_push(a, p->m->decls, d); break;
+    case DECL_VAR: vec_push(a, p->m->globals, d); break;
+    case DECL_RECORD:
+    case DECL_ENUM:
+    case DECL_TYPEDEF: vec_push(a, p->m->types, d); break;
+    case DECL_IMPORT: vec_push(a, p->m->imports, d); break;
+    case DECL_EXTERN_FUNC:
+    case DECL_EXTERN_VAR: vec_push(a, p->m->externs, d); break;
+    case DECL_COMPTIME_IF: vec_push(a, p->m->comptime_ifs, d); break;
+    }
+}
+
 /* ---- M5: layout attributes and type declarations ----------------------------------- */
 
 static bool is_record_opener(TokenKind k) {
@@ -1946,8 +2048,51 @@ static const char *type_decl_what(TokenKind k) {
     case TK_CRUSH_YOUR_ENEMIES: return "an enum declaration (`CRUSH YOUR ENEMIES`)";
     case TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I: return "a typedef (`IF I'M NOT ME THEN WHO THE HELL AM I`)";
     case TK_IM_A_FRIEND_OF_SARAH_CONNOR: return "an opaque record (`I'M A FRIEND OF SARAH CONNOR`)";
+    case TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE: return "an import (`COME WITH ME IF YOU WANT TO LIVE`)";
     default: return "a struct declaration (`I'M A CYBERNETIC ORGANISM`)";
     }
+}
+
+/* M6: a line that only the top level holds and that also ends an unclosed
+ * record or enum body at column 1: an enum, a typedef, the extern phrase
+ * (opaque records, extern functions and variables) or an import. */
+static bool is_top_only_line(TokenKind k) {
+    return k == TK_CRUSH_YOUR_ENEMIES || k == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I ||
+           k == TK_IM_A_FRIEND_OF_SARAH_CONNOR || k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE;
+}
+
+/* What the line at the cursor (starting with `k`) declares, for messages:
+ * type_decl_what, except that the extern phrase is an opaque record only
+ * before a record opener (M6: an extern function or variable otherwise). */
+static const char *decl_line_what(Parser *p, TokenKind k) {
+    if (k == TK_IM_A_FRIEND_OF_SARAH_CONNOR && p_kind(p) == k && !is_record_opener(p_peek_at(p, 1)->kind))
+        return "an extern declaration (`I'M A FRIEND OF SARAH CONNOR`)";
+    return type_decl_what(k);
+}
+
+/* M6: E0605 for an import line inside a function or record body (the cursor
+ * at the phrase; `where` names the body); under --std=t1 E0109. The line is
+ * consumed. */
+static void import_in_body(Parser *p, const char *where) {
+    DiagEngine *e = &p->c->diag;
+    Token kw = p_advance(p);
+    Diagnostic *d;
+    uint32_t end = kw.span.hi;
+    const char *text = p->src->text;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, "an import (`COME WITH ME IF YOU WANT TO LIVE`)");
+        p_skip_line(p);
+        return;
+    }
+    while (end < p->src->len && text[end] != '\n') end++;
+    while (end > kw.span.hi && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r')) end--;
+    d = diag_report(e, DIAG_E0605, kw.span, "an import inside %s", where);
+    diag_primary_label(e, d, "imports are top-level lines");
+    diag_help(e, d, "move the line `%s` to the top level of the file, outside every function and record",
+              p_span_str_short(p, span_make(kw.span.file, kw.span.lo, end)));
+    diag_note(e, d, span_none(), "the names a module declares are used through its qualifier everywhere in the "
+                                 "file, so the import itself is never local");
+    p_skip_line(p);
 }
 
 /* Is the cursor at an attribute line (`@packed` / `@align(...)` first on
@@ -1974,20 +2119,168 @@ static void attr_twice(Parser *p, Span second, Span first, const char *what) {
     diag_fixit(e, d, second, "");
 }
 
-/* attrs := attr+ (parse_expr.h "M5 GRAMMAR"): every attribute line at the
- * cursor, with the blank and comment lines between them, into *a (which is
- * initialised first). Under --std=t1 each line is E0109 and skipped. A
- * duplicate is E0127 (the first one is kept); `@align` without `(n)` E0101;
- * after this the cursor is at the line the attributes apply to. */
-static void parse_attr_lines(Parser *p, LayoutAttrs *a) {
+/* ---- M6: the FFI attribute lines (@export, @link) ---------------------------------- */
+
+static void ffi_init(FfiAttrs *f) {
+    memset(f, 0, sizeof *f);
+    f->export_span = span_none();
+    f->export_name_span = span_none();
+}
+
+static bool ffi_any(const FfiAttrs *f) { return f->export_ || vec_len(f->links) > 0; }
+
+/* STRING+ at the cursor (adjacent literals concatenated, as everywhere):
+ * the interned bytes, their length and the span of all of them. The cursor
+ * must be at a TK_STRING. */
+static StrId string_run(Parser *p, size_t *len, Span *span) {
+    Token first = p_advance(p);
+    StrBuf sb;
+    *span = first.span;
+    if (p_kind(p) != TK_STRING) {
+        *len = first.v.s ? intern_len(first.v.s) : 0;
+        return first.v.s ? first.v.s : compiler_intern(p->c, "", 0);
+    }
+    strbuf_init(&sb, &p->c->arena);
+    if (first.v.s) strbuf_append(&sb, first.v.s, intern_len(first.v.s));
+    while (p_kind(p) == TK_STRING) {
+        Token next = p_advance(p);
+        if (next.v.s) strbuf_append(&sb, next.v.s, intern_len(next.v.s));
+        *span = span_join(*span, next.span);
+    }
+    *len = sb.len;
+    return compiler_intern(p->c, sb.data ? sb.data : "", sb.len);
+}
+
+/* The `( STRING )` argument of @export / @link (the cursor at `(`), into
+ * *out / *out_span. Reports `code` (E0618 / E0624) for anything but one
+ * non-empty string, E0113 for a missing `)`. Returns false after reporting
+ * (nothing is skipped). */
+static bool attr_string_arg(Parser *p, const Token *at, DiagCode code, const char *usage, StrId *out, Span *out_span) {
+    DiagEngine *e = &p->c->diag;
+    Token lp = p_advance(p);
+    const Token *t = p_peek(p);
+    size_t len;
+    Diagnostic *d;
+    if (t->kind != TK_STRING) {
+        if (!already_reported(t->kind)) {
+            d = diag_report(e, code, p_kind_at_eol(t->kind) ? p_after(lp.span) : t->span,
+                            "expected a string after `@%s(`, found %s", at->v.s, p_describe(p, t));
+            diag_primary_label(e, d, "expected a string literal here");
+            diag_help(e, d, "%s", usage);
+        }
+        return false;
+    }
+    *out = string_run(p, &len, out_span);
+    if (len == 0 || memchr(*out, '\0', len) != NULL) {
+        d = diag_report(e, code, *out_span, len == 0 ? "the string of `@%s(...)` is empty" : "the string of `@%s(...)` contains a NUL byte",
+                        at->v.s);
+        diag_primary_label(e, d, len == 0 ? "empty" : "not a valid name");
+        diag_help(e, d, "%s", usage);
+        return false;
+    }
+    t = p_peek(p);
+    if (t->kind != TK_RPAREN) {
+        t = p_peek_bracket_recover(p);
+        if (!already_reported(t->kind)) {
+            d = diag_report(e, DIAG_E0113, p_kind_at_eol(t->kind) ? p_after(p->last_span) : t->span,
+                            "expected `)` to close `@%s(`, found %s", at->v.s, p_describe(p, t));
+            diag_primary_label(e, d, "expected `)`");
+            diag_label(e, d, lp.span, "`(` opened here");
+            diag_fixit(e, d, p_after(*out_span), ")");
+        }
+        return false;
+    }
+    p_advance(p);
+    return true;
+}
+
+#define EXPORT_USAGE                                                                                         \
+    "write `@export` (the C symbol is the function's own name) or `@export(\"c_name\")` on its own line, " \
+    "directly before `LISTEN TO ME VERY CAREFULLY`"
+#define LINK_USAGE                                                                                         \
+    "write `@link(\"m\")` on its own line directly before the extern that needs the library (`-lm` is then " \
+    "added to the link)"
+
+/* One @export / @link line (the attribute `at` consumed) into *f. */
+static void parse_ffi_attr_line(Parser *p, const Token *at, FfiAttrs *f) {
+    DiagEngine *e = &p->c->diag;
+    Diagnostic *d;
+    if (strcmp(at->v.s, "export") == 0) {
+        StrId name = NULL;
+        Span name_span = span_none(), sp = at->span;
+        if (p_kind(p) == TK_LPAREN) {
+            if (!attr_string_arg(p, at, DIAG_E0618, EXPORT_USAGE, &name, &name_span)) {
+                p_skip_line(p);
+                return;
+            }
+            sp = span_join(at->span, p->last_span);
+        }
+        if (f->export_) {
+            d = diag_report(e, DIAG_E0618, sp, "`@export` written twice before one declaration");
+            diag_primary_label(e, d, "repeated");
+            diag_label(e, d, f->export_span, "first one here");
+            diag_fixit(e, d, sp, "");
+        } else {
+            f->export_ = true;
+            f->export_span = sp;
+            f->export_name = name;
+            f->export_name_span = name_span;
+        }
+        p_expect_eol(p, arena_printf(&p->c->arena, "`%s`", p_span_str(p, sp)));
+        return;
+    }
+    /* @link */
+    if (p_kind(p) != TK_LPAREN) {
+        const Token *t = p_peek(p);
+        if (!already_reported(t->kind)) {
+            d = diag_report(e, DIAG_E0624, p_kind_at_eol(t->kind) ? at->span : t->span,
+                            "`@link` needs the library to link: `@link(\"name\")`");
+            diag_primary_label(e, d, "no library named");
+            diag_help(e, d, "%s", LINK_USAGE);
+        }
+        p_skip_line(p);
+        return;
+    }
+    {
+        StrId lib;
+        Span lib_span;
+        if (!attr_string_arg(p, at, DIAG_E0624, LINK_USAGE, &lib, &lib_span)) {
+            p_skip_line(p);
+            return;
+        }
+        vec_push(&p->c->arena, f->links, lib);
+        vec_push(&p->c->arena, f->link_spans, span_join(at->span, p->last_span));
+        p_expect_eol(p, "`@link(...)`");
+    }
+}
+
+/* attrs := (attr | ffiattr)+ (parse_expr.h "M5 GRAMMAR", "M6 GRAMMAR"):
+ * every attribute line at the cursor, with the blank and comment lines
+ * between them, into *a and (M6) *f (both initialised first). Under
+ * --std=t1 each line is E0109 and skipped. A duplicate @packed / @align is
+ * E0127, a duplicate @export E0618 (the first one is kept); `@align`
+ * without `(n)` E0101; @inline / @noreturn E0199 (not supported yet; the
+ * line is dropped). After this the cursor is at the line the attributes
+ * apply to. */
+static void parse_attr_lines(Parser *p, LayoutAttrs *a, FfiAttrs *f) {
     DiagEngine *e = &p->c->diag;
     attrs_init(a);
+    ffi_init(f);
     while (at_attr_line(p)) {
         Token at = p_advance(p);
         bool packed = strcmp(at.v.s, "packed") == 0;
+        bool layout = packed || strcmp(at.v.s, "align") == 0;
         if (!p->dialect.new_syntax) {
-            p_t1_reject(p, at.span, packed ? "the layout attribute `@packed`" : "the layout attribute `@align(n)`");
+            p_t1_reject(p, at.span,
+                        packed   ? "the layout attribute `@packed`"
+                        : layout ? "the layout attribute `@align(n)`"
+                                 : arena_printf(&p->c->arena, "the attribute `@%s`", at.v.s));
             p_skip_line(p);
+        } else if (!layout && (strcmp(at.v.s, "inline") == 0 || strcmp(at.v.s, "noreturn") == 0)) {
+            p_unsupported(p, at.span, arena_printf(&p->c->arena, "attributes like `@%s`", at.v.s), "a milestone after M8");
+            p_skip_line(p);
+        } else if (!layout) {
+            parse_ffi_attr_line(p, &at, f);
         } else if (packed) {
             if (a->packed) {
                 attr_twice(p, at.span, a->packed_span, "@packed");
@@ -2067,6 +2360,51 @@ static void check_attrs(Parser *p, LayoutAttrs *a, bool packed_ok, bool align_ok
     }
 }
 
+/* M6: E0618 / E0624 for the FFI attributes in *f that do not apply to the
+ * line at the cursor (export_ok: a function header follows; link_ok: an
+ * extern function or variable line follows); those are cleared, so the
+ * declaration that follows is parsed (and stored) without them. */
+static void check_ffi(Parser *p, FfiAttrs *f, bool export_ok, bool link_ok) {
+    DiagEngine *e = &p->c->diag;
+    const Token *t = p_peek(p);
+    const char *found = p_describe(p, t);
+    size_t i;
+    if (f->export_ && !export_ok) {
+        Diagnostic *d = diag_report(e, DIAG_E0618, f->export_span,
+                                    "`@export` must be directly before a function (`LISTEN TO ME VERY CAREFULLY`), "
+                                    "not %s",
+                                    found);
+        diag_primary_label(e, d, "not followed by a function");
+        if (!p_kind_at_eol(t->kind)) diag_label(e, d, t->span, "this is what follows");
+        if (t->kind == TK_ITS_SHOWTIME)
+            diag_note(e, d, span_none(), "`IT'S SHOWTIME` is the program's entry point; to call it from C, export a "
+                                         "function that does the work");
+        else if (t->kind == TK_IM_A_FRIEND_OF_SARAH_CONNOR)
+            diag_note(e, d, span_none(), "an extern is defined in C; `@export` makes an ArnoldC function callable "
+                                         "from C");
+        else if (t->kind == TK_HEY_CHRISTMAS_TREE || t->kind == TK_ICE_TO_SEE_YOU)
+            diag_note(e, d, span_none(), "only functions can be exported in this milestone");
+        diag_help(e, d, "%s", EXPORT_USAGE);
+        f->export_ = false;
+        f->export_span = span_none();
+        f->export_name = NULL;
+        f->export_name_span = span_none();
+    }
+    if (vec_len(f->links) > 0 && !link_ok) {
+        for (i = 0; i < vec_len(f->links); i++) {
+            Diagnostic *d = diag_report(e, DIAG_E0624, f->link_spans[i],
+                                        "`@link` must be directly before an extern function or variable (`I'M A "
+                                        "FRIEND OF SARAH CONNOR`), not %s",
+                                        found);
+            diag_primary_label(e, d, "not followed by an extern");
+            if (!p_kind_at_eol(t->kind)) diag_label(e, d, t->span, "this is what follows");
+            diag_help(e, d, "%s", LINK_USAGE);
+        }
+        vec_clear(f->links);
+        vec_clear(f->link_spans);
+    }
+}
+
 /* Skip the lines of a record or enum declaration whose opener token is at
  * (or was just before) the cursor, its own line included, counting nested
  * record openers, up to and including its closer; stops without consuming
@@ -2107,14 +2445,14 @@ static void reject_type_decl(Parser *p, bool top) {
     TokenKind k = t->kind;
     DiagEngine *e = &p->c->diag;
     if (!p->dialect.new_syntax) {
-        p_t1_reject(p, t->span, type_decl_what(k));
+        p_t1_reject(p, t->span, decl_line_what(p, k));
     } else if (!top) {
-        Diagnostic *d = diag_report(e, DIAG_E0126, t->span, "%s inside a function", type_decl_what(k));
+        Diagnostic *d = diag_report(e, DIAG_E0126, t->span, "%s inside a function", decl_line_what(p, k));
         diag_primary_label(e, d, "not allowed here");
         if (is_record_opener(k) && p_kind_at_eol(p_peek_at(p, 1)->kind))
             diag_note(e, d, span_none(), "a nameless `%s` is an anonymous member only inside a record body",
                       p_phrase(k));
-        diag_help(e, d, "records, enums and typedefs are declared at the top level: move it before `IT'S "
+        diag_help(e, d, "records, enums, typedefs and externs are declared at the top level: move it before `IT'S "
                         "SHOWTIME` or between two functions");
     }
     if (is_record_opener(k) || k == TK_CRUSH_YOUR_ENEMIES) skip_type_body(p, k);
@@ -2329,25 +2667,32 @@ static void parse_record_body(Parser *p, RecordDecl *r, const Token *open) {
             p_expect_eol(p, arena_printf(&p->c->arena, "`%s`", p_phrase(close.kind)));
             break;
         }
-        if ((k == TK_CRUSH_YOUR_ENEMIES || k == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I ||
-             k == TK_IM_A_FRIEND_OF_SARAH_CONNOR) &&
-            p_line_col(p, t->span).col > 1) {
-            /* an INDENTED enum, typedef or opaque record line inside the
-             * body: declared in the wrong place (E0126, like a named record
-             * opener here), skipped with its body; the record goes on (at
-             * column 1 it is the next top-level declaration, and this
-             * body's closer is missing: E0103 below) */
-            Diagnostic *d = diag_report(e, DIAG_E0126, t->span, "%s inside a record body", type_decl_what(k));
-            diag_primary_label(e, d, "records hold member lines only");
-            diag_help(e, d, "records, enums and typedefs are declared at the top level: move it before or after "
-                            "the record");
-            if (k == TK_CRUSH_YOUR_ENEMIES) skip_type_body(p, k);
-            else p_skip_line(p);
+        if (is_top_only_line(k) && p_line_col(p, t->span).col > 1) {
+            /* an INDENTED enum, typedef, opaque record or extern (M6: or
+             * import) line inside the body: declared in the wrong place
+             * (E0126 / E0605, like a named record opener here), skipped
+             * with its body; the record goes on (at column 1 it is the next
+             * top-level declaration, and this body's closer is missing:
+             * E0103 below) */
+            if (k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE) {
+                import_in_body(p, "a record body");
+            } else {
+                Diagnostic *d = diag_report(e, DIAG_E0126, t->span, "%s inside a record body", decl_line_what(p, k));
+                diag_primary_label(e, d, "records hold member lines only");
+                diag_help(e, d, "records, enums, typedefs and externs are declared at the top level: move it before "
+                                "or after the record");
+                if (k == TK_CRUSH_YOUR_ENEMIES) skip_type_body(p, k);
+                else p_skip_line(p);
+            }
             prev_reported = false;
             continue;
         }
-        if (k == TK_EOF || is_toplevel_opener(k) || k == TK_CRUSH_YOUR_ENEMIES ||
-            k == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I || k == TK_IM_A_FRIEND_OF_SARAH_CONNOR) {
+        if (k == TK_EOF || is_toplevel_opener(k) || is_top_only_line(k) ||
+            ((k == TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC || k == TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE ||
+              k == TK_BULLSHIT) &&
+             enclosing_accepts(p, k))) {
+            /* M6: the closer or else of an enclosing compile-time if ends
+             * the body too */
             p_report_unclosed(p, f->opener, f->span, f->closer, t);
             break;
         }
@@ -2365,16 +2710,15 @@ static void parse_record_body(Parser *p, RecordDecl *r, const Token *open) {
         }
         attrs_init(&fa);
         if (at_attr_line(p)) {
-            parse_attr_lines(p, &fa);
+            FfiAttrs ffi;
+            parse_attr_lines(p, &fa, &ffi);
             if (diag_should_stop(e)) break;
             k = p_kind(p);
+            check_ffi(p, &ffi, false, false); /* M6: nothing in a body is exported or linked */
             /* only `@align` before a member line; @packed never applies to a
              * member, and an anonymous member reports its own E0127 (an
              * indented type declaration its own E0126, below) */
-            if ((k == TK_CRUSH_YOUR_ENEMIES || k == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I ||
-                 k == TK_IM_A_FRIEND_OF_SARAH_CONNOR) &&
-                p_line_col(p, p_peek(p)->span).col > 1)
-                continue;
+            if (is_top_only_line(k) && p_line_col(p, p_peek(p)->span).col > 1) continue;
             if (!is_record_opener(k)) {
                 check_attrs(p, &fa, false, k == TK_HEY_CHRISTMAS_TREE);
                 if (k != TK_HEY_CHRISTMAS_TREE) continue; /* the line is handled on its own */
@@ -2444,24 +2788,121 @@ static void parse_record_decl(Parser *p, const LayoutAttrs *attrs) {
         p_skip_line(p);
     }
     parse_record_body(p, r, &open);
-    if (named) vec_push(&p->c->arena, p->m->types, d);
+    if (named) add_top_decl(p, d);
 }
 
 static void parse_enum_decl(Parser *p);
 static void parse_typedef_decl(Parser *p);
 
+static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f, bool is_extern);
+
+/* M6: header lines after a one-line extern (`GIVE THESE PEOPLE AIR` / `I
+ * NEED YOUR CLOTHES ...` on the following lines, as in a multi-line
+ * function header): E0101 each, skipped. */
+static void extern_header_lines(Parser *p, const FuncDecl *f) {
+    DiagEngine *e = &p->c->diag;
+    for (;;) {
+        TokenKind k;
+        Token bad;
+        Diagnostic *d;
+        p_skip_newlines(p);
+        k = p_kind(p);
+        if (k != TK_GIVE_THESE_PEOPLE_AIR && k != TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE) return;
+        bad = p_advance(p);
+        d = diag_report(e, DIAG_E0101, bad.span,
+                        k == TK_GIVE_THESE_PEOPLE_AIR ? "the result type of an extern goes on its line"
+                                                      : "the parameters of an extern go inside its parentheses");
+        diag_primary_label(e, d, "not part of the extern");
+        if (!span_is_none(f->params_span)) diag_label(e, d, f->params_span, "the extern's parameter list");
+        diag_help(e, d, "an extern is one line: `I'M A FRIEND OF SARAH CONNOR %s(a: c_int) GIVE THESE PEOPLE AIR "
+                        "c_int`",
+                  f->name.name ? f->name.name : "f");
+        p_skip_line(p);
+    }
+}
+
+/* extern_fn := I'M A FRIEND OF SARAH CONNOR name '(' [eparams] ')' [GIVE
+ * THESE PEOPLE AIR type] EOL (`ex` consumed; the cursor at the name, which
+ * is followed by `(`): a DECL_EXTERN_FUNC in AstModule.externs. */
+static void parse_extern_func(Parser *p, const Token *ex, const FfiAttrs *ffi) {
+    Decl *d = ast_new_decl(&p->c->arena, DECL_EXTERN_FUNC, ex->span);
+    FuncDecl *f = &d->func;
+    f->open_span = ex->span;
+    f->close_span = span_none();
+    f->returns_span = span_none();
+    f->ellipsis_span = span_none();
+    f->params_span = span_none();
+    d->ext.kw_span = ex->span;
+    d->ffi = *ffi;
+    (void)p_parse_name(p, ex->kind, ex->span, &f->name);
+    d->span = span_join(ex->span, f->name.span);
+    parse_compact_header(p, ex, f, true);
+    if (!span_is_none(f->returns_span)) d->span = span_join(d->span, f->returns_span);
+    else if (!span_is_none(f->params_span)) d->span = span_join(d->span, f->params_span);
+    f->body.span = d->span;
+    add_top_decl(p, d);
+    extern_header_lines(p, f);
+}
+
+/* extern_var := I'M A FRIEND OF SARAH CONNOR name ':' type EOL (`ex`
+ * consumed; the cursor at the name, followed by `:`): a DECL_EXTERN_VAR. No
+ * initialiser (E0101, same line or the two-line form). */
+static void parse_extern_var(Parser *p, const Token *ex, const FfiAttrs *ffi) {
+    DiagEngine *e = &p->c->diag;
+    Decl *d = ast_new_decl(&p->c->arena, DECL_EXTERN_VAR, ex->span);
+    VarDecl *v = &d->var;
+    const Token *t;
+    Diagnostic *dg;
+    d->ext.kw_span = ex->span;
+    d->ffi = *ffi;
+    (void)p_parse_name(p, ex->kind, ex->span, &v->name);
+    v->colon_span = p_advance(p).span;
+    v->init_span = span_none();
+    v->type = parse_type(p);
+    if (!v->type) {
+        p_skip_line(p);
+        return;
+    }
+    d->span = span_join(ex->span, v->type->span);
+    attrs_init(&v->attrs);
+    add_top_decl(p, d);
+    t = p_peek(p);
+    if (t->kind != TK_YOU_SET_US_UP) {
+        if (!p_expect_eol(p, "the extern variable's type")) return;
+        p_skip_newlines(p);
+        if (p_kind(p) != TK_YOU_SET_US_UP) return;
+        t = p_peek(p); /* the two-line form */
+    }
+    dg = diag_report(e, DIAG_E0101, t->span, "the extern variable `%s` cannot have an initialiser", v->name.name);
+    diag_primary_label(e, dg, "an extern variable is defined in C");
+    diag_help(e, dg, "set it in the C code that defines `%s`, or declare an ordinary global `HEY CHRISTMAS TREE %s: "
+                     "...` instead",
+              v->name.name, v->name.name);
+    p_skip_line(p);
+}
+
 /* opaque := I'M A FRIEND OF SARAH CONNOR (I'M A CYBERNETIC ORGANISM | I'M
  * CYBERNETIC ORGANISM | WE'RE TWINS) name EOL: one line, no body, no closer.
  * An enum or typedef after the extern phrase is E0130 (only records are
- * opaque; the declaration is still read); every other form is E0199 (M6)
- * and skips the line. */
-
-static void parse_opaque_decl(Parser *p) {
+ * opaque; the declaration is still read). M6: after the extern phrase ONE
+ * token pair decides: a record opener -> opaque, a name followed by `(` ->
+ * extern_fn, a name followed by `:` -> extern_var; anything else is E0101
+ * and skips the line. `ffi`: the attribute lines before it (@link only
+ * survives check_ffi, and only for an extern function or variable). */
+static void parse_extern_decl(Parser *p, const FfiAttrs *ffi) {
     Token ex = p_advance(p), open;
     Decl *d;
     RecordDecl *r;
+    const Token *t = p_peek(p);
+    if ((t->kind == TK_IDENT || keyword_is_soft(t->kind)) &&
+        (p_peek_at(p, 1)->kind == TK_LPAREN || p_peek_at(p, 1)->kind == TK_COLON)) {
+        /* M6: an extern function or variable */
+        if (p_peek_at(p, 1)->kind == TK_LPAREN) parse_extern_func(p, &ex, ffi);
+        else parse_extern_var(p, &ex, ffi);
+        return;
+    }
     if (p_kind(p) == TK_CRUSH_YOUR_ENEMIES || p_kind(p) == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I) {
-        /* M5: not an extern (M6) and never planned: only records are opaque */
+        /* M5: not an extern and never planned: only records are opaque */
         TokenKind k = p_kind(p);
         DiagEngine *e = &p->c->diag;
         Diagnostic *dg = diag_report(e, DIAG_E0130, span_join(ex.span, p_peek(p)->span), "%s cannot be opaque",
@@ -2480,10 +2921,26 @@ static void parse_opaque_decl(Parser *p) {
         return;
     }
     if (!is_record_opener(p_kind(p))) {
-        Span at = p_at_eol(p) ? ex.span : span_join(ex.span, p_peek(p)->span);
-        p_unsupported(p, at, "extern functions and variables (`I'M A FRIEND OF SARAH CONNOR` before anything but a "
-                             "record opener)",
-                      "M6");
+        /* M6: anything else after the extern phrase */
+        DiagEngine *e = &p->c->diag;
+        t = p_peek(p);
+        if (!already_reported(t->kind)) {
+            Diagnostic *dg = diag_report(e, DIAG_E0101, p_kind_at_eol(t->kind) ? p_after(ex.span) : t->span,
+                                         "expected an extern function `name(...)`, an extern variable `name: T` or "
+                                         "a record opener after `I'M A FRIEND OF SARAH CONNOR`, found %s",
+                                         p_describe(p, t));
+            diag_primary_label(e, dg, p_kind_at_eol(t->kind) ? "expected a declaration here" : "not valid here");
+            if (t->kind == TK_IDENT || keyword_is_soft(t->kind))
+                diag_note(e, dg, span_none(), "a name here is followed by its parameter list `(` or by `:` and "
+                                              "its type");
+            else if (t->kind == TK_HEY_CHRISTMAS_TREE || t->kind == TK_LISTEN_TO_ME_VERY_CAREFULLY)
+                diag_note(e, dg, span_none(), "an extern is written without `%s`: the name follows the phrase "
+                                              "directly",
+                          p_phrase(t->kind));
+            diag_help(e, dg, "a C function: `I'M A FRIEND OF SARAH CONNOR puts(s: *const c_char) GIVE THESE PEOPLE "
+                             "AIR c_int`; a C variable: `I'M A FRIEND OF SARAH CONNOR count: c_int`; an opaque C "
+                             "type: `I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE`");
+        }
         p_skip_line(p);
         return;
     }
@@ -2503,7 +2960,7 @@ static void parse_opaque_decl(Parser *p) {
     }
     d->span = span_join(ex.span, r->name.span);
     p_expect_eol(p, "the opaque record's name");
-    vec_push(&p->c->arena, p->m->types, d);
+    add_top_decl(p, d);
 }
 
 static bool accept_enum_closer(TokenKind k) { return k == TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN; }
@@ -2606,7 +3063,17 @@ static void parse_enum_decl(Parser *p) {
             p_expect_eol(p, "`HEAR THE LAMENTATION OF THEIR WOMEN`");
             break;
         }
-        if (k == TK_EOF || is_toplevel_opener(k) || is_type_decl_start(k)) {
+        if (k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE && p_line_col(p, t->span).col > 1) {
+            /* M6: an indented import inside the body (at column 1 it is the
+             * next top-level line, and this closer is missing: below) */
+            import_in_body(p, "an enum body");
+            continue;
+        }
+        if (k == TK_EOF || is_toplevel_opener(k) || is_type_decl_start(k) || k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE ||
+            ((k == TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC || k == TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE) &&
+             enclosing_accepts(p, k))) {
+            /* (M6: the closer of an enclosing compile-time if ends the body
+             * too; BULLSHIT alone is a member name here) */
             p_report_unclosed(p, f->opener, f->span, f->closer, t);
             break;
         }
@@ -2618,8 +3085,10 @@ static void parse_enum_decl(Parser *p) {
         }
         if (at_attr_line(p)) {
             LayoutAttrs a;
-            parse_attr_lines(p, &a);
+            FfiAttrs ffi;
+            parse_attr_lines(p, &a, &ffi);
             check_attrs(p, &a, false, false);
+            check_ffi(p, &ffi, false, false);
             continue;
         }
         /* `HEAR THE LAMENTATION OF THEIR WOMAN`: a misspelt closer (one
@@ -2630,7 +3099,7 @@ static void parse_enum_decl(Parser *p) {
         parse_enum_member(p, en);
     }
     (void)vec_pop(p->blocks);
-    if (named) vec_push(&p->c->arena, p->m->types, d);
+    if (named) add_top_decl(p, d);
 }
 
 /* typedef := IF I'M NOT ME THEN WHO THE HELL AM I name ':' type EOL
@@ -2671,13 +3140,14 @@ static void parse_typedef_decl(Parser *p) {
     }
     d->span = span_join(d->span, td->target->span);
     p_expect_eol(p, "the aliased type");
-    vec_push(&p->c->arena, p->m->types, d);
+    add_top_decl(p, d);
 }
 
 /* A top-level type declaration at the cursor (is_type_decl_start), with the
- * attribute lines before it (already checked by check_attrs: only a record
- * keeps any). */
-static void parse_type_decl(Parser *p, const LayoutAttrs *attrs) {
+ * attribute lines before it (already checked by check_attrs / check_ffi:
+ * only a record keeps layout ones, only an extern function or variable
+ * @link ones). */
+static void parse_type_decl(Parser *p, const LayoutAttrs *attrs, const FfiAttrs *ffi) {
     TokenKind k = p_kind(p);
     if (!p->dialect.new_syntax) {
         reject_type_decl(p, true);
@@ -2686,7 +3156,7 @@ static void parse_type_decl(Parser *p, const LayoutAttrs *attrs) {
     if (is_record_opener(k)) parse_record_decl(p, attrs);
     else if (k == TK_CRUSH_YOUR_ENEMIES) parse_enum_decl(p);
     else if (k == TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I) parse_typedef_decl(p);
-    else parse_opaque_decl(p);
+    else parse_extern_decl(p, ffi);
 }
 
 /* M5: attribute lines inside a function body (the cursor at the first):
@@ -2695,12 +3165,16 @@ static void parse_type_decl(Parser *p, const LayoutAttrs *attrs) {
  * block loop as usual. Returns the declaration, or NULL. */
 static Stmt *parse_local_attrs(Parser *p) {
     LayoutAttrs a;
+    FfiAttrs ffi;
     TokenKind k;
-    parse_attr_lines(p, &a);
+    parse_attr_lines(p, &a, &ffi);
     k = p_kind(p);
-    /* before a type declaration, which is E0126 here itself: the
-     * attributes go with it (one cause, one error) */
-    if (!is_type_decl_start(k)) check_attrs(p, &a, false, k == TK_HEY_CHRISTMAS_TREE);
+    /* before a type declaration (or M6 an import), which is E0126 / E0605
+     * here itself: the attributes go with it (one cause, one error) */
+    if (!is_type_decl_start(k) && k != TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE) {
+        check_attrs(p, &a, false, k == TK_HEY_CHRISTMAS_TREE);
+        check_ffi(p, &ffi, false, false);
+    }
     if (k == TK_HEY_CHRISTMAS_TREE) {
         Stmt *s = parse_decl(p);
         if (s->kind == STMT_DECL) s->decl.attrs = a;
@@ -2781,6 +3255,10 @@ static Stmt *parse_stmt(Parser *p) {
     case TK_IM_A_FRIEND_OF_SARAH_CONNOR:
         reject_type_decl(p, false);
         return NULL;
+    case TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE: /* M6: imports are top-level lines (E0605; t1: E0109) */
+        import_in_body(p, "a function");
+        p_skip_orphans(p);
+        return NULL;
     case TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON:
     case TK_SEPARATED_AT_BIRTH:
     case TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN:
@@ -2825,6 +3303,7 @@ static Stmt *parse_stmt(Parser *p) {
         if (p_try_phrase_typo(p)) return NULL;
         break;
     default:
+        if (later_statement_line(p)) return NULL; /* M6: M7 statements */
         if (tk_is_keyword(t->kind) && (kw_class(t->kind) == KC_BINOP || t->kind == TK_HERE_IS_MY_INVITATION)) {
             d = diag_report(e, DIAG_E0101, span, "`%s` is only valid inside a `GET TO THE CHOPPER` chain",
                             p_phrase(t->kind));
@@ -2920,7 +3399,7 @@ static void parse_main(Parser *p) {
     f->name.span = open.span;
     f->open_span = open.span;
     f->header = FUNC_HEADER_MAIN;
-    vec_push(&p->c->arena, p->m->decls, decl);
+    add_top_decl(p, decl);
     p_expect_eol(p, "`IT'S SHOWTIME`");
     {
         for (;;) {
@@ -2981,13 +3460,20 @@ static void parse_main(Parser *p) {
 }
 
 /* The compact header after the name (M3; the cursor is at '('):
- *   '(' [param (',' param)*] ')' [GIVE THESE PEOPLE AIR [type]] EOL
- *   param := name [':' type]
- * Consumes the line. */
-static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f) {
+ *   '(' [param (',' param)*] [',' '...'] ')' [GIVE THESE PEOPLE AIR [type]] EOL
+ *   param := name [':' type]          (is_extern, M6: name ':' type)
+ * M6: a final `...` makes f variadic (FuncDecl.variadic, ellipsis_span);
+ * `...` with no named parameter before it, or not last, is E0616 and is
+ * dropped (the rest of the list is still parsed). An extern parameter
+ * without `: type` is E0101 (dropped too). Consumes the line. */
+static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f, bool is_extern) {
     Token lp = p_advance(p), rp;
     DiagEngine *e = &p->c->diag;
     Diagnostic *d;
+    const char *usage = is_extern ? "an extern is written `I'M A FRIEND OF SARAH CONNOR f(a: c_int, b: *const c_char) "
+                                    "GIVE THESE PEOPLE AIR c_int`, every parameter with a name and a type"
+                                  : "a one-line header is written `LISTEN TO ME VERY CAREFULLY f(a: i64, b: i64) GIVE "
+                                    "THESE PEOPLE AIR i64`";
     f->header = FUNC_HEADER_COMPACT;
     f->legacy_header = false;
     if (p_kind(p) != TK_RPAREN) {
@@ -2995,14 +3481,52 @@ static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f) {
             Param prm;
             const Token *t = p_peek(p);
             memset(&prm, 0, sizeof prm);
+            if (t->kind == TK_ELLIPSIS) {
+                /* M6: `...` (C11: after at least one named parameter, last) */
+                Token el = p_advance(p);
+                bool ok = true;
+                if (vec_len(f->params) == 0) {
+                    d = diag_report(e, DIAG_E0616, el.span, "`...` needs a named parameter before it");
+                    diag_primary_label(e, d, "no named parameter before `...`");
+                    diag_note(e, d, span_none(), "C reads the variable arguments starting after the last named "
+                                                 "parameter (va_start), so there must be one");
+                    diag_help(e, d, "name the first argument: `%s(fmt: *const c_char, ...)`",
+                              f->name.name ? f->name.name : "f");
+                    ok = false;
+                }
+                if (p_kind(p) == TK_COMMA) {
+                    if (ok) {
+                        d = diag_report(e, DIAG_E0616, el.span, "`...` must be the last parameter");
+                        diag_primary_label(e, d, "more parameters follow");
+                        diag_help(e, d, "move `...` to the end of the parameter list");
+                    }
+                    p_advance(p);
+                    continue;
+                }
+                if (ok) {
+                    f->variadic = true;
+                    f->ellipsis_span = el.span;
+                }
+                t = p_peek(p);
+                if (t->kind == TK_RPAREN) break;
+                t = p_peek_bracket_recover(p);
+                if (!already_reported(t->kind)) {
+                    d = diag_report(e, DIAG_E0113, p_kind_at_eol(t->kind) ? p_after(el.span) : t->span,
+                                    "expected `)` after `...` (it ends the parameter list), found %s", p_describe(p, t));
+                    diag_primary_label(e, d, "expected `)`");
+                    diag_label(e, d, lp.span, "`(` opened here");
+                    if (p_kind_at_eol(t->kind) || (t->flags & TF_NL_BEFORE)) diag_fixit(e, d, p_after(el.span), ")");
+                }
+                p_skip_line(p);
+                return;
+            }
             if (t->kind != TK_IDENT && !keyword_is_soft(t->kind)) {
                 t = p_peek_bracket_recover(p);
                 if (!already_reported(t->kind)) {
                     d = diag_report(e, DIAG_E0107, p_kind_at_eol(t->kind) ? p_after(p->last_span) : t->span,
                                     "expected a parameter name, found %s", p_describe(p, t));
                     diag_primary_label(e, d, "expected a name here");
-                    diag_help(e, d, "a one-line header is written `LISTEN TO ME VERY CAREFULLY f(a: i64, b: i64) GIVE "
-                                    "THESE PEOPLE AIR i64`");
+                    diag_help(e, d, "%s", usage);
                     if (p_is_phrase(t->kind))
                         diag_note(e, d, span_none(), "`%s` is an Arnold phrase; a name here is a single word",
                                   p_phrase(t->kind));
@@ -3020,8 +3544,20 @@ static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f) {
                     return;
                 }
                 prm.span = span_join(prm.span, prm.type->span);
+                vec_push(&p->c->arena, f->params, prm);
+            } else if (is_extern) {
+                /* M6: C needs every parameter's type */
+                t = p_peek(p);
+                if (!already_reported(t->kind)) {
+                    d = diag_report(e, DIAG_E0101, prm.name.span, "the extern parameter `%s` needs a type",
+                                    prm.name.name);
+                    diag_primary_label(e, d, "expected `: T` after it");
+                    diag_help(e, d, "extern parameters are written `name: T` (`%s: c_int`, `%s: *const c_char`)",
+                              prm.name.name, prm.name.name);
+                }
+            } else {
+                vec_push(&p->c->arena, f->params, prm);
             }
-            vec_push(&p->c->arena, f->params, prm);
             t = p_peek(p);
             if (t->kind == TK_COMMA) {
                 p_advance(p);
@@ -3050,7 +3586,7 @@ static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f) {
         parse_return_type(p, f, &rt);
         return;
     }
-    p_expect_eol(p, "the parameter list");
+    p_expect_eol(p, is_extern ? "the extern's parameter list" : "the parameter list");
 }
 
 /* LISTEN TO ME VERY CAREFULLY name EOL
@@ -3059,7 +3595,7 @@ static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f) {
  * or (M3) the compact header LISTEN TO ME VERY CAREFULLY name(a: T, b)
  * [GIVE THESE PEOPLE AIR [type]] on one line (parse_compact_header). The
  * parameter and return types are M3 (E0109 under t1). */
-static void parse_method(Parser *p) {
+static void parse_method(Parser *p, const FfiAttrs *ffi) {
     Token open = p_advance(p);
     Decl *decl = ast_new_decl(&p->c->arena, DECL_FUNC, open.span);
     FuncDecl *f = &decl->func;
@@ -3069,7 +3605,9 @@ static void parse_method(Parser *p) {
     f->open_span = open.span;
     f->legacy_header = true;
     f->header = FUNC_HEADER_LEGACY;
-    vec_push(&p->c->arena, p->m->decls, decl);
+    f->ellipsis_span = span_none();
+    decl->ffi = *ffi; /* M6: @export (checked by check_ffi) */
+    add_top_decl(p, decl);
 
     if (!p_parse_name(p, open.kind, open.span, &f->name)) {
         f->name.name = NULL;
@@ -3080,7 +3618,7 @@ static void parse_method(Parser *p) {
             p_t1_reject(p, p_peek(p)->span, "a one-line function header (a parameter list in parentheses after the name)");
             p_skip_line(p);
         } else {
-            parse_compact_header(p, &open, f);
+            parse_compact_header(p, &open, f, false);
         }
     } else {
         p_expect_eol(p, "the method name");
@@ -3152,8 +3690,11 @@ static void parse_method(Parser *p) {
 }
 
 /* A top-level opener for phrase-typo recovery, even in the body of an
- * unrecognised block: a function, main, or (M5) a type declaration. */
-static bool is_toplevel_opener_kind(TokenKind k) { return is_toplevel_opener(k) || is_type_decl_start(k); }
+ * unrecognised block: a function, main, (M5) a type declaration or (M6) an
+ * import. */
+static bool is_toplevel_opener_kind(TokenKind k) {
+    return is_toplevel_opener(k) || is_type_decl_start(k) || k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE;
+}
 
 /* M3: a top-level HEY CHRISTMAS TREE (global) or ICE TO SEE YOU (constant):
  * a DECL_VAR in AstModule.globals. E0109 under --std=t1. M5: `attrs` are
@@ -3175,13 +3716,428 @@ static void parse_global(Parser *p, const LayoutAttrs *attrs) {
     v.attrs = *attrs;
     d = ast_new_decl(&p->c->arena, DECL_VAR, span);
     d->var = v;
-    vec_push(&p->c->arena, p->m->globals, d);
+    add_top_decl(p, d);
 }
 
+/* ---- M6: imports ------------------------------------------------------------------- */
+
+/* Is `t` the identifier `as` in another case (`as`, `As`): a misspelt AS? */
+static bool misspelt_as(const Token *t) {
+    const char *s = t->kind == TK_IDENT ? t->v.s : NULL;
+    return s && (s[0] == 'a' || s[0] == 'A') && (s[1] == 's' || s[1] == 'S') && s[2] == '\0' && strcmp(s, "AS") != 0;
+}
+
+/* import := COME WITH ME IF YOU WANT TO LIVE STRING+ [AS name] EOL: a
+ * DECL_IMPORT (parse_expr.h "M6 GRAMMAR"). AS is the contextual word (an
+ * identifier spelled exactly `AS`). E0109 under --std=t1. */
+static void parse_import(Parser *p) {
+    DiagEngine *e = &p->c->diag;
+    Token kw = p_advance(p);
+    const Token *t = p_peek(p);
+    Diagnostic *d;
+    Decl *decl;
+    ImportDecl *im;
+    size_t len;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, "an import (`COME WITH ME IF YOU WANT TO LIVE`)");
+        p_skip_line(p);
+        return;
+    }
+    if (t->kind != TK_STRING) {
+        if (!already_reported(t->kind)) {
+            d = diag_report(e, DIAG_E0101, p_kind_at_eol(t->kind) ? p_after(kw.span) : t->span,
+                            "expected the module path string after `COME WITH ME IF YOU WANT TO LIVE`, found %s",
+                            p_describe(p, t));
+            diag_primary_label(e, d, "expected a string here");
+            if (t->kind == TK_IDENT && p_kind_at_eol(p_peek_at(p, 1)->kind)) {
+                diag_help(e, d, "the path is a string literal: `COME WITH ME IF YOU WANT TO LIVE \"%s\"`", t->v.s);
+                diag_fixit(e, d, t->span, arena_printf(&p->c->arena, "\"%s\"", t->v.s));
+            } else {
+                diag_help(e, d, "an import is written `COME WITH ME IF YOU WANT TO LIVE \"std/libc/stdio\"`, or with "
+                                "its own qualifier `COME WITH ME IF YOU WANT TO LIVE \"net/proto\" AS p`");
+            }
+        }
+        p_skip_line(p);
+        return;
+    }
+    decl = ast_new_decl(&p->c->arena, DECL_IMPORT, kw.span);
+    im = &decl->import_;
+    im->kw_span = kw.span;
+    im->as_span = span_none();
+    im->path = string_run(p, &len, &im->path_span);
+    decl->span = span_join(kw.span, im->path_span);
+    t = p_peek(p);
+    if (p_ident_is(t, "AS")) {
+        Token as = p_advance(p);
+        im->as_span = as.span;
+        t = p_peek(p);
+        if (t->kind == TK_IDENT || keyword_is_soft(t->kind)) {
+            Token nt = p_advance(p);
+            im->as_name = p_name_expr(p, &nt)->name;
+            decl->span = span_join(decl->span, im->as_name.span);
+        } else {
+            if (!already_reported(t->kind)) {
+                d = diag_report(e, DIAG_E0107, p_kind_at_eol(t->kind) ? p_after(as.span) : t->span,
+                                "expected a name after `AS`, found %s", p_describe(p, t));
+                diag_primary_label(e, d, p_kind_at_eol(t->kind) ? "expected the qualifier here" : "not a name");
+                if (p_is_phrase(t->kind))
+                    diag_note(e, d, span_none(), "`%s` is an Arnold phrase; a qualifier is a single word",
+                              p_phrase(t->kind));
+                diag_help(e, d, "`AS name` gives the module the qualifier `name`: `COME WITH ME IF YOU WANT TO LIVE "
+                                "\"net/proto\" AS p`, then `p.f(x)`");
+            }
+            p_skip_line(p);
+            return;
+        }
+    } else if (misspelt_as(t)) {
+        Token as = p_advance(p);
+        d = diag_report(e, DIAG_E0102, as.span, "expected end of line or `AS` after the module path, found `%s`",
+                        as.v.s);
+        diag_primary_label(e, d, "write `AS` in capitals");
+        diag_help(e, d, "the qualifier is introduced by `AS`: `COME WITH ME IF YOU WANT TO LIVE %s AS name`",
+                  p_span_str(p, im->path_span));
+        diag_fixit(e, d, as.span, "AS");
+        p_skip_line(p);
+        add_top_decl(p, decl);
+        return;
+    }
+    add_top_decl(p, decl);
+    p_expect_eol(p, im->as_name.name ? "the qualifier" : "the module path");
+}
+
+/* ---- M6: compile-time ifs ------------------------------------------------------------ */
+
+/* Skip a top-level compile-time if whose BECAUSE line is at the cursor (or
+ * was just consumed), up to and including its closer: every BECAUSE and
+ * YOU HAVE NO RESPECT FOR LOGIC line in between is counted (run-time ifs of
+ * the functions inside, nested compile-time ifs). Stops at the end of the
+ * file. Iterative. */
+static void skip_ctif_block(Parser *p) {
+    size_t depth = 0;
+    p_skip_line(p);
+    for (;;) {
+        TokenKind k;
+        p_skip_newlines(p);
+        k = p_kind(p);
+        if (k == TK_EOF) return;
+        if (k == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
+            depth++;
+        } else if (k == TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC) {
+            if (depth == 0) {
+                p_skip_line(p);
+                return;
+            }
+            depth--;
+        }
+        p_skip_line(p);
+    }
+}
+
+/* The condition after a compile-time if's BECAUSE / BULLSHIT BECAUSE
+ * (consumed: `kw`), a full expression (sema/comptime.c restricts it, E0412);
+ * an EXPR_ERROR after a syntax error (the line is skipped). */
+static Expr *ctif_cond(Parser *p, const Token *kw, Span *span) {
+    Expr *c = parse_expr(p, arena_printf(&p->c->arena, "after `%s`", p_phrase(kw->kind)));
+    if (c->kind == EXPR_ERROR) {
+        p_skip_line(p);
+        return c;
+    }
+    *span = span_join(kw->span, p_outer_span(c));
+    p_expect_eol(p, "the compile-time condition");
+    return c;
+}
+
+/* ctif := BECAUSE I'M GOING TO SAY PLEASE expr EOL ... (the cursor at the
+ * phrase, at the top level): opens a DECL_COMPTIME_IF (added to the current
+ * sink first, so a nested one lands in its parent's arm), pushes its
+ * BlockFrame and makes its first arm the sink (Parser.ctifs). E0109 under
+ * --std=t1 and E0111 past MAX_BLOCK_DEPTH skip the whole block. */
+static void open_ctif(Parser *p) {
+    DiagEngine *e = &p->c->diag;
+    Token kw = p_advance(p);
+    Decl *d;
+    ComptimeArm arm;
+    if (!p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, "a compile-time `if` (`BECAUSE I'M GOING TO SAY PLEASE` outside every function)");
+        skip_ctif_block(p);
+        return;
+    }
+    if (vec_len(p->blocks) >= MAX_BLOCK_DEPTH) {
+        Diagnostic *dg = diag_report(e, DIAG_E0111, kw.span,
+                                     "compile-time ifs nested too deeply: more than %u nested top-level `BECAUSE I'M "
+                                     "GOING TO SAY PLEASE` blocks",
+                                     (unsigned)MAX_BLOCK_DEPTH);
+        diag_primary_label(e, dg, "this block is not checked");
+        diag_help(e, dg, "join the conditions with `KNOCK KNOCK` (and) instead of nesting the blocks");
+        skip_ctif_block(p);
+        return;
+    }
+    d = ast_new_decl(&p->c->arena, DECL_COMPTIME_IF, kw.span);
+    d->comptime_if.taken = -1;
+    d->comptime_if.end_span = span_none();
+    memset(&arm, 0, sizeof arm);
+    arm.kw_span = kw.span;
+    arm.cond = ctif_cond(p, &kw, &d->span);
+    vec_push(&p->c->arena, d->comptime_if.arms, arm);
+    add_top_decl(p, d);
+    push_frame(p, kw.kind, kw.span);
+    vec_push(&p->c->arena, p->ctifs, d);
+}
+
+/* With a compile-time if open: the line at the cursor (starting with `k`)
+ * is one of its parts - BULLSHIT BECAUSE ... (a new arm), BULLSHIT (the
+ * final arm), YOU HAVE NO RESPECT FOR LOGIC (the end) - handled here
+ * (returns true), or anything else (false). An arm after the final
+ * BULLSHIT is E0101, as for run-time ifs. */
+static bool ctif_part(Parser *p, TokenKind k) {
+    DiagEngine *e = &p->c->diag;
+    Decl *d = vec_last(p->ctifs);
+    BlockFrame *f = &vec_last(p->blocks);
+    Token el;
+    ComptimeArm arm;
+    if (k == TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC) {
+        Token close = p_advance(p);
+        d->comptime_if.end_span = close.span;
+        p_expect_eol(p, "`YOU HAVE NO RESPECT FOR LOGIC`");
+        (void)vec_pop(p->blocks);
+        (void)vec_pop(p->ctifs);
+        return true;
+    }
+    if (k != TK_BULLSHIT && k != TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE) return false;
+    el = p_advance(p);
+    if (el.kind == TK_BULLSHIT && is_word_token(p_peek(p))) {
+        /* `BULLSHIT BECAUSE I'M GOING TO SAY PLEAZE c`: a misspelt else-if */
+        p_phrase_typo_if(p, is_if_opener);
+        if (p_kind(p) == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
+            Token rest = p_advance(p);
+            el.kind = TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE;
+            el.span = span_join(el.span, rest.span);
+        }
+    }
+    if (f->mid != TK_BULLSHIT) {
+        LineCol lc = p_line_col(p, f->span);
+        Diagnostic *dg = diag_report(e, DIAG_E0101, el.span, "%s for the compile-time `if` opened at %u:%u",
+                                     el.kind == TK_BULLSHIT ? "a second `BULLSHIT`" : "an else-if after `BULLSHIT`",
+                                     (unsigned)lc.line, (unsigned)lc.col);
+        diag_primary_label(e, dg, "the else branch has already started");
+        diag_label(e, dg, f->span, "this `%s`", p_phrase(f->opener));
+        if (el.kind != TK_BULLSHIT) diag_help(e, dg, "every else-if comes before the final `BULLSHIT` of its chain");
+        p_skip_line(p);
+        return true;
+    }
+    memset(&arm, 0, sizeof arm);
+    arm.kw_span = el.span;
+    if (el.kind == TK_BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE) {
+        Span sp = el.span;
+        arm.cond = ctif_cond(p, &el, &sp);
+    } else {
+        p_expect_eol(p, "`BULLSHIT`");
+        f->mid = TK_NONE;
+    }
+    vec_push(&p->c->arena, d->comptime_if.arms, arm);
+    return true;
+}
+
+/* With a compile-time if open: a block closer that is not its own (`CHILL`,
+ * `HASTA LA VISTA, BABY`, ...): E0104, and the line is skipped (the
+ * compile-time if stays open: functions inside it close their own
+ * blocks). */
+static void ctif_stray_closer(Parser *p, const Token *t) {
+    DiagEngine *e = &p->c->diag;
+    const BlockFrame *f = &vec_last(p->blocks);
+    LineCol lc = p_line_col(p, f->span);
+    Diagnostic *d = diag_report(e, DIAG_E0104, t->span,
+                                "`%s` cannot close the compile-time `if` opened at %u:%u: expected `%s`", p_phrase(t->kind),
+                                (unsigned)lc.line, (unsigned)lc.col, p_phrase(f->closer));
+    diag_primary_label(e, d, "mismatched closer");
+    diag_label(e, d, f->span, "compile-time `if` opened here");
+    diag_help(e, d, "a top-level `BECAUSE I'M GOING TO SAY PLEASE` holds declarations and ends with `YOU HAVE NO "
+                    "RESPECT FOR LOGIC`");
+    p_skip_line(p);
+}
+
+/* E0626: a statement line inside a top-level compile-time if (the cursor at
+ * it). A block statement (a loop, a switch) is skipped with its whole block
+ * up to its own closer; anything else with its continuation lines. */
+static void ctif_statement(Parser *p) {
+    DiagEngine *e = &p->c->diag;
+    const Token *t = p_peek(p);
+    TokenKind k = t->kind;
+    if (!already_reported(k)) {
+        Diagnostic *d = diag_report(e, DIAG_E0626, t->span, "a statement (`%s`) inside a top-level compile-time `if`",
+                                    p_phrase(k));
+        diag_primary_label(e, d, "only declarations are allowed here");
+        diag_label(e, d, vec_last(p->blocks).span, "the compile-time `if`");
+        diag_note(e, d, span_none(), "a `BECAUSE I'M GOING TO SAY PLEASE` outside every function chooses "
+                                     "declarations at compile time: functions, globals, constants, types, imports "
+                                     "and externs");
+        diag_help(e, d, "put the statement in a function (`LISTEN TO ME VERY CAREFULLY` or `IT'S SHOWTIME`); a run-time "
+                        "`if` is a `BECAUSE I'M GOING TO SAY PLEASE` inside a function");
+    }
+    if (is_body_opener(k)) {
+        TokenKind own = closer_for(k);
+        size_t depth = 0;
+        p_skip_line(p);
+        for (;;) {
+            TokenKind c;
+            p_skip_newlines(p);
+            c = p_kind(p);
+            if (c == TK_EOF || is_toplevel_opener(c) || is_function_closer(c) || is_top_only_line(c)) return;
+            if (is_body_opener(c)) {
+                depth++;
+            } else if (c == TK_YOU_HAVE_NO_RESPECT_FOR_LOGIC || c == TK_CHILL || c == TK_DO_IT_AGAIN ||
+                       c == TK_STOP_WHINING) {
+                if (depth == 0) {
+                    if (c == own) p_skip_line(p); /* else: the compile-time if's own closer */
+                    return;
+                }
+                depth--;
+            }
+            p_skip_line(p);
+        }
+    }
+    p_recover(p);
+}
+
+/* The top-level loop (parse_expr.h "M6 GRAMMAR": every item of the module
+ * and of its compile-time ifs; open compile-time ifs are the explicit
+ * stack Parser.ctifs, so nesting never recurses). */
+static void parse_top_level(Parser *p, bool *saw_anything) {
+    bool lost = false; /* skipping the body of an unrecognised top-level block */
+    DiagEngine *e = &p->c->diag;
+    for (;;) {
+        const Token *t;
+        TokenKind k;
+        Diagnostic *d;
+        LayoutAttrs attrs;
+        FfiAttrs ffi;
+        bool in_ctif = vec_len(p->ctifs) > 0;
+        p_skip_newlines(p);
+        if (diag_should_stop(e)) return;
+        t = p_peek(p);
+        k = t->kind;
+        attrs_init(&attrs);
+        ffi_init(&ffi);
+        if (!lost && at_attr_line(p)) {
+            /* M5: attribute lines apply to the declaration after them (M6:
+             * @export / @link too) */
+            *saw_anything = true;
+            parse_attr_lines(p, &attrs, &ffi);
+            if (diag_should_stop(e)) return;
+            if (attrs_any(&attrs) || ffi_any(&ffi)) (void)p_phrase_typo_if(p, is_toplevel_opener_kind);
+            t = p_peek(p);
+            k = t->kind;
+            check_attrs(p, &attrs, is_record_opener(k), is_record_opener(k) || k == TK_HEY_CHRISTMAS_TREE);
+            check_ffi(p, &ffi, k == TK_LISTEN_TO_ME_VERY_CAREFULLY,
+                      k == TK_IM_A_FRIEND_OF_SARAH_CONNOR && !is_record_opener(p_peek_at(p, 1)->kind) &&
+                          p_peek_at(p, 1)->kind != TK_CRUSH_YOUR_ENEMIES &&
+                          p_peek_at(p, 1)->kind != TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I);
+        }
+        if (k == TK_EOF) break;
+        *saw_anything = true;
+        if (in_ctif && ctif_part(p, k)) continue; /* M6 */
+        if (k == TK_ITS_SHOWTIME) {
+            lost = false;
+            parse_main(p);
+            continue;
+        }
+        if (k == TK_LISTEN_TO_ME_VERY_CAREFULLY) {
+            lost = false;
+            parse_method(p, &ffi);
+            continue;
+        }
+        /* a misspelt top-level opener, even one the lexer broke (`IT'S
+         * SHOWTME`) or inside a body being skipped, is recovered so the
+         * block that follows is parsed rather than skipped */
+        if (p_phrase_typo_if(p, is_toplevel_opener_kind)) continue;
+        t = p_peek(p); /* the token buffer may have been rebuilt */
+        if (is_type_decl_start(k)) {
+            /* M5: a record, enum, typedef or opaque record (M6: or extern;
+             * also ends the skipping of an unrecognised block: these are
+             * top-level only) */
+            lost = false;
+            parse_type_decl(p, &attrs, &ffi);
+            continue;
+        }
+        if (k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE) { /* M6: top-level only too */
+            lost = false;
+            parse_import(p);
+            continue;
+        }
+        if (lost) {
+            if (is_function_closer(k)) lost = false;
+            p_skip_line(p);
+            continue;
+        }
+        if (k == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE) { /* M6: a compile-time if */
+            open_ctif(p);
+            continue;
+        }
+        if (already_reported(k)) {
+            p_skip_line(p);
+            if (in_ctif) p_skip_orphans(p);
+            else lost = true;
+            continue;
+        }
+        if (k == TK_HEY_CHRISTMAS_TREE || k == TK_ICE_TO_SEE_YOU) {
+            parse_global(p, &attrs); /* M3; M5 attributes */
+            continue;
+        }
+        if (is_block_closer(k) || k == TK_ENOUGH_TALK || is_mid_token(k) || is_type_closer(k)) {
+            if (in_ctif && !is_mid_token(k)) {
+                ctif_stray_closer(p, t);
+                continue;
+            }
+            d = diag_report(e, DIAG_E0104, t->span, "`%s` does not close any open block", p_phrase(k));
+            diag_primary_label(e, d, "no matching opener");
+            p_skip_line(p);
+            continue;
+        }
+        if (in_ctif && soft_closer_typo(p)) continue; /* `BULLSHT` */
+        if (later_statement_line(p)) continue;        /* M7 statements (`TRUST ME` at the top level) */
+        if (p_try_phrase_typo(p)) continue;
+        if (in_ctif) {
+            /* M6: statements are E0626 here; a stray word is E0101 */
+            if (tk_is_keyword(k) && kw_class(k) != KC_ATLIT) {
+                ctif_statement(p);
+            } else {
+                p_unknown_line(p, "a declaration (a compile-time `if` holds top-level declarations only)");
+                p_recover(p);
+            }
+            continue;
+        }
+        if (tk_is_keyword(k) && kw_class(k) != KC_ATLIT) {
+            d = diag_report(e, DIAG_E0105, t->span, "`%s` outside of `IT'S SHOWTIME` or a method", p_phrase(k));
+            diag_primary_label(e, d, "statement outside of a block");
+            diag_help(e, d, "statements go between `IT'S SHOWTIME` and `YOU HAVE BEEN TERMINATED`");
+        } else {
+            p_unknown_line(p, "`IT'S SHOWTIME` or `LISTEN TO ME VERY CAREFULLY`");
+        }
+        p_skip_line(p);
+        lost = true;
+    }
+    /* the end of the file: every compile-time if still open is unclosed */
+    while (vec_len(p->ctifs) > 0) {
+        const BlockFrame *f = &vec_last(p->blocks);
+        p_report_unclosed(p, f->opener, f->span, f->closer, p_peek(p));
+        (void)vec_pop(p->blocks);
+        (void)vec_pop(p->ctifs);
+    }
+}
+
+static AstModule *parse_file(Compiler *c, const SourceFile *src, bool is_root);
+
 AstModule *parse_module(Compiler *c, const SourceFile *src) {
+    return parse_file(c, src, true);
+}
+
+AstModule *parse_imported_module(Compiler *c, const SourceFile *src) {
+    return parse_file(c, src, false);
+}
+
+static AstModule *parse_file(Compiler *c, const SourceFile *src, bool is_root) {
     Parser p;
     bool saw_anything = false;
-    bool lost = false; /* skipping the body of an unrecognised top-level block */
     DiagEngine *e = &c->diag;
     memset(&p, 0, sizeof p);
     p.c = c;
@@ -3190,84 +4146,8 @@ AstModule *parse_module(Compiler *c, const SourceFile *src) {
     p.m = ARENA_NEW(&c->arena, AstModule);
     p.m->src = src;
     lexer_init(&p.lx, c, src);
-
-    for (;;) {
-        const Token *t;
-        TokenKind k;
-        Diagnostic *d;
-        LayoutAttrs attrs;
-        p_skip_newlines(&p);
-        if (diag_should_stop(e)) break;
-        t = p_peek(&p);
-        k = t->kind;
-        attrs_init(&attrs);
-        if (!lost && at_attr_line(&p)) {
-            /* M5: attribute lines apply to the declaration after them */
-            saw_anything = true;
-            parse_attr_lines(&p, &attrs);
-            if (diag_should_stop(e)) break;
-            if (attrs_any(&attrs)) (void)p_phrase_typo_if(&p, is_toplevel_opener_kind);
-            t = p_peek(&p);
-            k = t->kind;
-            check_attrs(&p, &attrs, is_record_opener(k), is_record_opener(k) || k == TK_HEY_CHRISTMAS_TREE);
-        }
-        if (k == TK_EOF) break;
-        saw_anything = true;
-        if (k == TK_ITS_SHOWTIME) {
-            lost = false;
-            parse_main(&p);
-            continue;
-        }
-        if (k == TK_LISTEN_TO_ME_VERY_CAREFULLY) {
-            lost = false;
-            parse_method(&p);
-            continue;
-        }
-        /* a misspelt top-level opener, even one the lexer broke (`IT'S
-         * SHOWTME`) or inside a body being skipped, is recovered so the
-         * block that follows is parsed rather than skipped */
-        if (p_phrase_typo_if(&p, is_toplevel_opener_kind)) continue;
-        t = p_peek(&p); /* the token buffer may have been rebuilt */
-        if (is_type_decl_start(k)) {
-            /* M5: a record, enum, typedef or opaque record (also ends the
-             * skipping of an unrecognised block: these are top-level only) */
-            lost = false;
-            parse_type_decl(&p, &attrs);
-            continue;
-        }
-        if (lost) {
-            if (is_function_closer(k)) lost = false;
-            p_skip_line(&p);
-            continue;
-        }
-        if (already_reported(k)) {
-            p_skip_line(&p);
-            lost = true;
-            continue;
-        }
-        if (k == TK_HEY_CHRISTMAS_TREE || k == TK_ICE_TO_SEE_YOU) {
-            parse_global(&p, &attrs); /* M3; M5 attributes */
-            continue;
-        }
-        if (is_block_closer(k) || k == TK_ENOUGH_TALK || is_mid_token(k) || is_type_closer(k)) {
-            d = diag_report(e, DIAG_E0104, t->span, "`%s` does not close any open block", p_phrase(k));
-            diag_primary_label(e, d, "no matching opener");
-            p_skip_line(&p);
-            continue;
-        }
-        if (p_try_phrase_typo(&p)) continue;
-        if (tk_is_keyword(k) && kw_class(k) != KC_ATLIT) {
-            d = diag_report(e, DIAG_E0105, t->span, "`%s` outside of `IT'S SHOWTIME` or a method", p_phrase(k));
-            diag_primary_label(e, d, "statement outside of a block");
-            diag_help(e, d, "statements go between `IT'S SHOWTIME` and `YOU HAVE BEEN TERMINATED`");
-        } else {
-            p_unknown_line(&p, "`IT'S SHOWTIME` or `LISTEN TO ME VERY CAREFULLY`");
-        }
-        p_skip_line(&p);
-        lost = true;
-    }
-
-    if (!saw_anything && !diag_has_errors(e)) {
+    parse_top_level(&p, &saw_anything);
+    if (is_root && !saw_anything && !diag_has_errors(e)) {
         Diagnostic *d = diag_report(e, DIAG_E0108, eof_span(&p),
                                     "empty program: expected `IT'S SHOWTIME` or `LISTEN TO ME VERY CAREFULLY`");
         diag_help(e, d, "a minimal program is `IT'S SHOWTIME` followed by `YOU HAVE BEEN TERMINATED`");

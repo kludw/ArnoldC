@@ -170,9 +170,10 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 90); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
-                           M5 contract: 9 more */
-    CHECK(ts, TK_KEYWORD_COUNT == 90);
+    CHECK(ts, n == 91); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
+                           M5 contract: 9 more; M6 contract: 1 more (COME WITH ME IF YOU
+                           WANT TO LIVE) */
+    CHECK(ts, TK_KEYWORD_COUNT == 91);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -1413,6 +1414,122 @@ static void test_m5_phrases(TestState *ts) {
     compiler_free(&c);
 }
 
+/* M6 (keywords.def "M6 PHRASES"): COME WITH ME IF YOU WANT TO LIVE is one
+ * phrase only as a whole (alone, before a string, before AS), never a
+ * prefix of COME ON DO IT or the reverse, and every partial run backs off
+ * to identifiers; AS, the c_* type names, `fn` and the attribute words are
+ * identifiers / intrinsics everywhere; `...` is one token; the import
+ * phrase at a line start ends an unclosed bracket; in a legacy atom list it
+ * re-splits into eight identifiers. */
+static void test_m6_phrases(TestState *ts) {
+    static const struct {
+        const char *src, *kinds;
+    } cases[] = {
+        {"COME WITH ME IF YOU WANT TO LIVE \"std/libc/stdio\"", "COME_WITH_ME_IF_YOU_WANT_TO_LIVE STRING NEWLINE EOF"},
+        {"COME WITH ME IF YOU WANT TO LIVE \"net/proto\" AS p",
+         "COME_WITH_ME_IF_YOU_WANT_TO_LIVE STRING IDENT IDENT NEWLINE EOF"},
+        {"COME WITH ME IF YOU WANT TO LIVE", "COME_WITH_ME_IF_YOU_WANT_TO_LIVE NEWLINE EOF"},
+        {"COME WITH ME IF YOU WANT TO LIVE x", "COME_WITH_ME_IF_YOU_WANT_TO_LIVE IDENT NEWLINE EOF"},
+        /* the shared first word COME: the phrases split at the second word */
+        {"COME ON DO IT", "COME_ON_DO_IT NEWLINE EOF"},
+        {"COME ON DO IT COME WITH ME IF YOU WANT TO LIVE",
+         "COME_ON_DO_IT COME_WITH_ME_IF_YOU_WANT_TO_LIVE NEWLINE EOF"},
+        /* partial runs are identifiers (legacy variables COME, WITH, ME ...) */
+        {"COME WITH ME", "IDENT IDENT IDENT NEWLINE EOF"},
+        {"COME WITH ME IF YOU WANT TO", "IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"COME WITH ME IF YOU WANT TO LIVES", "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"COME WITH AS c_int", "IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"COME ON DO", "IDENT IDENT IDENT NEWLINE EOF"},
+        {"WITH ME IF YOU WANT TO LIVE", "IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        {"come with me if you want to live", "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        /* inner words never start another phrase inside it */
+        {"COME WITH ME IF YOU WANT TO LIVE IF IT BLEEDS", "COME_WITH_ME_IF_YOU_WANT_TO_LIVE IF_IT_BLEEDS NEWLINE EOF"},
+        /* AS and the C interop names are plain identifiers */
+        {"HEY CHRISTMAS TREE AS: c_int YOU SET US UP c_long",
+         "HEY_CHRISTMAS_TREE IDENT COLON IDENT YOU_SET_US_UP IDENT NEWLINE EOF"},
+        {"c_char c_schar c_uchar c_short c_ushort c_uint c_ulong c_longlong c_ulonglong c_size c_ssize c_ptrdiff "
+         "c_float c_double c_va_list",
+         "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
+        /* the extern line: the phrase, a name, `(`, `...` one token */
+        {"I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int",
+         "IM_A_FRIEND_OF_SARAH_CONNOR IDENT LPAREN IDENT COLON STAR IDENT IDENT COMMA ELLIPSIS RPAREN "
+         "GIVE_THESE_PEOPLE_AIR IDENT NEWLINE EOF"},
+        {"I'M A FRIEND OF SARAH CONNOR errno: c_int", "IM_A_FRIEND_OF_SARAH_CONNOR IDENT COLON IDENT NEWLINE EOF"},
+        {"x..y ... .", "IDENT DOT DOT IDENT ELLIPSIS DOT NEWLINE EOF"},
+        /* the M6 intrinsics and attributes */
+        {"@export(\"c\")\n@link(\"m\")\n@va_arg(T) @va_rest() @os @arch @debug @flag(\"N\") @has_flag(\"N\")",
+         "INTRINSIC LPAREN STRING RPAREN NEWLINE INTRINSIC LPAREN STRING RPAREN NEWLINE INTRINSIC LPAREN IDENT "
+         "RPAREN INTRINSIC LPAREN RPAREN INTRINSIC INTRINSIC INTRINSIC INTRINSIC LPAREN STRING RPAREN INTRINSIC "
+         "LPAREN STRING RPAREN NEWLINE EOF"},
+        /* qualified names: identifiers around `.` */
+        {"io.printf(q.T{x: 1})", "IDENT DOT IDENT LPAREN IDENT DOT IDENT LBRACE IDENT COLON INT RBRACE RPAREN NEWLINE EOF"},
+        /* the import phrase at a line start ends an unclosed bracket */
+        {"f(1\nCOME WITH ME IF YOU WANT TO LIVE \"m\"", "IDENT LPAREN INT NEWLINE COME_WITH_ME_IF_YOU_WANT_TO_LIVE STRING NEWLINE EOF"},
+        /* the compile-time if is the ordinary if phrase */
+        {"BECAUSE I'M GOING TO SAY PLEASE @os == \"macos\"",
+         "BECAUSE_IM_GOING_TO_SAY_PLEASE INTRINSIC EQEQ STRING NEWLINE EOF"},
+    };
+    Compiler c;
+    size_t i;
+    new_compiler(&c);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) CHECK_STR(ts, lex_kinds(&c, cases[i].src), cases[i].kinds);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    {
+        const KeywordInfo *ki = keyword_info(TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE);
+        CHECK(ts, ki && ki->since == SINCE_T2 && ki->cls == KC_STMT && !keyword_is_soft(TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE));
+    }
+    /* word spans and intrinsic names */
+    {
+        Token *v = lex_all(&c, add_src(&c, "COME WITH ME IF YOU WANT TO LIVE \"a b\" AS q\n@has_flag"));
+        CHECK(ts, vec_len(v) >= 6 && v[0].nwords == 8 && v[0].span.lo == 0 && v[0].span.hi == 32);
+        CHECK(ts, vec_len(v) >= 6 && v[1].kind == TK_STRING && strcmp(v[1].v.s, "a b") == 0);
+        CHECK(ts, vec_len(v) >= 6 && v[2].kind == TK_IDENT && strcmp(v[2].v.s, "AS") == 0);
+        CHECK(ts, vec_len(v) >= 7 && v[5].kind == TK_INTRINSIC && strcmp(v[5].v.s, "has_flag") == 0);
+    }
+    compiler_free(&c);
+    /* re-split (a legacy atom list): eight identifiers, no error */
+    new_compiler(&c);
+    {
+        Token *v = lex_all(&c, add_src(&c, "COME WITH ME IF YOU WANT TO LIVE"));
+        size_t n = 0;
+        Token *w = lex_resplit(&c, &v[0], &n);
+        CHECK(ts, n == 8 && w[0].kind == TK_IDENT && strcmp(w[0].v.s, "COME") == 0 && w[7].kind == TK_IDENT &&
+                      strcmp(w[7].v.s, "LIVE") == 0);
+        CHECK(ts, !diag_has_errors(&c.diag));
+    }
+    compiler_free(&c);
+    /* under --std=t1 the phrase still lexes (the parser rejects it, E0109) */
+    {
+        Options o;
+        Compiler t1;
+        options_init(&o);
+        o.std = STD_T1;
+        compiler_init(&t1, &o);
+        CHECK_STR(ts, lex_kinds(&t1, "COME WITH ME IF YOU WANT TO LIVE \"x\""),
+                  "COME_WITH_ME_IF_YOU_WANT_TO_LIVE STRING NEWLINE EOF");
+        /* the M7 defer phrase is the 1.x E0006 under t1 */
+        (void)lex_kinds(&t1, "REMEMBER WHEN I SAID I'D KILL YOU LAST x");
+        CHECK(ts, count_code(&t1, DIAG_E0006) == 1 && count_code(&t1, DIAG_E0199) == 0);
+        compiler_free(&t1);
+    }
+    /* the M7 defer phrase at a line start: one E0199 over the phrase (from
+     * the lexer, since I'D is no word), never E0006; anywhere else, or
+     * incomplete, I'D stays E0006 */
+    new_compiler(&c);
+    CHECK_STR(ts, lex_kinds(&c, "  REMEMBER WHEN  I SAID I'D KILL YOU LAST TALK TO THE HAND 1"),
+              "IDENT IDENT IDENT IDENT ERROR IDENT IDENT IDENT TALK_TO_THE_HAND INT NEWLINE EOF");
+    CHECK(ts, count_code(&c, DIAG_E0199) == 1 && count_code(&c, DIAG_E0006) == 0);
+    {
+        const Diagnostic *d = find_diag(&c, DIAG_E0199);
+        CHECK(ts, d && d->span.lo == 2 && d->span.hi == 41 && strstr(d->msg, "defer") != NULL);
+    }
+    (void)lex_kinds(&c, "REMEMBER WHEN I SAID I'D");
+    (void)lex_kinds(&c, "x REMEMBER WHEN I SAID I'D KILL YOU LAST");
+    (void)lex_kinds(&c, "REMEMBER WHEN I SAID I'D KILL YOU LASTING");
+    CHECK(ts, count_code(&c, DIAG_E0199) == 1 && count_code(&c, DIAG_E0006) == 3);
+    compiler_free(&c);
+}
+
 static void test_brackets_m2(TestState *ts) {
     Compiler c;
     new_compiler(&c);
@@ -1813,6 +1930,7 @@ int main(int argc, char **argv) {
     test_m3_phrases(&ts);
     test_m4_phrases(&ts);
     test_m5_phrases(&ts);
+    test_m6_phrases(&ts);
     test_char_literals(&ts);
     test_intrinsics(&ts);
     test_strings(&ts);

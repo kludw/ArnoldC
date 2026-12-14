@@ -364,6 +364,35 @@ static void test_cache_key(TestState *ts) {
     cc2.target = "x86_64-pc-linux-gnu";
     CHECK(ts, rtcache_key(&c, &cc2) != k0);
 
+    /* M6: the environment the C compiler reads (rtcache.c RT_KEY_ENV);
+     * set-but-empty differs from unset; realpath of cc too */
+    {
+        static const char *const vars[] = {"MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "CPATH", "C_INCLUDE_PATH",
+                                           "DEVELOPER_DIR", "CCC_OVERRIDE_OPTIONS", "GCC_EXEC_PREFIX"};
+        size_t i;
+        for (i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+            const char *old = getenv(vars[i]);
+            char *saved = old ? strdup(old) : NULL;
+            uint64_t k11, k12, kempty;
+            unsetenv(vars[i]);
+            k = rtcache_key(&c, &cc);
+            setenv(vars[i], "11.0", 1);
+            k11 = rtcache_key(&c, &cc);
+            setenv(vars[i], "12.0", 1);
+            k12 = rtcache_key(&c, &cc);
+            setenv(vars[i], "", 1);
+            kempty = rtcache_key(&c, &cc);
+            CHECK(ts, k != k11 && k11 != k12 && k != kempty && k11 != kempty);
+            if (saved) setenv(vars[i], saved, 1);
+            else unsetenv(vars[i]);
+            free(saved);
+        }
+        CHECK(ts, rtcache_key(&c, &cc) == k0);
+        cc2 = cc;
+        cc2.real_path = "/usr/bin/clang";
+        CHECK(ts, rtcache_key(&c, &cc2) != rtcache_key(&c, &cc));
+    }
+
     setenv("ARNOLDC_SANITIZE", "address", 1);
     CHECK(ts, rtcache_key(&c, &cc) != k0);
     if (old_san) setenv("ARNOLDC_SANITIZE", old_san, 1);
@@ -473,11 +502,19 @@ static void test_parallel_cold_cache(TestState *ts, const char *dir) {
     }
     CHECK(ts, all_same);
     CHECK(ts, first && strncmp(first, cache, strlen(cache)) == 0);
-    /* Exactly one published object, no temporary files left behind. */
+    /* M6: --print-runtime prints libarnold_rt.a in its key directory.
+     * Exactly one published object and one archive directory, no
+     * temporary files left behind. */
+    CHECK(ts, first && strstr(first, "/libarnold_rt.a\n") != NULL);
     CHECK(ts, count_dir_entries(cache, "arnold_rt-", ".o") == 1);
-    CHECK(ts, count_dir_entries(cache, NULL, NULL) == 1);
+    CHECK(ts, count_dir_entries(cache, "rt-", NULL) == 1);
+    CHECK(ts, count_dir_entries(cache, NULL, NULL) == 2);
+    if (first) {
+        const char *ar = arena_strndup(&c.arena, first, strcspn(first, "\n"));
+        CHECK(ts, count_dir_entries(path_dirname(&c.arena, ar), NULL, NULL) == 1);
+    }
 
-    /* The published object is a valid runtime: link a program against it. */
+    /* The published archive is a valid runtime: link a program against it. */
     if (first) {
         const char *obj = arena_strndup(&c.arena, first, strcspn(first, "\n"));
         const char *csrc = path_join(&c.arena, dir, "par-main.c");
@@ -1131,11 +1168,21 @@ static void test_cli(TestState *ts, const char *dir) {
     r = CLI("XDG_CACHE_HOME= HOME=\"$PWD/hello.arnoldc/home\" '%s' --plain -Werror -Wruntime-cache run hello.arnoldc", bin);
     CHECK(ts, r.exited && r.exit_code == 1 && r.out && r.out[0] == '\0');
 
-    /* Planned flags (§2) are "not supported yet" (E0199), values consumed. */
-    r = CLI("'%s' --plain -I inc -D FOO=1 -lm --main -c hello.arnoldc", bin);
-    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0199]: `-I` is not supported yet"));
-    CHECK(ts, r.err && strstr(r.err, "`-D`") && strstr(r.err, "`-l`") && strstr(r.err, "`--main`") &&
-                  strstr(r.err, "`-c`") && !strstr(r.err, "E0637") && !strstr(r.err, "checked"));
+    /* M6: the (formerly planned) flags work; values glued or separate */
+    r = CLI("rm -f hello.o && '%s' --plain -I inc -D FOO=1 --main -c hello.arnoldc && test -s hello.o", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
+    r = CLI("'%s' --plain --main hello.arnoldc -o x", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "`--main` only applies with `-c`"));
+    r = CLI("'%s' --plain -D 9bad hello.arnoldc -o x", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]: invalid -D `9bad`"));
+    r = CLI("'%s' --plain -D X=99999999999999999999 hello.arnoldc -o x", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "out of range"));
+    r = CLI("'%s' --plain -c run hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]"));
+    r = CLI("'%s' --plain --emit-header=h.h --emit=lir hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "--emit-header"));
+    r = CLI("'%s' --plain -I", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "`-I` needs a value"));
 
     /* M4 (§2 checks policy): --checked by default at -O0, --unchecked at -O1
      * / -O2; the flags override the level (the last one wins); division by
@@ -1207,6 +1254,570 @@ static void test_cli(TestState *ts, const char *dir) {
     compiler_free(&c);
 }
 
+/* ---- M6: link plans, link-error translation, objects and the archive ------------- */
+
+/* Real linker stderr, captured verbatim (Apple ld-prime on macOS arm64,
+ * Xcode 16+; GNU ld 2.44 / gcc 14 on Debian arm64; lld). */
+static const char APPLE_UNDEF[] =
+    "Undefined symbols for architecture arm64:\n"
+    "  \"_fooz_var\", referenced from:\n"
+    "      _main in u-74b9e7.o\n"
+    "  \"_sqrtx\", referenced from:\n"
+    "      _main in u-74b9e7.o\n"
+    "ld: symbol(s) not found for architecture arm64\n"
+    "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+static const char APPLE_NOLIB[] =
+    "ld: library 'nosuchlib' not found\n"
+    "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+static const char APPLE_DUP[] =
+    "duplicate symbol '_dup' in:\n"
+    "    /private/var/folders/yb/T/a-dd9295.o\n"
+    "    /private/var/folders/yb/T/b-a6037a.o\n"
+    "ld: 1 duplicate symbols\n"
+    "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+static const char GNU_UNDEF[] =
+    "/usr/bin/ld: /tmp/cchQVN6l.o: in function `main':\n"
+    "u.c:(.text+0xc): undefined reference to `sqrtx'\n"
+    "/usr/bin/ld: u.c:(.text+0x18): undefined reference to `fooz_var'\n"
+    "/usr/bin/ld: u.c:(.text+0x1c): undefined reference to `fooz_var'\n"
+    "collect2: error: ld returned 1 exit status\n";
+static const char GNU_NOLIB[] =
+    "/usr/bin/ld: cannot find -lnosuchlib: No such file or directory\n"
+    "collect2: error: ld returned 1 exit status\n";
+static const char GNU_DUP[] =
+    "/usr/bin/ld: /tmp/ccXuaagb.o: in function `dup':\n"
+    "b.c:(.text+0x0): multiple definition of `dup'; /tmp/ccLcPBzp.o:a.c:(.text+0x0): first defined here\n"
+    "collect2: error: ld returned 1 exit status\n";
+static const char LLD_UNDEF[] =
+    "ld.lld: error: undefined symbol: sqrtx\n"
+    ">>> referenced by u.c\n"
+    ">>>               /tmp/u-1.o:(main)\n"
+    "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+static const char GNU_UNDEF_NEWQUOTES[] = "u.c:(.text+0xc): undefined reference to 'sqrtx'\n";
+
+static size_t count_code(const Compiler *c, DiagCode code) {
+    size_t i, n = 0;
+    for (i = 0; i < vec_len(c->diag.diags); i++)
+        if (c->diag.diags[i]->code == code) n++;
+    return n;
+}
+
+static void test_m6_link_errors(TestState *ts) {
+    Compiler c;
+    CcExternSym ex[3];
+    const char *mlib[1];
+    mlib[0] = "m";
+    memset(ex, 0, sizeof ex);
+    ex[0].name = "sqrtx";
+    ex[0].span = span_make(1, 0, 4);
+    ex[1].name = "fooz_var";
+    ex[1].span = span_make(1, 10, 14);
+    ex[2].name = "sqrtx"; /* a second declaration of the same symbol */
+    ex[2].span = span_make(1, 20, 24);
+    {
+        static const char *const samples[] = {APPLE_UNDEF, GNU_UNDEF};
+        size_t k;
+        for (k = 0; k < 2; k++) {
+            new_compiler(&c);
+            CHECK(ts, cc_report_link_failure(&c, samples[k], ex, 3));
+            CHECK(ts, count_code(&c, DIAG_E0610) == 2); /* each symbol once (fooz_var twice in GNU) */
+            CHECK(ts, count_code(&c, DIAG_E0699) == 0 && count_code(&c, DIAG_E0611) == 0);
+            /* reported at the first declaration, noting the second */
+            {
+                size_t i, j;
+                bool at_first = false, noted = false;
+                for (i = 0; i < vec_len(c.diag.diags); i++) {
+                    if (c.diag.diags[i]->span.lo != 0) continue;
+                    at_first = true;
+                    for (j = 0; j < vec_len(c.diag.diags[i]->notes); j++)
+                        if (c.diag.diags[i]->notes[j].span.lo == 20) noted = true;
+                }
+                CHECK(ts, at_first && noted);
+            }
+            compiler_free(&c);
+        }
+    }
+    /* lld and newer GNU quoting */
+    new_compiler(&c);
+    CHECK(ts, cc_report_link_failure(&c, LLD_UNDEF, ex, 2));
+    CHECK(ts, count_code(&c, DIAG_E0610) == 1);
+    compiler_free(&c);
+    new_compiler(&c);
+    CHECK(ts, cc_report_link_failure(&c, GNU_UNDEF_NEWQUOTES, ex, 2));
+    CHECK(ts, count_code(&c, DIAG_E0610) == 1);
+    compiler_free(&c);
+    /* an undefined symbol no extern declares: the internal-error path */
+    new_compiler(&c);
+    CHECK(ts, !cc_report_link_failure(&c, APPLE_UNDEF, ex, 1));
+    CHECK(ts, count_code(&c, DIAG_E0610) == 1 && count_code(&c, DIAG_E0699) == 1);
+    compiler_free(&c);
+    new_compiler(&c);
+    CHECK(ts, !cc_report_link_failure(&c, GNU_UNDEF, NULL, 0));
+    CHECK(ts, count_code(&c, DIAG_E0699) == 1 && count_code(&c, DIAG_E0610) == 0);
+    compiler_free(&c);
+    /* M6 review: an undefined symbol that only ANOTHER input references (a
+     * library's own dependency: a forgotten second -l) is the user's link
+     * line, E0611 naming the referrer - the ICE stays for the generated
+     * object's references (and for referrers the linker did not name) */
+    {
+        static const char *const own[] = {"/tmp/arnoldc-1/w/w.o"};
+        static const char *const libdep[] = {
+            "Undefined symbols for architecture arm64:\n"
+            "  \"_needs_dep\", referenced from:\n"
+            "      _wrapper in libw.a[2](w.o)\n"
+            "ld: symbol(s) not found for architecture arm64\n",
+            "/usr/bin/ld: ./libw.a(w.o): in function `wrapper':\n"
+            "w.c:(.text+0x10): undefined reference to `needs_dep'\n"
+            "collect2: error: ld returned 1 exit status\n",
+            "/usr/bin/ld: ./libw.a(w.o):(.data+0x0): undefined reference to `needs_dep'\n",
+            ("ld.lld: error: undefined symbol: needs_dep\n"
+             ">>> referenced by w.c\n"
+             ">>>               w.o:(wrapper) in archive ./libw.a\n"),
+        };
+        static const char *const ours[] = {
+            "Undefined symbols for architecture arm64:\n"
+            "  \"_ghost\", referenced from:\n"
+            "      _wrapper in libw.a[2](w.o)\n"
+            "      _main in w.o\n",
+            "/usr/bin/ld: /tmp/arnoldc-1/w/w.o: in function `main':\n"
+            "w.arnoldc:3:(.text+0x8): undefined reference to `ghost'\n",
+            "/usr/bin/ld: /tmp/arnoldc-1/w/w.o:(.data.rel+0x0): undefined reference to `ghost'\n",
+            ("ld.lld: error: undefined symbol: ghost\n>>> referenced by w.arnoldc:3\n"
+             ">>>               /tmp/arnoldc-1/w/w.o:(main)\n"),
+            "u.c:(.text+0xc): undefined reference to `ghost'\n", /* no referrer named */
+        };
+        size_t k;
+        for (k = 0; k < sizeof libdep / sizeof libdep[0]; k++) {
+            new_compiler(&c);
+            CHECK(ts, cc_report_link_failure_from(&c, libdep[k], own, 1, ex, 3));
+            CHECK(ts, count_code(&c, DIAG_E0611) == 1 && count_code(&c, DIAG_E0699) == 0 &&
+                          count_code(&c, DIAG_E0610) == 0);
+            CHECK(ts, vec_len(c.diag.diags) == 1 && strstr(c.diag.diags[0]->msg, "`needs_dep`") &&
+                          vec_len(c.diag.diags[0]->notes) >= 1 && strstr(c.diag.diags[0]->notes[0].msg, "w.o"));
+            compiler_free(&c);
+        }
+        for (k = 0; k < sizeof ours / sizeof ours[0]; k++) {
+            new_compiler(&c);
+            CHECK(ts, !cc_report_link_failure_from(&c, ours[k], own, 1, ex, 3));
+            CHECK(ts, count_code(&c, DIAG_E0699) == 1 && count_code(&c, DIAG_E0611) == 0);
+            compiler_free(&c);
+        }
+    }
+    /* linear in the number of externs (generated bindings declare 10^4+) */
+    {
+        CcExternSym *many = NULL;
+        size_t k, n = 60000;
+        new_compiler(&c);
+        for (k = 0; k < n; k++) {
+            CcExternSym x;
+            memset(&x, 0, sizeof x);
+            x.name = arena_printf(&c.arena, "fn%zu", k % (n / 3)); /* every name declared three times */
+            x.span = span_make(1, (uint32_t)k, (uint32_t)k + 1);
+            vec_push(&c.arena, many, x);
+        }
+        CHECK(ts, cc_report_link_failure(&c, "x.c:(.text+0x1): undefined reference to `fn7'\n", many, n));
+        CHECK(ts, count_code(&c, DIAG_E0610) == 1 && vec_len(c.diag.diags) == 1 &&
+                      c.diag.diags[0]->span.lo == 7 && vec_len(c.diag.diags[0]->notes) >= 2);
+        compiler_free(&c);
+    }
+    /* other link failures are E0611, never an ICE */
+    {
+        static const char *const others[] = {APPLE_NOLIB, APPLE_DUP, GNU_NOLIB, GNU_DUP, "ld: something else\n"};
+        size_t k;
+        for (k = 0; k < sizeof others / sizeof others[0]; k++) {
+            new_compiler(&c);
+            CHECK(ts, cc_report_link_failure(&c, others[k], ex, 3));
+            CHECK(ts, count_code(&c, DIAG_E0611) == 1 && count_code(&c, DIAG_E0699) == 0 &&
+                          count_code(&c, DIAG_E0610) == 0);
+            compiler_free(&c);
+        }
+    }
+    /* a missing @link library is reported at the extern that names it */
+    {
+        static const char *const nolib[] = {APPLE_NOLIB, GNU_NOLIB};
+        StrId *libs = NULL;
+        CcExternSym ext;
+        size_t k;
+        memset(&ext, 0, sizeof ext);
+        ext.name = "frob";
+        ext.span = span_make(1, 30, 34);
+        for (k = 0; k < 2; k++) {
+            new_compiler(&c);
+            libs = NULL;
+            vec_push(&c.arena, libs, "nosuchlib");
+            ext.libs = (const char *const *)libs;
+            CHECK(ts, cc_report_link_failure(&c, nolib[k], &ext, 1));
+            CHECK(ts, count_code(&c, DIAG_E0611) == 1 && vec_len(c.diag.diags) == 1 &&
+                          c.diag.diags[0]->span.lo == 30 && strstr(c.diag.diags[0]->msg, "-lnosuchlib"));
+            compiler_free(&c);
+        }
+    }
+    /* the libm help */
+    {
+        CcExternSym sq;
+        StrBuf sb;
+        memset(&sq, 0, sizeof sq);
+        sq.name = "sqrt";
+        sq.span = span_make(1, 0, 4);
+        sq.libs = NULL;
+        new_compiler(&c);
+        CHECK(ts, cc_report_link_failure(&c, "u.c:(.text+0xc): undefined reference to `sqrt'\n", &sq, 1));
+        strbuf_init(&sb, &c.arena);
+        CHECK(ts, count_code(&c, DIAG_E0610) == 1);
+        CHECK(ts, vec_len(c.diag.diags) == 1 && vec_len(c.diag.diags[0]->notes) >= 1);
+        {
+            size_t i;
+            bool lm = false;
+            for (i = 0; vec_len(c.diag.diags) && i < vec_len(c.diag.diags[0]->notes); i++)
+                if (strstr(c.diag.diags[0]->notes[i].msg, "-lm")) lm = true;
+            CHECK(ts, lm);
+        }
+        compiler_free(&c);
+    }
+    (void)mlib;
+}
+
+static void test_m6_link_plan(TestState *ts) {
+    Compiler c;
+    CcInfo cc;
+    LinkPlan plan;
+    const char **argv;
+    StrBuf sb;
+    size_t i;
+    new_compiler(&c);
+    memset(&cc, 0, sizeof cc);
+    cc.path = "/usr/bin/cc";
+    cc.family = CC_CLANG;
+    CHECK_STR(ts, cc_builtin_redecl_flag(&cc), "-Wno-incompatible-library-redeclaration");
+    cc.family = CC_GCC;
+    CHECK_STR(ts, cc_builtin_redecl_flag(&cc), "-Wno-builtin-declaration-mismatch");
+    cc.family = CC_UNKNOWN;
+    CHECK(ts, cc_builtin_redecl_flag(&cc) == NULL);
+    cc.family = CC_CLANG;
+    memset(&plan, 0, sizeof plan);
+    vec_push(&c.arena, plan.inputs, "prog.o");
+    vec_push(&c.arena, plan.inputs, "-weird.o");
+    vec_push(&c.arena, plan.lib_dirs, "/opt/lib");
+    vec_push(&c.arena, plan.libs, "m");
+    vec_push(&c.arena, plan.libs, "z");
+    plan.runtime = "/cache/rt-1/libarnold_rt.a";
+    plan.need_libm = true;
+    argv = cc_link_plan_argv(&c, &cc, &plan, "out");
+    strbuf_init(&sb, &c.arena);
+    for (i = 0; argv[i]; i++) strbuf_printf(&sb, "%s%s", i ? " " : "", argv[i]);
+    /* objects, then -L, then -l in order, then the archive, then -lm */
+    CHECK_STR(ts, strbuf_cstr(&sb), "/usr/bin/cc ./prog.o ./-weird.o -L/opt/lib -lm -lz /cache/rt-1/libarnold_rt.a -lm -o ./out");
+    compiler_free(&c);
+}
+
+/* -c objects without the driver: hand-written "generated" C with an
+ * exported function, compiled with cc_compile_object, archived runtime,
+ * and a C host linking two such objects (static names do not clash). */
+/* ---- M6 driver review findings (-g, output identity, flag x mode rules,
+ * header-only libraries, the runtime key's environment, --cc / CC paths) */
+static void test_m6_driver_rules(TestState *ts, const char *dir) {
+    const char *bin = getenv("ARNOLDC");
+    Compiler c;
+    Arena *a;
+    ProcResult r;
+    const char *wd;
+    if (!bin || !*bin) return;
+    new_compiler(&c);
+    a = &c.arena;
+    wd = path_join(a, dir, "m6drv");
+    CHECK(ts, path_mkdir_p(a, wd, false));
+    CHECK(ts, write_text(path_join(a, wd, "hello.arnoldc"), HELLO_SRC));
+    CHECK(ts, write_text(path_join(a, wd, "lib.arnoldc"),
+                         "@export(\"lib_twice\")\nLISTEN TO ME VERY CAREFULLY twice(x: i32) GIVE THESE PEOPLE AIR i32\n"
+                         "    I'LL BE BACK x * 2\nHASTA LA VISTA, BABY\n"));
+#define W(fmt, ...) sh(&c, arena_printf(a, "cd '%s' && " fmt, wd, __VA_ARGS__))
+
+    /* (1) -g: debug info that a debugger can use, independent of the temp
+     * dir. Two builds of one program to one name are identical (macOS: the
+     * debug map is relative to the temp dir with timestamp 0, and the DWARF
+     * is in OUT.dSYM; elsewhere the DWARF is in the executable). */
+    r = W("'%s' --plain -g hello.arnoldc -o gdet && cp gdet gdet.1 && '%s' --plain -g hello.arnoldc -o gdet && cmp gdet gdet.1 "
+          "&& ./gdet", bin, bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && !strstr(r.err, "W0628"));
+    CHECK_STR(ts, r.out, "hello world\n");
+    r = W("'%s' --plain -g -c lib.arnoldc -o gd.o && cp gd.o gd1.o && '%s' --plain -g -c lib.arnoldc -o gd.o && cmp gd.o gd1.o "
+          "&& grep -q lib.arnoldc gd.o && grep -q arnoldc-tmp gd.o", bin, bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+#if defined(__APPLE__)
+    CHECK(ts, path_is_dir(path_join(a, wd, "gdet.dSYM")));
+    r = W("grep -q hello.arnoldc gdet.dSYM/Contents/Resources/DWARF/gdet && cp gdet.dSYM/Contents/Resources/DWARF/gdet d1 && "
+          "rm -rf gdet.dSYM && '%s' --plain -g hello.arnoldc -o gdet && cmp gdet.dSYM/Contents/Resources/DWARF/gdet d1", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    /* dsymutil failing is a warning (W0628), the executable stays; under
+     * -Werror nothing is left behind */
+    CHECK(ts, path_mkdir_p(a, path_join(a, wd, "fakedsym"), false));
+    CHECK(ts, write_text(path_join(a, wd, "fakedsym/cc"), "#!/bin/sh\nexec cc \"$@\"\n"));
+    CHECK(ts, write_text(path_join(a, wd, "fakedsym/dsymutil"), "#!/bin/sh\necho 'error: no dsym today' >&2\nexit 1\n"));
+    r = W("chmod +x fakedsym/cc fakedsym/dsymutil && '%s' --plain -g --cc=fakedsym/cc hello.arnoldc -o nodsym && ./nodsym", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && strstr(r.err, "warning[W0628]") && strstr(r.err, "no dsym today"));
+    /* the help says what is wrong: a dsymutil that fails is not missing */
+    CHECK(ts, r.err && strstr(r.err, "dsymutil was found but failed") && !strstr(r.err, "xcode-select"));
+    CHECK_STR(ts, r.out, "hello world\n");
+    /* no dsymutil at all (none next to cc, none in PATH): install the tools */
+    CHECK(ts, path_mkdir_p(a, path_join(a, wd, "nodsymdir"), false));
+    CHECK(ts, write_text(path_join(a, wd, "nodsymdir/cc"), "#!/bin/sh\nexec /usr/bin/cc \"$@\"\n"));
+    r = W("chmod +x nodsymdir/cc && env PATH=/nonexistent-arnoldc AR=/usr/bin/ar '%s' --plain -g --cc=nodsymdir/cc "
+          "hello.arnoldc -o nodsym3 && ./nodsym3", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && strstr(r.err, "warning[W0628]") && strstr(r.err, "xcode-select") &&
+                  !strstr(r.err, "found but failed"));
+    r = W("'%s' --plain -Werror -g --cc=fakedsym/cc hello.arnoldc -o nodsym2", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[W0628]"));
+    CHECK(ts, !path_exists(path_join(a, wd, "nodsym2")));
+    /* the .dSYM is an output too */
+    r = W("'%s' --plain -g hello.arnoldc -o hx --emit-header=hx.dSYM", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "debug symbols"));
+#endif
+
+    /* (3) two outputs of one run never name the same file (E0637), by
+     * identity: textually, through `..` of an existing directory, through a
+     * symlink, and whether or not the file exists yet */
+    {
+        static const char *const clashes[] = {
+            "-c hello.arnoldc -o same.o --emit-header=same.o",
+            "hello.arnoldc -o p --keep-c --emit-header=p.c",
+            "--emit=c hello.arnoldc -o q.h --emit-header=q.h",
+            "--emit=c hello.arnoldc -o q.h --emit-header=sub/../q.h",
+            "--emit=c hello.arnoldc -o q.h --emit-header=./nosuchdir/../q.h",
+            "-c hello.arnoldc -o zz.h --emit-header=link.h",
+            "-c hello.arnoldc -o exists.o --emit-header=exists-link.h",
+            "-c --keep-c hello.arnoldc -o k.o --emit-header=k.o.c",
+        };
+        size_t k;
+        CHECK(ts, path_mkdir_p(a, path_join(a, wd, "sub"), false));
+        r = W("ln -sf zz.h link.h && : > exists.o && ln -sf exists.o exists-link.h%s", "");
+        CHECK(ts, r.exited && r.exit_code == 0);
+        for (k = 0; k < sizeof clashes / sizeof clashes[0]; k++) {
+            r = W("'%s' --plain %s", bin, clashes[k]);
+            if (!(r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "same file")))
+                fprintf(stderr, "no clash reported for `%s`:\n%s", clashes[k], r.err ? r.err : "");
+            CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "same file"));
+        }
+        CHECK(ts, !path_exists(path_join(a, wd, "same.o")) && !path_exists(path_join(a, wd, "zz.h")));
+        CHECK_STR(ts, read_text(a, path_join(a, wd, "exists.o")), "");
+#if defined(__APPLE__)
+        /* names that differ only in case are one file on a case-insensitive
+         * volume (APFS by default), also before either exists */
+        r = W("rm -f CaseProbe caseprobe && : > CaseProbe && test -e caseprobe && rm -f CaseProbe%s", "");
+        if (r.exited && r.exit_code == 0) {
+            static const char *const case_clashes[] = {
+                "-c lib.arnoldc -o out.o --emit-header=OUT.O",
+                "-c lib.arnoldc -o LIB.H --emit-header=lib.h",
+                "-g hello.arnoldc -o h3 --keep-c --emit-header=H3.C",
+                "-g hello.arnoldc -o h4 --emit-header=H4.dsym",
+                "-c lib.arnoldc -o cs.o --emit-header=SUB/../CS.O",
+            };
+            for (k = 0; k < sizeof case_clashes / sizeof case_clashes[0]; k++) {
+                r = W("rm -f out.o OUT.O lib.h h3 h3.c h4 cs.o && '%s' --plain %s", bin, case_clashes[k]);
+                if (!(r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "same file")))
+                    fprintf(stderr, "no case clash reported for `%s`:\n%s", case_clashes[k], r.err ? r.err : "");
+                CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "same file"));
+            }
+            CHECK(ts, !path_exists(path_join(a, wd, "out.o")) && !path_exists(path_join(a, wd, "lib.h")));
+            /* names that differ in more than case are still distinct */
+            r = W("'%s' --plain -c lib.arnoldc -o out1.o --emit-header=OUT2.H && test -s out1.o && test -s OUT2.H", bin);
+            CHECK(ts, r.exited && r.exit_code == 0);
+        }
+#endif
+        /* --emit-header=- is an error (headers are files), unlike -o - */
+        r = W("'%s' --plain -c hello.arnoldc --emit-header=-", bin);
+        CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, "--emit-header=-"));
+        CHECK(ts, !path_exists(path_join(a, wd, "-")));
+        /* distinct outputs are fine */
+        r = W("'%s' --plain -c hello.arnoldc -o d.o --emit-header=d.h --keep-c && test -s d.o && test -s d.h && test -s d.o.c", bin);
+        CHECK(ts, r.exited && r.exit_code == 0);
+    }
+
+    /* (4) --emit-header alone on a library (no IT'S SHOWTIME): no W0504,
+     * so -Werror writes the header */
+    r = W("rm -f lib.h && '%s' --plain -Werror lib.arnoldc --emit-header=lib.h && test -s lib.h", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
+    CHECK(ts, !path_exists(path_join(a, wd, "lib")));
+    r = W("'%s' --plain -Werror check -c lib.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
+    /* an executable is still a program: W0504 */
+    r = W("'%s' --plain -Werror lib.arnoldc -o libexe --emit-header=lib2.h", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "W0504"));
+    /* --emit-header with -o: the executable and the header */
+    r = W("rm -f both both.h && '%s' --plain hello.arnoldc -o both --emit-header=both.h && test -s both.h && ./both", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, "hello world\n");
+
+    /* (5) the flag x mode rules (main.c FLAG_RULES): a flag that does not
+     * apply is E0637 naming it, never ignored */
+    {
+        static const struct { const char *args, *flag; } bad[] = {
+            {"check lib.arnoldc --emit-header=h.h", "`--emit-header` does not apply to `check`"},
+            {"check hello.arnoldc -o x", "`-o` does not apply to `check`"},
+            {"check hello.arnoldc --keep-c", "`--keep-c` does not apply to `check`"},
+            {"check hello.arnoldc -lm", "`-l` does not apply to `check`"},
+            {"lib.arnoldc --emit-header=x.h --keep-c", "`--keep-c` does not apply to `--emit-header` alone"},
+            {"lib.arnoldc --emit-header=x.h -L.", "`-L` does not apply to `--emit-header` alone"},
+            {"declaim hello.arnoldc -c", "`-c` does not apply to `declaim`"},
+            {"declaim hello.arnoldc --emit-header=d.h", "`--emit-header` does not apply to `declaim`"},
+            {"declaim hello.arnoldc -lfoo", "`-l` does not apply to `declaim`"},
+            {"declaim hello.arnoldc -o x", "`-o` does not apply to `declaim`"},
+            {"declaim hello.arnoldc -O2", "`-O2` does not apply to `declaim`"},
+            {"-c hello.arnoldc -lm", "`-l` does not apply to `-c`"},
+            {"-c hello.arnoldc -L.", "`-L` does not apply to `-c`"},
+            {"--emit=c hello.arnoldc --keep-c", "`--keep-c` does not apply to `--emit=c`"},
+            {"--emit=c hello.arnoldc -lm", "`-l` does not apply to `--emit=c`"},
+            {"--emit=ast hello.arnoldc -c", "`-c` does not apply to `--emit=ast`"},
+            {"--emit-header=h.h --emit=lir hello.arnoldc", "`--emit-header` does not apply to `--emit=lir`"},
+            {"run hello.arnoldc --emit=c", "`--emit=c` does not apply to `run`"},
+            {"run hello.arnoldc --emit-header=r.h", "`--emit-header` does not apply to `run`"},
+            {"run -c hello.arnoldc", "`-c` does not apply to `run`"},
+            {"check hello.arnoldc --emit=lir", "`--emit=lir` does not apply to `check`"},
+            {"--print-runtime hello.arnoldc", "an input file (`hello.arnoldc`) does not apply to `--print-runtime`"},
+            {"--print-runtime -o x", "`-o` does not apply to `--print-runtime`"},
+            {"--print-runtime -I inc", "`-I` does not apply to `--print-runtime`"},
+            {"--list-keywords -O2", "`-O2` does not apply to `--list-keywords`"},
+            {"--list-keywords hello.arnoldc", "does not apply to `--list-keywords`"},
+            /* one command per run: --print-runtime / --list-keywords too */
+            {"run --print-runtime", "`--print-runtime` cannot be combined with `run`"},
+            {"declaim --print-runtime", "`--print-runtime` cannot be combined with `declaim`"},
+            {"check --list-keywords", "`--list-keywords` cannot be combined with `check`"},
+            {"-run --list-keywords", "`--list-keywords` cannot be combined with `-run`"},
+            {"--print-runtime --list-keywords", "`--list-keywords` cannot be combined with `--print-runtime`"},
+            {"--print-runtime run hello.arnoldc", "`run` cannot be combined with `--print-runtime`"},
+            {"run -run hello.arnoldc", "`-run` cannot be combined with `run`"},
+            /* --emit=exe (the default kind) is ruled too, and --emit kinds do not mix */
+            {"check hello.arnoldc --emit=exe", "`--emit=exe` does not apply to `check`"},
+            {"declaim hello.arnoldc --emit=exe", "`--emit=exe` does not apply to `declaim`"},
+            {"--print-runtime --emit=exe", "`--emit=exe` does not apply to `--print-runtime`"},
+            {"-c hello.arnoldc --emit=exe", "`--emit=exe` does not apply to `-c`"},
+            {"--emit=c --emit=exe hello.arnoldc -o z", "`--emit=exe` cannot be combined with `--emit=c`"},
+        };
+        size_t k;
+        for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+            r = W("'%s' --plain %s", bin, bad[k].args);
+            if (!(r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, bad[k].flag)))
+                fprintf(stderr, "flag rule `%s`: want `%s`, got:\n%s", bad[k].args, bad[k].flag, r.err ? r.err : "");
+            CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0637]") && strstr(r.err, bad[k].flag));
+            CHECK(ts, r.out && r.out[0] == '\0');
+        }
+        CHECK(ts, !path_exists(path_join(a, wd, "h.h")) && !path_exists(path_join(a, wd, "r.h")));
+    }
+    /* ... and the combinations that apply */
+    r = W("'%s' --plain -c --main --emit=c hello.arnoldc -o m.c && grep -q 'int main' m.c", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    r = W("'%s' --plain -O2 -g --print-runtime", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && strstr(r.out, "libarnold_rt.a"));
+    r = W("'%s' --plain --std=t1 --emit=tokens -O2 --checked -D X hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    r = W("'%s' --plain --std=t1 --error-limit=3 -Wall check hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    r = W("'%s' --plain --help -o x -lm", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && strstr(r.out, "usage:"));
+    r = W("'%s' --plain run --help --main", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && strstr(r.out, "usage:"));
+    r = W("'%s' --plain --print-runtime --print-runtime", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && strstr(r.out, "libarnold_rt.a"));
+    r = W("'%s' --plain --emit=c --emit=c hello.arnoldc -o twice.c && test -s twice.c", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    /* --emit=exe asks for the executable: with --emit-header it is not
+     * header-only */
+    r = W("rm -f hello hello_ex.h && '%s' --plain --emit=exe hello.arnoldc --emit-header=hello_ex.h && ./hello && "
+          "test -s hello_ex.h", bin);
+    CHECK(ts, r.exited && r.exit_code == 0);
+    CHECK_STR(ts, r.out, "hello world\n");
+
+    /* (6) the runtime's key includes the environment cc reads */
+    {
+        const char *base, *dt, *sdk;
+        r = W("env -u MACOSX_DEPLOYMENT_TARGET -u SDKROOT -u CPATH '%s' --print-runtime", bin);
+        base = r.out ? arena_strdup(a, r.out) : "";
+        r = W("env -u SDKROOT -u CPATH MACOSX_DEPLOYMENT_TARGET=11.0 '%s' --print-runtime", bin);
+        CHECK(ts, r.exited && r.exit_code == 0);
+        dt = r.out ? arena_strdup(a, r.out) : "";
+        r = W("env -u MACOSX_DEPLOYMENT_TARGET -u SDKROOT CPATH=/nonexistent-arnoldc '%s' --print-runtime", bin);
+        CHECK(ts, r.exited && r.exit_code == 0);
+        sdk = r.out ? arena_strdup(a, r.out) : "";
+        CHECK(ts, *base && *dt && *sdk && strcmp(base, dt) != 0 && strcmp(base, sdk) != 0 && strcmp(dt, sdk) != 0);
+#if defined(__APPLE__)
+        /* and a program linked under it is warning-free (minos matches) */
+        r = W("MACOSX_DEPLOYMENT_TARGET=11.0 '%s' --plain hello.arnoldc -o dt11 && ./dt11 && "
+              "vtool -show-build dt11 2>/dev/null | grep -q 'minos 11.0'", bin);
+        CHECK(ts, r.exited && r.exit_code == 0);
+#endif
+    }
+
+    /* (7) --cc / CC paths are run as given: a ccache-style dispatcher that
+     * looks at argv[0] works through a symlink; a CC path that does not work
+     * is E0633, never silently replaced by another compiler */
+    CHECK(ts, path_mkdir_p(a, path_join(a, wd, "ccache bin"), false));
+    CHECK(ts, write_text(path_join(a, wd, "ccache bin/dispatch"),
+                         "#!/bin/sh\ncase ${0##*/} in\n  mycc) exec cc \"$@\" ;;\n  *) echo \"dispatch: unknown tool $0\" >&2; exit 3 ;;\n"
+                         "esac\n"));
+    r = W("chmod +x 'ccache bin/dispatch' && ln -sf dispatch 'ccache bin/mycc' && "
+          "'%s' --plain --cc='ccache bin/mycc' hello.arnoldc -o viadisp && ./viadisp", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
+    CHECK_STR(ts, r.out, "hello world\n");
+    r = W("CC=\"$PWD/ccache bin/mycc\" '%s' --plain hello.arnoldc -o viadisp2 && ./viadisp2", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.err && r.err[0] == '\0');
+    CHECK_STR(ts, r.out, "hello world\n");
+    r = W("CC=\"$PWD/ccache bin/dispatch\" '%s' --plain hello.arnoldc -o nocc", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0633]") && strstr(r.err, "CC environment"));
+    CHECK(ts, !path_exists(path_join(a, wd, "nocc")));
+    r = W("CC=/nonexistent/arnoldc-cc '%s' --plain hello.arnoldc -o nocc", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0633]") && strstr(r.err, "/nonexistent/arnoldc-cc"));
+    r = W("CC=arnoldc-no-such-cc-name '%s' --plain hello.arnoldc -o bare && ./bare", bin); /* a bare name falls back */
+    CHECK(ts, r.exited && r.exit_code == 0);
+#undef W
+    compiler_free(&c);
+}
+
+static void test_m6_objects(TestState *ts, const char *dir) {
+    Compiler c;
+    CcInfo cc;
+    const EmbeddedFile *api = embedded_find("runtime/arnold_rt_api.h");
+    const char *rt, *tmp;
+    StrBuf a, b;
+    ProcResult r;
+    new_compiler(&c);
+    if (!cc_probe(&c, &cc) || !api) {
+        CHECK(ts, !"cc / api");
+        compiler_free(&c);
+        return;
+    }
+    tmp = driver_temp_dir(&c);
+    rt = rtcache_runtime_archive(&c, &cc, tmp);
+    CHECK(ts, rt && strstr(rt, "/libarnold_rt.a"));
+    CHECK(ts, rt && rtcache_runtime_archive(&c, &cc, tmp) && strcmp(rtcache_runtime_archive(&c, &cc, tmp), rt) == 0);
+    strbuf_init(&a, &c.arena);
+    strbuf_init(&b, &c.arena);
+    strbuf_append(&a, api->data, api->len);
+    strbuf_append(&b, api->data, api->len);
+    /* the same static names in both objects, distinct exports */
+    strbuf_puts(&a, "static AR_UNUSED int32_t a_3obj__1f(void) { return 40; }\n"
+                    "AR_EXPORT int32_t one(void);\nAR_EXPORT int32_t one(void) { ar_print_str(\"one \", 4); return a_3obj__1f(); }\n");
+    strbuf_puts(&b, "static AR_UNUSED int32_t a_3obj__1f(void) { return 2; }\n"
+                    "AR_EXPORT int32_t two(void);\nAR_EXPORT int32_t two(void) { ar_print_str(\"two\", 3); ar_print_newline(); return a_3obj__1f(); }\n");
+    CHECK(ts, write_text(path_join(&c.arena, dir, "m6a.c"), strbuf_cstr(&a)));
+    CHECK(ts, write_text(path_join(&c.arena, dir, "m6b.c"), strbuf_cstr(&b)));
+    CHECK(ts, write_text(path_join(&c.arena, dir, "m6host.c"),
+                         "#include <stdio.h>\n#include <stdint.h>\nint32_t one(void);\nint32_t two(void);\n"
+                         "int main(void) { int v = one() + two(); fflush(stdout); printf(\"%d\\n\", v); return 0; }\n"));
+    CHECK(ts, cc_compile_object(&c, &cc, path_join(&c.arena, dir, "m6a.c"), path_join(&c.arena, dir, "m6a.o")));
+    CHECK(ts, cc_compile_object(&c, &cc, path_join(&c.arena, dir, "m6b.c"), path_join(&c.arena, dir, "m6b.o")));
+    if (rt) {
+        const char *cmd = arena_printf(&c.arena, "cd '%s' && '%s' m6host.c m6a.o m6b.o -L'%s' -larnold_rt -lm -o m6host && ./m6host",
+                                       dir, cc.path, path_dirname(&c.arena, rt));
+        r = sh(&c, cmd);
+        CHECK(ts, r.exited && r.exit_code == 0);
+        CHECK_STR(ts, r.out, "one two\n42\n");
+    }
+    /* a rejected object is the internal-error path (E0699) */
+    CHECK(ts, write_text(path_join(&c.arena, dir, "m6bad.c"), "this is not C\n"));
+    CHECK(ts, !cc_compile_object(&c, &cc, path_join(&c.arena, dir, "m6bad.c"), path_join(&c.arena, dir, "m6bad.o")));
+    CHECK(ts, has_diag(&c, DIAG_E0699));
+    compiler_free(&c);
+}
+
 int main(void) {
     TestState ts = {0, 0};
     const char *tmpdir = getenv("TMPDIR");
@@ -1236,6 +1847,10 @@ int main(void) {
     test_ice(&ts, dir);
     test_driver_run(&ts, dir);
     test_cli(&ts, dir);
+    test_m6_link_errors(&ts);
+    test_m6_link_plan(&ts);
+    test_m6_objects(&ts, dir);
+    test_m6_driver_rules(&ts, dir);
 
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (ts.failures == 0 && system(cmd) != 0) fprintf(stderr, "warning: could not remove %s\n", dir);

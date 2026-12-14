@@ -1,0 +1,18 @@
+// A deliberately mistyped extern (strlen returns size_t, declared here as
+// i32) is the user's claim (§4.10): the build passes the compiler's
+// builtin-redeclaration flag (clang -Wno-incompatible-library-redeclaration,
+// gcc -Wno-builtin-declaration-mismatch), succeeds - also under the
+// runner's -Werror hygiene build - and is never reported as an internal
+// compiler error. (The low 32 bits of a small size_t are the length on
+// both arm64 and x86-64.)
+I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR i32
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const u8, ...) GIVE THESE PEOPLE AIR i64
+
+IT'S SHOWTIME
+TALK TO THE HAND strlen("judgment day")
+DO IT NOW printf("%s\n", "still works")
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 12
+// still works
+// EXPECT-STDOUT-END

@@ -1,0 +1,23 @@
+// @va_arg(T) of a type no caller can pass through `...` (decision (g)):
+// str, a slice, an array or a record by value is E0617 with the help to
+// read a pointer instead; a pointer to a record is fine.
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY f(n: c_int, ...)
+    HEY CHRISTMAS TREE s: str YOU SET US UP @va_arg(str)
+    HEY CHRISTMAS TREE sl: []i32 YOU SET US UP @va_arg([]i32)
+    HEY CHRISTMAS TREE arr: [2]i32 YOU SET US UP @va_arg([2]i32)
+    HEY CHRISTMAS TREE p: Point YOU SET US UP @va_arg(Point)
+    HEY CHRISTMAS TREE pp: *Point YOU SET US UP @va_arg(*Point)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(0)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0617 @9
+// EXPECT-ERROR E0617 @10
+// EXPECT-ERROR E0617 @11
+// EXPECT-ERROR E0617 @12
+// FLAGS: --error-limit=0

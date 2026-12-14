@@ -1,0 +1,28 @@
+// NOT-A-TEST: a module of examples/modules/main.arnoldc
+// The target list. It imports report (which imports it back) to bump the
+// hunted counter as targets are added.
+COME WITH ME IF YOU WANT TO LIVE "report"
+
+ICE TO SEE YOU MAX: usize YOU SET US UP 4
+
+CRUSH YOUR ENEMIES Status: u8
+    HUNTED
+    SPARED
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE id: i32
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE status: Status
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE _next_id: i32 YOU SET US UP 1
+
+LISTEN TO ME VERY CAREFULLY add(list: []Target, n: usize, name: str, status: Status) GIVE THESE PEOPLE AIR usize
+    GET TO THE CHOPPER list[n] HERE IS MY INVITATION Target{_next_id, name, status}
+    IT'S TURBO TIME _next_id
+    BECAUSE I'M GOING TO SAY PLEASE status == Status.HUNTED
+        DO IT NOW report.count_hunted()
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK n + 1
+HASTA LA VISTA, BABY

@@ -1,0 +1,27 @@
+// @link("lib") applies only to an extern (function or variable) and takes
+// one non-empty string: E0624 otherwise. Several @link lines may stack.
+@link("m")
+LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+@link("")
+I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link
+I'M A FRIEND OF SARAH CONNOR cos(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sin(x: f64) GIVE THESE PEOPLE AIR f64
+
+@link("m")
+HEY CHRISTMAS TREE g: i32
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0624 @3
+// EXPECT-ERROR E0624 @8
+// EXPECT-ERROR E0624 @11
+// EXPECT-ERROR E0624 @18
+// FLAGS: --error-limit=0

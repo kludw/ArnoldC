@@ -42,6 +42,7 @@
  */
 #include <string.h>
 
+#include "emit/mangle.h"
 #include "front/lexer.h"
 #include "front/parse.h"
 #include "sema/sema_internal.h"
@@ -49,7 +50,7 @@
 
 Symbol *sema_lookup_func(const Sema *s, StrId name) {
     if (!name) return NULL;
-    return (Symbol *)map_get(&s->funcs, name);
+    return (Symbol *)map_get(s->funcs, name);
 }
 
 void sema_warn_shadows_func(Sema *s, const Ident *name, const char *what) {
@@ -91,6 +92,7 @@ static void collect_func(Sema *s, Decl *d, uint32_t index) {
     sym->owner = d;
     f->sym = sym;
     if (!f->name.name) return; /* only after a parse error */
+    (void)sema_report_qualifier_clash(s, &f->name, "a function"); /* M6 */
     prev = sema_lookup_func(s, f->name.name);
     if (prev) {
         Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0203, f->name.span, "DUPLICATE METHOD: %s", f->name.name);
@@ -99,7 +101,7 @@ static void collect_func(Sema *s, Decl *d, uint32_t index) {
         diag_help(&s->c->diag, dg, "methods cannot be overloaded; rename one of them");
         return;
     }
-    map_put(&s->funcs, f->name.name, sym);
+    map_put(s->funcs, f->name.name, sym);
 }
 
 /* No IT'S SHOWTIME. 1.x compiled every method named `main` with the JVM
@@ -113,6 +115,7 @@ static void resolve_entry(Sema *s) {
     AstModule *m = s->m;
     Symbol *fn = sema_lookup_func(s, intern_cstr(&s->c->strs, "main"));
     Diagnostic *dg;
+    if (fn && (!fn->owner || fn->owner->kind != DECL_FUNC)) fn = NULL; /* M6: an extern named main is E0623 */
     if (fn && !fn->owner->func.returns_value) {
         m->legacy_entry = fn->owner;
         dg = diag_report(&s->c->diag, DIAG_W0505, fn->decl_span,
@@ -147,7 +150,7 @@ static void resolve_entry(Sema *s) {
 static void check_main_clash(Sema *s) {
     Symbol *fn = sema_lookup_func(s, intern_cstr(&s->c->strs, "main"));
     Diagnostic *dg;
-    if (!s->d.t1 || !s->m->main || !fn) return;
+    if (!s->d.t1 || !s->m->main || !fn || !fn->owner || fn->owner->kind != DECL_FUNC) return;
     dg = diag_report(&s->c->diag, DIAG_E0203, fn->decl_span, "DUPLICATE METHOD: main");
     diag_primary_label(&s->c->diag, dg, "a method named `main`");
     diag_note(&s->c->diag, dg, s->m->main->func.open_span,
@@ -243,6 +246,23 @@ void sema_build_sig(Sema *s, Decl *d) {
     } else {
         sig->legacy = f->header != FUNC_HEADER_COMPACT && !typed && !f->ret_type;
     }
+    /* M6: a variadic definition; its last fixed parameter must keep its
+     * type under default promotion (C11 7.16.1.4: va_start's parameter) */
+    sig->variadic = d->kind == DECL_FUNC && f->variadic && n > 0;
+    if (sig->variadic && !type_is_poison(ps[n - 1])) {
+        const Type *pr = NULL, *lt = type_unqual(ps[n - 1]);
+        if (!sema_promotion_stable(s, lt, &pr) && pr) {
+            Param *lp = &f->params[n - 1];
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0616, lp->type ? lp->type->span : lp->name.span,
+                                         "the last parameter before `...` cannot be `%s`", type_name(lt));
+            diag_primary_label(&s->c->diag, dg, "default argument promotion turns a `%s` into `%s`", type_name(lt),
+                               type_name(pr));
+            diag_note(&s->c->diag, dg, f->ellipsis_span,
+                      "C's va_start needs the last named parameter of a variadic function to keep its type");
+            diag_help(&s->c->diag, dg, "declare it `%s: %s` and cast inside the function",
+                      lp->name.name ? lp->name.name : "x", type_name(pr));
+        }
+    }
     /* M5: the type of this function's values (main is never one) */
     if (d->kind == DECL_FUNC && !type_is_poison(sig->ret)) {
         bool ok = true;
@@ -251,7 +271,7 @@ void sema_build_sig(Sema *s, Decl *d) {
             ps[i] = type_unqual(sig->params[i]);
             if (!ps[i] || type_is_poison(ps[i])) ok = false;
         }
-        sig->fn_type = ok ? type_fn(s->c, ps, (uint32_t)n, sig->ret) : NULL;
+        sig->fn_type = ok ? type_fn_v(s->c, ps, (uint32_t)n, sig->ret, sig->variadic) : NULL;
     }
     f->sig = sig;
     if (f->sym) f->sym->sig = sig;
@@ -260,9 +280,20 @@ void sema_build_sig(Sema *s, Decl *d) {
 void sema_build_sigs(Sema *s) {
     size_t i;
     Scope *saved = s->scope;
-    s->scope = s->module_scope; /* array sizes in parameter types see the constants */
     s->fn = NULL;
-    for (i = 0; i < vec_len(s->m->decls); i++) sema_build_sig(s, s->m->decls[i]);
+    for (i = 0; i < vec_len(s->p->funcs); i++) {
+        Decl *d = s->p->funcs[i];
+        sema_set_module(s, sema_decl_module(s, d));
+        s->scope = s->module_scope; /* array sizes in parameter types see the constants */
+        sema_build_sig(s, d);
+    }
+    for (i = 0; i < vec_len(s->p->externs); i++) { /* M6 (1e) */
+        Decl *d = s->p->externs[i];
+        sema_set_module(s, sema_decl_module(s, d));
+        s->scope = s->module_scope;
+        sema_build_extern(s, d);
+    }
+    sema_set_module(s, s->p->root);
     s->scope = saved;
 }
 
@@ -322,20 +353,22 @@ static Ident type_decl_name(const Decl *d) {
  * (`Byte: u8`, `B2: Byte`), or NULL (another kind of type, a cycle, an
  * unknown name; *cycle: an alias cycle, E0314 elsewhere). Bounded by the
  * number of type declarations (iterative). */
-static const Type *builtin_through_aliases(Sema *s, StrId nm, bool *cycle) {
+static const Type *builtin_through_aliases(Sema *s, const TypeExpr *te, bool *cycle) {
     size_t steps;
+    const AstModule *m = s->m;
     *cycle = false;
-    for (steps = 0; nm && steps <= vec_len(s->m->types); steps++) {
-        const Type *t = type_lookup(s->tt, nm);
+    for (steps = 0; te && steps <= vec_len(s->p->types); steps++) {
+        const Type *t = te->qualifier.name ? NULL : type_lookup(s->tt, te->name.name);
         Symbol *sym;
         const Decl *d;
         if (t) return t;
-        sym = sema_lookup_type(s, nm);
-        d = sym && sym->index < vec_len(s->m->types) ? s->m->types[sym->index] : NULL;
+        sym = sema_type_name_sym(s, m, te); /* M6: through modules */
+        d = sema_type_decl(s, sym);
         if (!d || d->kind != DECL_TYPEDEF || !d->typedef_.target || d->typedef_.target->kind != TYPEX_NAME) return NULL;
-        nm = d->typedef_.target->name.name;
+        m = sema_decl_module(s, d);
+        te = d->typedef_.target;
     }
-    *cycle = nm != NULL;
+    *cycle = te != NULL;
     return NULL;
 }
 
@@ -348,7 +381,7 @@ static const Type *enum_base(Sema *s, EnumDecl *ed) {
     Diagnostic *dg;
     bool cycle = false;
     if (!b) return s->t_int;
-    t = b->kind == TYPEX_NAME && b->name.name ? builtin_through_aliases(s, b->name.name, &cycle) : NULL;
+    t = b->kind == TYPEX_NAME && b->name.name ? builtin_through_aliases(s, b, &cycle) : NULL;
     if (cycle) return s->t_int; /* the alias cycle is E0314: one error */
     if (t && type_is_integer(t)) {
         b->type = t;
@@ -356,7 +389,7 @@ static const Type *enum_base(Sema *s, EnumDecl *ed) {
     }
     dg = diag_report(&s->c->diag, DIAG_E0317, b->span, "the base type of enum `%s` must be an integer type, not `%s`",
                      ed->name.name ? ed->name.name : "?", sema_span_text(s, b->span));
-    if (t && b->kind == TYPEX_NAME && !type_lookup(s->tt, b->name.name))
+    if (t && b->kind == TYPEX_NAME && (b->qualifier.name || !type_lookup(s->tt, b->name.name)))
         diag_primary_label(&s->c->diag, dg, "`%s` is `%s`, not an integer type", sema_span_text(s, b->span),
                            type_name(t));
     else
@@ -371,26 +404,28 @@ static void collect_types(Sema *s) {
     AstModule *m = s->m;
     size_t j, k = vec_len(m->types);
     StrId fn_word = intern_cstr(&s->c->strs, "fn");
-    s->tshape = k ? ARENA_NEW_ARRAY(&s->c->arena, const Type *, k) : NULL;
+    uint32_t base = s->mods[m->index].tbase;
+    const char *mpath = m->mangle_path ? m->mangle_path : "";
     for (j = 0; j < k; j++) {
         Decl *d = m->types[j];
         Ident name = type_decl_name(d);
         Symbol *sym = ARENA_NEW(&s->c->arena, Symbol), *prev;
         Symbol *fn;
-        s->tshape[j] = NULL;
+        s->tshape[base + j] = NULL;
         if (s->t1_guard)
             t1_reject_decl(s, d->span, d->kind == DECL_ENUM ? "an enum" : d->kind == DECL_TYPEDEF ? "a typedef"
                                                                                                   : "a record");
         sym->kind = SYM_TYPE;
         sym->name = name.name;
         sym->decl_span = name.span;
-        sym->index = (uint32_t)j;
+        sym->index = base + (uint32_t)j;
         sym->scope_id = 0;
         sym->owner = d;
         if (d->kind == DECL_RECORD) {
             RecordDecl *r = &d->record;
             Type *t = type_record_new(s->c, r->is_union ? TY_UNION : TY_STRUCT, name.name, r->opaque, NULL, name.span);
             t->rec->decl = r;
+            t->rec->module_path = mpath; /* M6 (S64) */
             r->type = t;
             r->sym = sym;
             sym->type = t;
@@ -398,6 +433,7 @@ static void collect_types(Sema *s) {
             EnumDecl *ed = &d->enum_;
             Type *t = type_enum_new(s->c, name.name, s->t_int, name.span); /* base: below */
             t->enm->decl = ed;
+            t->enm->module_path = mpath; /* M6 (S64) */
             ed->type = t;
             ed->sym = sym;
             sym->type = t;
@@ -409,8 +445,8 @@ static void collect_types(Sema *s) {
         if (type_lookup(s->tt, name.name) || name.name == fn_word) {
             Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0220, name.span, "`%s` is a builtin type name", name.name);
             diag_primary_label(&s->c->diag, dg, "cannot declare a type named `%s`", name.name);
-            diag_help(&s->c->diag, dg, "builtin type names (i8 ... usize, int, bool, f32, f64, str, void) and `fn` are "
-                                       "reserved; choose another name");
+            diag_help(&s->c->diag, dg, "builtin type names (i8 ... usize, int, bool, f32, f64, str, void, the c_* "
+                                       "interop types) and `fn` are reserved; choose another name");
             continue;
         }
         {
@@ -437,7 +473,9 @@ static void collect_types(Sema *s) {
             report_dup_top(s, &name, true, prev->decl_span, describe_sym(prev));
             continue;
         }
-        map_put(&s->types, name.name, sym);
+        /* M6: `E.X` of an enum named like a qualifier would name the module */
+        if (d->kind == DECL_ENUM) (void)sema_report_qualifier_clash(s, &name, "an enum");
+        map_put(s->types, name.name, sym);
         fn = sema_lookup_func(s, name.name);
         if (fn) {
             /* the type keeps type position, the method keeps calls */
@@ -447,9 +485,14 @@ static void collect_types(Sema *s) {
         }
         scope_insert(s->module_scope, sym);
     }
-    /* every type name is known now: the enum bases (through typedefs
-     * declared anywhere) */
-    for (j = 0; j < k; j++) {
+}
+
+/* Every type name of the program is known now: the enum bases of module m
+ * (through typedefs declared anywhere, M6: in any module). */
+static void collect_enum_bases(Sema *s) {
+    AstModule *m = s->m;
+    size_t j;
+    for (j = 0; j < vec_len(m->types); j++) {
         Decl *d = m->types[j];
         if (d->kind == DECL_ENUM && d->enum_.type)
             type_enum_set_base((Type *)d->enum_.type, enum_base(s, &d->enum_));
@@ -459,6 +502,7 @@ static void collect_types(Sema *s) {
 static void collect_globals(Sema *s) {
     AstModule *m = s->m;
     size_t i;
+    uint32_t base = s->mods[m->index].gbase;
     for (i = 0; i < vec_len(m->globals); i++) {
         Decl *g = m->globals[i];
         VarDecl *v = &g->var;
@@ -470,12 +514,13 @@ static void collect_globals(Sema *s) {
         sym->kind = v->is_const ? SYM_CONST : SYM_GLOBAL;
         sym->name = v->name.name;
         sym->decl_span = v->name.span;
-        sym->index = (uint32_t)i;
+        sym->index = base + (uint32_t)i;
         sym->scope_id = 0;
         sym->owner = g;
         sym->var = v;
         v->sym = sym;
         if (!v->name.name) continue; /* only after a parse error */
+        (void)sema_report_qualifier_clash(s, &v->name, v->is_const ? "a constant" : "a global variable"); /* M6 */
         prev = scope_lookup_local(s->module_scope, v->name.name);
         if (!prev) prev = sema_lookup_type(s, v->name.name); /* M5: a type kept out of the value namespace */
         if (prev && prev->kind == SYM_TYPE) {
@@ -500,8 +545,67 @@ static void collect_globals(Sema *s) {
     }
 }
 
-void sema_collect(Sema *s) {
+/* M6: an extern function (SYM_FUNC in the function namespace) or extern
+ * variable (SYM_GLOBAL in the module scope); index = its position in
+ * AstProgram.externs. Several externs of one C name in one module share the
+ * namespace entry of the first (E0614 when they differ: sema_check_ffi). */
+static void collect_extern(Sema *s, Decl *d, uint32_t index, bool funcs) {
+    Symbol *sym, *prev;
+    bool is_fn = d->kind == DECL_EXTERN_FUNC;
+    Ident name = is_fn ? d->func.name : d->var.name;
+    if (is_fn != funcs) return;
+    if (s->t1_guard) t1_reject_decl(s, d->span, "an extern declaration (`I'M A FRIEND OF SARAH CONNOR`)");
+    sym = ARENA_NEW(&s->c->arena, Symbol);
+    sym->kind = is_fn ? SYM_FUNC : SYM_GLOBAL;
+    sym->name = name.name;
+    sym->decl_span = name.span;
+    sym->index = index;
+    sym->scope_id = 0;
+    sym->owner = d;
+    if (is_fn) {
+        d->func.sym = sym;
+        d->func.locals = NULL;
+    } else {
+        sym->var = &d->var;
+        d->var.sym = sym;
+    }
+    d->ext.c_name = name.name;
+    d->ext.canonical = NULL;
+    if (!name.name) return; /* only after a parse error */
+    (void)sema_report_qualifier_clash(s, &name, is_fn ? "an extern function" : "an extern variable");
+    if (is_fn) {
+        prev = sema_lookup_func(s, name.name);
+        if (prev && prev->owner && prev->owner->kind == DECL_EXTERN_FUNC) return; /* one C symbol: E0614 checks it */
+        if (prev) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0203, name.span, "DUPLICATE METHOD: %s", name.name);
+            diag_primary_label(&s->c->diag, dg, "an extern function named like a function of this module");
+            diag_note(&s->c->diag, dg, prev->decl_span, "`%s` first declared here", name.name);
+            diag_help(&s->c->diag, dg, "functions and externs share the function namespace of a module; rename "
+                                       "one of them (an extern's name is its C symbol)");
+            return;
+        }
+        map_put(s->funcs, name.name, sym);
+        return;
+    }
+    prev = scope_lookup_local(s->module_scope, name.name);
+    if (!prev) prev = sema_lookup_type(s, name.name);
+    if (prev && prev->kind == SYM_GLOBAL && prev->owner && prev->owner->kind == DECL_EXTERN_VAR) return;
+    if (prev && prev->kind == SYM_TYPE) {
+        report_dup_top(s, &name, false, prev->decl_span, describe_sym(prev));
+        return;
+    }
+    if (prev) {
+        Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0201, name.span, "DUPLICATE VARIABLE: %s", name.name);
+        diag_note(&s->c->diag, dg, prev->decl_span, "`%s` first declared here", name.name);
+        return;
+    }
+    scope_insert(s->module_scope, sym);
+    sema_warn_shadows_func(s, &name, "extern variable declared here");
+}
+
+static void collect_funcs(Sema *s) {
     AstModule *m = s->m;
+    const ModSema *ms = &s->mods[m->index];
     size_t i;
     m->main = NULL;
     m->legacy_entry = NULL;
@@ -511,13 +615,50 @@ void sema_collect(Sema *s) {
         Decl *d = m->decls[i];
         d->func.locals = NULL;
         d->func.implicit_return = false;
-        if (d->kind == DECL_MAIN) collect_main(s, d);
-        else collect_func(s, d, (uint32_t)i);
+        d->func.uses_va = false;
+        if (d->kind == DECL_MAIN) {
+            if (m == s->p->root) collect_main(s, d);
+            else d->func.sym = NULL; /* E0606 (pass 0); its body is still checked */
+        } else {
+            collect_func(s, d, ms->fbase + (uint32_t)i);
+        }
     }
-    if (m->main) check_main_clash(s);
-    else resolve_entry(s);
-    collect_types(s); /* M5: before globals, so a clash is E0214 in source order */
-    collect_globals(s);
+    for (i = 0; i < vec_len(m->externs); i++) collect_extern(s, m->externs[i], ms->xbase + (uint32_t)i, true);
+}
+
+/* Pass 1a (sema.h "M6 PASSES") over every module in load order: functions
+ * and extern functions, the root's entry point, types; then (every type of
+ * the program being known) the enum bases; then globals, constants and
+ * extern variables. For one module this is the M5 order. */
+void sema_collect(Sema *s) {
+    AstProgram *p = s->p;
+    size_t i, k = vec_len(p->types);
+    s->tshape = k ? ARENA_NEW_ARRAY(&s->c->arena, const Type *, k) : NULL;
+    for (i = 0; i < k; i++) s->tshape[i] = NULL;
+    for (i = 0; i < vec_len(p->modules); i++) {
+        AstModule *m = p->modules[i];
+        sema_set_module(s, m);
+        collect_funcs(s);
+        if (m == p->root) {
+            if (m->main) check_main_clash(s);
+            else if (!(s->c->opts.compile_only || s->c->opts.header_only) || s->c->opts.emit_main)
+                resolve_entry(s); /* no executable (-c, header only): no entry needed */
+        }
+        collect_types(s); /* M5: before globals, so a clash is E0214 in source order */
+    }
+    for (i = 0; i < vec_len(p->modules); i++) {
+        sema_set_module(s, p->modules[i]);
+        collect_enum_bases(s);
+    }
+    for (i = 0; i < vec_len(p->modules); i++) {
+        AstModule *m = p->modules[i];
+        size_t j;
+        sema_set_module(s, m);
+        collect_globals(s);
+        for (j = 0; j < vec_len(m->externs); j++)
+            collect_extern(s, m->externs[j], s->mods[m->index].xbase + (uint32_t)j, false);
+    }
+    sema_set_module(s, p->root);
 }
 
 /* ---- pass 1b: top-level declarations in dependency order ------------------------
@@ -536,7 +677,11 @@ void sema_collect(Sema *s) {
  *                       has its fields' full types (TR);
  *   F(q) = B + 3k + q   function q's signature (only when a global
  *                       initialiser names it as a value);
- * with B = 2n, k types, n globals. A mention is an edge to the node whose
+ *   X(e) = B + 3k + f + e   M6: extern e's signature or type (externs named
+ *                       as function values in global initialisers);
+ * with B = 2n, k types, n globals, f functions - all PROGRAM-WIDE (M6:
+ * AstProgram's vecs, Symbol.index; every walk first makes the module of the
+ * declaration it walks the current one, sema_set_module). A mention is an edge to the node whose
  * processing it needs (type_walk below explains the modes): a record's
  * layout needs only the shapes of its fields (by-value names), so pointers,
  * slices and fn types never make an edge there, and `Link: *Node` with
@@ -569,8 +714,10 @@ typedef struct Graph {
     size_t n;   /* globals */
     size_t k;   /* types */
     size_t f;   /* decls (functions) */
+    size_t x;   /* M6: externs (AstProgram.externs) */
     uint32_t base_t;
     uint32_t base_f;
+    uint32_t base_x; /* M6: X(e) = base_x + e, extern e's signature / type */
     size_t total;
     EdgeDedup *dd;
 } Graph;
@@ -578,6 +725,15 @@ typedef struct Graph {
 static uint32_t node_p(const Graph *g, size_t j) { return (uint32_t)(g->base_t + 3u * j); }
 static uint32_t node_a(const Graph *g, size_t j) { return (uint32_t)(g->base_t + 3u * j + 1u); }
 static uint32_t node_c(const Graph *g, size_t j) { return (uint32_t)(g->base_t + 3u * j + 2u); }
+
+static Decl *node_decl(Sema *s, const Graph *g, uint32_t x);
+
+/* M6: how a module is named in a cycle that crosses modules ("net/proto"). */
+static const char *module_label(const AstModule *m) {
+    if (m && m->mangle_path && *m->mangle_path) return m->mangle_path;
+    return m && m->src && m->src->path ? m->src->path : "?";
+}
+
 
 static void add_ref(Arena *a, EdgeDedup *dd, ConstRef **refs, uint32_t node, Span span, const char *why,
                     bool size_dep) {
@@ -622,15 +778,15 @@ typedef struct WItem {
  * (`T: Mood`, `U: T`), or (size_t)-1: `T.MEMBER` through a typedef. */
 static size_t alias_enum(Sema *s, size_t j) {
     size_t steps;
-    for (steps = 0; steps <= vec_len(s->m->types); steps++) {
-        const Decl *d = s->m->types[j];
+    for (steps = 0; steps <= vec_len(s->p->types); steps++) {
+        const Decl *d = s->p->types[j];
         const TypeExpr *t;
         Symbol *sym;
         if (d->kind == DECL_ENUM) return j;
         if (d->kind != DECL_TYPEDEF) return (size_t)-1;
         t = d->typedef_.target;
-        if (!t || t->kind != TYPEX_NAME || type_lookup(s->tt, t->name.name)) return (size_t)-1;
-        sym = sema_lookup_type(s, t->name.name);
+        if (!t || t->kind != TYPEX_NAME) return (size_t)-1;
+        sym = sema_type_name_sym(s, sema_decl_module(s, d), t); /* M6: also `q.T` */
         if (!sym) return (size_t)-1;
         j = sym->index;
     }
@@ -673,7 +829,7 @@ static void deps_walk(Sema *s, const Graph *g, TypeExpr *te0, WalkMode mode0, Ex
             while (te) {
                 switch (te->kind) {
                 case TYPEX_NAME: {
-                    Symbol *sym = type_lookup(s->tt, te->name.name) ? NULL : sema_lookup_type(s, te->name.name);
+                    Symbol *sym = sema_type_name_sym(s, s->m, te); /* M6: `q.T` too */
                     const Decl *d = sym ? sema_type_decl(s, sym) : NULL;
                     size_t j = sym ? sym->index : 0;
                     if (d && d->kind == DECL_TYPEDEF) {
@@ -765,20 +921,31 @@ static void deps_walk(Sema *s, const Graph *g, TypeExpr *te0, WalkMode mode0, Ex
 #define PUSH_T(x) PUSH_TM(x, W_CONSUMER)
         switch (e->kind) {
         case EXPR_NAME: {
-            Symbol *sym = e->name.name ? scope_lookup_local(s->module_scope, e->name.name) : NULL;
+            Symbol *sym = e->qualifier.name ? e->sym /* M6: `q.name` (pass 1q) */
+                          : e->name.name    ? scope_lookup_local(s->module_scope, e->name.name)
+                                            : NULL;
             uint32_t node;
-            if (!sym && self_enum != (size_t)-1) {
+            if (!sym && !e->qualifier.name && self_enum != (size_t)-1) {
                 /* an earlier member of the enum being folded: no edge */
-                const EnumDecl *ed = &s->m->types[self_enum]->enum_;
+                const EnumDecl *ed = &s->p->types[self_enum]->enum_;
                 bool own = false;
                 for (i = 0; i < vec_len(ed->members) && !own; i++) own = ed->members[i].name.name == e->name.name;
                 if (own) break;
             }
-            if (!sym) {
-                /* M5: a function used as a value needs its signature */
-                Symbol *fn = sema_lookup_func(s, e->name.name);
+            if (!sym || sym->kind == SYM_FUNC) {
+                /* M5: a function used as a value needs its signature (M6:
+                 * an extern's too) */
+                Symbol *fn = sym ? sym : e->qualifier.name ? NULL : sema_lookup_func(s, e->name.name);
                 if (fn && fn->owner && fn->owner->kind == DECL_FUNC)
                     add_ref(a, g->dd, refs, (uint32_t)(g->base_f + fn->index), e->span, why, true);
+                else if (fn && fn->owner && fn->owner->kind == DECL_EXTERN_FUNC)
+                    add_ref(a, g->dd, refs, (uint32_t)(g->base_x + fn->index), e->span, why, true);
+                break;
+            }
+            if (sym->owner && sym->owner->kind == DECL_EXTERN_VAR) {
+                /* M6: its type, for `&x` (an address constant); reading it
+                 * is E0316 in a const context */
+                add_ref(a, g->dd, refs, (uint32_t)(g->base_x + sym->index), e->span, why, true);
                 break;
             }
             if (sym->kind != SYM_CONST && sym->kind != SYM_GLOBAL) break;
@@ -830,14 +997,15 @@ static void deps_walk(Sema *s, const Graph *g, TypeExpr *te0, WalkMode mode0, Ex
         case EXPR_MEMBER: {
             /* M5: `Enum.MEMBER` needs the enum's members folded */
             const Expr *b = e->member.base;
-            Symbol *sym = b && b->kind == EXPR_NAME && b->name.name && !b->parens
+            Symbol *sym = b && b->kind == EXPR_NAME && b->qualifier.name ? b->sym /* M6: `q.Mood.X` */
+                          : b && b->kind == EXPR_NAME && b->name.name && !b->parens
                               ? scope_lookup_local(s->module_scope, b->name.name)
                               : NULL;
-            if (b && b->kind == EXPR_NAME && !b->parens && (!sym || sym->kind == SYM_TYPE))
+            if (b && b->kind == EXPR_NAME && !b->qualifier.name && !b->parens && (!sym || sym->kind == SYM_TYPE))
                 sym = sema_lookup_type(s, b->name.name);
-            if (sym && sym->kind == SYM_TYPE) {
+            if (sym && sym->kind == SYM_TYPE && sym->index < vec_len(s->p->types)) {
                 size_t j = sym->index, en = alias_enum(s, j);
-                if (s->m->types[j]->kind == DECL_TYPEDEF) add_ref(a, g->dd, refs, node_p(g, j), b->span, why, true);
+                if (s->p->types[j]->kind == DECL_TYPEDEF) add_ref(a, g->dd, refs, node_p(g, j), b->span, why, true);
                 if (en != (size_t)-1 && en != self_enum) add_ref(a, g->dd, refs, node_p(g, en), b->span, why, true);
                 break;
             }
@@ -965,13 +1133,13 @@ static void resolve_global_type(Sema *s, Decl *g) {
 #define CYCLE_SHOWN 8
 static void report_const_cycle(Sema *s, ConstRef *const *edges, const uint32_t *comp, uint32_t cid, uint32_t u,
                                uint32_t *queue, uint32_t *parent, uint32_t *seen, size_t n) {
-    AstModule *m = s->m;
+    AstProgram *m = s->p; /* M6: program-wide */
     Arena *a = &s->c->arena;
     const VarDecl *head = &m->globals[u % n]->var;
     size_t qh = 0, qt = 0, k, len = 0;
     uint32_t last = u, x;
     Span at = head->name.span;
-    bool found = false, all_const = true;
+    bool found = false, all_const = true, multi = false;
     StrBuf path;
     Diagnostic *dg;
     uint32_t *rev;
@@ -1005,14 +1173,21 @@ static void report_const_cycle(Sema *s, ConstRef *const *edges, const uint32_t *
         for (x = last, k = len; x != u; x = parent[x]) rev[--k] = x;
         rev[0] = u;
         for (k = 0; k < len; k++) all_const = all_const && m->globals[rev[k] % n]->var.is_const;
+        for (k = 1; k < len; k++) /* M6: a cycle through modules names them */
+            multi = multi || sema_decl_module(s, m->globals[rev[k] % n]) != sema_decl_module(s, m->globals[rev[0] % n]);
         strbuf_init(&path, a);
         for (k = 0; k < len; k++) {
             if (len > CYCLE_SHOWN && k == CYCLE_SHOWN - 2) {
                 strbuf_printf(&path, "... (%zu more) -> ", len - (CYCLE_SHOWN - 1));
                 k = len - 1;
             }
-            strbuf_printf(&path, "%s -> ", m->globals[rev[k] % n]->var.name.name);
+            if (multi)
+                strbuf_printf(&path, "%s.%s -> ", module_label(sema_decl_module(s, m->globals[rev[k] % n])),
+                              m->globals[rev[k] % n]->var.name.name);
+            else
+                strbuf_printf(&path, "%s -> ", m->globals[rev[k] % n]->var.name.name);
         }
+        if (multi) strbuf_printf(&path, "%s.", module_label(sema_decl_module(s, m->globals[u % n])));
         strbuf_puts(&path, head->name.name);
         dg = diag_report(&s->c->diag, DIAG_E0213, at,
                          all_const ? "constants defined in terms of each other: %s"
@@ -1031,7 +1206,7 @@ static void report_const_cycle(Sema *s, ConstRef *const *edges, const uint32_t *
  * TYPE_MAX_STATIC_SIZE together (reported once, at the first global that
  * crosses it). */
 static void check_static_size(Sema *s) {
-    AstModule *m = s->m;
+    AstProgram *m = s->p; /* M6: every module's globals are in one TU */
     uint64_t total = 0;
     size_t i;
     for (i = 0; i < vec_len(m->globals); i++) {
@@ -1065,11 +1240,14 @@ static Ident node_ident(Sema *s, const Graph *g, uint32_t x) {
     id.name = NULL;
     id.span = span_none();
     if (x < 2 * g->n) {
-        id = s->m->globals[x % g->n]->var.name;
+        id = s->p->globals[x % g->n]->var.name;
     } else if (x < g->base_f) {
-        id = type_decl_name(s->m->types[(x - g->base_t) / 3u]);
+        id = type_decl_name(s->p->types[(x - g->base_t) / 3u]);
+    } else if (x < g->base_x) {
+        id = s->p->funcs[x - g->base_f]->func.name;
     } else {
-        id = s->m->decls[x - g->base_f]->func.name;
+        const Decl *d = s->p->externs[x - g->base_x];
+        id = d->kind == DECL_EXTERN_FUNC ? d->func.name : d->var.name;
     }
     if (!id.name) id.name = intern_cstr(&s->c->strs, "?");
     return id;
@@ -1081,8 +1259,8 @@ static NodeKind node_kind(Sema *s, const Graph *g, uint32_t x) {
     const Decl *d;
     uint32_t sub;
     if (x < 2 * g->n) return NK_GLOBAL;
-    if (x >= g->base_f) return NK_FN;
-    d = s->m->types[(x - g->base_t) / 3u];
+    if (x >= g->base_f) return NK_FN; /* M6: extern nodes too */
+    d = s->p->types[(x - g->base_t) / 3u];
     sub = (x - g->base_t) % 3u;
     if (d->kind == DECL_RECORD) return sub == 0 ? NK_REC : NK_RF;
     if (d->kind == DECL_ENUM) return NK_ENUM;
@@ -1134,24 +1312,49 @@ static size_t cycle_path(Sema *s, ConstRef *const *edges, const uint32_t *comp, 
 /* "A -> B -> A" for the first CYCLE_SHOWN names of a cycle (two nodes of
  * one declaration in a row, a record's layout and its field types, are
  * named once). */
+/* M6: does the cycle cross modules? Then its names are qualified by their
+ * modules ("prog.Outer -> b.Inner -> prog.Outer"). */
+static bool cycle_multi_module(Sema *s, const Graph *g, const uint32_t *path, size_t len) {
+    size_t k;
+    const AstModule *m0 = len ? sema_decl_module(s, node_decl(s, g, path[0])) : NULL;
+    for (k = 1; k < len; k++)
+        if (sema_decl_module(s, node_decl(s, g, path[k])) != m0) return true;
+    return false;
+}
+
+static const char *node_label(Sema *s, const Graph *g, uint32_t x, bool multi) {
+    StrId nm = node_ident(s, g, x).name;
+    if (!multi) return nm;
+    return arena_printf(&s->c->arena, "%s.%s", module_label(sema_decl_module(s, node_decl(s, g, x))), nm);
+}
+
+/* Program source order of two nodes' declarations (M6: modules in load
+ * order, then position in the file). */
+static bool node_before(Sema *s, const Graph *g, uint32_t x, uint32_t y) {
+    uint32_t mx = sema_decl_module(s, node_decl(s, g, x))->index, my = sema_decl_module(s, node_decl(s, g, y))->index;
+    if (mx != my) return mx < my;
+    return node_ident(s, g, x).span.lo < node_ident(s, g, y).span.lo;
+}
+
 static const char *cycle_text(Sema *s, const Graph *g, const uint32_t *path, size_t len) {
     StrBuf sb;
     size_t k;
-    StrId prev = NULL;
+    const Decl *prev = NULL;
+    bool multi = cycle_multi_module(s, g, path, len);
     strbuf_init(&sb, &s->c->arena);
     for (k = 0; k < len; k++) {
-        StrId nm;
+        const Decl *d;
         if (len > 8 && k == 6) {
             strbuf_printf(&sb, "... (%zu more) -> ", len - 7);
             k = len - 1;
             prev = NULL;
         }
-        nm = node_ident(s, g, path[k]).name;
-        if (nm == prev) continue;
-        strbuf_printf(&sb, "%s -> ", nm);
-        prev = nm;
+        d = node_decl(s, g, path[k]);
+        if (d == prev) continue; /* two nodes of one declaration */
+        strbuf_printf(&sb, "%s -> ", node_label(s, g, path[k], multi));
+        prev = d;
     }
-    strbuf_puts(&sb, node_ident(s, g, path[0]).name);
+    strbuf_puts(&sb, node_label(s, g, path[0], multi));
     return strbuf_cstr(&sb);
 }
 
@@ -1214,9 +1417,7 @@ static bool report_type_cycle(Sema *s, const Graph *g, ConstRef *const *edges, c
         bool fits = !has_other && !has_rec && !has_td ? true
                     : want == NK_GLOBAL                ? (k == NK_GLOBAL || k == NK_ENUM || k == NK_FN)
                                                        : k == want;
-        if (fits && (root == UINT32_MAX ||
-                     node_ident(s, g, members[i]).span.lo < node_ident(s, g, root).span.lo))
-            root = members[i];
+        if (fits && (root == UINT32_MAX || node_before(s, g, members[i], root))) root = members[i];
     }
     for (i = 0; i < nmem; i++)
         if (node_type_index(g, members[i]) != (size_t)-1) treported[node_type_index(g, members[i])] = true;
@@ -1287,12 +1488,12 @@ static bool report_type_cycle(Sema *s, const Graph *g, ConstRef *const *edges, c
 static void poison_node(Sema *s, const Graph *g, uint32_t x) {
     Decl *d;
     if (x < 2 * g->n) {
-        d = s->m->globals[x % g->n];
+        d = s->p->globals[x % g->n];
         if (d->var.sym) d->var.sym->type = s->t_poison;
         return;
     }
     if (x >= g->base_f) return; /* the signature is built later (sema_build_sigs) */
-    d = s->m->types[(x - g->base_t) / 3u];
+    d = s->p->types[(x - g->base_t) / 3u];
     switch (node_kind(s, g, x)) {
     case NK_REC:
     case NK_RF:
@@ -1316,33 +1517,46 @@ static void poison_node(Sema *s, const Graph *g, uint32_t x) {
     }
 }
 
+/* The declaration of node x (its module becomes the current one). */
+static Decl *node_decl(Sema *s, const Graph *g, uint32_t x) {
+    if (x < 2 * g->n) return s->p->globals[x % g->n];
+    if (x < g->base_f) return s->p->types[(x - g->base_t) / 3u];
+    if (x < g->base_x) return s->p->funcs[x - g->base_f];
+    return s->p->externs[x - g->base_x];
+}
+
 static void process_node(Sema *s, const Graph *g, uint32_t x) {
-    Decl *d;
+    Decl *d = node_decl(s, g, x);
+    sema_set_module(s, sema_decl_module(s, d));
+    s->scope = s->module_scope;
     if (x < g->n) {
-        check_global_decl(s, s->m->globals[x]);
+        check_global_decl(s, d);
         return;
     }
     if (x < 2 * g->n) {
-        resolve_global_type(s, s->m->globals[x - g->n]);
+        resolve_global_type(s, d);
+        return;
+    }
+    if (x >= g->base_x) {
+        sema_build_extern(s, d);
         return;
     }
     if (x >= g->base_f) {
-        sema_build_sig(s, s->m->decls[x - g->base_f]);
+        sema_build_sig(s, d);
         return;
     }
-    d = s->m->types[(x - g->base_t) / 3u];
     switch (node_kind(s, g, x)) {
     case NK_REC: sema_layout_record(s, d); break;
     case NK_RF: sema_finish_record(s, d); break;
     case NK_ENUM: sema_fold_enum(s, d); break;
     case NK_TD: sema_resolve_typedef(s, d); break;
-    case NK_TC: sema_shape_typedef(s, d, (x - g->base_t) / 3u); break;
+    case NK_TC: sema_shape_typedef(s, d, (x - g->base_t) / 3u); break; /* program-wide index */
     default: break;
     }
 }
 
 void sema_check_globals(Sema *s) {
-    AstModule *m = s->m;
+    AstProgram *m = s->p; /* M6: one graph for the whole program */
     Arena *a = &s->c->arena;
     Graph gr;
     size_t n = vec_len(m->globals), nn, i, j;
@@ -1368,10 +1582,12 @@ void sema_check_globals(Sema *s) {
     bool *treported;
     gr.n = n;
     gr.k = vec_len(m->types);
-    gr.f = vec_len(m->decls);
+    gr.f = vec_len(m->funcs);
+    gr.x = vec_len(m->externs);
     gr.base_t = (uint32_t)(2 * n);
     gr.base_f = (uint32_t)(2 * n + 3 * gr.k);
-    gr.total = 2 * n + 3 * gr.k + gr.f;
+    gr.base_x = (uint32_t)(2 * n + 3 * gr.k + gr.f);
+    gr.total = 2 * n + 3 * gr.k + gr.f + gr.x;
     nn = gr.total;
     if (n == 0 && gr.k == 0) return;
     dd.stamp = ARENA_NEW_ARRAY(a, uint32_t, nn);
@@ -1404,7 +1620,9 @@ void sema_check_globals(Sema *s) {
     for (i = 0; i < n; i++) {
         Decl *g = m->globals[i];
         VarDecl *v = &g->var;
-        bool entered = v->sym && v->name.name && scope_lookup_local(s->module_scope, v->name.name) == v->sym;
+        bool entered;
+        sema_set_module(s, sema_decl_module(s, g));
+        entered = v->sym && v->name.name && scope_lookup_local(s->module_scope, v->name.name) == v->sym;
         bool typed_global = !v->is_const && v->type;
         if (!entered && v->is_const) continue; /* a duplicate constant: nobody can mention it */
         if (typed_global) {
@@ -1425,6 +1643,7 @@ void sema_check_globals(Sema *s) {
     /* M5: the types */
     for (j = 0; j < gr.k; j++) {
         Decl *d = m->types[j];
+        sema_set_module(s, sema_decl_module(s, d));
         if (d->kind == DECL_RECORD) {
             ConstRef rec;
             edges[node_p(&gr, j)] = record_deps(s, &gr, d, false);
@@ -1459,10 +1678,22 @@ void sema_check_globals(Sema *s) {
     }
     /* M5: the signatures of functions (reached only through function values) */
     for (j = 0; j < gr.f; j++) {
-        Decl *d = m->decls[j];
+        Decl *d = m->funcs[j];
         uint32_t x = (uint32_t)(gr.base_f + j);
         size_t q;
         if (d->kind != DECL_FUNC) continue;
+        sema_set_module(s, sema_decl_module(s, d));
+        for (q = 0; q < vec_len(d->func.params); q++)
+            deps_walk(s, &gr, d->func.params[q].type, W_CONSUMER, NULL, (size_t)-1, NULL, &edges[x]);
+        deps_walk(s, &gr, d->func.ret_type, W_CONSUMER, NULL, (size_t)-1, NULL, &edges[x]);
+    }
+    /* M6: the externs' signatures (reached only through function values) */
+    for (j = 0; j < gr.x; j++) {
+        Decl *d = m->externs[j];
+        uint32_t x = (uint32_t)(gr.base_x + j);
+        size_t q;
+        if (d->kind != DECL_EXTERN_FUNC) continue;
+        sema_set_module(s, sema_decl_module(s, d));
         for (q = 0; q < vec_len(d->func.params); q++)
             deps_walk(s, &gr, d->func.params[q].type, W_CONSUMER, NULL, (size_t)-1, NULL, &edges[x]);
         deps_walk(s, &gr, d->func.ret_type, W_CONSUMER, NULL, (size_t)-1, NULL, &edges[x]);
@@ -1560,6 +1791,300 @@ void sema_check_globals(Sema *s) {
         }
         process_node(s, &gr, x);
     }
+    sema_set_module(s, s->p->root);
     s->scope = saved_scope;
     check_static_size(s);
+}
+
+/* ---- M6: externs and exports (pass 1e; sema.h "M6 TYPING RULES") -------------------- */
+
+void sema_build_extern(Sema *s, Decl *d) {
+    if (d->kind == DECL_EXTERN_FUNC) {
+        FuncDecl *f = &d->func;
+        FuncSig *sig;
+        size_t i, n = vec_len(f->params);
+        const Type **ps, **fps;
+        bool ok = true;
+        if (f->sig) return; /* built on demand already (a function value in a global initialiser) */
+        sig = ARENA_NEW(&s->c->arena, FuncSig);
+        ps = n ? ARENA_NEW_ARRAY(&s->c->arena, const Type *, n) : NULL;
+        fps = n ? ARENA_NEW_ARRAY(&s->c->arena, const Type *, n) : NULL;
+        for (i = 0; i < n; i++) {
+            Param *p = &f->params[i];
+            if (!p->type) {
+                ps[i] = s->t_poison; /* the parser reported it */
+            } else {
+                s->va_list_ok = true; /* c_va_list: only right here (E0621 anywhere else) */
+                ps[i] = sema_object_type(s, p->type, "a parameter");
+                s->va_list_ok = false;
+            }
+            fps[i] = type_unqual(ps[i]);
+            if (!fps[i] || type_is_poison(fps[i])) ok = false;
+        }
+        sig->params = ps;
+        sig->nparams = (uint32_t)n;
+        if (!f->returns_value) {
+            sig->ret = s->t_void;
+        } else if (!f->ret_type) {
+            sig->ret = s->t_int;
+        } else {
+            const Type *t = sema_type_expr_in(s, f->ret_type, "a return type");
+            if (t && type_is_opaque(t)) {
+                sema_report_opaque(s, f->ret_type->span, t, "a return type");
+                t = NULL;
+            } else if (t && type_is_record(t) && !type_record_complete(t)) {
+                t = NULL;
+            }
+            sig->ret = t ? t : s->t_poison;
+        }
+        sig->legacy = false;
+        sig->variadic = f->variadic && n > 0;
+        if (ok && !type_is_poison(sig->ret)) sig->fn_type = type_fn_v(s->c, fps, (uint32_t)n, sig->ret, sig->variadic);
+        f->sig = sig;
+        if (f->sym) f->sym->sig = sig;
+        return;
+    }
+    if (d->kind == DECL_EXTERN_VAR) {
+        VarDecl *v = &d->var;
+        const Type *t;
+        if (!v->sym || v->sym->type) return;
+        t = v->type ? sema_object_type(s, v->type, "an extern variable") : s->t_poison;
+        v->sym->type = t ? t : s->t_poison;
+    }
+}
+
+/* The C-signature rules for one type of an extern or @export signature
+ * (sema.h "M6 TYPING RULES"): no [N]T as a parameter or result at any
+ * position (E0622; fn types' parameters and results included - an array
+ * FIELD of a record is fine: C lays it out the same), no str / slice, also
+ * inside a record passed by value (E0615); fn types are searched too,
+ * pointees are not. Iterative (records nest by value, fn types chain).
+ * `what`: "parameter `x`", "the result"; `kind`: "an extern function", ...
+ * false after an error. */
+typedef struct CSigItem {
+    const Type *t;
+    const char *via; /* "field `x` of `R`", "a parameter of `fn(...) R`" or NULL */
+    bool in_record;  /* reached through a record's field (or an array element in one) */
+} CSigItem;
+
+static bool c_sig_type_ok(Sema *s, const Type *t0, Span at, const char *what, const char *kind, bool is_var) {
+    Arena *a = &s->c->scratch;
+    CSigItem *stack = NULL, it;
+    Map seen;
+    Diagnostic *dg;
+    if (!t0 || type_is_poison(t0)) return true;
+    map_init(&seen, a);
+    it.t = type_unqual(t0);
+    it.via = NULL;
+    it.in_record = is_var; /* an extern VARIABLE may be an array: `extern T name[N];` has the layout of the
+                              [N]T wrapper (emit_types.c), like an array field */
+    vec_push(a, stack, it);
+    while (vec_len(stack)) {
+        const Type *u;
+        uint32_t i;
+        it = vec_pop(stack);
+        u = type_unqual(it.t);
+        if (!u || type_is_poison(u)) continue;
+        if (type_is_array(u) && it.in_record) { /* a C array member: its elements are searched */
+            CSigItem x = it;
+            x.t = u->elem;
+            vec_push(a, stack, x);
+            continue;
+        }
+        if (type_is_array(u)) {
+            dg = diag_report(&s->c->diag, DIAG_E0622, at, "an array cannot be %s of %s", what, kind);
+            diag_primary_label(&s->c->diag, dg, it.via ? "contains `%s`" : "this is `%s`", type_name(u));
+            if (it.via) diag_note(&s->c->diag, dg, span_none(), "%s is `%s`", it.via, type_name(u));
+            diag_note(&s->c->diag, dg, span_none(),
+                      "C passes an array as a pointer to its first element, but `%s` is a value", type_name(u));
+            diag_help(&s->c->diag, dg, "pass a pointer to the first element instead: `*%s` (`&a[0]`, or a slice's "
+                                       "`.ptr`)",
+                      type_name(u->elem));
+            return false;
+        }
+        if (type_is_str(u) || type_is_slice(u)) {
+            dg = diag_report(&s->c->diag, DIAG_E0615, at, "`%s` cannot be %s of %s", type_name(u), what, kind);
+            diag_primary_label(&s->c->diag, dg, it.via ? "contains `%s`" : "this is `%s`", type_name(u));
+            if (it.via) diag_note(&s->c->diag, dg, span_none(), "%s is `%s`", it.via, type_name(u));
+            diag_note(&s->c->diag, dg, span_none(), "`%s` is an ArnoldC {ptr, len} pair with no C equivalent%s",
+                      type_name(u), type_is_str(u) ? " (and its bytes are not NUL-terminated)" : "");
+            diag_help(&s->c->diag, dg, "pass `.ptr` and `.len` separately: `p: %s, n: c_size`",
+                      type_is_str(u) ? "*const u8" : arena_printf(&s->c->arena, "*%s", type_name(u->elem)));
+            return false;
+        }
+        if (type_is_record(u) && u->rec) {
+            if (map_get(&seen, u)) continue;
+            map_put(&seen, u, (void *)u);
+            for (i = u->rec->nfields; i-- > 0;) {
+                const Field *f = &u->rec->fields[i];
+                CSigItem x;
+                x.t = f->type;
+                x.in_record = true;
+                x.via = f->name ? arena_printf(&s->c->arena, "field `%s` of `%s`", f->name, type_name(u))
+                                : arena_printf(&s->c->arena, "an anonymous member of `%s`", type_name(u));
+                vec_push(a, stack, x);
+            }
+            continue;
+        }
+        if (type_is_fn(u)) {
+            CSigItem x;
+            if (map_get(&seen, u)) continue;
+            map_put(&seen, u, (void *)u);
+            x.t = u->elem;
+            x.in_record = false;
+            x.via = arena_printf(&s->c->arena, "the result of `%s`", type_name(u));
+            vec_push(a, stack, x);
+            for (i = u->nparams; i-- > 0;) {
+                x.t = u->params[i];
+                x.via = arena_printf(&s->c->arena, "parameter %u of `%s`", (unsigned)i + 1, type_name(u));
+                vec_push(a, stack, x);
+            }
+        }
+    }
+    return true;
+}
+
+/* The C-signature rules for every parameter and the result of a signature. */
+static void c_sig_ok(Sema *s, const FuncDecl *f, const FuncSig *sig, const char *kind) {
+    size_t i;
+    if (!sig) return;
+    for (i = 0; i < sig->nparams && i < vec_len(f->params); i++) {
+        const Param *p = &f->params[i];
+        (void)c_sig_type_ok(s, sig->params[i], p->type ? p->type->span : p->name.span,
+                            arena_printf(&s->c->arena, "parameter `%s`", p->name.name ? p->name.name : "?"), kind,
+                            false);
+    }
+    if (!type_is_void(sig->ret))
+        (void)c_sig_type_ok(s, sig->ret, f->ret_type ? f->ret_type->span : f->returns_span, "the result", kind,
+                            false);
+}
+
+/* E0623 for the unmangled C name `name` (at `at`) of an extern or export. */
+static bool c_name_ok(Sema *s, StrId name, Span at, const char *kind, bool is_export) {
+    const char *why;
+    Diagnostic *dg;
+    if (name && !mangle_is_c_identifier(name)) { /* M6: `@export("1abc")`, `@export("x-y")` */
+        dg = diag_report(&s->c->diag, DIAG_E0627, at, "`%s` cannot be the C name of %s: it is not a C identifier",
+                         name, kind);
+        diag_primary_label(&s->c->diag, dg, "not a C identifier");
+        diag_note(&s->c->diag, dg, span_none(), "a C name is ASCII letters, digits and `_`, and does not start with "
+                                                "a digit");
+        diag_help(&s->c->diag, dg, "%s", is_export ? "export it under a C identifier: `@export(\"my_name\")`"
+                                                   : "choose a C identifier");
+        return false;
+    }
+    why = !name ? NULL : is_export ? mangle_export_c_name_reason(name)
+                                   : mangle_reserved_c_name_reason(name, s->m && s->m->is_std);
+    if (!why) return true;
+    dg = diag_report(&s->c->diag, DIAG_E0623, at, "`%s` cannot be the C name of %s: it %s", name, kind, why);
+    diag_primary_label(&s->c->diag, dg, "a reserved C name");
+    diag_note(&s->c->diag, dg, span_none(),
+              "extern and @export symbols share the generated C file's flat namespace with the runtime (ar_), the "
+              "generated names (a_, v_, f_, t_), `main`, C keywords, the C compiler's own keywords and predefined "
+              "macros, and the freestanding headers");
+    diag_help(&s->c->diag, dg, "%s", is_export ? "export it under another C name: `@export(\"my_name\")`"
+                                               : "choose another name (a C library's symbol of this name cannot be "
+                                                 "bound)");
+    return false;
+}
+
+/* Do two externs of one C name declare the same C symbol? (typedefs are
+ * transparent and types hash-consed: pointer equality) */
+static bool same_c_decl(const Decl *a, const Decl *b) {
+    if (a->kind != b->kind) return false;
+    if (a->kind == DECL_EXTERN_FUNC) {
+        const FuncSig *x = a->func.sig, *y = b->func.sig;
+        uint32_t i;
+        if (!x || !y) return true; /* reported already */
+        if (x->nparams != y->nparams || x->variadic != y->variadic) return false;
+        for (i = 0; i < x->nparams; i++) {
+            if (type_is_poison(x->params[i]) || type_is_poison(y->params[i])) return true;
+            if (type_unqual(x->params[i]) != type_unqual(y->params[i])) return false;
+        }
+        return type_is_poison(x->ret) || type_is_poison(y->ret) || x->ret == y->ret;
+    }
+    if (!a->var.sym || !b->var.sym || type_is_poison(a->var.sym->type) || type_is_poison(b->var.sym->type)) return true;
+    return a->var.sym->type == b->var.sym->type;
+}
+
+static const char *c_decl_text(const Decl *d) {
+    if (d->kind == DECL_EXTERN_VAR)
+        return d->var.sym && d->var.sym->type ? type_name(d->var.sym->type) : "?";
+    return d->func.sig && d->func.sig->fn_type ? type_name(d->func.sig->fn_type) : "a function";
+}
+
+static Ident decl_c_ident(const Decl *d) { return d->kind == DECL_EXTERN_VAR ? d->var.name : d->func.name; }
+
+void sema_check_ffi(Sema *s) {
+    AstProgram *p = s->p;
+    Map cnames, enames; /* C name -> first extern / first export */
+    size_t i;
+    map_init(&cnames, &s->c->arena);
+    map_init(&enames, &s->c->arena);
+    for (i = 0; i < vec_len(p->externs) && !sema_stop(s); i++) {
+        Decl *d = p->externs[i];
+        Ident name = decl_c_ident(d);
+        const char *kind = d->kind == DECL_EXTERN_FUNC ? "an extern function" : "an extern variable";
+        Decl *prev;
+        sema_set_module(s, sema_decl_module(s, d));
+        d->ext.c_name = name.name;
+        d->ext.canonical = d;
+        if (!name.name) continue;
+        (void)c_name_ok(s, name.name, name.span, kind, false);
+        if (d->kind == DECL_EXTERN_FUNC) c_sig_ok(s, &d->func, d->func.sig, kind);
+        else if (d->var.sym)
+            (void)c_sig_type_ok(s, d->var.sym->type, d->var.type ? d->var.type->span : name.span, "the type", kind,
+                                true);
+        prev = (Decl *)map_get(&cnames, name.name);
+        if (!prev) {
+            map_put(&cnames, name.name, d);
+            continue;
+        }
+        d->ext.canonical = prev;
+        if (!same_c_decl(prev, d)) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0614, name.span,
+                                         "conflicting declarations of the C symbol `%s`", name.name);
+            diag_primary_label(&s->c->diag, dg, "declared here as `%s`", c_decl_text(d));
+            diag_note(&s->c->diag, dg, decl_c_ident(prev).span, "first declared here as `%s`", c_decl_text(prev));
+            diag_help(&s->c->diag, dg, "one C symbol has one type: make the declarations identical (or import the "
+                                       "module that declares it and use `q.%s`)",
+                      name.name);
+        }
+    }
+    for (i = 0; i < vec_len(p->funcs) && !sema_stop(s); i++) {
+        Decl *d = p->funcs[i];
+        FfiAttrs *fa = &d->ffi;
+        StrId cn;
+        Span at;
+        Decl *prev;
+        if (d->kind != DECL_FUNC || !fa->export_ || !d->func.name.name) continue;
+        sema_set_module(s, sema_decl_module(s, d));
+        cn = fa->export_name ? fa->export_name : d->func.name.name;
+        at = fa->export_name ? fa->export_name_span : d->func.name.span;
+        if (span_is_none(at)) at = fa->export_span;
+        fa->c_name = cn;
+        if (!c_name_ok(s, cn, at, "an @export function", true)) continue;
+        c_sig_ok(s, &d->func, d->func.sig, "an @export function");
+        prev = (Decl *)map_get(&enames, cn);
+        if (prev) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0614, at, "the C symbol `%s` is exported twice", cn);
+            diag_primary_label(&s->c->diag, dg, "second definition of `%s`", cn);
+            diag_note(&s->c->diag, dg, prev->ffi.export_name ? prev->ffi.export_name_span : prev->func.name.span,
+                      "`%s` is first exported here", cn);
+            diag_help(&s->c->diag, dg, "give one of them another C name: `@export(\"%s_2\")`", cn);
+            continue;
+        }
+        map_put(&enames, cn, d);
+        prev = (Decl *)map_get(&cnames, cn);
+        if (prev) {
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0614, at,
+                                         "the C symbol `%s` is both exported and declared extern", cn);
+            diag_primary_label(&s->c->diag, dg, "this defines `%s`", cn);
+            diag_note(&s->c->diag, dg, decl_c_ident(prev).span, "the program also imports `%s` here", cn);
+            diag_help(&s->c->diag, dg, "a program cannot define a symbol it also takes from C; export it under "
+                                       "another name (`@export(\"%s_impl\")`) or drop the extern",
+                      cn);
+        }
+    }
+    sema_set_module(s, p->root);
 }

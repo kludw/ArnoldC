@@ -1,7 +1,9 @@
-/* ast.c - operator tables for the AST (names for dumps, C spellings). */
+/* ast.c - operator tables for the AST (names for dumps, C spellings); M6:
+ * the AstProgram helpers. */
 #include "front/ast.h"
 
 #include "front/operators.h"
+#include "util/vec.h"
 
 BinOp binop_from_token(TokenKind k) {
     const OpInfo *o = op_infix(k);
@@ -68,4 +70,40 @@ const char *unop_name(UnaryOp op) {
     case UN_NONE: case UN_COUNT_: break;
     }
     return "?";
+}
+
+/* ---- M6: programs ---------------------------------------------------------------- */
+
+static void index_vec(Arena *a, Decl ***out, Decl **src, AstModule *m) {
+    size_t i;
+    for (i = 0; i < vec_len(src); i++) {
+        if (!src[i]->module) src[i]->module = m;
+        vec_push(a, *out, src[i]);
+    }
+}
+
+void ast_program_index(Arena *a, AstProgram *p) {
+    size_t i;
+    p->funcs = NULL;
+    p->globals = NULL;
+    p->types = NULL;
+    p->externs = NULL;
+    for (i = 0; i < vec_len(p->modules); i++) {
+        AstModule *m = p->modules[i];
+        m->index = (uint32_t)i;
+        index_vec(a, &p->funcs, m->decls, m);
+        index_vec(a, &p->globals, m->globals, m);
+        index_vec(a, &p->types, m->types, m);
+        index_vec(a, &p->externs, m->externs, m);
+    }
+    if (!p->root && vec_len(p->modules) > 0) p->root = p->modules[0];
+}
+
+AstProgram *ast_program_single(Arena *a, AstModule *m) {
+    AstProgram *p = ARENA_NEW(a, AstProgram);
+    m->is_root = true;
+    vec_push(a, p->modules, m);
+    p->root = m;
+    ast_program_index(a, p);
+    return p;
 }

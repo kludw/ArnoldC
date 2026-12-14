@@ -56,6 +56,13 @@ typedef struct Parser {
      * literal returned by I'LL BE BACK is a 1.x literal (W0005) only in a
      * multi-line (legacy) method header, the only place 1.x accepted it. */
     const FuncDecl *cur_func;
+    /* M6: the top-level compile-time ifs being parsed, outermost first (a
+     * vec of DECL_COMPTIME_IF; parse.c). While it is not empty, every
+     * top-level declaration goes into the current (last) arm of its last
+     * element instead of the module's vecs; each one also has its
+     * BlockFrame on `blocks`. An explicit stack, so the top-level loop never
+     * recurses into nested compile-time ifs. */
+    Decl **ctifs;
 } Parser;
 
 /* ---- token helpers (parse.c) ------------------------------------------------ */
@@ -237,8 +244,9 @@ bool p_member_word(Parser *p, Ident *out);
  * (calls, index, slice, member, composite literal). Starts a fresh E0111
  * budget. Never NULL (EXPR_ERROR after reporting). parse_expr.c. */
 Expr *p_postfix_stmt(Parser *p, Expr *e);
-/* M5: is `t` the attribute intrinsic `@packed` / `@align` (TK_INTRINSIC
- * named packed or align)? parse.c. */
+/* M5: is `t` an attribute intrinsic (TK_INTRINSIC named packed or align;
+ * M6: also export, link, and the later inline / noreturn, which an
+ * attribute line reports as E0199)? parse.c. */
 bool p_is_attr_token(const Token *t);
 /* M3: is `t` the IDENT `word` (exact spelling; the contextual words FROM,
  * UNTIL, BY, IN of the TWO WEEKS header)? parse_expr.c. */

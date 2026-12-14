@@ -1,0 +1,11 @@
+// A module that exists but cannot be read is E0601 at the import string.
+// REQUIRES: non-root
+COME WITH ME IF YOU WANT TO LIVE "locked"
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// MODULE: locked.arnoldc
+// ICE TO SEE YOU X: i32 YOU SET US UP 1
+// END-MODULE
+// EXPECT-ERROR E0601 @3
+// CHMOD: 000 locked.arnoldc

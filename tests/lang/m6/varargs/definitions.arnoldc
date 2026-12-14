@@ -1,0 +1,46 @@
+// Variadic ArnoldC functions (§4.6, decision (h)): `...` after at least one
+// named parameter; @va_arg(T) reads the next argument (T unchanged by
+// default promotion: c_int, i64, f64, pointers, wide enums, records are not
+// allowed through `...` anyway); callable from ArnoldC directly and
+// through a variadic fn value; the caller promotes narrow arguments.
+CRUSH YOUR ENEMIES Big: i64
+    SMALL
+    HUGE YOU SET US UP 5000000000
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+LISTEN TO ME VERY CAREFULLY sum(n: c_int, ...) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE total: i64
+    TWO WEEKS k FROM 0 UNTIL n
+        GET TO THE CHOPPER total GET UP @va_arg(c_int)
+    CHILL
+    I'LL BE BACK total
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY mixed(tag: *const c_char, ...) GIVE THESE PEOPLE AIR f64
+    HEY CHRISTMAS TREE a: i64 YOU SET US UP @va_arg(i64)
+    HEY CHRISTMAS TREE b: f64 YOU SET US UP @va_arg(f64)
+    HEY CHRISTMAS TREE small: i8 YOU SET US UP I'M A COP YOU IDIOT(i8, @va_arg(c_int))
+    HEY CHRISTMAS TREE half: f32 YOU SET US UP I'M A COP YOU IDIOT(f32, @va_arg(f64))
+    HEY CHRISTMAS TREE p: *void YOU SET US UP @va_arg(*void)
+    HEY CHRISTMAS TREE big: Big YOU SET US UP @va_arg(Big)
+    HEY CHRISTMAS TREE s: *const c_char YOU SET US UP @va_arg(*const c_char)
+    TALK TO THE HAND "mixed ", tag[0], " ", a, " ", b, " ", small, " ", half, " ", p == @PLAIN ZERO, " ", big == Big.HUGE, " ", s[1]
+    I'LL BE BACK I'M A COP YOU IDIOT(f64, a) + b
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND "sum ", sum(0), " ", sum(3, 1, 2, 3), " ", sum(2, I'M A COP YOU IDIOT(u8, 200), I'M A COP YOU IDIOT(i8, -1))
+HEY CHRISTMAS TREE small: i8 YOU SET US UP -7
+HEY CHRISTMAS TREE half: f32 YOU SET US UP 0.5
+HEY CHRISTMAS TREE r YOU SET US UP mixed("xyz", I'M A COP YOU IDIOT(i64, 9000000000), 1.25, small, half, @PLAIN ZERO, Big.HUGE, "ab")
+TALK TO THE HAND "returned ", r
+HEY CHRISTMAS TREE fp: fn(c_int, ...) i64 YOU SET US UP sum
+TALK TO THE HAND "through a value ", fp(4, 10, 20, 30, 40), " ", fp == sum
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// sum 0 6 199
+// mixed 120 9000000000 1.25 -7 0.5 1 1 98
+// returned 9000000001.25
+// through a value 100 1
+// EXPECT-STDOUT-END

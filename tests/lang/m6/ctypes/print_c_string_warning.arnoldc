@@ -1,0 +1,15 @@
+// Printing a *const c_char prints its ADDRESS in hex, not the text: W0409
+// (the help suggests printf("%s") through std/libc/stdio; std/str.from_c
+// arrives in M7). The text goes to stderr here (an address is not a
+// golden).
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: *const c_char YOU SET US UP "skynet"
+HEY CHRISTMAS TREE q: *c_char YOU SET US UP @PLAIN ZERO
+DILLON! YOU SON OF A BITCH p
+DILLON! YOU SON OF A BITCH q
+TALK TO THE HAND p[0], " ", p[6]
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0409 @8
+// EXPECT-WARNING W0409 @9
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 115 0

@@ -1,0 +1,47 @@
+// @va_rest() forwards the rest of a variadic function's arguments to a C
+// v-function (an extern parameter of type c_va_list, §4.6, decision (h)):
+// each use is a fresh va_copy, so it can be forwarded repeatedly
+// (vsnprintf into a buffer, then vprintf twice) and mixed with @va_arg
+// (the copy starts where @va_arg has got to).
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR vprintf(fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR vsnprintf(buf: *c_char, n: c_size, fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int
+
+LISTEN TO ME VERY CAREFULLY say_thrice(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE buf: [64]c_char
+    HEY CHRISTMAS TREE n YOU SET US UP vsnprintf(&buf[0], buf.len, fmt, @va_rest())
+    DO IT NOW printf("[%s] (%d bytes)\n", &buf[0], n)
+    DO IT NOW vprintf(fmt, @va_rest())
+    DO IT NOW vprintf(fmt, @va_rest())
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY level_then_rest(fmt: *const c_char, ...)
+    HEY CHRISTMAS TREE level: c_int YOU SET US UP @va_arg(c_int)
+    DO IT NOW printf("level %d: ", level)
+    DO IT NOW vprintf(fmt, @va_rest())
+    HEY CHRISTMAS TREE next: c_int YOU SET US UP @va_arg(c_int)
+    DO IT NOW printf("then read %d, rest again: ", next)
+    DO IT NOW vprintf(fmt, @va_rest())
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE n YOU SET US UP say_thrice("%s=%d %.1f\n", "kills", 3, 2.5)
+TALK TO THE HAND "returned ", n
+DO IT NOW say_thrice("no args\n")
+DO IT NOW level_then_rest("%d %d\n", 9, 1, 2, 3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// [kills=3 2.5
+// ] (12 bytes)
+// kills=3 2.5
+// kills=3 2.5
+// returned 12
+// [no args
+// ] (8 bytes)
+// no args
+// no args
+// level 9: 1 2
+// then read 1, rest again: 2 3
+// EXPECT-STDOUT-END

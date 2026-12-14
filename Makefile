@@ -34,7 +34,10 @@
 #                   matches the generator and src/sema/conv.c's table
 #   make update-goldens  rewrite every existing .tokens/.ast/.lir golden sidecar
 #                   under tests/ from the current compiler (review the diff!)
-#   make install    install arnoldc into $(DESTDIR)$(PREFIX)/bin
+#   make install    install arnoldc into $(DESTDIR)$(PREFIX)/bin and the runtime
+#                   archive libarnold_rt.a into $(DESTDIR)$(PREFIX)/lib (M6: C hosts
+#                   link -c objects with `-larnold_rt -lm`)
+#   make runtime-archive  build $(BUILD)/lib/libarnold_rt.a only
 #   make clean
 #
 # Layout: objects under $(BUILD)/obj, generated sources under $(BUILD)/gen,
@@ -71,7 +74,10 @@ LIB_OBJS := $(filter-out $(MAIN_OBJ),$(OBJS)) $(GEN_EMBED_O)
 
 EMBED_TOOL := $(BUILD)/tools/embed
 # Files embedded into the compiler (names are these repo-relative paths).
-EMBED_INPUTS := runtime/arnold_rt_api.h runtime/arnold_rt.c
+# M6: every std module under lib/std (importable as "std/..."; the loader
+# looks up "lib/std/..."), in a fixed order so the binary is reproducible.
+STD_SOURCES := $(shell find lib/std -name '*.arnoldc' 2>/dev/null | LC_ALL=C sort)
+EMBED_INPUTS := runtime/arnold_rt_api.h runtime/arnold_rt.c $(STD_SOURCES)
 
 UNIT_SRCS := $(wildcard tests/unit/test_*.c)
 UNIT_BINS := $(patsubst tests/unit/%.c,$(BUILD)/unit/%,$(UNIT_SRCS))
@@ -107,7 +113,7 @@ GEN_DIR := $(BUILD)/gen-test
 
 DEPS := $(OBJS:.o=.d) $(GEN_EMBED_O:.o=.d) $(UNIT_BINS:=.d) $(RUNNER).d $(GEN_LEGACY).d
 
-.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1
+.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1 runtime-archive
 
 all: $(BIN)
 
@@ -223,10 +229,32 @@ ubsan:
 fuzz:
 	@echo "fuzz: libFuzzer targets (tests/fuzz/*.c) run on Linux CI only (Apple clang ships without libFuzzer)."
 
+# ---- runtime archive (M6, §4.10) -------------------------------------------------
+# The installed libarnold_rt.a: runtime/arnold_rt.c compiled with the same
+# code-generation flags arnoldc uses for its cached runtime (rtcache.c), at
+# -O2, without sanitizers. (arnoldc itself links programs against the
+# archive in its cache, built on demand: `arnoldc --print-runtime`.)
+AR ?= ar
+RT_ARCHIVE := $(BUILD)/lib/libarnold_rt.a
+RT_CFLAGS := -std=c11 -fwrapv -fno-strict-aliasing -ffp-contract=off -frounding-math \
+             -fno-delete-null-pointer-checks -O2
+
+$(BUILD)/lib/arnold_rt.o: runtime/arnold_rt.c runtime/arnold_rt_api.h
+	@mkdir -p $(dir $@)
+	$(CC) $(RT_CFLAGS) -c -o $@ runtime/arnold_rt.c
+
+$(RT_ARCHIVE): $(BUILD)/lib/arnold_rt.o
+	rm -f $@
+	$(AR) rcs $@ $(BUILD)/lib/arnold_rt.o
+
+runtime-archive: $(RT_ARCHIVE)
+
 # ---- install / clean --------------------------------------------------------------
-install: $(BIN)
-	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/bin/arnoldc
+install: $(BIN) $(RT_ARCHIVE)
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 "$(BIN)" "$(DESTDIR)$(PREFIX)/bin/arnoldc"
+	install -d "$(DESTDIR)$(PREFIX)/lib"
+	install -m 644 "$(RT_ARCHIVE)" "$(DESTDIR)$(PREFIX)/lib/libarnold_rt.a"
 
 clean:
 	rm -rf build build-asan build-ubsan arnoldc arnoldc.dSYM
@@ -360,5 +388,8 @@ test-asan-programs: $(BIN) $(RUNNER)
 	$(PROG_SAN_ENV) $(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests examples
 
 .PHONY: gen-expr gen-expr-self update-goldens gen-conv-check gen-assign gen-assign-self test-asan-programs
+
+# M6: the ffi / ABI / header-conformance targets live in their own file (P4).
+include mk/m6-tests.mk
 
 -include $(DEPS) $(GEN_EXPR).d $(GEN_LAYOUT).d

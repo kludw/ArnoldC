@@ -1,0 +1,43 @@
+// Global initialisers may name other modules' consts, functions (as fn
+// values) and globals (their addresses), across an import cycle too
+// (constant initialisers, §4.3).
+COME WITH ME IF YOU WANT TO LIVE "lib"
+
+HEY CHRISTMAS TREE limit: i32 YOU SET US UP lib.BASE * 3
+HEY CHRISTMAS TREE op: fn(i32) i32 YOU SET US UP lib.double
+HEY CHRISTMAS TREE slot: *i32 YOU SET US UP &lib.store
+HEY CHRISTMAS TREE ops: [2]fn(i32) i32 YOU SET US UP {lib.double, lib.negate}
+
+LISTEN TO ME VERY CAREFULLY root_triple(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x * 3
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND limit, " ", op(limit), " ", ops[1](5)
+GET TO THE CHOPPER *slot HERE IS MY INVITATION 77
+TALK TO THE HAND lib.store, " ", lib.hello, " ", lib.back(4)
+YOU HAVE BEEN TERMINATED
+// MODULE: lib.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "global_initialisers" AS root
+//
+// ICE TO SEE YOU BASE: i32 YOU SET US UP 7
+// HEY CHRISTMAS TREE hello: str YOU SET US UP "hasta"
+// HEY CHRISTMAS TREE store: i32
+// HEY CHRISTMAS TREE back_ref: fn(i32) i32 YOU SET US UP root.root_triple
+//
+// LISTEN TO ME VERY CAREFULLY double(x: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK x * 2
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY negate(x: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK -x
+// HASTA LA VISTA, BABY
+//
+// LISTEN TO ME VERY CAREFULLY back(x: i32) GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK back_ref(x)
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT-BEGIN
+// 21 42 -5
+// 77 hasta 12
+// EXPECT-STDOUT-END

@@ -11,7 +11,8 @@
  * M5 (default dialect): `DO IT NOW` followed by a postfix call of any
  * operand (`DO IT NOW ops[i](a)`, `DO IT NOW s.cb(x)`, `DO IT NOW (f)(x)`,
  * `DO IT NOW f(1)(2)`), which must end in a call (E0101); E0109 under
- * --std=t1.
+ * --std=t1. M6: `DO IT NOW q.f a b` / `DO IT NOW q.f` (a qualified name
+ * with legacy atoms) is E0609 with the `DO IT NOW q.f(a, b)` fix-it.
  *
  * M3 (default dialect): a float literal (and `-1.5`) is an atom too, like a
  * character literal (E0109 under --std=t1).
@@ -620,6 +621,68 @@ static Stmt *finish_postfix_call(Parser *p, Stmt *s, Expr *e, const Token *dot) 
     return s;
 }
 
+/* M6: the token of a legacy atom (for E0609's fix-it): a name, a literal,
+ * an @-literal. */
+static bool plain_atom_tok(TokenKind k) {
+    return k == TK_IDENT || k == TK_BULLSHIT || k == TK_CHILL || k == TK_INT || k == TK_FLOAT || k == TK_CHAR ||
+           k == TK_STRING || k == TK_AT_NO_PROBLEMO || k == TK_AT_I_LIED || k == TK_AT_PLAIN_ZERO;
+}
+
+/* M6: `DO IT NOW q.f a b` / `DO IT NOW q.f` (`qf` = the member `q.f`
+ * already parsed; the cursor at the first atom or the end of the line):
+ * E0609 at `q.f` with the help `DO IT NOW q.f(a, b)` - a fix-it when every
+ * atom is a plain name or literal (`-1` included) - and the line skipped.
+ * A legacy atom list takes a plain function name only (1.x had no `.`, so
+ * no 1.x program changes); `q` may be a module qualifier or a record. */
+static Stmt *qualified_atom_call(Parser *p, Stmt *s, const Expr *qf) {
+    DiagEngine *e = &p->c->diag;
+    const char *callee = p_span_str_short(p, p_outer_span(qf));
+    StrBuf args;
+    Span last = span_none();
+    bool fixable = true;
+    size_t n = 0;
+    Diagnostic *d;
+    strbuf_init(&args, &p->c->arena);
+    while (!p_at_eol(p) && p_kind(p) != TK_SHUT_UP) {
+        Token t = p_advance(p);
+        Span sp = t.span;
+        if (t.kind == TK_MINUS && (t.flags & TF_SPACE_BEFORE) && (t.flags & TF_DIGIT_AFTER) &&
+            (p_kind(p) == TK_INT || p_kind(p) == TK_FLOAT)) {
+            sp = span_join(t.span, p_advance(p).span); /* `-1` */
+        } else if (t.kind == TK_IDENT && p_kind(p) == TK_DOT && !(p_peek(p)->flags & TF_SPACE_BEFORE) &&
+                   p_peek_at(p, 1)->kind == TK_IDENT && !(p_peek_at(p, 1)->flags & TF_SPACE_BEFORE)) {
+            /* `geo.N`, `a.b.c`: one argument, glued like `-1` */
+            while (p_kind(p) == TK_DOT && !(p_peek(p)->flags & TF_SPACE_BEFORE) &&
+                   p_peek_at(p, 1)->kind == TK_IDENT && !(p_peek_at(p, 1)->flags & TF_SPACE_BEFORE)) {
+                (void)p_advance(p);
+                sp = span_join(sp, p_advance(p).span);
+            }
+        } else if (!plain_atom_tok(t.kind)) {
+            fixable = false;
+        }
+        if (n++) strbuf_puts(&args, ", ");
+        strbuf_puts(&args, p_span_str(p, sp));
+        last = sp;
+    }
+    d = diag_report(e, DIAG_E0609, p_outer_span(qf), "a legacy argument list cannot call `%s`", callee);
+    diag_primary_label(e, d, "not a plain function name");
+    diag_note(e, d, span_none(), "`DO IT NOW name a b` (arguments separated by spaces) takes a plain function name "
+                                 "only; a qualified name `q.f` (or a member `s.f`) is called with parentheses");
+    if (n > 0 && strbuf_cstr(&args)[0] != '\0' && args.len <= P_SHORT_TEXT)
+        diag_help(e, d, "write `DO IT NOW %s(%s)`", callee, strbuf_cstr(&args));
+    else
+        diag_help(e, d, "write `DO IT NOW %s(%s)`", callee, n > 0 ? "a, b" : "");
+    if (fixable) {
+        Span qs = p_outer_span(qf);
+        if (n == 0)
+            diag_fixit(e, d, p_after(qs), "()");
+        else
+            diag_fixit(e, d, span_make(qs.file, qs.hi, last.hi), arena_printf(&p->c->arena, "(%s)", strbuf_cstr(&args)));
+    }
+    p_skip_line(p);
+    return p_error_stmt(p, s->span);
+}
+
 /* M5 under --std=t1: a postfix call statement (`DO IT NOW (f)(x)`, `DO IT
  * NOW s.cb(x)`, `DO IT NOW f(1)(2)`) is E0109. */
 static Stmt *reject_postfix_call(Parser *p, Stmt *s) {
@@ -731,8 +794,15 @@ Stmt *parse_call_stmt(Parser *p) {
     }
     /* M5: `DO IT NOW ops[i](a, b)`, `DO IT NOW s.cb(x)` */
     if ((p_kind(p) == TK_LBRACKET || p_kind(p) == TK_DOT) && vec_len(resplit_spans) == 0) {
+        Expr *pe;
         if (!p->dialect.new_syntax) return reject_postfix_call(p, s);
-        return finish_postfix_call(p, s, p_postfix_stmt(p, callee), &dot);
+        pe = p_postfix_stmt(p, callee);
+        /* M6: `DO IT NOW q.f a b` (E0609) */
+        if (pe->kind == EXPR_MEMBER && pe->member.base == callee && pe->parens == 0) {
+            if (!target) s->span = span_join(dot.span, pe->span);
+            return qualified_atom_call(p, s, pe);
+        }
+        return finish_postfix_call(p, s, pe, &dot);
     }
     call = ast_new_expr(a, EXPR_CALL, callee->span);
     call->call.callee = callee;

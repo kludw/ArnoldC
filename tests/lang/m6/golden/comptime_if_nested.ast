@@ -1,0 +1,17 @@
+(module "comptime_if_nested.arnoldc"
+  (comptime-if @8:1
+    (arm @8:1 (binary lor (binary eq (@os) (string "macos")) (binary eq (@os) (string "linux")))
+      (const @9:5 OS (int 1))
+      (comptime-if @10:5
+        (arm @10:5 (@has_flag (string "LEVEL"))
+          (const @11:9 LEVEL (@flag (string "LEVEL"))))
+        (else @12:5
+          (const @13:9 LEVEL (int 0)))))
+    (arm @15:1 (@debug)
+      (const @16:5 OS (int 2))
+      (const @17:5 LEVEL (int 2)))
+    (else @18:1
+      (const @19:5 OS (int 3))
+      (const @20:5 LEVEL (int 3))))
+  (main @23:1
+    (print @24:1 (name OS) (string " ") (name LEVEL))))

@@ -1,0 +1,33 @@
+// Two ArnoldC objects in one C program: alpha.arnoldc and beta.arnoldc
+// both define a function `describe`, a global `calls` and a record `Unit`,
+// but only their @export functions are external symbols, so they link
+// side by side and share one runtime:
+//
+//   arnoldc -c examples/ffi/two/alpha.arnoldc -o alpha.o --emit-header=alpha.h
+//   arnoldc -c examples/ffi/two/beta.arnoldc -o beta.o --emit-header=beta.h
+//   cc -I. examples/ffi/two/host.c alpha.o beta.o "$(arnoldc --print-runtime)" -lm -o two
+// HOST-C: host.c
+// HOST-OBJECT: beta.arnoldc
+I'M A CYBERNETIC ORGANISM Unit
+    HEY CHRISTMAS TREE model: str
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE calls: i32
+
+LISTEN TO ME VERY CAREFULLY describe() GIVE THESE PEOPLE AIR Unit
+    I'LL BE BACK Unit{"T-800"}
+HASTA LA VISTA, BABY
+
+@export("alpha_report")
+LISTEN TO ME VERY CAREFULLY report() GIVE THESE PEOPLE AIR i32
+    IT'S TURBO TIME calls
+    TALK TO THE HAND "alpha: ", describe().model, " (call ", calls, ")"
+    I'LL BE BACK calls
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// alpha: T-800 (call 1)
+// beta: T-1000, liquid metal (call 1)
+// alpha: T-800 (call 2)
+// alpha 2, beta 1
+// EXPECT-STDOUT-END

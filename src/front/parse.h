@@ -99,6 +99,10 @@
  *     opaque records (AstModule.types), layout attribute lines, function
  *     types, composite literals, calls of any operand and `DO IT NOW
  *     <postfix>` (parse_expr.h "M5 GRAMMAR" / "M5 PARSER NOTES").
+ *   - M6: imports, externs, the @export / @link attribute lines, variadic
+ *     headers and fn types, qualified names `q.T`, the M6 intrinsics and
+ *     top-level compile-time ifs (parse_expr.h "M6 GRAMMAR" / "M6 PARSER
+ *     NOTES"); E0199 for the M7 statements.
  *
  * RECOVERY: one error per broken construct; after an error skip to the end
  * of the line, then skip continuation lines (chain steps, YOU SET US UP,
@@ -122,9 +126,16 @@ struct Compiler;
  * No annotation ([sema] fields in ast.h) is set. */
 AstModule *parse_module(struct Compiler *c, const SourceFile *src);
 
-/* M5: what a type name reserved for a later milestone stands for (`c_int`:
- * "C interop types ..."), or NULL. Type position reports those names as
- * E0199, so sema refuses to declare a type with one of them (E0220). */
+/* M6: parse a module reached through an import (the loader). The same as
+ * parse_module except that an empty file (nothing but blank lines and
+ * comments) is a valid, empty module: E0108 "empty program" is only for
+ * the root file. */
+AstModule *parse_imported_module(struct Compiler *c, const SourceFile *src);
+
+/* M5: what a type name reserved for a later milestone stands for, or NULL.
+ * M6: always NULL - the C interop names (c_int, ..., c_va_list) that M5
+ * reserved here are universe types since M6 (sema refuses to declare a
+ * type with a builtin name, E0220). Kept so callers need not change. */
 const char *parse_type_name_is_later(const char *name);
 
 #endif

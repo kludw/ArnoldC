@@ -1,0 +1,20 @@
+// A by-value containment cycle across modules is still E0320 (§4.9:
+// cycles of imports are fine, cycles of record sizes are not).
+COME WITH ME IF YOU WANT TO LIVE "left"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: left.A
+YOU HAVE BEEN TERMINATED
+// MODULE: left.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "right"
+// I'M A CYBERNETIC ORGANISM A
+//     HEY CHRISTMAS TREE b: right.B
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+// END-MODULE
+// MODULE: right.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "left"
+// I'M A CYBERNETIC ORGANISM B
+//     HEY CHRISTMAS TREE a: left.A
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+// END-MODULE
+// EXPECT-ERROR E0320 @left.arnoldc:2

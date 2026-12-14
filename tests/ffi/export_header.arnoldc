@@ -1,0 +1,85 @@
+// A C program calling @export'ed ArnoldC functions through the
+// --emit-header header (§4.10, decisions (i) and (k)): scalars, a record
+// with a C string, a bool and an enum by value in and out, an HFA record
+// (two f64), an opaque record behind a pointer, a pointer to C data with a
+// c_size count, a variadic export, and ArnoldC printing (printf through an
+// extern and TALK TO THE HAND) from inside a -c object.
+// HOST-C: export_header_host.c
+// EMIT-HEADER: arnold.h
+// EXPECT-HEADER-CONTAINS: #ifndef ARNOLDC_ARNOLD_H
+// EXPECT-HEADER-CONTAINS: arnold_score(
+// EXPECT-HEADER-CONTAINS: extern "C" {
+// EXPECT-HEADER-CONTAINS: t_14export__header__4Mood_ANGRY
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle
+
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: *const c_char
+    HEY CHRISTMAS TREE threat: i32
+    HEY CHRISTMAS TREE alive: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+    ANGRY YOU SET US UP 10
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Vec2
+    HEY CHRISTMAS TREE x: f64
+    HEY CHRISTMAS TREE y: f64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@export("arnold_score")
+LISTEN TO ME VERY CAREFULLY score(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x * 10 + 1
+HASTA LA VISTA, BABY
+
+@export("arnold_rate")
+LISTEN TO ME VERY CAREFULLY rate(t: Target, m: Mood) GIVE THESE PEOPLE AIR Target
+    HEY CHRISTMAS TREE r: Target YOU SET US UP t
+    GET TO THE CHOPPER r.threat HERE IS MY INVITATION t.threat * 2 + I'M A COP YOU IDIOT(i32, m)
+    GET TO THE CHOPPER r.alive HERE IS MY INVITATION r.threat < 50
+    I'LL BE BACK r
+HASTA LA VISTA, BABY
+
+@export("arnold_scale")
+LISTEN TO ME VERY CAREFULLY scale(v: Vec2, k: f64) GIVE THESE PEOPLE AIR Vec2
+    I'LL BE BACK Vec2{v.x * k, v.y * k}
+HASTA LA VISTA, BABY
+
+@export("arnold_count")
+LISTEN TO ME VERY CAREFULLY count(h: *Handle, xs: *const i64, n: c_size) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE sum: i64
+    TWO WEEKS i FROM 0 UNTIL n
+        GET TO THE CHOPPER sum GET UP xs[i]
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE h == @PLAIN ZERO
+        I'LL BE BACK -sum
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK sum
+HASTA LA VISTA, BABY
+
+@export("arnold_sum_ints")
+LISTEN TO ME VERY CAREFULLY sum_ints(n: c_int, ...) GIVE THESE PEOPLE AIR c_long
+    HEY CHRISTMAS TREE total: c_long
+    TWO WEEKS k FROM 0 UNTIL n
+        GET TO THE CHOPPER total GET UP @va_arg(c_int)
+    CHILL
+    I'LL BE BACK total
+HASTA LA VISTA, BABY
+
+@export("arnold_greet")
+LISTEN TO ME VERY CAREFULLY greet(name: *const c_char)
+    DO IT NOW printf("greetings, %s\n", name)
+    TALK TO THE HAND "talk to the hand works in a -c object: ", 1.5, " ", 'A'
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// score 41
+// rate T-1000 28 1
+// scale 3.0 -4.0
+// count 6 -6
+// varargs 60
+// greetings, Sarah
+// talk to the hand works in a -c object: 1.5 65
+// EXPECT-STDOUT-END

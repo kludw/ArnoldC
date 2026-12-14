@@ -75,27 +75,118 @@
 
 #include "diag/suggest.h"
 #include "front/operators.h"
+#include "sema/comptime.h"
+#include "sema/module.h"
 #include "sema/sema_internal.h"
 #include "util/vec.h"
 
 #define I32_MIN_VALUE (-2147483647LL - 1)
 #define I32_MAX_VALUE 2147483647LL
 
+/* M6: the source file of a span (any module of the program). */
+static const SourceFile *span_src(Sema *s, Span sp) {
+    if (span_is_none(sp)) return NULL;
+    if (s->m && s->m->src && sp.file == s->m->src->id) return s->m->src;
+    return source_get(&s->c->sources, sp.file);
+}
+
 const char *sema_span_text(Sema *s, Span sp) {
-    if (!s->m->src || span_is_none(sp) || sp.file != s->m->src->id) return "?";
-    return span_one_line(&s->c->arena, s->m->src, sp);
+    const SourceFile *src = span_src(s, sp);
+    if (!src) return "?";
+    return span_one_line(&s->c->arena, src, sp);
 }
 
 /* The exact source bytes of a span (for fix-its, which replace text). */
 static const char *span_exact(Sema *s, Span sp) {
     size_t len = 0;
     const char *t;
-    if (!s->m->src || span_is_none(sp) || sp.file != s->m->src->id) return "?";
-    t = span_text(s->m->src, sp, &len);
+    const SourceFile *src = span_src(s, sp);
+    if (!src) return "?";
+    t = span_text(src, sp, &len);
     return arena_strndup(&s->c->arena, t, len);
 }
 
 static DiagEngine *E(Sema *s) { return &s->c->diag; }
+
+/* M6: the qualifier through which module `s->m` names a record or enum of
+ * the module with mangling path `mod` ("" / NULL / its own: no qualifier
+ * needed, *ok stays), or NULL with *ok = false when it imports that module
+ * under no qualifier. */
+static StrId qualifier_for(Sema *s, const char *mod, bool *ok) {
+    size_t i;
+    const char *own = s->m && s->m->mangle_path ? s->m->mangle_path : "";
+    if (!mod || strcmp(mod, own) == 0) return NULL;
+    for (i = 0; s->m && i < vec_len(s->m->imports); i++) {
+        const Decl *d = s->m->imports[i];
+        const AstModule *t;
+        if (d->kind != DECL_IMPORT || !d->import_.qualifier || module_find_qualifier(s->m, d->import_.qualifier) != d)
+            continue;
+        t = d->import_.target;
+        if (t && t->mangle_path && strcmp(t->mangle_path, mod) == 0) return d->import_.qualifier;
+    }
+    *ok = false;
+    return NULL;
+}
+
+/* Append the spelling of t valid in s->m (depth-bounded: fn types nest). */
+static void spell_type_in(Sema *s, StrBuf *sb, const Type *t, unsigned depth, bool *ok) {
+    StrBuf pre;
+    uint32_t i;
+    if (!t) {
+        strbuf_puts(sb, "void");
+        return;
+    }
+    if (depth > 32) { /* typedef chains of fn types: give up on a spelling */
+        *ok = false;
+        strbuf_puts(sb, type_name(t));
+        return;
+    }
+    strbuf_init(&pre, &s->c->scratch);
+    for (;;) { /* qualifiers, *, [N], [] (iterative: arrays nest deeply) */
+        const Type *u = type_unqual(t);
+        unsigned q = type_quals(t);
+        if (q & TQ_CONST) strbuf_puts(sb, "const ");
+        if (q & TQ_VOLATILE) strbuf_puts(sb, "volatile ");
+        if (u->kind == TY_PTR) strbuf_puts(sb, "*");
+        else if (u->kind == TY_ARRAY) strbuf_printf(sb, "[%llu]", (unsigned long long)u->count);
+        else if (u->kind == TY_SLICE) strbuf_puts(sb, "[]");
+        else break;
+        t = u->elem;
+        if (!t) {
+            strbuf_puts(sb, "void");
+            return;
+        }
+    }
+    t = type_unqual(t);
+    if ((type_is_record(t) && t->rec && t->rec->name) || (type_is_enum(t) && t->enm)) {
+        StrId q = qualifier_for(s, type_is_enum(t) ? t->enm->module_path : t->rec->module_path, ok);
+        if (q) strbuf_printf(sb, "%s.", q);
+        strbuf_puts(sb, type_name(t));
+    } else if (type_is_fn(t)) {
+        strbuf_puts(sb, "fn(");
+        for (i = 0; i < t->nparams; i++) {
+            if (i) strbuf_puts(sb, ", ");
+            spell_type_in(s, sb, t->params[i], depth + 1, ok);
+        }
+        if (t->variadic) strbuf_puts(sb, t->nparams ? ", ..." : "...");
+        strbuf_puts(sb, ") ");
+        spell_type_in(s, sb, t->elem, depth + 1, ok);
+    } else {
+        strbuf_puts(sb, type_name(t));
+    }
+}
+
+const char *sema_spell_type(Sema *s, const Type *t, bool *ok) {
+    StrBuf sb;
+    bool good = true;
+    strbuf_init(&sb, &s->c->arena);
+    spell_type_in(s, &sb, t, 0, &good);
+    if (ok) *ok = good;
+    return good ? strbuf_cstr(&sb) : type_name(t);
+}
+
+/* The spelling of t in help text: valid in this file when it can be. */
+static const char *tsp(Sema *s, const Type *t) { return sema_spell_type(s, t, NULL); }
 
 static bool untyped_num(const Type *t) { return t && (t->kind == TY_UNTYPED_INT || t->kind == TY_UNTYPED_BOOL); }
 static bool concrete(const Type *t) { return type_is_bool(t) || type_is_integer(t); }
@@ -125,6 +216,8 @@ static const char *qual_words_of(unsigned q) {
 }
 
 static const char *range_str(Sema *s, const Type *t) {
+    if (t && type_unqual(t)->kind == TY_C_CHAR) /* M6 decision (f) */
+        return "0 to 127 on every target (C's `char` is signed on some, unsigned on others)";
     return arena_printf(&s->c->arena, "%s to %s", bits_str(&s->c->arena, t, type_min_bits(t)),
                         bits_str(&s->c->arena, t, type_max_bits(t)));
 }
@@ -192,9 +285,27 @@ static void report_e0310(Sema *s, const Expr *e, IntConst v, const Type *T) {
     Diagnostic *dg;
     const char *txt = exact_str(&s->c->arena, exact_of_const(v));
     dg = diag_report(E(s), DIAG_E0310, e->span, "integer constant %s does not fit in `%s`", txt, type_name(T));
+    if (T && T->kind == TY_C_CHAR) { /* M6: the range valid for either signedness */
+        diag_primary_label(E(s), dg, "a `c_char` constant must be in 0 to 127");
+        diag_note(E(s), dg, span_none(), "`c_char` is signed on some targets and unsigned on others; only 0 to 127 "
+                                         "means the same character on all of them");
+        /* a cast to c_char would give a different value per target: name
+         * the byte types whose range is fixed instead */
+        if (!v.neg && v.mag <= 255u)
+            diag_help(E(s), dg, "for a byte above 127 use `c_uchar` (0 to 255; a cast to `c_char` gives %s on some "
+                                "targets and %s on others)",
+                      txt, exact_str(&s->c->arena, exact_of_const(intconst_make(256u - v.mag, true))));
+        else if (v.neg && v.mag <= 128u)
+            diag_help(E(s), dg, "for a negative byte use `c_schar` (-128 to 127; a cast to `c_char` gives %s on some "
+                                "targets and %s on others)",
+                      txt, exact_str(&s->c->arena, exact_of_const(intconst_make(256u - v.mag, false))));
+        else
+            diag_help(E(s), dg, "use a wider type: no `char` holds %s", txt);
+        return;
+    }
     diag_primary_label(E(s), dg, "`%s` holds %s", type_name(T), range_str(s, T));
     if (concrete(T))
-        diag_help(E(s), dg, "use a wider type, or wrap it explicitly: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+        diag_help(E(s), dg, "use a wider type, or wrap it explicitly: `I'M A COP YOU IDIOT(%s, %s)`", tsp(s, T),
                   sema_span_text(s, e->span));
 }
 
@@ -801,46 +912,92 @@ static void note_pointer_mismatch(Sema *s, Diagnostic *dg, const Expr *e, const 
     }
 }
 
+/* M6: `from` and `to` are records / enums of one name from different
+ * modules (records and enums are nominal), also under the same pointers /
+ * arrays / slices: *bf / *bt the two named types. */
+static bool same_name_types(const Type *from, const Type *to, const Type **bf, const Type **bt) {
+    const Type *f = type_unqual(from), *t = type_unqual(to);
+    while (f && t && f->kind == t->kind &&
+           (f->kind == TY_PTR || f->kind == TY_SLICE || (f->kind == TY_ARRAY && f->count == t->count))) {
+        f = type_unqual(f->elem);
+        t = type_unqual(t->elem);
+    }
+    if (!f || !t || f == t || strcmp(type_name(f), type_name(t)) != 0) return false;
+    if (!((type_is_record(f) && f->rec) || (type_is_enum(f) && f->enm))) return false;
+    if (!((type_is_record(t) && t->rec) || (type_is_enum(t) && t->enm))) return false;
+    *bf = f;
+    *bt = t;
+    return true;
+}
+
+/* M6: t (one of a same_name_types pair; `named` its record / enum) spelled
+ * so the two read differently: as this file names it (`geo.Pt`, or `Pt`
+ * for its own), else with the file that declares it. */
+static const char *spell_distinct(Sema *s, const Type *t, const Type *named) {
+    bool ok;
+    const char *sp = sema_spell_type(s, t, &ok);
+    const SourceFile *f;
+    if (ok) return arena_printf(&s->c->arena, "`%s`", sp);
+    f = span_src(s, type_is_record(named) ? named->rec->span : named->enm->span);
+    return arena_printf(&s->c->arena, "`%s` (of %s)", type_name(t), f && f->path ? f->path : "?");
+}
+
 static void report_e0302(Sema *s, const Expr *e, const Target *t) {
-    const Type *from = e->type, *to = type_unqual(t->type);
+    const Type *from = e->type, *to = type_unqual(t->type), *bf = NULL, *bt = NULL;
     Diagnostic *dg;
-    const char *ft = tdesc(s, from);
+    bool twins = same_name_types(from, to, &bf, &bt);
+    /* twins: "cannot assign `geo.Pt` to `Pt`", not `Pt` to `Pt`; ft / tn
+     * are quoted */
+    const char *ft = twins ? spell_distinct(s, from, bf) : tdesc(s, from);
+    const char *tn = twins ? spell_distinct(s, to, bt) : arena_printf(&s->c->arena, "`%s`", type_name(to));
+    if (twins && strcmp(ft, tn) == 0) { /* still alike: name the files */
+        const SourceFile *ff = span_src(s, type_is_record(bf) ? bf->rec->span : bf->enm->span);
+        const SourceFile *tf = span_src(s, type_is_record(bt) ? bt->rec->span : bt->enm->span);
+        ft = arena_printf(&s->c->arena, "`%s` (of %s)", type_name(from), ff && ff->path ? ff->path : "?");
+        tn = arena_printf(&s->c->arena, "`%s` (of %s)", type_name(to), tf && tf->path ? tf->path : "?");
+    }
     switch (t->kind) {
     case TGT_ARG:
-        dg = diag_report(E(s), DIAG_E0318, e->span, "mismatched types: cannot pass %s as an `%s` argument of `%s`", ft,
-                         type_name(to), t->fname ? t->fname : "?");
+        dg = diag_report(E(s), DIAG_E0318, e->span, "mismatched types: cannot pass %s as an %s argument of `%s`", ft,
+                         tn, t->fname ? t->fname : "?");
         if (t->param && t->param->name.name)
-            diag_note(E(s), dg, t->param->name.span, "parameter `%s` is `%s`", t->param->name.name, type_name(to));
+            diag_note(E(s), dg, t->param->name.span, "parameter `%s` is %s", t->param->name.name, tn);
         break;
     case TGT_RETURN:
-        dg = diag_report(E(s), DIAG_E0319, e->span, "mismatched types: cannot return %s from `%s`, which returns `%s`",
-                         ft, t->fname ? t->fname : "?", type_name(to));
+        dg = diag_report(E(s), DIAG_E0319, e->span, "mismatched types: cannot return %s from `%s`, which returns %s",
+                         ft, t->fname ? t->fname : "?", tn);
         break;
     case TGT_CASE:
         dg = diag_report(E(s), DIAG_E0302, e->span,
-                         "mismatched types: a case value of %s cannot match a switch value of type `%s`", ft,
-                         type_name(to));
+                         "mismatched types: a case value of %s cannot match a switch value of type %s", ft, tn);
         break;
     case TGT_BOUND:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot bound a counting loop over `%s`", ft,
-                         type_name(to));
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot bound a counting loop over %s", ft,
+                         tn);
         break;
     case TGT_ELEM:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot be an element of type `%s`", ft,
-                         type_name(to));
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: %s cannot be an element of type %s", ft, tn);
         break;
     case TGT_RESULT:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to `%s`", ft, type_name(to));
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to %s", ft, tn);
         break;
     case TGT_ASSIGN:
     case TGT_INIT:
     default:
-        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to `%s`", ft, type_name(to));
+        dg = diag_report(E(s), DIAG_E0302, e->span, "mismatched types: cannot assign %s to %s", ft, tn);
         break;
     }
     diag_primary_label(E(s), dg, "this is %s", ft);
-    if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is `%s`", type_name(to));
+    if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is %s", tn);
     if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
+    if (twins) {
+        Span fs = type_is_record(bf) ? bf->rec->span : bf->enm->span;
+        Span ts = type_is_record(bt) ? bt->rec->span : bt->enm->span;
+        const SourceFile *ff = span_src(s, fs), *tf = span_src(s, ts);
+        diag_note(E(s), dg, fs, "this `%s` is declared in %s", type_name(bf), ff && ff->path ? ff->path : "?");
+        diag_note(E(s), dg, ts, "the other `%s` is declared in %s: records and enums of different modules are "
+                                "different types", type_name(bt), tf && tf->path ? tf->path : "?");
+    }
     if (e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_FUNC) {
         /* M5: a method's name is its function value */
         if (type_is_fn(to) && type_is_fn(from))
@@ -859,7 +1016,7 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
             diag_help(E(s), dg, "a string literal is a `str` (or a `*const u8`): its bytes are read-only");
     } else if (from && from->kind == TY_UNTYPED_INT && type_is_ptr(to)) {
         diag_help(E(s), dg, "for a null pointer write `@PLAIN ZERO`; for an address `I'M A COP YOU IDIOT(%s, %s)`",
-                  type_name(to), sema_span_text(s, e->span));
+                  tsp(s, to), sema_span_text(s, e->span));
     } else if (from && from->kind == TY_UNTYPED_INT && type_is_bool(to)) {
         diag_help(E(s), dg, "write `@NO PROBLEMO` or `@I LIED`, or compare: `%s IT'S NOT A TUMOR 0`",
                   sema_span_text(s, e->span));
@@ -868,7 +1025,7 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     } else if (type_is_bool(from) && type_is_float(to)) {
         diag_help(E(s), dg, "a bool never converts to a float; cast through an integer: "
                             "`I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
-                  type_name(to), sema_span_text(s, e->span));
+                  tsp(s, to), sema_span_text(s, e->span));
     } else if (type_is_ptr(from) && type_is_bool(to)) {
         diag_help(E(s), dg, "compare with null: `%s IT'S NOT A TUMOR @PLAIN ZERO`", sema_span_text(s, e->span));
     } else if (type_is_str(from) && type_is_ptr(to)) {
@@ -877,12 +1034,19 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     } else if (type_is_ptr(to) && type_is_integer(from) && !conv_cast_ok(from, to)) {
         diag_help(E(s), dg, "integers become pointers only from `usize` / `isize`: `I'M A COP YOU IDIOT(%s, "
                             "I'M A COP YOU IDIOT(usize, %s))`",
-                  type_name(to), sema_span_text(s, e->span));
+                  tsp(s, to), sema_span_text(s, e->span));
     } else if (conv_cast_ok(from, to)) {
-        diag_help(E(s), dg, "convert explicitly: `I'M A COP YOU IDIOT(%s, %s)`", type_name(to),
-                  sema_span_text(s, e->span));
-        diag_fixit(E(s), dg, e->span,
-                   arena_printf(&s->c->arena, "I'M A COP YOU IDIOT(%s, %s)", type_name(to), span_exact(s, e->span)));
+        /* M6: the cast names `to` as this file can (`p.Mood`); a type this
+         * file cannot name gets the help without a fix-it */
+        bool nameable;
+        const char *ts = sema_spell_type(s, to, &nameable);
+        diag_help(E(s), dg, nameable ? "convert explicitly: `I'M A COP YOU IDIOT(%s, %s)`"
+                                     : "convert explicitly: `I'M A COP YOU IDIOT(%s, %s)` (this file names `%s` once it "
+                                       "imports its module)",
+                  ts, sema_span_text(s, e->span), ts);
+        if (nameable)
+            diag_fixit(E(s), dg, e->span,
+                       arena_printf(&s->c->arena, "I'M A COP YOU IDIOT(%s, %s)", ts, span_exact(s, e->span)));
     }
 }
 
@@ -1174,7 +1338,8 @@ static const Type *check_typed_brace(Sema *s, Expr *e) {
     const Type *t;
     Target tg;
     Diagnostic *dg;
-    if (te->kind == TYPEX_NAME && te->name.name && !type_lookup(s->tt, te->name.name) &&
+    if (te->kind == TYPEX_NAME && te->qualifier.name && !te->sym) return s->t_poison; /* M6: reported (1q) */
+    if (te->kind == TYPEX_NAME && te->name.name && !te->qualifier.name && !type_lookup(s->tt, te->name.name) &&
         !sema_lookup_type(s, te->name.name)) {
         StrId *cands = NULL, sug;
         size_t i;
@@ -1199,7 +1364,7 @@ static const Type *check_typed_brace(Sema *s, Expr *e) {
         diag_primary_label(E(s), dg, "this is `%s`", type_name(t));
         if (sema_value_t(t) || type_is_enum(t) || type_is_ptr(t))
             diag_help(E(s), dg, "a value of `%s` is written directly; to convert one use `I'M A COP YOU IDIOT(%s, e)`",
-                      type_name(t), type_name(t));
+                      tsp(s, t), tsp(s, t));
         return s->t_poison;
     }
     memset(&tg, 0, sizeof tg);
@@ -1217,6 +1382,13 @@ void sema_expr_to(Sema *s, Expr **pe, const Target *t) {
     sema_expr(s, *pe);
     s->brace_ok = saved;
     sema_coerce(s, pe, t);
+}
+
+/* M6: a char literal 'A' (u8) in 0..127, which is also a valid c_char
+ * whatever c_char's signedness (conv.h "M6 C INTEROP CONVERSIONS"). */
+static bool char_lit_ascii(const Expr *e) {
+    return e && e->kind == EXPR_INT && e->int_lit.form == INTLIT_CHAR && e->type && e->type->kind == TY_U8 &&
+           e->int_lit.magnitude <= 127;
 }
 
 void sema_coerce(Sema *s, Expr **pe, const Target *t) {
@@ -1262,6 +1434,15 @@ void sema_coerce(Sema *s, Expr **pe, const Target *t) {
             return;
         }
         report_e0302(s, e, t);
+        return;
+    }
+    if (to->kind == TY_C_CHAR && e->kind == EXPR_INT && e->int_lit.form == INTLIT_CHAR && from->kind == TY_U8) {
+        /* M6: 'A' as a c_char (conv.h "M6"); outside 0..127 E0310 */
+        if (char_lit_ascii(e)) e->type = to;
+        else {
+            report_e0310(s, e, intconst_make(e->int_lit.magnitude & 0xFFu, false), to);
+            e->type = s->t_poison;
+        }
         return;
     }
     if (conv_implicit(from, to)) {
@@ -1397,23 +1578,42 @@ static void report_type_as_value(Sema *s, const Expr *e, const Symbol *sym) {
 
 /* M5: a function name used as a value (S47): its fn type. */
 static const Type *function_value(Sema *s, Expr *e, Symbol *fn) {
+    uint32_t i;
     e->sym = fn;
     e->place = PL_NONE;
     fn->used = true;
-    if (!fn->sig && fn->owner) sema_build_sig(s, fn->owner); /* defensive: normally built */
+    if (!fn->sig && fn->owner) {
+        if (fn->owner->kind == DECL_EXTERN_FUNC) sema_build_extern(s, fn->owner); /* M6 */
+        else sema_build_sig(s, fn->owner); /* defensive: normally built */
+    }
     e->type = fn->sig && fn->sig->fn_type ? fn->sig->fn_type : s->t_poison;
+    for (i = 0; fn->sig && i < fn->sig->nparams; i++) {
+        if (type_is_c_va_list(type_unqual(fn->sig->params[i]))) { /* M6: a fn type cannot hold c_va_list */
+            Diagnostic *dg = diag_report(E(s), DIAG_E0621, e->span,
+                                         "`%s` takes a `c_va_list`: it cannot be used as a function value", fn->name);
+            diag_primary_label(E(s), dg, "only a direct call can pass `@va_rest()`");
+            diag_note(E(s), dg, fn->decl_span, "`%s` is declared here", fn->name);
+            return e->type = s->t_poison;
+        }
+    }
     return e->type;
 }
 
 /* M5: may the EXPR_NAME e denote a function value? (no value of that name is
  * in scope, a non-main method has it, default dialect only) */
+static bool func_owner(const Symbol *fn) {
+    return fn && fn->kind == SYM_FUNC && fn->owner &&
+           (fn->owner->kind == DECL_FUNC || fn->owner->kind == DECL_EXTERN_FUNC); /* M6: externs are values */
+}
+
 static Symbol *value_func(Sema *s, const Expr *e) {
     Symbol *fn;
     if (s->d.t1 || !e->name.name) return NULL;
+    if (e->qualifier.name) return func_owner(e->sym) ? e->sym : NULL; /* M6: `q.f` (pass 1q) */
     if (s->scope ? scope_lookup_value(s->scope, e->name.name) : scope_lookup_local(s->module_scope, e->name.name))
         return NULL;
     fn = sema_lookup_func(s, e->name.name);
-    return fn && fn->owner && fn->owner->kind == DECL_FUNC ? fn : NULL;
+    return func_owner(fn) ? fn : NULL;
 }
 
 Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
@@ -1421,13 +1621,35 @@ Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
     StrId name = e->name.name;
     e->type = s->t_poison;
     if (!name) return NULL;
-    sym = scope_lookup_value(s->scope, name);
+    if (e->qualifier.name) { /* M6: `q.name`, resolved by pass 1q (S61) */
+        sym = e->sym;
+        if (!sym) return NULL;
+        if (sym->kind == SYM_FUNC) {
+            Diagnostic *dg = diag_report(E(s), DIAG_E0202, e->span, "`%s.%s` is a function, not a variable",
+                                         e->qualifier.name, name);
+            diag_note(E(s), dg, sym->decl_span, "`%s` is declared here", name);
+            return NULL;
+        }
+    } else {
+        sym = s->scope ? scope_lookup_value(s->scope, name) : scope_lookup_local(s->module_scope, name);
+    }
     if (!sym) {
         Diagnostic *dg = diag_report(E(s), DIAG_E0202, e->span, "VARIABLE: %s NOT DECLARED!", name);
         StrId sug = suggest_visible(s, name);
         Symbol *fn = sema_lookup_func(s, name);
+        const Decl *imp = module_find_qualifier(s->m, name);
         if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
-        if (fn) {
+        if (!sug && !imp && s->member_base == e) { /* M6: `goe.N` for `geo.N` */
+            StrId q = module_suggest_qualifier(&s->c->arena, s->m, name);
+            if (q) {
+                diag_help(E(s), dg, "did you mean the module qualifier `%s`?", q);
+                diag_fixit(E(s), dg, e->span, q);
+            }
+        }
+        if (imp) { /* M6 */
+            diag_note(E(s), dg, imp->import_.path_span, "`%s` is the qualifier of this import, not a value", name);
+            diag_help(E(s), dg, "name one of the module's declarations: `%s.name`", name);
+        } else if (fn) {
             diag_note(E(s), dg, fn->decl_span, "`%s` is a method; methods and variables live in separate namespaces",
                       name);
         } else if (s->fn && s->fn->kind == DECL_FUNC && s->m->main) {
@@ -1501,6 +1723,39 @@ static const Type *ptr_qual_join(Sema *s, const Type *a, const Type *b) {
     return type_ptr(s->c, type_qualified(s->c, base, type_quals(a->elem) | type_quals(b->elem)));
 }
 
+/* M6 E0313 help for a c_* operand `c` mixed with the integer `o`: a cast
+ * that keeps every value on every supported target (type_c_lossless) -
+ * widen `c` to `o`'s type, else `o` to `c`'s, else both to the narrowest
+ * of i16 / i32 / i64 that holds both; never a narrowing cast whose result
+ * depends on the target (`c_char` is signed on some and unsigned on
+ * others). */
+static void c_mix_help(Sema *s, Diagnostic *dg, const Expr *c, const Expr *o) {
+    static const TypeKind wide[] = {TY_I16, TY_I32, TY_I64};
+    const Type *ct = type_unqual(c->type), *ot = type_unqual(o->type);
+    size_t i;
+    if (type_c_lossless(ct->kind, ot->kind)) {
+        diag_help(E(s), dg, "convert the `%s` operand, which `%s` holds on every target: `I'M A COP YOU IDIOT(%s, %s)`",
+                  type_name(ct), type_name(ot), tsp(s, ot), sema_span_text(s, c->span));
+        return;
+    }
+    if (type_c_lossless(ot->kind, ct->kind)) {
+        diag_help(E(s), dg, "convert the `%s` operand, which `%s` holds on every target: `I'M A COP YOU IDIOT(%s, %s)`",
+                  type_name(ot), type_name(ct), tsp(s, ct), sema_span_text(s, o->span));
+        return;
+    }
+    for (i = 0; i < sizeof wide / sizeof wide[0]; i++)
+        if (type_c_lossless(ct->kind, wide[i]) && type_c_lossless(ot->kind, wide[i])) {
+            const Type *w = type_scalar(s->tt, wide[i]);
+            diag_help(E(s), dg, "convert both operands to `%s`, which holds every value of both on every target: "
+                                "`I'M A COP YOU IDIOT(%s, %s)` and `I'M A COP YOU IDIOT(%s, %s)`",
+                      type_name(w), type_name(w), sema_span_text(s, c->span), type_name(w),
+                      sema_span_text(s, o->span));
+            return;
+        }
+    diag_help(E(s), dg, "cast one side: `I'M A COP YOU IDIOT(%s, %s)` (the cast wraps values `%s` cannot hold)",
+              tsp(s, ct), sema_span_text(s, o->span), type_name(ct));
+}
+
 static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, Expr *l, Expr *r, bool bad_rhs,
                                  const char *ctx) {
     const char *ot = op_text(s, op_span, op);
@@ -1519,7 +1774,7 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
         else if (bad->type && bad->type->kind == TY_UNTYPED_ZERO)
             diag_help(E(s), dg, "`@PLAIN ZERO` is an operand only of `==` / `!=` next to a pointer");
         else if (type_is_enum(bad->type)) /* M5 */
-            diag_help(E(s), dg, "cast to the base type: `I'M A COP YOU IDIOT(%s, %s)`", type_name(bad->type->elem),
+            diag_help(E(s), dg, "cast to the base type: `I'M A COP YOU IDIOT(%s, %s)`", tsp(s, bad->type->elem),
                       sema_span_text(s, bad->span));
         else if (type_is_fn(bad->type))
             diag_help(E(s), dg, "function values support only `==` / `!=`, truth tests and calls");
@@ -1560,7 +1815,7 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
         diag_label(E(s), dg, r->span, "this is `%s`", type_name(r->type));
         diag_note(E(s), dg, span_none(),
                   "an unsigned operand converts implicitly only to a strictly wider signed type");
-        diag_help(E(s), dg, "cast one side, e.g. `I'M A COP YOU IDIOT(%s, %s)`", type_name(sug),
+        diag_help(E(s), dg, "cast one side, e.g. `I'M A COP YOU IDIOT(%s, %s)`", tsp(s, sug),
                   sema_span_text(s, type_is_signed(sug) == type_is_signed(l->type) ? r->span : l->span));
         return;
     }
@@ -1572,7 +1827,7 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
         diag_label(E(s), dg, r->span, "this is %s", tdesc(s, r->type));
         diag_note(E(s), dg, span_none(), "an integer never converts implicitly to a float, nor a float to an integer");
         if (type_is_float(fl->type))
-            diag_help(E(s), dg, "convert the integer: `I'M A COP YOU IDIOT(%s, %s)`", type_name(fl->type),
+            diag_help(E(s), dg, "convert the integer: `I'M A COP YOU IDIOT(%s, %s)`", tsp(s, fl->type),
                       sema_span_text(s, in->span));
         else
             diag_help(E(s), dg, "convert one operand with `I'M A COP YOU IDIOT(T, ...)`");
@@ -1590,6 +1845,15 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
                   type_name(en->type->elem));
     } else if (type_is_fn(l->type) || type_is_fn(r->type)) {
         diag_help(E(s), dg, "function values compare only with the same function type or `@PLAIN ZERO`");
+    } else if ((type_is_c_int(l->type) || type_is_c_int(r->type)) && type_is_integer(l->type) &&
+               type_is_integer(r->type)) { /* M6 */
+        const Expr *c = type_is_c_int(l->type) ? l : r, *o = c == l ? r : l;
+        if (c->type->kind == TY_C_CHAR || o->type->kind == TY_C_CHAR)
+            diag_note(E(s), dg, span_none(), "`c_char` is signed on some targets and unsigned on others, so it mixes "
+                                             "with no other integer type implicitly");
+        else
+            diag_note(E(s), dg, span_none(), "neither type holds every value of the other on every supported target");
+        c_mix_help(s, dg, c, o);
     } else if ((type_is_ptr(l->type) && !type_is_ptr(r->type)) || (type_is_ptr(r->type) && !type_is_ptr(l->type)))
         diag_help(E(s), dg, "to test for null compare with `@PLAIN ZERO`; to compare addresses as numbers cast the "
                             "pointer: `I'M A COP YOU IDIOT(usize, p)`");
@@ -1598,7 +1862,7 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
         const Type *to = type_ptr(s->c, type_qualified(s->c, type_unqual(l->type->elem),
                                                        type_quals(l->type->elem) | type_quals(r->type->elem)));
         diag_help(E(s), dg, "pointers to different types do not mix; cast one: `I'M A COP YOU IDIOT(%s, %s)`",
-                  type_name(to), sema_span_text(s, r->span));
+                  tsp(s, to), sema_span_text(s, r->span));
     }
     else
         diag_help(E(s), dg, "convert one operand with `I'M A COP YOU IDIOT(T, ...)`");
@@ -1637,6 +1901,9 @@ static const Type *check_binary(Sema *s, Expr *e) {
     rt = sema_expr(s, e->binary.rhs);
     if (type_is_poison(lt) || type_is_poison(rt)) return s->t_poison;
     if (k == OPC_NONE) return s->t_poison;
+    /* M6: `c == 'A'` with c: c_char - the char literal is a c_char */
+    if (lt && lt->kind == TY_C_CHAR && char_lit_ascii(e->binary.rhs)) rt = e->binary.rhs->type = lt;
+    else if (rt && rt->kind == TY_C_CHAR && char_lit_ascii(e->binary.lhs)) lt = e->binary.lhs->type = rt;
     if ((op == BIN_ADD || op == BIN_SUB) && (opaque_pointee(lt) || opaque_pointee(rt))) { /* M5 */
         report_opaque_pointee(s, e->binary.op_span, opaque_pointee(lt) ? lt : rt, "do pointer arithmetic on");
         return s->t_poison;
@@ -1882,18 +2149,18 @@ static const Type *check_cast(Sema *s, Expr *e) {
                       sema_span_text(s, e->cast.operand->span));
         else if (type_is_float(to) && (type_is_bool(from) || from->kind == TY_UNTYPED_BOOL))
             diag_help(E(s), dg, "cast through an integer: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(i32, %s))`",
-                      type_name(to), sema_span_text(s, e->cast.operand->span));
+                      tsp(s, to), sema_span_text(s, e->cast.operand->span));
         else if (type_is_ptr(from) && type_is_bool(to))
             diag_help(E(s), dg, "compare with null: `%s IT'S NOT A TUMOR @PLAIN ZERO`",
                       sema_span_text(s, e->cast.operand->span));
         else if (type_is_ptr(from) && type_is_numeric(to))
             diag_help(E(s), dg, "a pointer converts only to `usize` / `isize`: `I'M A COP YOU IDIOT(%s, "
                                 "I'M A COP YOU IDIOT(usize, %s))`",
-                      type_name(to), sema_span_text(s, e->cast.operand->span));
+                      tsp(s, to), sema_span_text(s, e->cast.operand->span));
         else if (type_is_ptr(to) && type_is_numeric(from))
             diag_help(E(s), dg, "only `usize` / `isize` convert to a pointer: `I'M A COP YOU IDIOT(%s, "
                                 "I'M A COP YOU IDIOT(usize, %s))`",
-                      type_name(to), sema_span_text(s, e->cast.operand->span));
+                      tsp(s, to), sema_span_text(s, e->cast.operand->span));
         else if (type_is_str(from) && type_is_slice(to))
             diag_help(E(s), dg, "a `str`'s bytes are read-only; copy them into a `[]u8`");
         else if (type_is_slice(from) && type_is_ptr(to))
@@ -1902,12 +2169,12 @@ static const Type *check_cast(Sema *s, Expr *e) {
         else if (type_is_fn(from) && type_is_fn(to))
             diag_help(E(s), dg, "a function value converts to another function type only on purpose, through "
                                 "`*void`: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(*void, %s))`",
-                      type_name(to), sema_span_text(s, e->cast.operand->span));
+                      tsp(s, to), sema_span_text(s, e->cast.operand->span));
         else if (type_is_fn(from) || type_is_fn(to))
             diag_help(E(s), dg, "a function value converts only to and from `*void` (and `*const void`)");
         else if (type_is_enum(from) && type_is_enum(to))
             diag_help(E(s), dg, "cast through the base type: `I'M A COP YOU IDIOT(%s, I'M A COP YOU IDIOT(%s, %s))`",
-                      type_name(to), type_name(from->elem), sema_span_text(s, e->cast.operand->span));
+                      tsp(s, to), tsp(s, from->elem), sema_span_text(s, e->cast.operand->span));
         else if (type_is_enum(from) || type_is_enum(to))
             diag_help(E(s), dg, "an enum converts only to and from integer types");
         else if (type_is_record(from) || type_is_record(to))
@@ -1929,7 +2196,7 @@ static const Type *check_cast(Sema *s, Expr *e) {
             diag_primary_label(E(s), dg, "`%s` holds %s", type_name(to->elem), range_str(s, to->elem));
             diag_help(E(s), dg, "to wrap it on purpose, convert through the base type: `I'M A COP YOU IDIOT(%s, "
                                 "I'M A COP YOU IDIOT(%s, %s))`",
-                      type_name(to), type_name(to->elem), txt);
+                      tsp(s, to), tsp(s, to->elem), txt);
             e->cast.operand->type = s->t_poison;
             return s->t_poison;
         }
@@ -2029,8 +2296,108 @@ static const Type *check_offset_of(Sema *s, Expr *e) {
     return s->t_usize;
 }
 
+/* ---- M6: build constants, variadic intrinsics, default promotions ------------------------ */
+
+static bool is_build_constant(const Expr *e) {
+    switch (e->intrinsic.which) {
+    case INTR_OS: case INTR_ARCH: case INTR_DEBUG: case INTR_FLAG: case INTR_HAS_FLAG: return true;
+    default: return false;
+    }
+}
+
+bool sema_promotion_stable(const Sema *s, const Type *t, const Type **promoted) {
+    const Type *u = type_unqual(t);
+    if (promoted) *promoted = NULL;
+    if (!u || type_is_poison(u)) return true;
+    if (type_is_enum(u)) {
+        if (type_bits(u->elem) >= 32) return true;
+        if (promoted) *promoted = s->t_cint;
+        return false;
+    }
+    if (type_is_bool(u) || (type_is_integer(u) && type_bits(u) < 32)) {
+        if (promoted) *promoted = s->t_cint;
+        return false;
+    }
+    if (u->kind == TY_F32) {
+        if (promoted) *promoted = s->t_f64;
+        return false;
+    }
+    if (type_is_integer(u) || u->kind == TY_F64 || type_is_ptr(u) || type_is_fn(u)) return true;
+    /* str, slices, arrays, records by value (decision (g)), c_va_list:
+     * never passed to `...` (E0617) nor read with @va_arg */
+    return false;
+}
+
+/* E0619: `@va_arg` / `@va_rest` outside a variadic function. */
+static bool va_context_ok(Sema *s, const Expr *e) {
+    Diagnostic *dg;
+    if (s->fn && s->fn->kind == DECL_FUNC && s->fn->func.variadic) {
+        s->fn->func.uses_va = true;
+        return true;
+    }
+    dg = diag_report(E(s), DIAG_E0619, e->intrinsic.name_span, "`@%s` outside a variadic function",
+                     e->intrinsic.which == INTR_VA_ARG ? "va_arg" : "va_rest");
+    diag_primary_label(E(s), dg, "%s", s->fn ? "this function has no `...` parameter"
+                                             : "only inside the body of a variadic function");
+    if (s->fn && s->fn->kind == DECL_FUNC && s->fn->func.name.name)
+        diag_note(E(s), dg, s->fn->func.name.span, "`%s` is declared here", s->fn->func.name.name);
+    diag_help(E(s), dg, "declare the function with a final `...`: `LISTEN TO ME VERY CAREFULLY f(fmt: *const c_char, "
+                        "...) GIVE THESE PEOPLE AIR c_int`");
+    return false;
+}
+
+/* @va_arg(T) (S58): the next variadic argument, read as T. */
+static const Type *check_va_arg(Sema *s, Expr *e) {
+    const Type *t, *pr = NULL;
+    bool ctx = va_context_ok(s, e);
+    Diagnostic *dg;
+    t = sema_value_type(s, e->intrinsic.type_arg, "the type of `@va_arg`");
+    if (!ctx || !t || type_is_poison(t)) return s->t_poison;
+    if (s->const_ctx) {
+        dg = diag_report(E(s), sema_nonconst_code(s), e->span, "`@va_arg` is not a compile-time constant");
+        diag_primary_label(E(s), dg, "it reads an argument at run time");
+        return s->t_poison;
+    }
+    if (!sema_promotion_stable(s, t, &pr)) {
+        const Type *u = type_unqual(t);
+        if (pr) {
+            dg = diag_report(E(s), DIAG_E0620, e->intrinsic.type_arg->span,
+                             "`@va_arg(%s)`: a `%s` never arrives through `...`", type_name(u), type_name(u));
+            diag_primary_label(E(s), dg, "default argument promotion turns it into `%s`", type_name(pr));
+            diag_note(E(s), dg, span_none(), "read `%s` and cast: `I'M A COP YOU IDIOT(%s, @va_arg(%s))`",
+                      type_name(pr), type_name(u), type_name(pr));
+            diag_help(E(s), dg, "write `@va_arg(%s)`", type_name(pr));
+        } else {
+            dg = diag_report(E(s), DIAG_E0617, e->intrinsic.type_arg->span,
+                             "`@va_arg(%s)`: a `%s` cannot be passed to `...`", type_name(u), type_name(u));
+            diag_primary_label(E(s), dg, "no caller can pass this type");
+            diag_help(E(s), dg, "read a pointer (`@va_arg(*%s)`) and pass the address", type_name(u));
+        }
+        return s->t_poison;
+    }
+    s->effects_seen++;
+    return type_unqual(t);
+}
+
+/* @va_rest() (S58): only directly as the argument of a c_va_list parameter
+ * (`ok`: Sema.va_rest_ok, set by check_args for exactly that argument). */
+static const Type *check_va_rest(Sema *s, Expr *e, bool ok) {
+    Diagnostic *dg;
+    if (!va_context_ok(s, e)) return s->t_poison;
+    if (ok) return s->t_vlist;
+    dg = diag_report(E(s), DIAG_E0621, e->span, "`@va_rest()` can only be passed directly to a `c_va_list` parameter");
+    diag_primary_label(E(s), dg, "the rest of the arguments cannot be %s here",
+                       s->const_ctx ? "a constant" : "stored, returned, compared, printed or passed to `...`");
+    diag_note(E(s), dg, span_none(), "each `@va_rest()` is a fresh `va_copy` of the function's arguments that lives "
+                                     "only for one call");
+    diag_help(E(s), dg, "pass it to a C function declared with a `c_va_list` parameter: `DO IT NOW vprintf(fmt, "
+                        "@va_rest())`");
+    return s->t_poison;
+}
+
 static const Type *check_intrinsic(Sema *s, Expr *e) {
     const Type *t;
+    if (e->intrinsic.which == INTR_VA_ARG) return check_va_arg(s, e); /* M6 */
     if (e->intrinsic.which == INTR_ALIGN_OF) { /* M5: a usize constant (S52) */
         t = sema_value_type(s, e->intrinsic.type_arg, "the type of `@align_of`");
         if (!t || type_is_poison(t)) return s->t_poison;
@@ -2398,13 +2765,15 @@ static const Type *check_member(Sema *s, Expr *e) {
     uint32_t effects;
     bool undeclared_base = false;
     if (!b) return s->t_poison;
-    if (b->kind == EXPR_NAME && b->name.name && !b->parens) { /* M5: Enum.MEMBER */
+    if (b->kind == EXPR_NAME && b->qualifier.name) { /* M6: `q.Mood.X` (pass 1q) */
+        if (b->sym && b->sym->kind == SYM_TYPE) return check_enum_member(s, e, b->sym);
+    } else if (b->kind == EXPR_NAME && b->name.name && !b->parens) { /* M5: Enum.MEMBER */
         Symbol *v = s->scope ? scope_lookup_value(s->scope, b->name.name) : NULL;
         bool is_global = !s->scope && s->module_scope && scope_lookup_local(s->module_scope, b->name.name);
         if (!v && !value_func(s, b)) v = sema_lookup_type(s, b->name.name);
         if (v && v->kind == SYM_TYPE) return check_enum_member(s, e, v);
         if (!v && !is_global && !value_func(s, b)) {
-            if (map_get(&s->unknown_types, b->name.name)) {
+            if (map_get(s->unknown_types, b->name.name)) {
                 /* `Mood.A` after E0305 for `Mood`: the missing type is the
                  * one cause, already reported */
                 b->type = s->t_poison;
@@ -2418,9 +2787,11 @@ static const Type *check_member(Sema *s, Expr *e) {
      * sizes an array) */
     s->const_place_ok = s->const_ctx;
     effects = s->effects_seen;
+    if (undeclared_base) s->member_base = b;
     bt = sema_expr(s, b);
+    s->member_base = NULL;
     s->const_place_ok = false;
-    if (undeclared_base && type_is_poison(bt) && !b->sym) map_put(&s->undeclared_bases, b->name.name, b);
+    if (undeclared_base && type_is_poison(bt) && !b->sym) map_put(s->undeclared_bases, b->name.name, b);
     if (bt && bt->kind == TY_UNTYPED_STR) {
         materialize_ref(s, b, s->t_str);
         bt = s->t_str;
@@ -2521,8 +2892,10 @@ static const Type *check_alloc(Sema *s, Expr *e) {
 /* E0316 for a name that is not a constant in a const context. */
 static void report_nonconst_name(Sema *s, const Expr *e, const Symbol *sym) {
     Diagnostic *dg = diag_report(E(s), sema_nonconst_code(s), e->span, "`%s` is not a compile-time constant", sym->name);
-    diag_primary_label(E(s), dg, "this is a %s", sym->kind == SYM_GLOBAL ? "global variable"
-                                                 : sym->kind == SYM_PARAM ? "parameter" : "variable");
+    diag_primary_label(E(s), dg, "this is a%s", sym->owner && sym->owner->kind == DECL_EXTERN_VAR ? "n extern variable (defined in C)"
+                                                : sym->kind == SYM_GLOBAL ? " global variable"
+                                                : sym->kind == SYM_PARAM  ? " parameter"
+                                                                          : " variable");
     diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
     diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
                         "casts and operators");
@@ -2533,8 +2906,20 @@ static const Type *check_call_expr(Sema *s, Expr *e);
 const Type *sema_expr(Sema *s, Expr *e) {
     const Type *t = s->t_poison;
     bool place_ok = s->const_place_ok; /* M4: consumed here (one node deep) */
+    bool va_rest_ok = s->va_rest_ok;   /* M6: likewise */
     s->const_place_ok = false;
+    s->va_rest_ok = false;
     if (!e) return t;
+    if (e->kind == EXPR_INTRINSIC && is_build_constant(e)) {
+        /* M6 (S62): @os / @arch / @debug / @flag / @has_flag are the literals
+         * they stand for */
+        if (!comptime_rewrite_intrinsic(s->c, e, s->build)) return e->type = s->t_poison;
+        if (e->kind == EXPR_STRING) { /* @os / @arch / a string -D value: a `str` (brief (l)) */
+            e->type = s->t_ustr;
+            materialize_ref(s, e, s->t_str);
+            return e->type;
+        }
+    }
     switch (e->kind) {
     case EXPR_ERROR:
         t = s->t_poison;
@@ -2564,6 +2949,8 @@ const Type *sema_expr(Sema *s, Expr *e) {
                 e->cv = sym->var->init->cv;
             else e->type = s->t_poison;
         } else if (sym && s->const_ctx && !place_ok) {
+            /* M6 (S59): an extern variable is never a constant; its address
+             * is an address constant, like a global's (§4.3) */
             report_nonconst_name(s, e, sym);
             e->type = s->t_poison;
         }
@@ -2582,7 +2969,7 @@ const Type *sema_expr(Sema *s, Expr *e) {
         t = check_cast(s, e);
         break;
     case EXPR_INTRINSIC:
-        t = check_intrinsic(s, e);
+        t = e->intrinsic.which == INTR_VA_REST ? check_va_rest(s, e, va_rest_ok) : check_intrinsic(s, e);
         break;
     case EXPR_CONV:
         return e->type; /* created by sema: already typed */
@@ -2758,7 +3145,7 @@ void sema_check_chain(Sema *s, Expr *chain, const Target *acc) {
             diag_primary_label(E(s), dg, "this is `%s`", type_name(ot));
             diag_label(E(s), dg, acc->span, "this is `%s`", type_name(T));
             if (acc->sym) diag_note(E(s), dg, acc->sym->decl_span, "`%s` declared here", acc->sym->name);
-            diag_help(E(s), dg, "convert the operand: `I'M A COP YOU IDIOT(%s, %s)`", type_name(T),
+            diag_help(E(s), dg, "convert the operand: `I'M A COP YOU IDIOT(%s, %s)`", tsp(s, T),
                       sema_span_text(s, st->operand->span));
             continue;
         }
@@ -2867,7 +3254,7 @@ static void check_result_target(Sema *s, Expr *target, const Symbol *tsym, const
     diag_primary_label(E(s), dg, "this is `%s`", type_name(T));
     if (tsym) diag_note(E(s), dg, tsym->decl_span, "`%s` declared here", tsym->name);
     diag_help(E(s), dg, "receive it in a variable of type `%s`, then convert with `I'M A COP YOU IDIOT(%s, ...)`",
-              type_name(rt), type_name(T));
+              tsp(s, rt), tsp(s, T));
 }
 
 bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym) {
@@ -2890,9 +3277,129 @@ typedef struct CalleeInfo {
     Span decl_span;          /* the method's name; none for a fn value */
     const FuncDecl *fdecl;   /* parameter notes; NULL for a fn value */
     const Type *fntype;      /* indirect: the fn type (E0207 note) */
+    bool variadic;           /* M6: arguments beyond nparams go to `...` */
 } CalleeInfo;
 
 static void check_args(Sema *s, Expr *call, const CalleeInfo *cl);
+
+/* M6 E0617: a value `...` cannot take. */
+static void report_bad_vararg(Sema *s, const Expr *e, const Type *t) {
+    Diagnostic *dg = diag_report(E(s), DIAG_E0617, e->span, "%s cannot be passed to `...`", tdesc(s, t));
+    diag_primary_label(E(s), dg, "this is %s", tdesc(s, t));
+    if (type_is_str(t)) {
+        diag_note(E(s), dg, span_none(), "a `str` is a {ptr, len} pair and its bytes are not NUL-terminated");
+        diag_help(E(s), dg, "pass its length and bytes: `printf(\"%%.*s\", I'M A COP YOU IDIOT(c_int, %s.len), %s.ptr)`",
+                  sema_span_text(s, e->span), sema_span_text(s, e->span));
+    } else if (type_is_slice(t)) {
+        diag_help(E(s), dg, "pass a pointer to the elements (`%s.ptr`) and the length separately",
+                  sema_span_text(s, e->span));
+    } else if (type_is_array(t)) {
+        /* an array has no `.ptr` (E0334): its first element's address */
+        diag_help(E(s), dg, "pass a pointer to the first element (`&%s[0]`) and the length separately",
+                  sema_span_text(s, e->span));
+    } else if (type_is_record(t)) {
+        diag_help(E(s), dg, "pass its address (`&%s`) or its fields one by one", sema_span_text(s, e->span));
+    }
+}
+
+/* M6 (S57): one argument passed to `...`: synthesised without a target,
+ * then given C's default argument promotion explicitly. */
+static void vararg(Sema *s, Expr **pa) {
+    Expr *e = *pa, *saved = s->brace_ok;
+    const Type *t;
+    s->brace_ok = e; /* a brace literal: E0617 below, not E0332 */
+    t = sema_expr(s, e);
+    s->brace_ok = saved;
+    e = *pa;
+    if (e->kind == EXPR_BRACE && !e->type) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0617, e->span, "a composite literal cannot be passed to `...`");
+        diag_primary_label(E(s), dg, "it has no type here");
+        diag_help(E(s), dg, "store it in a variable and pass the variable's address");
+        e->type = s->t_poison;
+        return;
+    }
+    if (!t || type_is_poison(t)) return;
+    if (t->kind == TY_UNTYPED_INT) {
+        Target tg;
+        if (e->kind != EXPR_INT && e->kind != EXPR_BOOL) {
+            /* a constant expression: its exact value picks c_int or c_long
+             * (Go's rule: computed exactly, converted once), so
+             * `3000000000 - 2999999999` passes c_int 1 and `1 << 40` c_long
+             * 2^40; E0310 beyond c_long. Not constant (`1 << k`): the
+             * leaves pick, below. A division by zero: the M2 path's E0316. */
+            I128 v;
+            Expr *at = e;
+            PxResult r = pend_exact(s, e, &v, &at);
+            if (r == PX_OVERFLOW) {
+                report_exact_overflow(s, at);
+                e->type = s->t_poison;
+                return;
+            }
+            if (r == PX_OK) {
+                (void)materialize_exact(s, e, i128_fits(v, s->t_cint) ? s->t_cint : s->t_clong);
+                return;
+            }
+        }
+        memset(&tg, 0, sizeof tg);
+        tg.kind = TGT_ARG;
+        tg.type = leaves_fit(s, e, s->t_cint) ? s->t_cint : s->t_clong; /* E0310 beyond c_long */
+        tg.span = span_none();
+        tg.fname = "`...`";
+        sema_coerce(s, pa, &tg);
+        return;
+    }
+    if (t->kind == TY_UNTYPED_BOOL) {
+        materialize(s, e, s->t_bool);
+        wrap_conv(s, pa, s->t_cint);
+        return;
+    }
+    if (t->kind == TY_UNTYPED_FLOAT) {
+        materialize(s, e, s->t_f64);
+        return;
+    }
+    if (t->kind == TY_UNTYPED_STR) {
+        materialize_ref(s, e, type_ptr(s->c, type_qualified(s->c, s->t_cchar, TQ_CONST)));
+        return;
+    }
+    if (t->kind == TY_UNTYPED_ZERO) {
+        materialize_ref(s, e, type_ptr(s->c, s->t_void));
+        return;
+    }
+    if (type_is_c_va_list(t)) return; /* @va_rest() here: E0621 reported */
+    {
+        const Type *pr = NULL;
+        if (sema_promotion_stable(s, t, &pr)) {
+            if (type_is_enum(t)) wrap_conv(s, pa, t->elem); /* an enum promotes as its base (S57) */
+            return;
+        }
+        if (pr) {
+            wrap_conv(s, pa, pr);
+            return;
+        }
+        report_bad_vararg(s, e, t);
+        e->type = s->t_poison;
+    }
+}
+
+/* M6: the argument of a c_va_list parameter: `@va_rest()` written directly
+ * (S58), anything else E0621. */
+static void va_list_arg(Sema *s, Expr **pa, const CalleeInfo *cl, size_t i) {
+    Expr *e = *pa;
+    if (e->kind == EXPR_INTRINSIC && e->intrinsic.which == INTR_VA_REST) {
+        s->va_rest_ok = true;
+        (void)sema_expr(s, e);
+        s->va_rest_ok = false;
+        return;
+    }
+    if (!type_is_poison(sema_expr(s, e))) {
+        Diagnostic *dg = diag_report(E(s), DIAG_E0621, e->span, "only `@va_rest()` can be passed as a `c_va_list`");
+        diag_primary_label(E(s), dg, "parameter %u of `%s` is a `c_va_list`", (unsigned)i + 1, cl->name);
+        if (cl->fdecl && i < vec_len(cl->fdecl->params))
+            diag_note(E(s), dg, cl->fdecl->params[i].name.span, "the parameter is declared here");
+        diag_help(E(s), dg, "inside a variadic function write `@va_rest()` to forward the rest of its arguments");
+        e->type = s->t_poison;
+    }
+}
 
 /* Arguments of a call to `fn` (NULL: unresolved, already reported): each is
  * converted to its parameter's type (S13; E0318, E0310 for an untyped
@@ -2909,6 +3416,7 @@ static void check_call_args(Sema *s, Expr *call, Symbol *fn) {
     cl.name = fn->name;
     cl.decl_span = fn->decl_span;
     cl.fdecl = &fn->owner->func;
+    cl.variadic = fn->sig->variadic;
     check_args(s, call, &cl);
 }
 
@@ -2917,9 +3425,20 @@ static void check_args(Sema *s, Expr *call, const CalleeInfo *cl) {
     bool saved_paren = s->paren_arg, saved_atoms = s->legacy_atoms;
     s->paren_arg = call->call.form == CALL_PAREN;
     s->legacy_atoms = call->call.form == CALL_LEGACY;
+    call->call.variadic = cl && cl->variadic; /* M6 (S57) */
+    call->call.nfixed = cl ? cl->nparams : 0;
     for (i = 0; i < nargs; i++) {
         Expr **pa = &call->call.args[i];
         if (!*pa) continue;
+        if (cl && i < cl->nparams && type_is_c_va_list(type_unqual(cl->params[i]))) {
+            va_list_arg(s, pa, cl, i); /* M6: only `@va_rest()` */
+            continue;
+        }
+        if (cl && i >= cl->nparams && cl->variadic) {
+            vararg(s, pa); /* M6: default argument promotions */
+            sema_fold(s, *pa);
+            continue;
+        }
         if (cl && i < cl->nparams) {
             Target t;
             memset(&t, 0, sizeof t);
@@ -2941,11 +3460,11 @@ static void check_args(Sema *s, Expr *call, const CalleeInfo *cl) {
     }
     s->paren_arg = saved_paren;
     s->legacy_atoms = saved_atoms;
-    if (cl && nargs != cl->nparams) {
+    if (cl && (cl->variadic ? nargs < cl->nparams : nargs != cl->nparams)) {
         unsigned want = (unsigned)cl->nparams;
         Diagnostic *dg = diag_report(E(s), DIAG_E0207, call->span,
-                                     "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: %s (EXPECTED: %u, GOT: %u)",
-                                     cl->name, want, (unsigned)nargs);
+                                     "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: %s (EXPECTED: %s%u, GOT: %u)",
+                                     cl->name, cl->variadic ? "AT LEAST " : "", want, (unsigned)nargs);
         if (nargs > 0 && !span_is_none(call->call.args_span)) {
             diag_label(E(s), dg, call->call.args_span, "%u argument%s given", (unsigned)nargs, nargs == 1 ? "" : "s");
         }
@@ -2968,7 +3487,23 @@ static Symbol *paren_callee(Sema *s, Expr *call, const Type **ft) {
     Diagnostic *dg;
     *ft = NULL;
     if (!callee) return NULL;
-    if (callee->kind == EXPR_NAME && callee->name.name) {
+    if (callee->kind == EXPR_NAME && callee->qualifier.name) { /* M6: `q.f(...)` (pass 1q) */
+        Symbol *fn = callee->sym;
+        if (!fn) return NULL;
+        if (fn->kind == SYM_FUNC) {
+            fn->used = true;
+            return fn;
+        }
+        if (fn->kind == SYM_TYPE) {
+            dg = diag_report(E(s), DIAG_E0219, callee->span, "`%s` is a type, not a method", sema_span_text(s, callee->span));
+            diag_primary_label(E(s), dg, "a type cannot be called");
+            diag_note(E(s), dg, fn->decl_span, "`%s` is declared here", fn->name);
+            diag_help(E(s), dg, "convert with `I'M A COP YOU IDIOT(%s, e)`", sema_span_text(s, callee->span));
+            return NULL;
+        }
+        /* a global of fn type, called indirectly */
+    }
+    if (callee->kind == EXPR_NAME && callee->name.name && !callee->qualifier.name) {
         Symbol *val = s->scope ? scope_lookup_value(s->scope, callee->name.name) : NULL;
         if (!val) return resolve_callee(s, call); /* the function namespace (E0206) */
         if (val->kind == SYM_TYPE) {
@@ -3025,6 +3560,7 @@ static void check_indirect_args(Sema *s, Expr *call, const Type *F) {
     cl.name = sema_span_text(s, call->call.callee->span);
     cl.decl_span = span_none();
     cl.fntype = F;
+    cl.variadic = F->variadic;
     call->call.indirect = true;
     check_args(s, call, &cl);
 }

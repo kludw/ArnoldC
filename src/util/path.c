@@ -3,10 +3,17 @@
 #undef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+/* M6: realpath(3) is XSI on glibc. */
+#if !defined(_XOPEN_SOURCE) || _XOPEN_SOURCE < 700
+#undef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 
 #include "util/path.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -127,4 +134,29 @@ bool path_mkdir_p(Arena *a, const char *p, bool private_) {
         }
     }
     return path_is_dir(p);
+}
+
+/* ---- M6 ---------------------------------------------------------------------- */
+
+char *path_realpath(Arena *a, const char *p) {
+    /* realpath(p, NULL) allocates (POSIX.1-2008): no PATH_MAX buffer, so
+     * paths longer than PATH_MAX are fine where the OS allows them */
+    char *r = realpath(p, NULL);
+    char *out;
+    if (!r) return NULL;
+    out = arena_strdup(a, r);
+    free(r);
+    return out;
+}
+
+PathKind path_kind(const char *p, int *err) {
+    struct stat st;
+    if (err) *err = 0;
+    if (stat(p, &st) != 0) {
+        if (err) *err = errno;
+        return PATH_KIND_NONE;
+    }
+    if (S_ISREG(st.st_mode)) return PATH_KIND_FILE;
+    if (S_ISDIR(st.st_mode)) return PATH_KIND_DIR;
+    return PATH_KIND_OTHER;
 }

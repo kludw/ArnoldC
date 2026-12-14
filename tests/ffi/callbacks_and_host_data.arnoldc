@@ -1,0 +1,29 @@
+// ArnoldC calling into its C host (decision (e)): a host function as an
+// extern, host variables as extern variables (one of them const), and a C
+// function pointer received as a fn value through an @export.
+// HOST-C: callbacks_and_host_data_host.c
+I'M A FRIEND OF SARAH CONNOR host_twice(x: c_int) GIVE THESE PEOPLE AIR c_int
+I'M A FRIEND OF SARAH CONNOR host_counter: c_int
+I'M A FRIEND OF SARAH CONNOR host_name: *const c_char
+I'M A FRIEND OF SARAH CONNOR host_limit: const c_int
+
+@export("arnold_apply")
+LISTEN TO ME VERY CAREFULLY apply(f: fn(c_int) c_int, x: c_int) GIVE THESE PEOPLE AIR c_int
+    GET TO THE CHOPPER host_counter GET UP 1
+    I'LL BE BACK f(host_twice(x)) + host_limit
+HASTA LA VISTA, BABY
+
+@export("arnold_name_len")
+LISTEN TO ME VERY CAREFULLY name_len() GIVE THESE PEOPLE AIR c_size
+    HEY CHRISTMAS TREE n: c_size
+    STICK AROUND host_name[n] != 0
+        IT'S TURBO TIME n
+    CHILL
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1036
+// 1064
+// counter 7 len 6
+// EXPECT-STDOUT-END

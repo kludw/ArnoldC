@@ -1,0 +1,17 @@
+// A linked library with an unresolved dependency of its own (the user
+// forgot a second -l): the undefined symbol is referenced from libw.a, not
+// from the generated code, so it is the user's link line - E0611 naming the
+// referrer with -l help - never the internal-compiler-error path (E0699).
+// HOST-LIB: w w.c
+// FLAGS: -L $TMP
+@link("w")
+I'M A FRIEND OF SARAH CONNOR wrapper(x: c_int) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+TALK TO THE HAND wrapper(3)
+YOU HAVE BEEN TERMINATED
+// MODULE: w.c
+// int needs_arnold_dep(int);
+// int wrapper(int x) { return needs_arnold_dep(x); }
+// END-MODULE
+// EXPECT-ERROR E0611 "needed by another input"

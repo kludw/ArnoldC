@@ -1,0 +1,26 @@
+// One C symbol, two definitions: two @export functions with one C name,
+// and an @export named like an extern of the program (it would define a
+// symbol the program also imports) are E0614.
+COME WITH ME IF YOU WANT TO LIVE "other"
+I'M A FRIEND OF SARAH CONNOR arnold_hook(x: c_int) GIVE THESE PEOPLE AIR c_int
+
+@export("arnold_api")
+LISTEN TO ME VERY CAREFULLY first() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+
+@export("arnold_hook")
+LISTEN TO ME VERY CAREFULLY hook(x: c_int) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK x
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// MODULE: other.arnoldc
+// @export("arnold_api")
+// LISTEN TO ME VERY CAREFULLY second() GIVE THESE PEOPLE AIR i32
+//     I'LL BE BACK 2
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-ERROR E0614 @12
+// EXPECT-ERROR E0614 @other.arnoldc:1

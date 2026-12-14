@@ -135,8 +135,13 @@ src/sema/conv.c. Cells 'K' (enum -> integer), 'M' (integer -> enum),
 below for the contexts of each cell and the extra truthiness and operator
 files.
 
+M6 (the C interop types c_char ... c_ptrdiff) writes tests/lang/m6/conv/*.arnoldc
+from conv_c_rows of src/sema/conv.c (a separate table with the same line
+format), each row's cell recomputed by an independent model of "lossless on
+every supported target" first; see the "M6" block below.
+
 The output is committed; rerun after changing the matrix:
-    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/ ... m5/conv/
+    python3 tools/gen_conv_tests.py            # (re)write tests/lang/m2/conv/ ... m6/conv/
     python3 tools/gen_conv_tests.py --check    # verify the committed files match
 The script also parses the table in src/sema/conv.c and stops if it disagrees
 with the rules here. Only the standard library is used.
@@ -2022,6 +2027,504 @@ def m5_files():
     return {k: v.text() for k, v in files.items()}
 
 
+
+# ---- M6: the C interop types (conv.h "M6 C INTEROP CONVERSIONS") ---------------
+#
+# tests/lang/m6/conv/ from conv_c_rows of src/sema/conv.c (conv_c_rules: the
+# same `{"from", "to", 'c'},` line format, a separate table). Every row's
+# cell is first recomputed by c_cell() below from an independent model of
+# decision (f) of the M6 brief: all supported targets are LP64 (macOS arm64,
+# Linux arm64, Linux x86-64, macOS x86-64), so a c_* type has one width
+# everywhere; c_char is 8 bits, SIGNED on some targets and UNSIGNED on others
+# (Linux arm64); an integer conversion is implicit ('W') only when the
+# source's range is inside the target's on EVERY target (isize / usize count
+# as 64-bit here), and c_char converts implicitly to and from nothing but an
+# untyped constant or char literal in 0..127. Then, per row NN:
+#   c_NN_<from>_to_<to>_ok.arnoldc   every context the cell allows, printing
+#                                    the converted value: initialiser,
+#                                    assignment and argument for the
+#                                    implicit cells ('=' 'W' 'B' 'P' 'Q' 'V'
+#                                    'O'), plus the cast for every cell but
+#                                    '-' (casts between any integer types,
+#                                    c_* included, always work)
+#   c_NN_<from>_to_<to>_err.arnoldc  every context the cell forbids (E0302
+#                                    as an initialiser and an assignment,
+#                                    E0318 as an argument, E0304 for a '-'
+#                                    cast), and for the implicit cells the
+#                                    closest failing use: an untyped
+#                                    constant just outside the target
+#                                    (E0310; for c_char that is 128), the
+#                                    reverse direction when it is not
+#                                    implicit (E0302), a write through a
+#                                    *const c_char (E0325), a dereference of
+#                                    *const void (E0327), arithmetic on a
+#                                    *void (E0303)
+# Values are chosen so that the expected output is the same on every target:
+# a conversion INTO c_char only ever sees values whose low byte is 0..127.
+# Plus, once:
+#   operand_c.arnoldc       a == b and a + b for every pair of a c_* type and
+#                           an integer type (fixed-width or c_*) that has a
+#                           common type (the mixing rule: the other type when
+#                           the c_* operand converts to it losslessly, else
+#                           the c_* type when the other converts to it)
+#   operand_err_c.arnoldc   a == b for every such pair without one: E0315
+#                           (mixed signedness) or E0313 (c_char with any
+#                           other type, whatever the host's c_char)
+#   char_constants_c.arnoldc / char_constants_err_c.arnoldc
+#                           untyped constants and char literals into c_char
+#                           (0..127 only, E0310 otherwise)
+
+OUT_DIR_M6 = os.path.join(REPO, "tests", "lang", "m6", "conv")
+
+# name -> (bits, signed); c_char: None (target-defined)
+C_INTS = {
+    "c_char": (8, None), "c_schar": (8, True), "c_uchar": (8, False), "c_short": (16, True),
+    "c_ushort": (16, False), "c_int": (32, True), "c_uint": (32, False), "c_long": (64, True),
+    "c_ulong": (64, False), "c_longlong": (64, True), "c_ulonglong": (64, False), "c_size": (64, False),
+    "c_ssize": (64, True), "c_ptrdiff": (64, True),
+}
+FIXED_INTS = {"i8": (8, True), "i16": (16, True), "i32": (32, True), "i64": (64, True), "isize": (64, True),
+              "u8": (8, False), "u16": (16, False), "u32": (32, False), "u64": (64, False), "usize": (64, False)}
+ALL_INTS6 = dict(FIXED_INTS)
+ALL_INTS6.update(C_INTS)
+C_INT_ORDER = list(C_INTS)
+ALL_INT_ORDER = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"] + C_INT_ORDER
+
+
+def c_ranges(t):
+    """The ranges of integer type t on every supported target."""
+    bits, sgn = ALL_INTS6[t]
+    out = []
+    for s in ((True, False) if sgn is None else (sgn,)):
+        out.append((-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if s else (0, (1 << bits) - 1))
+    return out
+
+
+def c_lossless(a, b):
+    """Is a -> b lossless on every supported target (decision (f))?"""
+    if a == "c_char" or b == "c_char":
+        return False
+    return all(lo_b <= lo_a and hi_a <= hi_b for (lo_a, hi_a) in c_ranges(a) for (lo_b, hi_b) in c_ranges(b))
+
+
+def c_int_cell(a, b):
+    if a == b:
+        return "="
+    if a == "bool":
+        return "c" if b == "c_char" else "B"
+    if b == "bool":
+        return "T"
+    if a in FLOATS:
+        return "S"
+    if b in FLOATS:
+        return "I"
+    return "W" if c_lossless(a, b) else "c"
+
+
+C_PTR_PAT = re.compile(r"^\*(const )?(\w+)$")
+
+
+def c_cell(frm, to):
+    """The independent model of a conv_c_rows cell."""
+    if frm == "string literal":
+        m = C_PTR_PAT.match(to)
+        return "P" if m and m.group(1) and m.group(2) in ("c_char", "u8") else "-"
+    fp, tp = C_PTR_PAT.match(frm), C_PTR_PAT.match(to)
+    if fp and tp:
+        if fp.group(2) == tp.group(2):
+            if fp.group(1) == tp.group(1):
+                return "="
+            return "Q" if tp.group(1) else "X"
+        if tp.group(2) == "void" and (tp.group(1) or not fp.group(1)):
+            return "V"
+        if fp.group(2) == "void" and (tp.group(1) or not fp.group(1)):
+            return "O"
+        return "X"
+    if fp and to in ("usize", "isize"):
+        return "Y"
+    if fp or tp:
+        return "-"
+    return c_int_cell(frm, to)
+
+
+def parse_conv_c_rows():
+    try:
+        with open(CONV_C, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return None
+    rows, inside = [], False
+    for line in lines:
+        if "conv_c_rows[] = {" in line:
+            inside = True
+            continue
+        if inside and line.strip() == "};":
+            break
+        if inside:
+            m = REF_ROW_RE.match(line)
+            if m:
+                rows.append((m.group(1), m.group(2), m.group(3)))
+    return rows
+
+
+def c_conv(v, t):
+    """C conversion of v to integer type t (c_char: only values whose result
+    is the same for either signedness are ever converted, see c_values)."""
+    if t == "bool":
+        return 1 if v != 0 else 0
+    bits, sgn = ALL_INTS6[t]
+    v &= (1 << bits) - 1
+    if sgn and v >= 1 << (bits - 1):
+        v -= 1 << bits
+    return v
+
+
+def c_values(frm, to):
+    """Source values of integer type frm for a conversion to `to`."""
+    if frm == "bool":
+        return [1, 0]
+    if frm in FLOATS:
+        return None
+    lo_hi = c_ranges(frm)
+    lo_, hi_ = max(r[0] for r in lo_hi), min(r[1] for r in lo_hi)
+    vs = [lo_, hi_, 0, 1, 100]
+    if lo_ < 0:
+        vs.append(-1)
+    vs.append(c_conv(0x5A5A5A5A5A5A5A5A, frm) if frm != "c_char" else 90)
+    out = []
+    for v in vs:
+        if not (lo_ <= v <= hi_):
+            continue
+        if to == "c_char" and (v & 0xFF) > 127:
+            continue  # host-dependent result
+        if v not in out:
+            out.append(v)
+    return out
+
+
+def c_lit(t, v):
+    if t == "bool":
+        return "@NO PROBLEMO" if v else "@I LIED"
+    if t == "c_char":
+        return str(v)  # 0..127 only
+    return str(v)
+
+
+C_FLOAT_VALUES = {"f64": [("2.75", 2.75), ("-3.5", -3.5), ("100.0", 100.0)],
+                  "f32": [("2.75", 2.75), ("-3.5", -3.5), ("100.0", 100.0)]}
+
+
+CBUF = "HEY CHRISTMAS TREE buf: [4]c_char YOU SET US UP {104, 105, 33, 0}"
+C_REF_SOURCES = {
+    "*c_char": ([CBUF, "HEY CHRISTMAS TREE src: *c_char YOU SET US UP &buf[0]"], "src", "&buf[0]"),
+    "*const c_char": ([CBUF, "HEY CHRISTMAS TREE src: *const c_char YOU SET US UP &buf[0]"], "src", "&buf[0]"),
+    "*u8": (["HEY CHRISTMAS TREE ubuf: [4]u8 YOU SET US UP {104, 105, 33, 0}",
+             "HEY CHRISTMAS TREE src: *u8 YOU SET US UP &ubuf[0]"], "src", "&ubuf[0]"),
+    "*void": ([CBUF, "HEY CHRISTMAS TREE src: *void YOU SET US UP &buf[0]"], "src", "&buf[0]"),
+    "*c_long": (["HEY CHRISTMAS TREE x: c_long YOU SET US UP 7", "HEY CHRISTMAS TREE src: *c_long YOU SET US UP &x"],
+                "src", "&x"),
+    "*i64": (["HEY CHRISTMAS TREE x: i64 YOU SET US UP 7", "HEY CHRISTMAS TREE src: *i64 YOU SET US UP &x"],
+             "src", "&x"),
+    "*c_int": (["HEY CHRISTMAS TREE x: c_int YOU SET US UP 7", "HEY CHRISTMAS TREE src: *c_int YOU SET US UP &x"],
+               "src", "&x"),
+    "*c_size": (["HEY CHRISTMAS TREE x: c_size YOU SET US UP 7", "HEY CHRISTMAS TREE src: *c_size YOU SET US UP &x"],
+                "src", "&x"),
+    "string literal": ([], "\"hi!\"", None),
+}
+C_IMPLICIT = "=WBPQVO"
+C_CASTABLE = "=WBcTISPQVOXY"
+
+
+def c_prog(idx, frm, to, cell, ok):
+    kind = "every context it allows" if ok else "every context it forbids"
+    title = ["M6 C interop conversion row %d of src/sema/conv.c (conv_c_rows): %s -> %s, cell '%s'" % (idx, frm, to, cell),
+             "(conv.h \"M6 C INTEROP CONVERSIONS\"): %s." % kind]
+    p = Prog(title, flags=None if ok else "--error-limit=0")
+    p.helpers = []
+    p.add("IT'S SHOWTIME")
+    return p
+
+
+def c_scalar_ok(p, frm, to, cell):
+    implicit = cell in C_IMPLICIT
+    to_print = to
+    if frm in FLOATS:
+        vals = C_FLOAT_VALUES[frm]
+    else:
+        vals = [(c_lit(frm, v), v) for v in c_values(frm, to)]
+    for i, (text, v) in enumerate(vals):
+        src = "s%d" % i
+        p.add("HEY CHRISTMAS TREE %s: %s YOU SET US UP %s" % (src, frm, text))
+        if to in FLOATS:
+            want = fmt_float(i2f(v, to), to)
+        elif frm in FLOATS:
+            # saturating float -> integer ('S'); the values are in range or
+            # below an unsigned type's 0
+            lo_ = max(r[0] for r in c_ranges(to))
+            want = str(max(lo_, int(v)))
+        else:
+            want = str(c_conv(v, to))
+        if implicit:
+            if i == 0:
+                p.add("HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+                p.add("TALK TO THE HAND \"init \", d_init")
+                p.out.append("init " + want)
+                p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+            p.add("GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+            p.add("TALK TO THE HAND \"assign \", d_assign")
+            p.out.append("assign " + want)
+            p.add("TALK TO THE HAND \"argument \", pass(%s)" % src)
+            p.out.append("argument " + want)
+        p.add("TALK TO THE HAND \"cast \", I'M A COP YOU IDIOT(%s, %s)" % (to, src))
+        p.out.append("cast " + want)
+    if implicit:
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY pass(v: %s) GIVE THESE PEOPLE AIR %s" % (to, to),
+                          "    I'LL BE BACK v", "HASTA LA VISTA, BABY"])
+    del to_print
+
+
+def c_ref_observe(frm, to, d):
+    _, _, addr = C_REF_SOURCES[frm]
+    if frm == "string literal":
+        return "%s[0], \" \", %s[2], \" \", %s[3]" % (d, d, d), "104 33 0"
+    if to in ("usize", "isize"):
+        return "%s == I'M A COP YOU IDIOT(%s, %s)" % (d, to, addr), "1"
+    return "I'M A COP YOU IDIOT(usize, %s) == I'M A COP YOU IDIOT(usize, %s)" % (d, addr), "1"
+
+
+def c_ref_ok(p, frm, to, cell):
+    setup, src, _ = C_REF_SOURCES[frm]
+    for line in setup:
+        p.add(line)
+    if cell in C_IMPLICIT:
+        p.add("HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        a, w = c_ref_observe(frm, to, "d_init")
+        p.add("TALK TO THE HAND \"init \", %s" % a)
+        p.out.append("init " + w)
+        p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+        p.add("GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+        a, w = c_ref_observe(frm, to, "d_assign")
+        p.add("TALK TO THE HAND \"assign \", %s" % a)
+        p.out.append("assign " + w)
+        p.add("HEY CHRISTMAS TREE d_arg: %s YOU SET US UP pass(%s)" % (to, src))
+        a, w = c_ref_observe(frm, to, "d_arg")
+        p.add("TALK TO THE HAND \"argument \", %s" % a)
+        p.out.append("argument " + w)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY pass(v: %s) GIVE THESE PEOPLE AIR %s" % (to, to),
+                          "    I'LL BE BACK v", "HASTA LA VISTA, BABY"])
+    if frm != "string literal":
+        p.add("HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (to, to, src))
+        a, w = c_ref_observe(frm, to, "d_cast")
+        p.add("TALK TO THE HAND \"cast \", %s" % a)
+        p.out.append("cast " + w)
+
+
+def is_c_ptr(t):
+    return t in C_REF_SOURCES or t.startswith("*")
+
+
+def c_row_ok(idx, frm, to, cell):
+    if cell == "-":
+        return None
+    p = c_prog(idx, frm, to, cell, True)
+    if is_c_ptr(frm) or is_c_ptr(to):
+        c_ref_ok(p, frm, to, cell)
+    else:
+        c_scalar_ok(p, frm, to, cell)
+    p.add("YOU HAVE BEEN TERMINATED")
+    for h in p.helpers:
+        p.add("")
+        for line in h:
+            p.add(line)
+    p.lines.append("// EXPECT-NO-OTHER-WARNINGS\n")
+    return p
+
+
+def c_row_err(idx, frm, to, cell):
+    p = c_prog(idx, frm, to, cell, False)
+
+    def expect(code, line):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+
+    if is_c_ptr(frm) or is_c_ptr(to):
+        setup, src, _ = C_REF_SOURCES[frm] if frm in C_REF_SOURCES else ([], None, None)
+        if src is None:  # an integer source into a pointer type
+            setup, src = ["HEY CHRISTMAS TREE src: %s YOU SET US UP 7" % frm], "src"
+    elif frm in FLOATS:
+        setup, src = ["HEY CHRISTMAS TREE src: %s YOU SET US UP 2.75" % frm], "src"
+    else:
+        setup, src = ["HEY CHRISTMAS TREE src: %s YOU SET US UP %s" % (frm, c_lit(frm, c_values(frm, to)[0]))], "src"
+    for line in setup:
+        p.add(line)
+    if cell not in C_IMPLICIT:
+        expect("E0302", "HEY CHRISTMAS TREE d_init: %s YOU SET US UP %s" % (to, src))
+        p.add("HEY CHRISTMAS TREE d_assign: %s" % to)
+        expect("E0302", "GET TO THE CHOPPER d_assign HERE IS MY INVITATION %s" % src)
+        expect("E0318", "DO IT NOW take(%s)" % src)
+        p.helpers.append(["LISTEN TO ME VERY CAREFULLY take(v: %s)" % to, "HASTA LA VISTA, BABY"])
+        if cell not in C_CASTABLE:
+            expect("E0304", "HEY CHRISTMAS TREE d_cast: %s YOU SET US UP I'M A COP YOU IDIOT(%s, %s)" % (to, to, src))
+    elif cell in "=WB":
+        rev = c_cell(to, frm) if frm != "bool" else "T"
+        if to == "c_char":
+            expect("E0310", "HEY CHRISTMAS TREE d_big: c_char YOU SET US UP 128")
+        elif to in ALL_INTS6:
+            hi_ = min(r[1] for r in c_ranges(to))
+            # just past the top (a 64-bit unsigned maximum is the largest
+            # literal there is: then just below the bottom)
+            expect("E0310", "HEY CHRISTMAS TREE d_big: %s YOU SET US UP %d" % (to, hi_ + 1 if hi_ < (1 << 64) - 1 else -1))
+        if rev not in C_IMPLICIT:
+            p.add("HEY CHRISTMAS TREE d_ok: %s YOU SET US UP %s" % (to, src))
+            expect("E0302", "HEY CHRISTMAS TREE d_back: %s YOU SET US UP d_ok" % frm)
+        if frm != to and frm in ALL_INTS6 and to in ALL_INTS6:
+            # the row's two types are still distinct (decision (f)): a
+            # pointer to one never converts to a pointer to the other, even
+            # when the values convert both ways
+            expect("E0302", "HEY CHRISTMAS TREE d_ptr: *%s YOU SET US UP SARAH CONNOR %s" % (to, src))
+    elif cell == "P":
+        p.add("HEY CHRISTMAS TREE d_ro: %s YOU SET US UP %s" % (to, src))
+        expect("E0325", "GET TO THE CHOPPER d_ro[0] HERE IS MY INVITATION 1")
+    elif cell == "Q":
+        p.add("HEY CHRISTMAS TREE d_q: %s YOU SET US UP %s" % (to, src))
+        expect("E0302", "HEY CHRISTMAS TREE d_back: %s YOU SET US UP d_q" % frm)
+    elif cell == "V":
+        p.add("HEY CHRISTMAS TREE d_v: %s YOU SET US UP %s" % (to, src))
+        expect("E0327", "TALK TO THE HAND *d_v")
+    elif cell == "O":
+        expect("E0303", "TALK TO THE HAND %s GET UP 1" % src)
+    if not p.expects:
+        return None
+    p.add("YOU HAVE BEEN TERMINATED")
+    for h in p.helpers:
+        p.add("")
+        for line in h:
+            p.add(line)
+    return p
+
+
+def c_slug(t):
+    return slug(t).replace(" ", "_")
+
+
+def c_common(a, b):
+    """The mixing rule (conv.h "M6"): the common type of integer types a, b
+    (at least one c_*), or (None, code)."""
+    if a == b:
+        return a, None
+    if a == "c_char" or b == "c_char":
+        return None, "E0313"
+    if c_lossless(a, b):
+        return b, None
+    if c_lossless(b, a):
+        return a, None
+    sa, sb = ALL_INTS6[a][1], ALL_INTS6[b][1]
+    return None, ("E0315" if sa != sb else "E0313")
+
+
+def operand_c():
+    p = Prog(["M6 operators mixing a c_* type with another integer type (conv.h \"M6\" COMMON TYPE):",
+              "every pair WITH a common type: == and + (both operands hold 7)."])
+    p.add("IT'S SHOWTIME")
+    for t in ALL_INT_ORDER:
+        p.add("HEY CHRISTMAS TREE v_%s: %s YOU SET US UP 7" % (t, t))
+    for a in C_INT_ORDER:
+        for b in ALL_INT_ORDER:
+            ct, err = c_common(a, b)
+            if ct is None:
+                continue
+            p.add("TALK TO THE HAND \"%s %s \", v_%s == v_%s, \" \", v_%s + v_%s" % (a, b, a, b, a, b))
+            p.out.append("%s %s 1 14" % (a, b))
+    p.add("YOU HAVE BEEN TERMINATED")
+    p.lines.append("// EXPECT-NO-OTHER-WARNINGS\n")
+    return p
+
+
+def operand_err_c():
+    p = Prog(["M6 operators mixing a c_* type with another integer type that have NO common type:",
+              "E0315 (signed and unsigned) or E0313 (c_char with anything else)."], flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+    for t in ALL_INT_ORDER:
+        p.add("HEY CHRISTMAS TREE v_%s: %s YOU SET US UP 7" % (t, t))
+    for a in C_INT_ORDER:
+        for b in ALL_INT_ORDER:
+            ct, err = c_common(a, b)
+            if ct is not None:
+                continue
+            ln = p.add("TALK TO THE HAND v_%s == v_%s" % (a, b))
+            p.expects.append("// EXPECT-ERROR %s @%d" % (err, ln))
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def char_constants_c():
+    p = Prog(["M6 c_char from untyped constants and char literals in 0..127 (the range that means the same",
+              "on every target, whatever the signedness of the host's char)."])
+    p.add("IT'S SHOWTIME")
+    p.add("HEY CHRISTMAS TREE a: c_char YOU SET US UP 0")
+    p.add("HEY CHRISTMAS TREE b: c_char YOU SET US UP 127")
+    p.add("HEY CHRISTMAS TREE c: c_char YOU SET US UP 'A'")
+    p.add("HEY CHRISTMAS TREE d: c_char")
+    p.add("GET TO THE CHOPPER d HERE IS MY INVITATION 'z'")
+    p.add("TALK TO THE HAND a, \" \", b, \" \", c, \" \", d, \" \", echo('0'), \" \", echo(64 + 1)")
+    p.out.append("0 127 65 122 48 65")
+    p.add("TALK TO THE HAND c == 'A', \" \", c + 1, \" \", I'M A COP YOU IDIOT(i32, c) * 2")
+    p.out.append("1 66 130")
+    p.add("YOU HAVE BEEN TERMINATED")
+    p.add("")
+    p.add("LISTEN TO ME VERY CAREFULLY echo(ch: c_char) GIVE THESE PEOPLE AIR c_char")
+    p.add("    I'LL BE BACK ch")
+    p.add("HASTA LA VISTA, BABY")
+    p.lines.append("// EXPECT-NO-OTHER-WARNINGS\n")
+    return p
+
+
+def char_constants_err_c():
+    p = Prog(["M6 c_char: untyped constants and char literals outside 0..127 are E0310 (they would mean",
+              "different values on signed-char and unsigned-char targets); typed values need a cast."],
+             flags="--error-limit=0")
+    p.add("IT'S SHOWTIME")
+
+    def expect(code, line):
+        ln = p.add(line)
+        p.expects.append("// EXPECT-ERROR %s @%d" % (code, ln))
+
+    expect("E0310", "HEY CHRISTMAS TREE a: c_char YOU SET US UP 128")
+    expect("E0310", "HEY CHRISTMAS TREE b: c_char YOU SET US UP -1")
+    expect("E0310", "HEY CHRISTMAS TREE c: c_char YOU SET US UP 255")
+    expect("E0310", "HEY CHRISTMAS TREE d: c_char YOU SET US UP '\\xff'")
+    p.add("HEY CHRISTMAS TREE u: u8 YOU SET US UP 65")
+    expect("E0302", "HEY CHRISTMAS TREE e: c_char YOU SET US UP u")
+    p.add("HEY CHRISTMAS TREE ok: c_char YOU SET US UP I'M A COP YOU IDIOT(c_char, u)")
+    expect("E0302", "HEY CHRISTMAS TREE f: u8 YOU SET US UP ok")
+    p.add("YOU HAVE BEEN TERMINATED")
+    return p
+
+
+def m6_files():
+    rows = parse_conv_c_rows()
+    if not rows:
+        sys.exit("gen_conv_tests: cannot read conv_c_rows from %s" % CONV_C)
+    files = {}
+    for idx, (frm, to, c) in enumerate(rows, 1):
+        mine = c_cell(frm, to)
+        if mine != c:
+            sys.exit("gen_conv_tests: conv_c_rows row %d %s -> %s is '%s' in src/sema/conv.c, the script's"
+                     " rules give '%s'" % (idx, frm, to, c, mine))
+        base = "c_%02d_%s_to_%s" % (idx, c_slug(frm), c_slug(to))
+        ok = c_row_ok(idx, frm, to, c)
+        if ok:
+            files[base + "_ok.arnoldc"] = ok
+        err = c_row_err(idx, frm, to, c)
+        if err:
+            files[base + "_err.arnoldc"] = err
+    files["operand_c.arnoldc"] = operand_c()
+    files["operand_err_c.arnoldc"] = operand_err_c()
+    files["char_constants_c.arnoldc"] = char_constants_c()
+    files["char_constants_err_c.arnoldc"] = char_constants_err_c()
+    return {k: v.text() for k, v in files.items()}
+
+
 def check_rules():
     # the script's rules must reproduce the 13x13 table, and the table must be
     # the one in src/sema/conv.c
@@ -2056,11 +2559,11 @@ def all_files():
     files["truthiness.arnoldc"] = truthiness()
     files["truthiness_err.arnoldc"] = truthiness_err()
     return {OUT_DIR: {k: v.text() for k, v in files.items()}, OUT_DIR_M3: m3_files(), OUT_DIR_M4: m4_files(),
-            OUT_DIR_M5: m5_files()}
+            OUT_DIR_M5: m5_files(), OUT_DIR_M6: m6_files()}
 
 
 USAGE = """usage: gen_conv_tests.py [--check]
-  (no argument)  (re)write tests/lang/m2/conv/, m3/conv/, m4/conv/ and m5/conv/
+  (no argument)  (re)write tests/lang/m2/conv/, m3/conv/, m4/conv/, m5/conv/ and m6/conv/
                  (only files whose text changed)
   --check        verify the committed files match; exit 1 if any differ
   -h, --help     show this help"""

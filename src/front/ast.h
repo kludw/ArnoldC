@@ -137,6 +137,54 @@
  * Record declarations nest only through anonymous members, at most
  * MAX_ANON_DEPTH (parse_expr.h) levels, so passes may recurse into them.
  *
+ * M6 shapes -> node (parser: P1; grammar in parse_expr.h "M6 GRAMMAR"):
+ *   COME WITH ME IF YOU WANT TO LIVE "path" [AS name]    DECL_IMPORT import_, in
+ *                                                         AstModule.imports
+ *   I'M A FRIEND OF SARAH CONNOR f(a: T, ...) [GIVE
+ *     THESE PEOPLE AIR R]   (one line, no body)          DECL_EXTERN_FUNC: func (params
+ *                                                         named, header COMPACT, body
+ *                                                         empty, variadic), ext; in
+ *                                                         AstModule.externs
+ *   I'M A FRIEND OF SARAH CONNOR g: T                    DECL_EXTERN_VAR: var (type, no
+ *                                                         init), ext; AstModule.externs
+ *   LISTEN TO ME VERY CAREFULLY f(a: T, ...) ...         DECL_FUNC, func.variadic
+ *   @export / @export("c") / @link("m") lines before a   Decl.ffi (FfiAttrs) of the
+ *     declaration                                         declaration that follows
+ *   BECAUSE I'M GOING TO SAY PLEASE c (TOP LEVEL) /
+ *     decls / [BULLSHIT BECAUSE ... c2 / decls]* /
+ *     [BULLSHIT / decls] / YOU HAVE NO RESPECT FOR LOGIC  DECL_COMPTIME_IF comptime_if, in
+ *                                                         AstModule.comptime_ifs; its
+ *                                                         arms' declarations are in the
+ *                                                         arms ONLY (never in decls /
+ *                                                         globals / types / externs /
+ *                                                         imports) until comptime.c
+ *                                                         merges the taken arm
+ *   fn(A, ...) R                                         TYPEX_FN fn.variadic
+ *   q.T (type position: IDENT '.' IDENT)                 TYPEX_NAME with qualifier = q
+ *   q.T{...}                                             EXPR_BRACE, brace.type a
+ *                                                         TYPEX_NAME with qualifier = q
+ *   q.name (expression)                                  EXPR_MEMBER(EXPR_NAME q, name)
+ *                                                         from the parser; [sema]
+ *                                                         rewrites it IN PLACE to an
+ *                                                         EXPR_NAME (name = the member
+ *                                                         word, qualifier = q, sym = the
+ *                                                         declaration in q's module,
+ *                                                         span = `q.name`) when q is a
+ *                                                         qualifier of the file
+ *                                                         (sema.h "M6"). q.Mood.X:
+ *                                                         the inner member becomes the
+ *                                                         EXPR_NAME of the enum type,
+ *                                                         then MEMBER_ENUM as in M5
+ *   @va_arg(T) / @va_rest()                              EXPR_INTRINSIC INTR_VA_ARG
+ *                                                         (type_arg) / INTR_VA_REST
+ *   @os / @arch / @debug (no parentheses)                EXPR_INTRINSIC INTR_OS /
+ *                                                         INTR_ARCH / INTR_DEBUG
+ *   @flag("N") / @has_flag("N")                          EXPR_INTRINSIC INTR_FLAG /
+ *                                                         INTR_HAS_FLAG, args[0] the
+ *                                                         EXPR_STRING
+ * Every Decl the parser creates has Decl.module set (the module being
+ * parsed; ast_program_index fills it for hand-made modules).
+ *
  * Legacy shape -> node:
  *   IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED          DECL_MAIN (FuncDecl)
  *   LISTEN TO ME VERY CAREFULLY f / I NEED YOUR ... x /
@@ -180,6 +228,7 @@
 #include "front/source.h"
 #include "util/arena.h"
 #include "util/intern.h"
+#include "util/map.h"
 #include "util/strbuf.h"
 
 struct Type;   /* sema/types.h: hash-consed, compare by pointer */
@@ -263,7 +312,8 @@ typedef enum TypeExprKind {
     /* M5 */
     TYPEX_FN          /* fn: `fn(A, B) R` (the lowercase contextual word `fn`
                          directly followed by `(`; R mandatory, `void` spelled
-                         out; no parameter names; `...` is E0199 until M6) */
+                         out; no parameter names; M6: a final `...` after at
+                         least one parameter, fn.variadic) */
 } TypeExprKind;
 
 struct TypeExpr {
@@ -302,8 +352,17 @@ struct TypeExpr {
             TypeExpr *result;   /* never NULL (a missing result is E0129 and
                                    yields no TypeExpr); the CHAIN child */
             Span params_span;   /* `(` through `)` */
+            /* M6 */
+            bool variadic;      /* a final `...` (never alone: E0616) */
+            Span ellipsis_span; /* the `...` (none unless variadic) */
         } fn;
     };
+    Ident qualifier;    /* M6, TYPEX_NAME: the module qualifier of `q.T`
+                           (qualifier.name NULL when unqualified; then span and
+                           name.span are equal as before). Span covers
+                           `q.T`; name is T. [sema] resolves T in the
+                           module of the file's import whose qualifier is q
+                           (E0608 unknown, E0607 private) */
     Span op_span;       /* M4 constructors: the constructor token(s) (`*` / POINT
                            BLANK; `[` .. `]` / the two array phrases with the
                            size between; `[]`; the qualifier word run); none
@@ -426,10 +485,24 @@ typedef enum IntrinsicKind {
     /* M5 (constants of type usize, usable in const contexts like PUMPING
      * IRON; [sema] cv.known) */
     INTR_ALIGN_OF,  /* @align_of(T): Type.align (C _Alignof) of a complete value type */
-    INTR_OFFSET_OF  /* @offset_of(T, a.b.c): byte offset (C offsetof) of the field
+    INTR_OFFSET_OF, /* @offset_of(T, a.b.c): byte offset (C offsetof) of the field
                        path intrinsic.path in record type T (each step a field of
                        the previous step's record type; fields of anonymous
                        members are named directly) */
+    /* M6 (sema.h "M6") */
+    INTR_VA_ARG,    /* @va_arg(T): type_arg T; the next variadic argument of the
+                       enclosing variadic function (E0619 outside one, E0620 for
+                       a T that default promotion changes) */
+    INTR_VA_REST,   /* @va_rest(): no arguments; only directly as an argument
+                       whose parameter type is c_va_list (E0621) */
+    INTR_OS,        /* @os (no parentheses): "macos" / "linux"; [sema] rewritten
+                       in place to the EXPR_STRING it stands for */
+    INTR_ARCH,      /* @arch: "arm64" / "x86_64"; [sema] -> EXPR_STRING */
+    INTR_DEBUG,     /* @debug: [sema] -> EXPR_BOOL (run-time checks on) */
+    INTR_FLAG,      /* @flag("NAME"): args[0] the EXPR_STRING name; [sema] ->
+                       EXPR_INT (untyped) / EXPR_BOOL / EXPR_STRING of the -D
+                       value (E0625 when not given) */
+    INTR_HAS_FLAG   /* @has_flag("NAME"): args[0] the name; [sema] -> EXPR_BOOL */
 } IntrinsicKind;
 
 /* [sema] compile-time value of an expression. */
@@ -473,6 +546,9 @@ struct Expr {
                           uses it for E0402/E0405/W0406/E0408/W0407/W0411, which
                           only fire for UNparenthesised operands. */
     Span paren_span;   /* outermost `(` through `)` when parens > 0, else span_none() */
+    Ident qualifier;   /* M6 [sema]: an EXPR_NAME rewritten from `q.name` (ast.h
+                          "M6 shapes"): the qualifier word q; qualifier.name NULL
+                          otherwise (and always NULL right after parsing) */
     const struct Type *type; /* [sema] the expression's type (sema.h S1): never
                           NULL and never untyped after a successful sema_check */
     ExprConst cv;      /* [sema] compile-time value, see ExprConst */
@@ -624,6 +700,13 @@ struct Expr {
                                    but an EXPR_NAME resolving to a SYM_FUNC);
                                    callee->type is then a TY_FN. false: a direct
                                    call, callee->sym SYM_FUNC (as in M3) */
+            /* M6 [sema] */
+            bool variadic;      /* the callee is variadic (sig->variadic or a
+                                   variadic fn type) */
+            uint32_t nfixed;    /* number of FIXED parameters; args[nfixed..]
+                                   are the variadic arguments, each already
+                                   converted to its default-promoted type
+                                   (sema.h S57) */
         } call;
         /* ---- M4 ---- */
         struct {
@@ -984,6 +1067,10 @@ typedef struct FuncDecl {
     TypeExpr *ret_type;   /* NULL: none written (int when returns_value); M3:
                              any type, `void` included; for main sema accepts
                              only i32/int (E0309) */
+    bool variadic;        /* M6: a final `...` parameter (compact headers of
+                             DECL_FUNC and DECL_EXTERN_FUNC only; E0616 when
+                             misplaced or alone) */
+    Span ellipsis_span;   /* M6: the `...` (none unless variadic) */
     bool legacy_header;   /* multi-line legacy header (header == FUNC_HEADER_LEGACY);
                              whether the implicit `return 1` rule applies is
                              sig->legacy (sema) */
@@ -1003,6 +1090,8 @@ typedef struct FuncDecl {
                              is reachable, so it returns 1 there like the JVM's
                              ICONST_1/IRETURN (W0502 reported). M3: only for
                              sig->legacy functions; never for main */
+    bool uses_va;         /* [sema] M6: the body contains @va_arg / @va_rest
+                             (sema.h S58) */
     const struct FuncSig *sig; /* [sema] M3: resolved signature (sema/types.h);
                              also Symbol.sig of a DECL_FUNC. Main: ret i32 with
                              a GIVE THESE PEOPLE AIR line, else void. */
@@ -1080,6 +1169,81 @@ typedef struct TypedefDecl {
                              NULL after E0314 / an invalid target */
 } TypedefDecl;
 
+/* ---- M6: imports, externs, FFI attributes, compile-time if ------------------- */
+
+struct AstModule;
+
+/* COME WITH ME IF YOU WANT TO LIVE "path" [AS name] (DECL_IMPORT). */
+typedef struct ImportDecl {
+    Span kw_span;         /* the phrase */
+    StrId path;           /* the string's decoded bytes as written (interned;
+                             ".arnoldc" NOT yet appended; may contain any
+                             byte: the loader rejects an empty path or a NUL,
+                             E0600) */
+    Span path_span;       /* the string literal, quotes included */
+    Ident as_name;        /* `AS name`: name NULL when absent */
+    Span as_span;         /* the contextual word AS (none when absent) */
+    /* [loader] (driver/loader.h) */
+    struct AstModule *target; /* the module the path resolved to (NULL: not
+                             found, E0600 / E0601 reported; or the import is
+                             in an arm comptime.c did not take) */
+    /* [sema] (sema/module.h) */
+    StrId qualifier;      /* as_name, or the last path component without
+                             ".arnoldc" (NULL after E0604) */
+    bool redundant;       /* W0612 self-import / W0613 duplicate import:
+                             nothing to resolve through it beyond the first */
+} ImportDecl;
+
+/* I'M A FRIEND OF SARAH CONNOR ... (DECL_EXTERN_FUNC / DECL_EXTERN_VAR). */
+typedef struct ExternInfo {
+    Span kw_span;         /* the extern phrase */
+    /* [sema] */
+    StrId c_name;         /* the unmangled C symbol (== the declared name;
+                             checked against mangle_reserved_c_name_reason,
+                             E0623) */
+    struct Decl *canonical; /* the FIRST declaration of this C symbol in the
+                             program (AstProgram.externs order); itself when
+                             first. Every other one has an identical C
+                             signature (E0614 otherwise); emitted once */
+} ExternInfo;
+
+/* M6 attribute lines (@export, @link) before a declaration (parse_expr.h
+ * "M6 GRAMMAR"); the M5 layout attributes stay in LayoutAttrs. */
+typedef struct FfiAttrs {
+    bool export_;         /* @export or @export("cname") before a DECL_FUNC */
+    Span export_span;     /* the whole attribute */
+    StrId export_name;    /* the string of @export("cname"); NULL for a bare
+                             @export (the function's own name) */
+    Span export_name_span;
+    StrId c_name;         /* [sema] the exported C symbol (export_name or the
+                             function name; E0623 / E0614 checked) */
+    StrId *links;         /* vec: the library of each @link("lib") line before
+                             an extern, in line order (duplicates kept) */
+    Span *link_spans;     /* vec parallel to links */
+} FfiAttrs;
+
+/* A top-level compile-time `if` (DECL_COMPTIME_IF; §4.5). */
+typedef struct ComptimeArm {
+    Expr *cond;           /* BECAUSE / BULLSHIT BECAUSE condition; NULL for the
+                             final BULLSHIT arm. Restricted grammar checked by
+                             comptime.c (E0412) */
+    Span kw_span;         /* the arm's phrase */
+    Decl **items;         /* vec, source order: ANY top-level declaration kind
+                             (functions, main, globals, constants, records,
+                             enums, typedefs, imports, externs, nested
+                             DECL_COMPTIME_IF), each with its FfiAttrs /
+                             LayoutAttrs; never a statement (E0626) */
+} ComptimeArm;
+
+typedef struct ComptimeIf {
+    ComptimeArm *arms;    /* vec, >= 1, in source order (if, else-ifs, else) */
+    Span end_span;        /* YOU HAVE NO RESPECT FOR LOGIC */
+    /* [comptime] */
+    bool evaluated;       /* comptime_apply ran on it (every condition was
+                             valid) */
+    int32_t taken;        /* index of the taken arm, -1: none */
+} ComptimeIf;
+
 typedef enum DeclKind {
     DECL_MAIN,            /* func (IT'S SHOWTIME) */
     DECL_FUNC,            /* func (LISTEN TO ME VERY CAREFULLY) */
@@ -1089,7 +1253,13 @@ typedef enum DeclKind {
     /* M5: live in AstModule.types, NEVER in decls or globals */
     DECL_RECORD,          /* record: struct / union, opaque included */
     DECL_ENUM,            /* enum_ */
-    DECL_TYPEDEF          /* typedef_ */
+    DECL_TYPEDEF,         /* typedef_ */
+    /* M6: live in their own AstModule vecs, NEVER in decls / globals / types */
+    DECL_IMPORT,          /* import_ (AstModule.imports) */
+    DECL_EXTERN_FUNC,     /* func (no body) + ext (AstModule.externs) */
+    DECL_EXTERN_VAR,      /* var (no init) + ext (AstModule.externs) */
+    DECL_COMPTIME_IF      /* comptime_if (AstModule.comptime_ifs, or an arm's
+                             items when nested) */
 } DeclKind;
 
 struct Decl {
@@ -1101,7 +1271,14 @@ struct Decl {
         RecordDecl record;   /* DECL_RECORD (M5) */
         EnumDecl enum_;      /* DECL_ENUM (M5) */
         TypedefDecl typedef_;/* DECL_TYPEDEF (M5) */
+        ImportDecl import_;  /* DECL_IMPORT (M6) */
+        ComptimeIf comptime_if; /* DECL_COMPTIME_IF (M6) */
     };
+    /* M6 */
+    struct AstModule *module; /* the module whose file declares it (parser) */
+    FfiAttrs ffi;         /* @export / @link lines before it (empty for
+                             most declarations) */
+    ExternInfo ext;       /* DECL_EXTERN_FUNC / DECL_EXTERN_VAR only */
 };
 
 typedef struct AstModule {
@@ -1131,7 +1308,50 @@ typedef struct AstModule {
                              executable prints this reason and exits 1 before
                              running anything (W0506). NULL otherwise. */
     Span load_failure_span;
+    /* ---- M6 (modules; sema/module.h, driver/loader.h) ---- */
+    Decl **imports;       /* vec, source order: every DECL_IMPORT outside a
+                             compile-time if (parser), plus the active ones
+                             merged by comptime_apply (kept in source order) */
+    Decl **externs;       /* vec, source order: DECL_EXTERN_FUNC and
+                             DECL_EXTERN_VAR (same merging rule) */
+    Decl **comptime_ifs;  /* vec, source order: the top-level DECL_COMPTIME_IF
+                             nodes (their arms hold the declarations) */
+    /* [loader] identity (driver/loader.h "MODULE IDENTITY") */
+    const char *canon_path; /* identity key: the canonical real path, or the
+                             virtual "std/..." path of a std module; NULL for
+                             a module built without the loader */
+    const char *mangle_path; /* injective mangling path ("" or NULL: the
+                             single-module path of M0-M5) */
+    uint32_t index;       /* position in AstProgram.modules (load order) */
+    bool is_root;         /* the file on the command line */
+    bool is_std;          /* loaded from the embedded std (or ARNOLDC_STD):
+                             exempt from the ar_ rule of E0623 only */
+    struct Decl *imported_from; /* the DECL_IMPORT that first loaded it (NULL for
+                             the root): notes "imported here" */
+    /* [sema] (sema/module.h) */
+    struct Scope *scope;  /* the module scope: its top-level values and types */
+    Map funcs;            /* its function namespace (StrId -> Symbol*: its
+                             DECL_FUNC and DECL_EXTERN_FUNC names) */
+    Map qualifiers;       /* StrId qualifier -> Decl* (its first active
+                             DECL_IMPORT with that qualifier) */
 } AstModule;
+
+/* M6: a whole program (§2 "translation unit model"): every module reached
+ * from the root through active imports, each loaded and emitted exactly
+ * once, in a deterministic load order (driver/loader.h). Sema and lowering
+ * take the program; the program-wide vecs below are the INDEX SPACE of
+ * Symbol.index for top-level symbols (scope.h "M6"), so for a one-module
+ * program they equal the module's own vecs (M0-M5 meaning unchanged). */
+typedef struct AstProgram {
+    AstModule **modules;  /* vec, load order; modules[0] is the root */
+    AstModule *root;
+    /* ast_program_index: the concatenation, in module load order, of each
+     * module's vec (after comptime_apply merged the taken arms) */
+    Decl **funcs;         /* DECL_MAIN / DECL_FUNC (AstModule.decls) */
+    Decl **globals;       /* DECL_VAR (AstModule.globals) */
+    Decl **types;         /* DECL_RECORD / DECL_ENUM / DECL_TYPEDEF */
+    Decl **externs;       /* DECL_EXTERN_FUNC / DECL_EXTERN_VAR */
+} AstProgram;
 
 /* ---- constructors (zeroed, arena-allocated) -------------------------------- */
 
@@ -1153,6 +1373,15 @@ static inline Decl *ast_new_decl(Arena *a, DeclKind kind, Span span) {
     d->span = span;
     return d;
 }
+
+/* M6 (ast.c): a one-module program around m (m->is_root, index 0), indexed.
+ * The M0-M5 entry points (sema_check, lower_program on one AstModule) are
+ * this plus the program entry points. */
+AstProgram *ast_program_single(Arena *a, AstModule *m);
+/* M6 (ast.c): (re)build p->funcs / globals / types / externs from the
+ * modules, in load order, and set Decl.module (where NULL) and
+ * AstModule.index. Call after every comptime_apply and before sema. */
+void ast_program_index(Arena *a, AstProgram *p);
 
 /* --emit=ast: deterministic S-expression dump (ast_dump.c), e.g.
  *     (module "hello.arnoldc"

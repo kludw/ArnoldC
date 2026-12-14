@@ -1,0 +1,61 @@
+// Two ArnoldC objects linked into one C program (§8 M6 exit, decision
+// (k)): this file and other/two_objects.arnoldc have the SAME file stem, so
+// every mangled name - the function helper, the global counter, the record
+// Point, the string literals, even IT'S SHOWTIME (a static function with
+// -c) - is identical in both objects; only @export symbols are external,
+// so nothing clashes, and both share one runtime (libarnold_rt.a).
+// HOST-C: two_objects_host.c
+// HOST-OBJECT: other/two_objects.arnoldc
+// EMIT-HEADER: alpha.h
+I'M A CYBERNETIC ORGANISM Point
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE counter: i32 YOU SET US UP 100
+
+LISTEN TO ME VERY CAREFULLY helper() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "object A"
+HASTA LA VISTA, BABY
+
+@export("alpha_entry")
+LISTEN TO ME VERY CAREFULLY entry() GIVE THESE PEOPLE AIR i32
+    IT'S TURBO TIME counter
+    HEY CHRISTMAS TREE p: Point YOU SET US UP Point{counter}
+    TALK TO THE HAND helper(), " counter ", counter, " point ", p.x
+    I'LL BE BACK counter
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND "object A's IT'S SHOWTIME never runs"
+YOU HAVE BEEN TERMINATED
+// MODULE: other/two_objects.arnoldc
+// I'M A CYBERNETIC ORGANISM Point
+//     HEY CHRISTMAS TREE y: i64
+//     HEY CHRISTMAS TREE z: i64
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+//
+// HEY CHRISTMAS TREE counter: i32 YOU SET US UP 200
+//
+// LISTEN TO ME VERY CAREFULLY helper() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "object B"
+// HASTA LA VISTA, BABY
+//
+// @export("beta_entry")
+// LISTEN TO ME VERY CAREFULLY entry() GIVE THESE PEOPLE AIR i32
+//     IT'S TURBO TIME counter
+//     HEY CHRISTMAS TREE p: Point YOU SET US UP Point{counter, 7}
+//     TALK TO THE HAND helper(), " counter ", counter, " point ", p.y + p.z
+//     I'LL BE BACK counter
+// HASTA LA VISTA, BABY
+//
+// IT'S SHOWTIME
+// TALK TO THE HAND "object B's IT'S SHOWTIME never runs"
+// YOU HAVE BEEN TERMINATED
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// object A counter 101 point 101
+// object B counter 201 point 208
+// object A counter 102 point 102
+// host 101 201 102
+// EXPECT-STDOUT-END

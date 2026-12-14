@@ -1,0 +1,26 @@
+// A top-level BECAUSE I'M GOING TO SAY PLEASE is a compile-time if (§4.5,
+// decision (l)): the arm whose condition holds is merged into the module,
+// the others are parsed but never resolved (the BULLSHIT arm names types
+// that do not exist). @os / @arch are also ordinary constants. The target
+// is the host: this file checks macOS arm64, os_arch_linux the Linux twin.
+// REQUIRES: macos arm64
+BECAUSE I'M GOING TO SAY PLEASE @os YOU ARE NOT YOU YOU ARE ME "macos"
+LISTEN TO ME VERY CAREFULLY platform() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "apple"
+HASTA LA VISTA, BABY
+BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @os == "linux" KNOCK KNOCK @arch != "x86_64"
+LISTEN TO ME VERY CAREFULLY platform() GIVE THESE PEOPLE AIR str
+    I'LL BE BACK "penguin on arm"
+HASTA LA VISTA, BABY
+BULLSHIT
+HEY CHRISTMAS TREE never: NoSuchType
+LISTEN TO ME VERY CAREFULLY platform() GIVE THESE PEOPLE AIR NoSuchType
+    I'LL BE BACK undefined_everywhere
+HASTA LA VISTA, BABY
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+TALK TO THE HAND platform(), " ", @os, " ", @arch
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: apple macos arm64

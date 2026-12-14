@@ -647,3 +647,5 @@ void *ar_stdin(void) { return stdin; }
 void *ar_stdout(void) { return stdout; }
 void *ar_stderr(void) { return stderr; }
 int *ar_errno_location(void) { return &errno; }
+int ar_errno_get(void) { return errno; }            /* M6 (API 6) */
+void ar_errno_set(int value) { errno = value; }    /* M6 (API 6) */

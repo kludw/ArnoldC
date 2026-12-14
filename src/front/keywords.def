@@ -70,9 +70,14 @@
  *     rest of the line as the comment text (Token.v.s) so comment text is
  *     never tokenised. Where the parser needs it re-split (a legacy atom
  *     list), it calls lexer_rescan_from() to lex the rest of the line.
- *   - Phrases of later milestones (SEE YOU AT THE PARTY, COME WITH ME IF
- *     YOU WANT TO LIVE, ...) are deliberately NOT added before their
- *     milestone (the M5 phrases are audited at the end of this file).
+ *   - Phrases of later milestones (SEE YOU AT THE PARTY, ...) are
+ *     deliberately NOT added before their milestone (the M5 and M6 phrases
+ *     are audited at the end of this file; COME WITH ME IF YOU WANT TO LIVE
+ *     joined in M6). Since M6 a line STARTING with one of the M7 statement
+ *     phrases (SEE YOU AT THE PARTY, TRUST ME, STAY HERE, REMEMBER WHEN I
+ *     SAID I'D KILL YOU LAST) is E0199 naming M7: parse.c matches the
+ *     identifier words on the source line, lexer.c the defer phrase (whose
+ *     apostrophe word I'D would otherwise be E0006); default dialect only.
  *     THERE IS NO BATHROOM (void) is not a phrase at all: parse_type.c
  *     matches it word by word on identifiers (M3). The M4 phrases are
  *     audited below.
@@ -342,6 +347,43 @@ X(IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I, "IF I'M NOT ME THEN WHO THE HELL AM I",
  * TWINS Name). Every other form (extern functions and variables) is M6:
  * E0199. */
 X(IM_A_FRIEND_OF_SARAH_CONNOR, "I'M A FRIEND OF SARAH CONNOR",   KC_STMT,    SINCE_T2, CONF_V, "extern prefix; M5: opaque record I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name (no body, no closer)")
+/* ======================== M6 "I'M A FRIEND OF SARAH CONNOR" ================== */
+/* ---- M6 imports (top level only; grammar in parse_expr.h "M6 GRAMMAR";
+ * audit in the M6 PHRASES comment below). The extern phrase above gains
+ * extern functions and variables in M6 (same token, same doc). ---------- */
+X(COME_WITH_ME_IF_YOU_WANT_TO_LIVE, "COME WITH ME IF YOU WANT TO LIVE",
+                                                                 KC_STMT,    SINCE_T2, CONF_V, "import: COME WITH ME IF YOU WANT TO LIVE \"path\" [AS name] (top level; AS is contextual)")
+/* M6 PHRASES. COME WITH ME IF YOU WANT TO LIVE was checked against every
+ * legacy, M2-M5 phrase, the later planned phrases of §5.2, legacy
+ * identifier slots and the legacy corpus (tests/unit/test_lexer.c lexes
+ * every phrase alone and followed by a word):
+ *   - Shared first word COME with COME ON DO IT (M3 do-while): the phrases
+ *     split at the SECOND word (ON vs WITH), so longest match is
+ *     unambiguous, and a partial match (`COME WITH ME` alone, `COME WITH`)
+ *     backs off to identifiers exactly as before. Neither phrase is a
+ *     prefix of the other.
+ *   - Inner words IF, YOU, ME, WANT, TO, LIVE: the trie is entered only at
+ *     a phrase's FIRST word, so IF IT BLEEDS / IF I'M NOT ME ..., the YOU
+ *     ... family, and every other phrase never form inside it, and the
+ *     import phrase never forms unless the line has all eight words in
+ *     order starting with COME.
+ *   - Legacy identifier slots: eight words, so no soft keyword. In a legacy
+ *     atom list (`DO IT NOW f COME WITH ME IF YOU WANT TO LIVE`) every word
+ *     is a valid identifier, so the phrase re-splits into eight identifiers
+ *     with W0001 like every SINCE_T2 phrase, in both dialects. ME and YOU
+ *     are in gen_legacy's upper_names list, COME is not (so gen_legacy never
+ *     starts the phrase), and no line of tests/legacy (jar goldens
+ *     included) contains COME at all.
+ *   - Line starts: KC_STMT, so it ends unclosed brackets when it starts a
+ *     line, like every statement phrase.
+ *   - AS (after the path string) is a CONTEXTUAL word, not a phrase: the
+ *     lexer returns TK_IDENT, and only the import parser compares the
+ *     spelling (exactly "AS"). A variable named AS works everywhere.
+ *   - The `...` of variadic parameter lists is the existing TK_ELLIPSIS
+ *     punctuation token (lexer.h), not a phrase.
+ *   - The M6 intrinsics (@export @link @va_arg @va_rest @os @arch @debug
+ *     @flag @has_flag) are TK_INTRINSIC names (INTRINSICS below), never
+ *     phrases. */
 
 /* M5 PHRASES. Every M5 phrase was checked against every legacy, M2, M3 and
  * M4 phrase for trie prefix conflicts, against the later planned phrases of
@@ -412,8 +454,13 @@ X(IM_A_FRIEND_OF_SARAH_CONNOR, "I'M A FRIEND OF SARAH CONNOR",   KC_STMT,    SIN
  * name       the spelling without `@` (an identifier, not a string)
  * role       IR_EXPR  an expression (EXPR_INTRINSIC, ast.h IntrinsicKind)
  *            IR_ATTR  an attribute line before a declaration (M5: @packed,
- *                     @align; M6: @export, @link, @inline, @noreturn)
- *            IR_COMPTIME  a compile-time value of the M6 top-level `if`
+ *                     @align; M6: @export, @link; later: @inline,
+ *                     @noreturn)
+ *            IR_COMPTIME  M6: a build-configuration constant (@os @arch
+ *                     @debug @flag @has_flag): allowed in the condition of
+ *                     a top-level compile-time `if` (sema/comptime.h) AND
+ *                     as an ordinary constant expression (EXPR_INTRINSIC;
+ *                     sema rewrites it to the literal it stands for)
  * milestone  the milestone that implements it (2 = M2 ... 9): earlier
  *            milestones report E0199 "not supported yet" instead of E0009
  */
@@ -424,13 +471,19 @@ INTRINSIC(align_of,  IR_EXPR,     5, "@align_of(T): alignment of T in bytes (usi
 INTRINSIC(offset_of, IR_EXPR,     5, "@offset_of(T, field[.field...]): byte offset of a record field (usize constant, C offsetof)")
 INTRINSIC(packed,    IR_ATTR,     5, "@packed: the next record declaration is packed (alignment 1, no padding; AR_PACKED)")
 INTRINSIC(align,     IR_ATTR,     5, "@align(n): the next record, field, global or local is aligned to n (a power of two, 1..4096)")
-INTRINSIC(va_arg,    IR_EXPR,     6, "@va_arg(T): the next variadic argument")
-INTRINSIC(va_rest,   IR_EXPR,     6, "@va_rest(): the remaining variadic arguments, for a c_va_list parameter")
-INTRINSIC(os,        IR_COMPTIME, 6, "@os: the target operating system (compile-time if)")
-INTRINSIC(arch,      IR_COMPTIME, 6, "@arch: the target architecture (compile-time if)")
-INTRINSIC(debug,     IR_COMPTIME, 6, "@debug: true in debug builds (compile-time if)")
-INTRINSIC(export,    IR_ATTR,     6, "@export(\"name\"): export a function under a C name")
-INTRINSIC(link,      IR_ATTR,     6, "@link(\"lib\"): link a library")
-INTRINSIC(inline,    IR_ATTR,     6, "@inline: inline hint for the next function")
-INTRINSIC(noreturn,  IR_ATTR,     6, "@noreturn: the next function never returns")
+INTRINSIC(va_arg,    IR_EXPR,     6, "@va_arg(T): the next variadic argument of the enclosing variadic function, read as T (T unchanged by default promotion: E0620)")
+INTRINSIC(va_rest,   IR_EXPR,     6, "@va_rest(): a fresh va_copy of the remaining variadic arguments, only as an argument for a c_va_list extern parameter")
+INTRINSIC(os,        IR_COMPTIME, 6, "@os: the target operating system, \"macos\" or \"linux\" (a string constant; compile-time if)")
+INTRINSIC(arch,      IR_COMPTIME, 6, "@arch: the target architecture, \"arm64\" or \"x86_64\" (a string constant; compile-time if)")
+INTRINSIC(debug,     IR_COMPTIME, 6, "@debug: true iff run-time checks are on (--checked, the default at -O0) (a bool constant; compile-time if)")
+INTRINSIC(flag,      IR_COMPTIME, 6, "@flag(\"NAME\"): the value of -D NAME[=VALUE] (untyped integer, bool or string constant; E0625 if not given)")
+INTRINSIC(has_flag,  IR_COMPTIME, 6, "@has_flag(\"NAME\"): true iff -D NAME was given (a bool constant)")
+INTRINSIC(export,    IR_ATTR,     6, "@export / @export(\"cname\"): the next function gets an external C symbol (default: its own name)")
+INTRINSIC(link,      IR_ATTR,     6, "@link(\"lib\"): link -llib when the next extern's module is part of the program")
+/* @inline / @noreturn: in no milestone's deliverables (§8). M6 decision:
+ * they stay E0199 (not a no-op), because @noreturn would change flow
+ * analysis (E0501 / W0507) and accepting it silently now would change the
+ * meaning of accepted programs later. Milestone 9 = "after M8". */
+INTRINSIC(inline,    IR_ATTR,     9, "@inline: inline hint for the next function (not supported yet)")
+INTRINSIC(noreturn,  IR_ATTR,     9, "@noreturn: the next function never returns (not supported yet)")
 #endif

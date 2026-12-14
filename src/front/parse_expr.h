@@ -1,4 +1,4 @@
-/* parse_expr.h - M2-M5 grammars and the expression/type parser API.
+/* parse_expr.h - M2-M6 grammars and the expression/type parser API.
  * Owner: parser (P2). Private to src/front (parse.c, parse_legacy.c,
  * parse_expr.c, parse_type.c); included by parse_internal.h.
  *
@@ -698,9 +698,9 @@
  *     carrying TF_NL_BEFORE is not taken (`f(T` / `{1})` is E0113). M4
  *     already reported every `name {` as an error (E0199), legacy code has
  *     no braces, and a primary never follows a complete operand, so this
- *     changes the meaning of no existing program. `(T){1}`, `T[2]{1}` or a
- *     qualified type are no composite literals (sema only names a type by a
- *     plain name; arrays through a typedef: `Quad{1, 2}`). The literal is a
+ *     changes the meaning of no existing program. `(T){1}` and `T[2]{1}`
+ *     are no composite literals (arrays through a typedef: `Quad{1, 2}`);
+ *     M6 adds the qualified `q.T{1}` ("M6 GRAMMAR"). The literal is a
  *     primary of the postfix loop: `T{1}.x`, `T{1}[0]`, `T{1}(2)` continue.
  *   - Named elements: an identifier or soft keyword DIRECTLY followed by
  *     `:` at the start of an element (no M4 expression contains `:` outside
@@ -722,7 +722,8 @@
  *   - Intrinsics (keywords.def INTRINSIC table): @min / @max / @align_of /
  *     @offset_of here; @packed / @align in an expression E0127; the M6
  *     names (va_arg, va_rest, os, arch, debug, export, link, inline,
- *     noreturn) E0199 naming their milestone; any other name E0009. An
+ *     noreturn) were E0199 naming their milestone (M6: "M6 GRAMMAR"); any
+ *     other name E0009. An
  *     @offset_of path is `word ('.' word)*` (a missing `,` E0101, a missing
  *     word E0107, a missing `)` E0113).
  *   - `DO IT NOW <postfix>`: a callee name followed by `[` or `.` (when
@@ -747,7 +748,254 @@
  *     with its closer; `{` after a 1.x operand is E0109 (not E0102).
  *   - The extern phrase before anything but a record opener is E0199 (M6)
  *     at the top level, E0126 inside a function (like every other type
- *     declaration there).
+ *     declaration there). (M6 GRAMMAR below supersedes this and the other
+ *     M6 E0199s above.)
+ * ======================================================================
+ *
+ * M6 GRAMMAR ("I'M A FRIEND OF SARAH CONNOR"; P1). Extends the M2-M5
+ * grammars; ast.h "M6 shapes" gives the nodes, keywords.def "M6 PHRASES"
+ * the lexical audit. Under --std=t1 every M6-only form is E0109 once per
+ * construct and parsing goes on (decision (a)): imports (top level and in a
+ * body), extern functions and variables (the whole extern line, like every
+ * M5 type declaration), each attribute line (@export, @link, also @inline /
+ * @noreturn), every M6 intrinsic (parse_atom: "an intrinsic"), and a
+ * TOP-LEVEL BECAUSE I'M GOING TO SAY PLEASE (its whole block skipped with
+ * its closer, counting the nested BECAUSE / YOU HAVE NO RESPECT FOR LOGIC
+ * lines, or to the end of the file). `...`, `q.T` and the c_* type names
+ * are never reached under t1 (no compact headers, no type positions); the
+ * `.` of `q.f` after an atom or in `DO IT NOW q.f` is the M4/M5 E0109. 1.x
+ * programs parse exactly as before (the AST goldens
+ * tests/lang/m6/golden/legacy_identifiers*: variables COME, WITH, AS, c_int
+ * and a method ME in both dialects).
+ *
+ * TOP LEVEL (each item starts its own line; order never matters)
+ *   program  += import | extern_fn | extern_var | ffiattrs decl | ctif
+ *   import   := COME WITH ME IF YOU WANT TO LIVE STRING+ [AS name] EOL
+ *               DECL_IMPORT (AstModule.imports, or the enclosing ctif arm).
+ *               STRING+: adjacent literals concatenated as anywhere; the
+ *               decoded bytes are ImportDecl.path (no check here: the loader
+ *               rejects an empty path or a NUL, E0600). AS: an IDENT spelled
+ *               exactly "AS" (contextual, keywords.def); name: an identifier
+ *               or a soft keyword. Errors: no string E0101 "expected the
+ *               module path string" (a lone word gets the fix-it quoting
+ *               it); `AS` without a name E0107; `as` in another case E0102
+ *               with the fix-it `AS` (the import is kept); anything else
+ *               after the path or the name E0102. Anywhere at the top level
+ *               (also after IT'S SHOWTIME, inside a ctif). In a function
+ *               body E0605 (any column); in a record or enum body E0605 when
+ *               indented, while at column 1 it is the next top-level line and
+ *               the body's closer is missing (E0103), exactly the M5 rule
+ *               for an enum / typedef / extern line there.
+ *   extern_fn  := I'M A FRIEND OF SARAH CONNOR name '(' [eparams] ')'
+ *                 [GIVE THESE PEOPLE AIR [type]] EOL       DECL_EXTERN_FUNC
+ *   eparams    := eparam (',' eparam)* [',' '...']
+ *   eparam     := name ':' type
+ *                 FuncDecl as a compact header (header FUNC_HEADER_COMPACT,
+ *                 params named, returns_value / ret_type as for functions -
+ *                 no GIVE THESE PEOPLE AIR: void, a bare one: int - empty
+ *                 body, open_span = ext.kw_span = the extern phrase,
+ *                 Decl.span the phrase through `)` or the result type). The
+ *                 parameter list may span lines (NEWLINE is suppressed inside
+ *                 its parentheses). A parameter without `: type` is E0101
+ *                 "the extern parameter `x` needs a type" and dropped; a
+ *                 type without a name E0107 (the line is skipped, the extern
+ *                 kept with the parameters before it). `...` with no named
+ *                 parameter before it, or with more parameters after it, is
+ *                 E0616 and dropped (the rest of the list is parsed); `...`
+ *                 followed by anything but `)` E0113. ONE line: a GIVE THESE
+ *                 PEOPLE AIR / I NEED YOUR CLOTHES line after it is E0101
+ *                 "goes on its line" (skipped); HASTA LA VISTA, BABY after it
+ *                 is the top-level E0104 (no open block).
+ *   extern_var := I'M A FRIEND OF SARAH CONNOR name ':' type EOL
+ *                                                         DECL_EXTERN_VAR
+ *                 (VarDecl name / colon_span / type; no initialiser: a YOU
+ *                 SET US UP on the line or on the next line is E0101 "an
+ *                 extern variable is defined in C", the declaration kept)
+ *   opaque     := (M5, unchanged) I'M A FRIEND OF SARAH CONNOR
+ *                 (sopen | WE'RE TWINS) name EOL
+ *               After the extern phrase one token pair decides: a record
+ *               opener -> opaque; an identifier or soft keyword followed by
+ *               `(` -> extern_fn, by `:` -> extern_var; CRUSH YOUR ENEMIES /
+ *               IF I'M NOT ME ... -> the M5 E0130; anything else E0101
+ *               "expected an extern function `name(...)`, an extern variable
+ *               `name: T` or a record opener" (a note when the phrase is
+ *               followed by HEY CHRISTMAS TREE / LISTEN TO ME VERY
+ *               CAREFULLY), the line skipped. Inside a function body every
+ *               extern line is E0126 (M5), named "an extern declaration".
+ *   ffiattrs   := (ffiattr | attr)+       (M5's attr lines mix freely)
+ *   ffiattr    := @export ['(' STRING+ ')'] EOL     FfiAttrs.export_ /
+ *                                                    export_name / spans
+ *               | @link '(' STRING+ ')' EOL          FfiAttrs.links /
+ *                                                    link_spans
+ *               | @inline | @noreturn ...            E0199 (after M8), the
+ *                                                    line dropped
+ *               Collected by parse_attr_lines with the M5 layout lines (only
+ *               blank and comment lines between) and checked against the
+ *               line that follows (check_ffi, after check_attrs): @export
+ *               only before LISTEN TO ME VERY CAREFULLY - anything else (IT'S
+ *               SHOWTIME, an extern, a global, a constant, a type, an import,
+ *               a ctif, a ctif part, a statement, a member line, EOF) is
+ *               E0618 at the attribute, with a second label at what follows;
+ *               @export written twice E0618 (fix-it deleting the second);
+ *               `@export("")`, a NUL in the name or a non-string argument
+ *               E0618. @link only before an extern function or variable
+ *               line (the extern phrase not followed by a record opener,
+ *               CRUSH YOUR ENEMIES or IF I'M NOT ME ...): E0624 for each
+ *               misplaced one, for `@link` without `("lib")`, an empty or
+ *               non-string argument; any number of @link lines (duplicates
+ *               kept). A missing `)` is E0113 (an attribute line at the start
+ *               of the next physical line ends the logical line first,
+ *               p_peek_bracket_recover). A rejected attribute is dropped;
+ *               the declaration is still parsed and stored. In record,
+ *               enum and function bodies @export / @link are always E0618 /
+ *               E0624.
+ *   ctif     := BECAUSE I'M GOING TO SAY PLEASE expr EOL titem*
+ *               (BULLSHIT BECAUSE I'M GOING TO SAY PLEASE expr EOL titem*)*
+ *               [BULLSHIT EOL titem*] YOU HAVE NO RESPECT FOR LOGIC EOL
+ *               AT TOP LEVEL ONLY (inside a body it is the run-time if, as
+ *               always): DECL_COMPTIME_IF (Decl.span = the phrase through
+ *               the condition) in AstModule.comptime_ifs, nested ones in
+ *               their arm's items; ComptimeArm.kw_span the arm's phrase,
+ *               cond NULL for the final BULLSHIT arm; ComptimeIf.end_span the
+ *               closer (none when never closed), taken -1. The condition is
+ *               a full expression (parse_expr; E0412 restrictions are
+ *               comptime.c's); a broken one is an EXPR_ERROR and the arm's
+ *               items are still parsed. titem: any top-level item of this
+ *               grammar (functions, main, globals, constants, records,
+ *               enums, typedefs, opaque records, imports, externs, attribute
+ *               lines, nested ctifs). The top-level loop parses ctifs with an
+ *               explicit stack (Parser.ctifs): every declaration goes
+ *               through add_top_decl, which routes it to the innermost open
+ *               arm, so nesting never recurses in the parser. Each open
+ *               ctif has a BlockFrame (opener BECAUSE, closer YOU HAVE NO
+ *               RESPECT FOR LOGIC, mid BULLSHIT): a function or record
+ *               inside one whose own closer is missing ends at the ctif's
+ *               BULLSHIT / closer with E0103. Errors: a statement line
+ *               (any keyword phrase that is not a declaration) E0626 once,
+ *               then the line and its continuation lines are skipped, a
+ *               block statement (STICK AROUND, TWO WEEKS, COME ON DO IT,
+ *               WHO IS YOUR DADDY ...) with its whole block up to its own
+ *               closer; a stray word line E0101 (p_unknown_line); another
+ *               block's closer (CHILL, HASTA LA VISTA, BABY, ...) E0104
+ *               "cannot close the compile-time `if`" and skipped (the ctif
+ *               stays open); a second BULLSHIT or an else-if after it E0101;
+ *               a misspelt BULLSHIT (E0110), else-if or closer is recovered
+ *               as the phrase; still open at the end of the file: E0103
+ *               for each, innermost first. Nesting deeper than
+ *               MAX_BLOCK_DEPTH (1000) compile-time ifs is E0111 once and
+ *               the deeper block is skipped iteratively with its closer, so
+ *               passes may recurse into ctifs (ast_dump, declaim do).
+ *               After a top-level statement (E0105, "lost" mode skipping
+ *               its body) a BECAUSE line is skipped with that body, as in
+ *               M5; an import line, like a type declaration, ends lost mode.
+ *
+ * FUNCTIONS
+ *   compact header params += [',' '...']   FuncDecl.variadic,
+ *               ellipsis_span: `LISTEN TO ME VERY CAREFULLY f(fmt: *const
+ *               c_char, ...) GIVE THESE PEOPLE AIR c_int` (untyped
+ *               parameters are int as in M3: `f(a, ...)` parses). `...`
+ *               alone or not last: E0616 (dropped); `...` followed by
+ *               anything but `)` E0113. Legacy multi-line headers have no
+ *               `...` (`I NEED YOUR CLOTHES ... ...` is the M1 E0107).
+ *
+ * TYPES (parse_type.c)
+ *   base     += name '.' IDENT         TYPEX_NAME, qualifier = the first
+ *               word (an identifier or a soft keyword), name = the second,
+ *               span both (name.span the second). Blanks around the `.`
+ *               are allowed, a line break is not (inside brackets a `.` or
+ *               name carrying TF_NL_BEFORE is not taken). A type is never
+ *               followed by `.` otherwise, so wherever a type NAME may stand
+ *               the qualified form works: `*q.T`, `[4]q.T`, `const q.T`,
+ *               `fn(q.T) q.U`, record fields, enum bases, typedef targets,
+ *               parameters, results, TWO WEEKS variables, casts, PUMPING
+ *               IRON, REMEMBER IT FOR YOU WHOLESALE, @align_of, @offset_of,
+ *               @va_arg. `q.` without a name leaves the type at `q` (the
+ *               `.` is then the caller's E0102).
+ *             | the c_* names           plain TYPEX_NAME (the M5 E0199 for
+ *               them is gone; parse_type_name_is_later answers NULL)
+ *   fn(...)  += a final ', ...' after at least one parameter type
+ *               (fn.variadic, fn.ellipsis_span). `fn(...) R`, `fn(A, ...,
+ *               B) R`: E0616 (the `...` dropped, the rest parsed); `...`
+ *               followed by anything but `)` E0113.
+ *
+ * EXPRESSIONS
+ *   postfix  += '{' elems '}' after `q.T`: a composite literal of a
+ *               qualified type (EXPR_BRACE, brace.type = TYPEX_NAME with
+ *               qualifier q, span `q.T`). The M5 `Name{` rule extended
+ *               (brace_type_of): the operand is an unparenthesised name, or
+ *               an unparenthesised member of an unparenthesised name, and
+ *               the `{` is on the same line. Never a deeper chain
+ *               (`a.b.c{` stays E0102), `(q.T){`, or `q.T` + line break +
+ *               `{` inside brackets. M5 reported every `x.y {` as an error,
+ *               so no accepted program changes.
+ *   `q.name` anywhere else stays EXPR_MEMBER (M4 / M5); sema resolves
+ *               qualifiers (ast.h "M6 shapes"). `q.Mood.X` is two members.
+ *   INTRINSIC forms (keywords.def INTRINSIC table; PARSER_MILESTONE 6):
+ *             | @va_arg '(' type ')'                INTR_VA_ARG (type_arg)
+ *             | @va_rest '(' ')'                    INTR_VA_REST (anything
+ *                 inside the parentheses E0101)
+ *             | @os | @arch | @debug                INTR_OS / INTR_ARCH /
+ *                 INTR_DEBUG WITHOUT parentheses (`@os()` is E0101 "`@os`
+ *                 takes no arguments", with a fix-it deleting `()`); the
+ *                 postfix loop applies after them (`@os.len`)
+ *             | @flag '(' STRING+ ')' | @has_flag '(' STRING+ ')'
+ *                 INTR_FLAG / INTR_HAS_FLAG, args[0] the EXPR_STRING (a
+ *                 non-string argument E0101, with a fix-it quoting a lone
+ *                 word; a missing `)` E0113)
+ *             | @export / @link in an expression: E0618 / E0624 ("an
+ *                 attribute, not a value"; @packed / @align stay E0127);
+ *                 @inline / @noreturn anywhere: E0199 "planned for a
+ *                 milestone after M8"; any other name E0009
+ *
+ * STATEMENTS
+ *   COME WITH ME IF YOU WANT TO LIVE in a function body: E0605 (the line
+ *   skipped; t1: E0109). I'M A FRIEND OF SARAH CONNOR in a body: E0126.
+ *   `DO IT NOW q.f a b` / `DO IT NOW q.f` (a callee name, `.`, a member
+ *   word, then atoms or the end of the line - the postfix parse of the
+ *   callee stops at `q.f`, an unparenthesised EXPR_MEMBER of the callee
+ *   name): E0609 "a legacy argument list cannot call `q.f`" at `q.f`, with
+ *   the help `DO IT NOW q.f(a, b)` and, when every atom is a plain name, a
+ *   literal, an @-literal or a `-1` atom, the fix-it replacing the atoms by
+ *   `(a, b)` (`()` when there are none); the line skipped. The same after
+ *   GET YOUR ASS TO MARS lv. `DO IT NOW q.f(a, b)` is the M5 postfix form,
+ *   unchanged; `DO IT NOW q.f.g a` stays the M5 E0101 "needs a call". (A
+ *   legacy atom list never contains `.`, so no 1.x program changes.)
+ *   M7 statements whose phrases are not lexed yet: a line starting with
+ *   SEE YOU AT THE PARTY (goto), TRUST ME (assert; at the top level too),
+ *   STAY HERE (static locals) is E0199 naming M7 (parse.c
+ *   later_statement_line; default dialect only), REMEMBER WHEN I SAID I'D
+ *   KILL YOU LAST (defer) the same E0199 from the lexer (its apostrophe
+ *   word would be E0006), the line skipped; TWO WEEKS x IN xs, the panic
+ *   statement and a LET'S PARTY that names no loop keep their M3 E0199.
+ *
+ * M6 PARSER NOTES (P1; tests/unit/test_parse_m6.c, AST goldens in
+ * tests/lang/m6/golden)
+ *   - Every Decl the parser creates gets Decl.module = p->m (add_top_decl;
+ *     top level and ctif arms alike).
+ *   - The dump (ast_dump.c), e.g.
+ *       (import @1:1 "std/libc/stdio")  (import @2:1 "net/proto" (as p))
+ *       (extern @3:1 printf (params (fmt (ptr (qual const (type c_char))))
+ *         ...) (returns (type c_int)))
+ *       (extern @4:1 sqrt (link "m") (params (x (type f64))) (returns
+ *         (type f64)))
+ *       (extern-var @5:1 environ (ptr (ptr (type c_char))))
+ *       (func @6:1 f (export) ...)  (func @6:1 f (export "c_name") ...)
+ *       (func @6:1 f (params (fmt T) ...) ... compact)   a variadic one
+ *       (type q.T)  (fn ((type i32) ...) (type c_int))  (brace q.T ...)
+ *       (comptime-if @7:1
+ *         (arm @7:1 COND
+ *           ITEM...)
+ *         (arm @9:1 COND ...)
+ *         (else @11:1 ...))
+ *       (@va_arg (type i32)) (@va_rest) (@os) (@flag (string "N"))
+ *     Imports, externs and compile-time ifs are merged with the other
+ *     top-level vecs by source position; a declaration that lies inside a
+ *     top-level compile-time if (in a module vec only after comptime.c
+ *     merged its arm) is printed only inside the compile-time if.
+ *   - Lookahead: the extern dispatch needs 2 tokens (name + `(` / `:`),
+ *     within LEX_MAX_PEEK; M7 statement phrases are matched on the source
+ *     line (line_starts_with_phrase), not with lookahead.
+ *   - An empty file is still E0108 (also when it is an imported module).
  * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H

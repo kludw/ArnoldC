@@ -1,0 +1,58 @@
+// Module search order (§4.9, decision (b)): relative to the importing file,
+// then each -I directory in order, then each $ARNOLDC_PATH entry in order.
+// A directory named like a module (inc1/beta.arnoldc/) is skipped.
+// FLAGS: -I $SRC/inc1 -I $SRC/inc2
+// ENV: ARNOLDC_PATH=$SRC/p1::$SRC/p2
+COME WITH ME IF YOU WANT TO LIVE "local"
+COME WITH ME IF YOU WANT TO LIVE "alpha"
+COME WITH ME IF YOU WANT TO LIVE "beta"
+COME WITH ME IF YOU WANT TO LIVE "gamma"
+COME WITH ME IF YOU WANT TO LIVE "delta"
+
+IT'S SHOWTIME
+TALK TO THE HAND local.where(), " ", alpha.where(), " ", beta.where(), " ", gamma.where(), " ", delta.where()
+YOU HAVE BEEN TERMINATED
+// MODULE: local.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "local:relative"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: inc1/local.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "local:inc1"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: inc1/alpha.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "alpha:inc1"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: inc2/alpha.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "alpha:inc2"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: inc2/beta.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "beta:inc2"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: p1/gamma.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "gamma:p1"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: p2/gamma.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "gamma:p2"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: p2/delta.arnoldc
+// LISTEN TO ME VERY CAREFULLY where() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "delta:p2"
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: inc1/beta.arnoldc/README
+// a directory named like a module is not a module
+// END-MODULE
+// EXPECT-STDOUT: local:relative alpha:inc1 beta:inc2 gamma:p1 delta:p2

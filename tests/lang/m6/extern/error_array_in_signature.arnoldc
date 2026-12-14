@@ -1,0 +1,19 @@
+// [N]T cannot be a parameter or result of an extern or @export function at
+// any position (E0622; C passes a decayed pointer, ArnoldC a wrapper
+// struct): pass a pointer to the first element or a slice's .ptr.
+I'M A FRIEND OF SARAH CONNOR fill(buf: [16]u8, n: c_int)
+I'M A FRIEND OF SARAH CONNOR make() GIVE THESE PEOPLE AIR [4]i32
+I'M A FRIEND OF SARAH CONNOR visit(cb: fn([2]i32) void)
+I'M A FRIEND OF SARAH CONNOR ok_ptr(buf: *[16]u8, first: *u8)
+
+@export("arnold_sum")
+LISTEN TO ME VERY CAREFULLY sum(xs: [3]i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK xs[0]
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0622 @4
+// EXPECT-ERROR E0622 @5
+// EXPECT-ERROR E0622 @6
+// EXPECT-ERROR E0622 @10

@@ -1,0 +1,21 @@
+// @debug is true iff run-time checks are on (--checked, the default at
+// -O0), in compile-time conditions and as an ordinary constant.
+// MODE checked: -O0
+// MODE unchecked: -O2
+// MODE forced_off: -O0 --unchecked
+// MODE forced_on: -O2 --checked
+BECAUSE I'M GOING TO SAY PLEASE @debug
+ICE TO SEE YOU MODE: i32 YOU SET US UP 1
+BULLSHIT
+ICE TO SEE YOU MODE: i32 YOU SET US UP 2
+YOU HAVE NO RESPECT FOR LOGIC
+ICE TO SEE YOU DBG: bool YOU SET US UP @debug
+
+IT'S SHOWTIME
+TALK TO THE HAND "debug ", @debug, " ", DBG, " mode ", MODE
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// [checked] EXPECT-STDOUT: debug 1 1 mode 1
+// [unchecked] EXPECT-STDOUT: debug 0 0 mode 2
+// [forced_off] EXPECT-STDOUT: debug 0 0 mode 2
+// [forced_on] EXPECT-STDOUT: debug 1 1 mode 1

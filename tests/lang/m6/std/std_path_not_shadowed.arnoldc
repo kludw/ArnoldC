@@ -1,0 +1,20 @@
+// `std/...` imports name the standard library only (the embedded copy, or
+// $ARNOLDC_STD), never a file that happens to sit at std/... next to the
+// importer or under -I: a program kept beside a copy of the std tree (here
+// a broken one) still gets the real std/libc/stdio, with its ar_ shims
+// (which a non-std module could not bind, E0623).
+// FLAGS: -I $SRC/inc
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+
+IT'S SHOWTIME
+DO IT NOW stdio.fputs("the real std\n", stdio.stdout())
+YOU HAVE BEEN TERMINATED
+// MODULE: std/libc/stdio.arnoldc
+// I'M A FRIEND OF SARAH CONNOR ar_stdout() GIVE THESE PEOPLE AIR *void
+// THIS IS NOT ARNOLDC
+// END-MODULE
+// MODULE: inc/std/libc/stdio.arnoldc
+// THIS IS NOT ARNOLDC EITHER
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: the real std

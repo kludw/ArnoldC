@@ -67,6 +67,7 @@
 #include "front/ast.h"
 #include "front/parse.h"
 #include "lir/lir.h"
+#include "sema/comptime.h"
 #include "sema/scope.h"
 #include "sema/sema.h"
 #include "sema/types.h"
@@ -4208,10 +4209,29 @@ static void test_m4_ctypes(TestState *ts) {
         const Type *vp = type_qualified(&c, type_from_spelling(&c, "*u32"), TQ_VOLATILE);
         CHECK(ts, a3 && pa && s && vp);
         if (a3 && pa && s && vp) {
-            CHECK_STR(ts, emit_c_type(&c, a3), arena_printf(&c.arena, "t_A%u", (unsigned)a3->id));
-            CHECK_STR(ts, emit_c_type(&c, pa), arena_printf(&c.arena, "t_A%u *", (unsigned)a3->id));
-            CHECK_STR(ts, emit_c_type(&c, s), arena_printf(&c.arena, "t_S%u", (unsigned)s->id));
+            /* M6: structural names, t_A_<16 hex> / t_S_<16 hex>, the same in
+             * every compilation (headers of several objects agree) */
+            const char *na = emit_c_type(&c, a3);
+            CHECK(ts, strncmp(na, "t_A_", 4) == 0 && strlen(na) == 20);
+            CHECK_STR(ts, emit_c_type(&c, pa), arena_printf(&c.arena, "%s *", na));
+            CHECK(ts, strncmp(emit_c_type(&c, s), "t_S_", 4) == 0 && strlen(emit_c_type(&c, s)) == 20);
             CHECK_STR(ts, emit_c_type(&c, vp), "uint32_t * volatile");
+            {
+                Compiler c2;
+                const Type *b3, *b4, *bpad;
+                compiler_init(&c2, &o);
+                bpad = type_from_spelling(&c2, "[7]u8"); /* other ids first: the name does not depend on them */
+                b4 = type_from_spelling(&c2, "[4]i32");
+                b3 = type_from_spelling(&c2, "[3]i32");
+                CHECK(ts, bpad && b3 && b4);
+                if (b3 && b4) {
+                    CHECK(ts, b3->id != a3->id);
+                    CHECK_STR(ts, emit_c_type(&c2, b3), na);
+                    CHECK(ts, strcmp(emit_c_type(&c2, b4), na) != 0);
+                    CHECK_STR(ts, emit_c_type(&c2, type_from_spelling(&c2, "[][3]i32")), emit_c_type(&c, s));
+                }
+                compiler_free(&c2);
+            }
         }
     }
     {
@@ -4693,7 +4713,7 @@ static void test_m5_handbuilt(TestState *ts, Env *env) {
     {
         Exe exe;
         const char *s = build(ts, env, &h->c, h->p, "m5_handbuilt", &exe);
-        const char *pt = arena_printf(h->a, "t_A%u", (unsigned)pts2->id);
+        const char *pt = emit_c_type(&h->c, pts2);
         const char *spt = arena_printf(h->a, "typedef struct %s { t___5Point a[2]; } %s;", pt, pt);
         const char *body_node = strstr(s, "struct t___4Node {");
         const char *body_point = strstr(s, "struct t___5Point {");
@@ -4705,8 +4725,8 @@ static void test_m5_handbuilt(TestState *ts, Env *env) {
         CHECK(ts, strstr(s, "typedef struct t___4Node t___4Node;\n") != NULL);
         CHECK(ts, strstr(s, "typedef union t___1U t___1U;\n") != NULL);
         CHECK(ts, strstr(s, "typedef uint8_t t___4Mood;\n") != NULL);
-        CHECK(ts, strstr(s, arena_printf(h->a, "typedef int32_t (*t_F%u)(int32_t);\n", (unsigned)fn_ii->id)) != NULL);
-        CHECK(ts, strstr(s, arena_printf(h->a, "typedef void (*t_F%u)(t___4Node);\n", (unsigned)fn_node->id)) != NULL);
+        CHECK(ts, strstr(s, arena_printf(h->a, "typedef int32_t (*%s)(int32_t);\n", emit_c_type(&h->c, fn_ii))) != NULL);
+        CHECK(ts, strstr(s, arena_printf(h->a, "typedef void (*%s)(t___4Node);\n", emit_c_type(&h->c, fn_node))) != NULL);
         CHECK(ts, body_node && body_point && body_pts && body_packed && body_outer);
         if (body_node && body_point && body_pts && body_packed && body_outer)
             CHECK(ts, body_point < body_pts && body_pts < body_node && body_packed < body_outer && body_node < body_outer);
@@ -4857,8 +4877,8 @@ static void test_m5_ctypes(TestState *ts) {
         const Type *pf = f ? type_ptr(&c, f) : NULL;
         CHECK(ts, f && pf);
         if (f && pf) {
-            CHECK_STR(ts, emit_c_type(&c, f), arena_printf(&c.arena, "t_F%u", (unsigned)f->id));
-            CHECK_STR(ts, emit_c_type(&c, pf), arena_printf(&c.arena, "t_F%u *", (unsigned)f->id));
+            CHECK(ts, strncmp(emit_c_type(&c, f), "t_F_", 4) == 0 && strlen(emit_c_type(&c, f)) == 20);
+            CHECK_STR(ts, emit_c_type(&c, pf), arena_printf(&c.arena, "%s *", emit_c_type(&c, f)));
         }
     }
     compiler_free(&c);
@@ -5713,6 +5733,329 @@ static void test_add_local(TestState *ts) {
     compiler_free(&c);
 }
 
+/* ==== M6: externs, exports, variadics, c_* spellings, module paths ========
+ * Hand-built LIR (no front end): an extern printf / vprintf, a variadic
+ * definition reading its extras with va_arg, a vprintf wrapper forwarding
+ * its va_list through a va_copy slot (@va_rest), an @export function, a
+ * c_long local whose address is taken (its C type must be `long`), an
+ * extern variable, functions of two modules with the same name, and a main
+ * calling them; the dump text, the C shape, and the program's output
+ * (compiled with -Wall -Wextra -Wpedantic -Werror). */
+static LFunc *m6_func(Compiler *c, LProgram *p, const char *mod, const char *name, LType ret, const Type *ret_sty) {
+    LFunc *f = ARENA_NEW(&c->arena, LFunc);
+    f->name = name ? compiler_intern(c, name, strlen(name)) : NULL;
+    f->is_main = name == NULL;
+    f->module_path = mod;
+    f->ret = ret;
+    f->ret_sty = ret_sty;
+    vec_push(&c->arena, p->funcs, f);
+    if (f->is_main) p->main = f;
+    return f;
+}
+
+static FuncSig *m6_sig(Compiler *c, const Type *ret, const Type *const *params, uint32_t n, bool variadic) {
+    FuncSig *s = ARENA_NEW(&c->arena, FuncSig);
+    const Type **ps = ARENA_NEW_ARRAY(&c->arena, const Type *, n ? n : 1);
+    uint32_t i;
+    for (i = 0; i < n; i++) ps[i] = params[i];
+    s->ret = ret;
+    s->params = ps;
+    s->nparams = n;
+    s->variadic = variadic;
+    s->fn_type = type_fn_v(c, params, n, ret, variadic);
+    return s;
+}
+
+static LLocalId m6_param(Compiler *c, LFunc *f, const char *name, const Type *t) {
+    LLocalId id = lir_add_local(&c->arena, f, compiler_intern(c, name, strlen(name)), ltype_of(t), span_none(), true);
+    f->locals[id].sty = t;
+    f->nparams++;
+    return id;
+}
+
+static LStmt *m6_call(Compiler *c, LFunc *in, const LFunc *callee, LTempId dst, int n, ...) {
+    LStmt *s = lir_stmt(&c->arena, in, LS_CALL, span_none());
+    va_list ap;
+    int i;
+    s->call.dst = dst;
+    s->call.callee = callee;
+    va_start(ap, n);
+    for (i = 0; i < n; i++) vec_push(&c->arena, s->call.args, va_arg(ap, LExpr *));
+    va_end(ap);
+    return s;
+}
+
+static LExpr *m6_str(Compiler *c, const Type *ccp, const char *s) {
+    return lir_strlit(&c->arena, LT_PTR, ccp, compiler_intern(c, s, strlen(s)), strlen(s));
+}
+
+static LExpr *m6_spelled(Compiler *c, LExpr *x, const Type *cty) {
+    LExpr *e = lir_conv(&c->arena, ltype_of(cty), x);
+    e->sty = cty;
+    return e;
+}
+
+static void test_m6_handbuilt(TestState *ts, Env *env) {
+    Compiler cc;
+    Compiler *c = &cc;
+    Options o;
+    LProgram *p;
+    const Type *c_int, *c_char, *c_long, *ccp, *vaty, *i32, *plong;
+    LFunc *printf_f, *vprintf_f, *sum, *vp, *score, *m, *dupa, *dupb;
+    LLocalId n, fmt, lv;
+    LTempId t1, t2, t3;
+    LStmt *st;
+    const char *dump, *csrc;
+    Exe exe;
+    options_init(&o);
+    compiler_init(c, &o);
+    p = ARENA_NEW(&c->arena, LProgram);
+    p->module_path = "";
+    c_int = type_scalar(types_get(c), TY_C_INT);
+    c_char = type_scalar(types_get(c), TY_C_CHAR);
+    c_long = type_scalar(types_get(c), TY_C_LONG);
+    vaty = type_scalar(types_get(c), TY_C_VA_LIST);
+    i32 = type_scalar(types_get(c), TY_I32);
+    ccp = type_ptr(c, type_qualified(c, c_char, TQ_CONST));
+    plong = type_ptr(c, c_long);
+    /* externs (no body) */
+    printf_f = m6_func(c, p, "", "printf", LT_I32, c_int);
+    printf_f->linkage = LLINK_EXTERN;
+    printf_f->c_name = printf_f->name;
+    printf_f->sig = m6_sig(c, c_int, &ccp, 1, true);
+    printf_f->variadic = true;
+    printf_f->nparams = 1;
+    {
+        const Type *ps[2];
+        ps[0] = ccp;
+        ps[1] = vaty;
+        vprintf_f = m6_func(c, p, "", "vprintf", LT_I32, c_int);
+        vprintf_f->linkage = LLINK_EXTERN;
+        vprintf_f->c_name = vprintf_f->name;
+        vprintf_f->sig = m6_sig(c, c_int, ps, 2, false);
+        vprintf_f->nparams = 2;
+    }
+    /* sum(n: c_int, ...) c_int: n + two va_arg c_int */
+    sum = m6_func(c, p, "prog", "sum", LT_I32, c_int);
+    sum->variadic = true;
+    sum->uses_va = true;
+    n = m6_param(c, sum, "n", c_int);
+    lir_stmt(&c->arena, sum, LS_VA_START, span_none());
+    t1 = lir_new_temp_sty(&c->arena, sum, LT_I32, c_int);
+    lir_stmt(&c->arena, sum, LS_VA_ARG, span_none())->va.dst = t1;
+    t2 = lir_new_temp_sty(&c->arena, sum, LT_I64, c_long);
+    lir_stmt(&c->arena, sum, LS_VA_ARG, span_none())->va.dst = t2;
+    lir_stmt(&c->arena, sum, LS_VA_END, span_none());
+    st = lir_stmt(&c->arena, sum, LS_RETURN, span_none());
+    st->ret.value = lir_binary(&c->arena, BIN_ADD, LT_I32,
+                               lir_binary(&c->arena, BIN_ADD, LT_I32, lir_local(&c->arena, sum, n), lir_temp(&c->arena, sum, t1)),
+                               lir_conv(&c->arena, LT_I32, lir_temp(&c->arena, sum, t2)));
+    /* vp(fmt: *const c_char, ...) c_int = vprintf(fmt, @va_rest()) */
+    vp = m6_func(c, p, "prog", "vp", LT_I32, c_int);
+    vp->variadic = true;
+    vp->uses_va = true;
+    vp->nva_copies = 1;
+    fmt = m6_param(c, vp, "fmt", ccp);
+    lir_stmt(&c->arena, vp, LS_VA_START, span_none());
+    lir_stmt(&c->arena, vp, LS_VA_COPY, span_none())->va.slot = 0;
+    t3 = lir_new_temp_sty(&c->arena, vp, LT_I32, c_int);
+    {
+        LExpr *va = ARENA_NEW(&c->arena, LExpr);
+        va->kind = LE_VA_LIST;
+        va->type = LT_VA_LIST;
+        va->sty = vaty;
+        va->depth = 1;
+        va->va.slot = 0;
+        m6_call(c, vp, vprintf_f, t3, 2, lir_local(&c->arena, vp, fmt), va);
+    }
+    lir_stmt(&c->arena, vp, LS_VA_END_COPY, span_none())->va.slot = 0;
+    lir_stmt(&c->arena, vp, LS_VA_END, span_none());
+    st = lir_stmt(&c->arena, vp, LS_RETURN, span_none());
+    st->ret.value = lir_temp(&c->arena, vp, t3);
+    /* @export("arnold_score") score(x: c_long) c_long: x * 2 */
+    score = m6_func(c, p, "prog", "score", LT_I64, c_long);
+    score->linkage = LLINK_EXPORT;
+    score->c_name = compiler_intern(c, "arnold_score", 12);
+    score->sig = m6_sig(c, c_long, &c_long, 1, false);
+    lv = m6_param(c, score, "x", c_long);
+    st = lir_stmt(&c->arena, score, LS_RETURN, span_none());
+    st->ret.value = lir_binary(&c->arena, BIN_MUL, LT_I64, lir_local(&c->arena, score, lv), lir_int(&c->arena, LT_I64, 2));
+    /* two modules, one name: distinct static functions */
+    dupa = m6_func(c, p, "a/util", "dup", LT_I32, i32);
+    st = lir_stmt(&c->arena, dupa, LS_RETURN, span_none());
+    st->ret.value = lir_int(&c->arena, LT_I32, 1);
+    dupb = m6_func(c, p, "b/util", "dup", LT_I32, i32);
+    st = lir_stmt(&c->arena, dupb, LS_RETURN, span_none());
+    st->ret.value = lir_int(&c->arena, LT_I32, 2);
+    /* main */
+    m = m6_func(c, p, "prog", NULL, LT_VOID, NULL);
+    {
+        LLocalId L = lir_add_local(&c->arena, m, compiler_intern(c, "L", 1), LT_I64, span_none(), false);
+        LTempId r1 = lir_new_temp_sty(&c->arena, m, LT_I32, c_int), r2 = lir_new_temp(&c->arena, m, LT_I32),
+                r3 = lir_new_temp(&c->arena, m, LT_I32), r4 = lir_new_temp_sty(&c->arena, m, LT_I64, c_long);
+        LExpr *addr;
+        m->locals[L].sty = c_long;
+        st = lir_stmt(&c->arena, m, LS_SET_LOCAL, span_none());
+        st->set_local.dst = L;
+        st->set_local.value = lir_int(&c->arena, LT_I64, 21);
+        /* &L is a `long *` */
+        addr = lir_addr(&c->arena, LADDR_LOCAL, L, plong);
+        st = lir_stmt(&c->arena, m, LS_STORE, span_none());
+        st->store.ptr = addr;
+        st->store.value = lir_int(&c->arena, LT_I64, 20);
+        m6_call(c, m, sum, r1, 3, lir_int(&c->arena, LT_I32, 3), m6_spelled(c, lir_int(&c->arena, LT_I32, 4), c_int),
+                m6_spelled(c, lir_int(&c->arena, LT_I64, 5), c_long));
+        m6_call(c, m, printf_f, 0, 4, m6_str(c, ccp, "%d %s %ld|"), m6_spelled(c, lir_temp(&c->arena, m, r1), c_int),
+                m6_str(c, ccp, "str"), m6_spelled(c, lir_local(&c->arena, m, L), c_long));
+        m6_call(c, m, vp, 0, 3, m6_str(c, ccp, "%d-%d|"), m6_spelled(c, lir_int(&c->arena, LT_I32, 1), c_int),
+                m6_spelled(c, lir_int(&c->arena, LT_I32, 2), c_int));
+        m6_call(c, m, dupa, r2, 0);
+        m6_call(c, m, dupb, r3, 0);
+        m6_call(c, m, score, r4, 1, lir_int(&c->arena, LT_I64, 21));
+        st = lir_stmt(&c->arena, m, LS_PRINT_INT, span_none());
+        st->print_int.value = lir_binary(&c->arena, BIN_ADD, LT_I32, lir_temp(&c->arena, m, r2),
+                                         lir_binary(&c->arena, BIN_MUL, LT_I32, lir_temp(&c->arena, m, r3), lir_int(&c->arena, LT_I32, 10)));
+        st = lir_stmt(&c->arena, m, LS_PRINT_INT, span_none());
+        st->print_int.value = lir_temp(&c->arena, m, r4);
+        lir_stmt(&c->arena, m, LS_PRINT_NEWLINE, span_none());
+        lir_stmt(&c->arena, m, LS_RETURN, span_none());
+    }
+    dump = lir_text(c, p);
+    CHECK(ts, strstr(dump, "extern func printf(*const c_char, ...) c_int") != NULL);
+    CHECK(ts, strstr(dump, "extern func vprintf(*const c_char, c_va_list) c_int") != NULL);
+    CHECK(ts, strstr(dump, "func prog::sum(c_int $n, ...) c_int") != NULL);
+    CHECK(ts, strstr(dump, "  va_start") != NULL && strstr(dump, "  va_end\n") != NULL);
+    CHECK(ts, strstr(dump, "set %t1 = va_arg c_int") != NULL && strstr(dump, "set %t2 = va_arg c_long") != NULL);
+    CHECK(ts, strstr(dump, "va_copy #0") != NULL && strstr(dump, "(va_list #0)") != NULL && strstr(dump, "va_end #0") != NULL);
+    CHECK(ts, strstr(dump, "export func score(c_long $x) c_long as \"arnold_score\"") != NULL);
+    CHECK(ts, strstr(dump, "func a/util::dup()") != NULL && strstr(dump, "func b/util::dup()") != NULL);
+    if (!strstr(dump, "extern func printf")) fprintf(stderr, "m6 dump:\n%s\n", dump);
+    csrc = build(ts, env, c, p, "m6_handbuilt", &exe);
+    CHECK(ts, strstr(csrc, "int printf(char const *, ...);") != NULL);
+    CHECK(ts, strstr(csrc, "int vprintf(char const *, va_list);") != NULL);
+    CHECK(ts, strstr(csrc, "AR_EXPORT long arnold_score(long v_x);") != NULL);
+    CHECK(ts, strstr(csrc, "long v_L = 0;") != NULL);
+    CHECK(ts, strstr(csrc, "va_start(a_ap, v_n);") != NULL && strstr(csrc, "va_arg(a_ap, long)") != NULL);
+    CHECK(ts, strstr(csrc, "va_copy(a_va0, a_ap);") != NULL && strstr(csrc, "va_end(a_va0);") != NULL);
+    CHECK(ts, strstr(csrc, "static AR_UNUSED int sum") == NULL); /* c_int spelled... */
+    CHECK(ts, strstr(csrc, "(int v_n, ...)") != NULL);
+    CHECK(ts, strstr(csrc, "((long)(") != NULL);
+    /* the extern prototype comes before everything that uses it */
+    CHECK(ts, strstr(csrc, "int printf(char const *, ...);") < strstr(csrc, "va_start(a_ap"));
+    if (exe.path) run_expect(ts, env, &exe, "m6_handbuilt", "", "12 str 20|1-2|2142\n", 0, NULL);
+    /* -c: no C main */
+    {
+        StrBuf out;
+        p->ast = ast_program_single(&c->arena, ARENA_NEW(&c->arena, AstModule));
+        p->emit_c_main = false;
+        strbuf_init(&out, &c->arena);
+        CHECK(ts, emit_c_program(c, p, &out));
+        CHECK(ts, strstr(strbuf_cstr(&out), "int main(int argc") == NULL);
+        p->emit_c_main = true;
+        strbuf_clear(&out);
+        CHECK(ts, emit_c_program(c, p, &out));
+        CHECK(ts, strstr(strbuf_cstr(&out), "int main(int argc") != NULL);
+        p->ast = NULL;
+    }
+    compiler_free(c);
+}
+
+/* M6 through the front end (parse + comptime + sema_check_program, as the
+ * driver does for one file): the variadic prologue / epilogue on every
+ * return, @va_arg into a temp, @va_rest as a va_copy slot ended after its
+ * call, default promotions of the extras made explicit (c_int / f64, the
+ * string literal as *const c_char), extern references and @link. */
+static const char M6_PIPE_SRC[] =
+    "I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int\n"
+    "I'M A FRIEND OF SARAH CONNOR vprintf(fmt: *const c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int\n"
+    "@link(\"m\")\n"
+    "I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64\n"
+    "LISTEN TO ME VERY CAREFULLY say(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int\n"
+    "    BECAUSE I'M GOING TO SAY PLEASE @va_arg(c_int) == 0\n"
+    "        I'LL BE BACK 0\n"
+    "    YOU HAVE NO RESPECT FOR LOGIC\n"
+    "    I'LL BE BACK vprintf(fmt, @va_rest())\n"
+    "HASTA LA VISTA, BABY\n"
+    "IT'S SHOWTIME\n"
+    "    HEY CHRISTMAS TREE b: u8 YOU SET US UP 7\n"
+    "    HEY CHRISTMAS TREE x: f32 YOU SET US UP 1.5\n"
+    "    DO IT NOW printf(\"%d %f %s %d\\n\", b, x, \"s\", 5)\n"
+    "    DO IT NOW say(\"%d\\n\", 1, 2)\n"
+    "    TALK TO THE HAND sqrt(4.0)\n"
+    "YOU HAVE BEEN TERMINATED\n";
+
+static const char M6_PIPE_LIR[] =
+    "func say(*const c_char $fmt, ...) c_int ; 5:1\n"
+    "  temp %t1 c_int\n"
+    "  temp %t2 *const c_char\n"
+    "  temp %t3 c_int\n"
+    "  va_start                              ; 5:1\n"
+    "  set %t1 = va_arg c_int                ; 6:5\n"
+    "  branch (eq bool %t1 (i32 0)) L1 L2    ; 6:5\n"
+    "  L1:                                   ; 6:5\n"
+    "  va_end                                ; 7:9\n"
+    "  return (i32 0)                        ; 7:9\n"
+    "  L2:                                   ; 8:5\n"
+    "  set %t2 = $fmt                        ; 9:5\n"
+    "  va_copy #0                            ; 9:5\n"
+    "  call %t3 = vprintf(%t2, (va_list #0)) ; 9:5\n"
+    "  va_end #0                             ; 9:5\n"
+    "  va_end                                ; 9:5\n"
+    "  return %t3                            ; 9:5\n"
+    "  va_end                                ; 10:1\n"
+    "  return (i32 0)                        ; 10:1\n"
+    "\n"
+    "func main() void                        ; 11:1\n"
+    "  local u8 $b                           ; 12:24\n"
+    "  local f32 $x                          ; 13:24\n"
+    "  temp %t1 f64\n"
+    "  set $b = (u8 7)                       ; 12:5\n"
+    "  set $x = (f32 1.5)                    ; 13:5\n"
+    "  call printf((strlit *const c_char \"%d %f %s %d\\n\"), (conv c_int (conv i32 $b)), (conv f64 $x), (strlit *const c_char \"s\"), (conv c_int (i32 5))) ; 14:5\n"
+    "  call say((strlit *const c_char \"%d\\n\"), (conv c_int (i32 1)), (conv c_int (i32 2))) ; 15:5\n"
+    "  call %t1 = sqrt((f64 4))              ; 16:5\n"
+    "  print_float %t1                       ; 16:5\n"
+    "  print_newline                         ; 16:5\n"
+    "  return                                ; 17:1\n"
+    "\n"
+    "extern func printf(*const c_char, ...) c_int ; 1:1\n"
+    "\n"
+    "extern func vprintf(*const c_char, c_va_list) c_int ; 2:1\n"
+    "\n"
+    "extern func sqrt(f64) f64 link \"m\"      ; 4:1\n";
+
+static void test_m6_pipeline(TestState *ts, Env *env) {
+    Compiler c;
+    Options o;
+    AstModule *m;
+    AstProgram *prog;
+    LProgram *p;
+    Exe exe;
+    const char *csrc;
+    options_init(&o);
+    o.plain = true;
+    o.color = COLOR_NEVER;
+    compiler_init(&c, &o);
+    m = parse_module(&c, source_add(&c.sources, "prog.arnoldc", M6_PIPE_SRC, strlen(M6_PIPE_SRC)));
+    (void)comptime_apply(&c, m, compiler_build_config(&c));
+    prog = ast_program_single(&c.arena, m);
+    m->mangle_path = "prog";
+    if (diag_has_errors(&c.diag) || !sema_check_program(&c, prog) || diag_has_errors(&c.diag)) {
+        fprintf(stderr, "m6 pipeline: front-end errors:\n%s\n", all_diags(&c));
+        CHECK(ts, !"m6 pipeline front end");
+        compiler_free(&c);
+        return;
+    }
+    p = lower_program_ast(&c, prog);
+    CHECK(ts, !diag_has_errors(&c.diag));
+    CHECK_STR(ts, lir_text(&c, p), M6_PIPE_LIR);
+    CHECK(ts, vec_len(p->link_libs) == 1 && strcmp(p->link_libs[0], "m") == 0);
+    csrc = build(ts, env, &c, p, "m6_pipeline", &exe);
+    CHECK(ts, strstr(csrc, "double sqrt(double);") != NULL);
+    if (exe.path) run_expect(ts, env, &exe, "m6_pipeline", "", "7 1.500000 s 5\n2\n2\n", 0, NULL);
+    compiler_free(&c);
+}
+
 int main(int argc, char **argv) {
     TestState ts = {0, 0, 0};
     Env env;
@@ -5744,6 +6087,8 @@ int main(int argc, char **argv) {
     if (pipeline && !getenv("TEST_LOWER_NO_M4_PIPELINE")) test_m4_pipeline(&ts, &env);
     test_m5_ctypes(&ts);
     test_m5_handbuilt(&ts, &env);
+    test_m6_handbuilt(&ts, &env);
+    if (pipeline && !getenv("TEST_LOWER_NO_M6_PIPELINE")) test_m6_pipeline(&ts, &env);
     if (pipeline && !getenv("TEST_LOWER_NO_M5_PIPELINE")) test_m5_pipeline(&ts, &env);
     if (ts.failures || getenv("TEST_LOWER_KEEP")) fprintf(stderr, "test_lower: test files kept in %s\n", env.dir);
     env_free(&env, ts.failures != 0 || getenv("TEST_LOWER_KEEP") != NULL);

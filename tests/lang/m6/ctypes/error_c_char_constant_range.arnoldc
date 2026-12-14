@@ -1,0 +1,18 @@
+// A c_char constant must be in 0 to 127 whatever the target's char
+// signedness (decision (f)): constant arithmetic computed in c_char is held
+// to that range like a literal (E0310), in const contexts and in ordinary
+// initialisers alike, never a host-specific wrap (-1 on macOS, 255 on Linux
+// arm64). Inside the range everything works.
+ICE TO SEE YOU K: c_char YOU SET US UP 0 - 1
+ICE TO SEE YOU OK: c_char YOU SET US UP 100 + 27
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: c_char YOU SET US UP 0 - 1
+HEY CHRISTMAS TREE b: c_char YOU SET US UP 100 + 28
+HEY CHRISTMAS TREE c: c_char YOU SET US UP OK
+TALK TO THE HAND c
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0310 @6 "does not fit in `c_char`"
+// EXPECT-ERROR E0310 @10 "portable range 0 to 127"
+// EXPECT-ERROR E0310 @11 "portable range 0 to 127"
+// FLAGS: --error-limit=0

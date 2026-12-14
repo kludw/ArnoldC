@@ -1,0 +1,110 @@
+// One C host includes the --emit-header headers of TWO ArnoldC objects
+// whose exports reach the same and different composite types (decision
+// (k), §8 "two ArnoldC objects linked into one C program"): both import
+// "shapes" and pass shapes.Point (one record, defined once: every header
+// definition has its own guard); both use fn types and arrays, of the same
+// shape ([3]f32: one structural name, defined once) and of different
+// shapes (fn(i32) i32 vs fn(f64) f64, [3]f32 vs [2]i64: different names);
+// both reach `str` through a pointer (the runtime's ar_str, defined in the
+// header); and the header names `a-b.h` / `a_b.h` map to the same macro
+// characters, so the include guards differ only by their content hash.
+// HOST-C: two_headers_host.c
+// HOST-OBJECT: second/a_b.arnoldc -I $SRC
+// EMIT-HEADER: a-b.h
+COME WITH ME IF YOU WANT TO LIVE "shapes"
+
+I'M A CYBERNETIC ORGANISM V
+    HEY CHRISTMAS TREE xs: [3]f32
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE cb: fn(str) i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+@export("one_sum")
+LISTEN TO ME VERY CAREFULLY sum(v: *V) GIVE THESE PEOPLE AIR f32
+    I'LL BE BACK v.xs[0] + v.xs[1] + v.xs[2] + I'M A COP YOU IDIOT(f32, v.cb(v.name))
+HASTA LA VISTA, BABY
+
+@export("one_apply")
+LISTEN TO ME VERY CAREFULLY apply(f: fn(i32) i32, x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK f(x) + 1
+HASTA LA VISTA, BABY
+
+@export("one_norm")
+LISTEN TO ME VERY CAREFULLY norm(p: shapes.Point) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK p.x * p.x + p.y * p.y
+HASTA LA VISTA, BABY
+
+@export("one_len")
+LISTEN TO ME VERY CAREFULLY len(s: *str) GIVE THESE PEOPLE AIR usize
+    I'LL BE BACK s.len
+HASTA LA VISTA, BABY
+// MODULE: shapes.arnoldc
+// I'M A CYBERNETIC ORGANISM Point
+//     HEY CHRISTMAS TREE x: i32
+//     HEY CHRISTMAS TREE y: i32
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+// END-MODULE
+// MODULE: second/a_b.arnoldc
+// COME WITH ME IF YOU WANT TO LIVE "shapes"
+//
+// I'M A CYBERNETIC ORGANISM W
+//     HEY CHRISTMAS TREE ys: [2]i64
+//     HEY CHRISTMAS TREE zs: [3]f32
+//     HEY CHRISTMAS TREE tag: *str
+// LIVING TISSUE OVER A METAL ENDOSKELETON
+//
+// @export("two_sum")
+// LISTEN TO ME VERY CAREFULLY sum(w: W) GIVE THESE PEOPLE AIR i64
+//     I'LL BE BACK w.ys[0] + w.ys[1] + I'M A COP YOU IDIOT(i64, w.zs[2]) + I'M A COP YOU IDIOT(i64, w.tag.len)
+// HASTA LA VISTA, BABY
+//
+// @export("two_apply")
+// LISTEN TO ME VERY CAREFULLY apply(f: fn(f64) f64, x: f64) GIVE THESE PEOPLE AIR f64
+//     I'LL BE BACK f(x) * 2.0
+// HASTA LA VISTA, BABY
+//
+// @export("two_mid")
+// LISTEN TO ME VERY CAREFULLY mid(a: shapes.Point, b: shapes.Point) GIVE THESE PEOPLE AIR shapes.Point
+//     I'LL BE BACK shapes.Point{(a.x + b.x) / 2, (a.y + b.y) / 2}
+// HASTA LA VISTA, BABY
+// END-MODULE
+// MODULE: two_headers_host.c
+// /* Both headers in one translation unit. */
+// #include <stdio.h>
+// #include <string.h>
+//
+// #include "a-b.h"
+// #include "a_b.h"
+//
+// static int32_t inc(int32_t x) { return x + 10; }
+// static double half(double x) { return x / 2; }
+// static int32_t str_len(ar_str s) { return (int32_t)s.len; }
+//
+// int main(void) {
+//     static const char text[] = "governor";
+//     ar_str s = {(const uint8_t *)text, sizeof text - 1};
+//     t_12two__headers__1V v;
+//     t_6shapes__5Point p = {3, 4}, q = {7, 8};
+//     t_6shapes__5Point m;
+//     t_4a__b__1W w;
+//     memset(&v, 0, sizeof v);
+//     v.f_xs.a[0] = 1.5f;
+//     v.f_xs.a[1] = 2.5f;
+//     v.f_xs.a[2] = 3.0f;
+//     v.f_name = s;
+//     v.f_cb = str_len;
+//     w.f_ys.a[0] = 40;
+//     w.f_ys.a[1] = 2;
+//     w.f_zs = v.f_xs;
+//     w.f_tag = &s;
+//     m = two_mid(p, q);
+//     printf("one: %g %d %d %zu\n", (double)one_sum(&v), one_apply(inc, 5), one_norm(p), one_len(&s));
+//     printf("two: %lld %g %d %d\n", (long long)two_sum(w), two_apply(half, 3.0), m.f_x, m.f_y);
+//     return 0;
+// }
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// one: 15 16 25 8
+// two: 53 3 5 6
+// EXPECT-STDOUT-END

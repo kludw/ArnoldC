@@ -1,0 +1,7 @@
+(module "import_as_variable.arnoldc"
+  (import @5:1 "std/libc/stdio" (as io))
+  (main @7:1
+    (decl @8:1 AS (type c_int) (int 42))
+    (assign @9:1 one-line (name AS) (binary add (name AS) (int 1)))
+    (call-stmt @10:1 (call paren (member (name io) printf) (string "AS is %d\n") (name AS)))
+    (print @11:1 (name AS))))

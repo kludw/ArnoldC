@@ -1,0 +1,14 @@
+// AST golden (M6, parse_expr.h "M6 GRAMMAR"): an import with `AS`, then a
+// variable named AS. AS is a contextual word: only the import line reads
+// it, so the variable AS works everywhere (declared, assigned, passed to a
+// C variadic function through the qualifier, printed).
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio" AS io
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE AS: c_int YOU SET US UP 42
+GET TO THE CHOPPER AS HERE IS MY INVITATION AS GET UP 1
+DO IT NOW io.printf("AS is %d\n", AS)
+TALK TO THE HAND AS
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: AS is 43
+// EXPECT-STDOUT: 43

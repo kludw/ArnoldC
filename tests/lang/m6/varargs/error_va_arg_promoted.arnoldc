@@ -1,0 +1,29 @@
+// @va_arg(T) with a type that default argument promotion changes is
+// E0620 (it arrived as c_int or f64; reading it as T is undefined in C):
+// the note names the promoted type to read and cast from.
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+LISTEN TO ME VERY CAREFULLY f(n: c_int, ...)
+    HEY CHRISTMAS TREE a: i8 YOU SET US UP @va_arg(i8)
+    HEY CHRISTMAS TREE b: u16 YOU SET US UP @va_arg(u16)
+    HEY CHRISTMAS TREE c: bool YOU SET US UP @va_arg(bool)
+    HEY CHRISTMAS TREE d: f32 YOU SET US UP @va_arg(f32)
+    HEY CHRISTMAS TREE e: c_char YOU SET US UP @va_arg(c_char)
+    HEY CHRISTMAS TREE g: c_short YOU SET US UP @va_arg(c_short)
+    HEY CHRISTMAS TREE m: Mood YOU SET US UP @va_arg(Mood)
+    HEY CHRISTMAS TREE ok: c_int YOU SET US UP @va_arg(c_int)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+DO IT NOW f(0)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0620 @9
+// EXPECT-ERROR E0620 @10
+// EXPECT-ERROR E0620 @11
+// EXPECT-ERROR E0620 @12
+// EXPECT-ERROR E0620 @13
+// EXPECT-ERROR E0620 @14
+// EXPECT-ERROR E0620 @15
+// FLAGS: --error-limit=0

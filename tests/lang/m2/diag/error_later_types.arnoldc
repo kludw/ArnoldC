@@ -1,9 +1,9 @@
-// Type names of later milestones (§4.2) are E0199 "not supported yet" with
-// their milestone, not E0305 "unknown type": c_* and variadic fn types
-// (M6; fn types M5), also behind POINT BLANK. f32/f64/void/THE ICE AGE/THERE IS NO
-// BATHROOM (lines 9-11, 13, 16, 17) were E0199 in M2, accepted since M3
-// (E0307: m3/diag); str, POINT BLANK and EVERYTHING FREEZES (lines 12, 18,
-// 19 through M3) were E0199 and are M4 types (tests/lang/m4).
+// Since M6 no type name is reserved for a later milestone (§4.2): the C
+// interop types (c_int, c_long, c_char, ...) are builtin types and fn types
+// may be variadic, also behind POINT BLANK (through M5 lines 12, 14, 15, 18
+// and 19 were E0199; f32/f64/void/THE ICE AGE/THERE IS NO BATHROOM are M3
+// types, str, POINT BLANK and EVERYTHING FREEZES M4 ones). What is left is
+// sema's: `void` variables (E0307) and a `c_va_list` variable (E0621).
 // FLAGS: --error-limit=0
 IT'S SHOWTIME
 HEY CHRISTMAS TREE a: f32
@@ -18,8 +18,6 @@ HEY CHRISTMAS TREE g: THERE IS NO BATHROOM
 HEY CHRISTMAS TREE h: POINT BLANK c_char
 HEY CHRISTMAS TREE i: EVERYTHING FREEZES fn(i32, ...) i32
 YOU HAVE BEEN TERMINATED
-// EXPECT-ERROR E0199 @12:23 "C interop"
-// EXPECT-ERROR E0199 @14:23 "C interop"
-// EXPECT-ERROR E0199 @15:23 "c_va_list"
-// EXPECT-ERROR E0199 @18:35 "C interop"
-// EXPECT-ERROR E0199 @19:50 "variadic function types"
+// EXPECT-ERROR E0307 @13:23
+// EXPECT-ERROR E0621 @15
+// EXPECT-ERROR E0307 @17:23

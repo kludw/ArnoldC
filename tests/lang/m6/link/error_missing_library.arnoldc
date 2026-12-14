@@ -1,0 +1,7 @@
+// Other link failures (here a library that does not exist) are E0611 with
+// the linker's message - never an internal compiler error.
+// FLAGS: -l arnoldc_no_such_library_xyz
+IT'S SHOWTIME
+TALK TO THE HAND "never linked"
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0611

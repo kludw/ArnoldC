@@ -52,10 +52,140 @@ static const char conv_table[CONV_N][CONV_N + 1] = {
     /* f64   */ "-SSSSSSSSSSR=",
 };
 
+/* M6 (conv.h "M6 C INTEROP CONVERSIONS"): a pair of concrete scalars at
+ * least one of which is a c_* integer kind. Mechanical from the per-target
+ * table (type_c_lossless), except c_char, which converts implicitly to and
+ * from nothing (constants are the caller's: intconst_fits [0, 127]). */
+static ConvCell conv_c_cell(const Type *from, const Type *to) {
+    bool fi = type_is_integer(from), ti = type_is_integer(to);
+    if (from == to) return CONV_IDENTITY;
+    if (type_is_bool(from) && ti) return to->kind == TY_C_CHAR ? CONV_NUMERIC : CONV_BOOL_TO_INT;
+    if (fi && type_is_bool(to)) return CONV_TO_BOOL;
+    if (fi && type_is_float(to)) return CONV_INT_TO_FLOAT;
+    if (type_is_float(from) && ti) return CONV_FLOAT_TO_INT;
+    if (!fi || !ti) return CONV_NONE;
+    if (from->kind == TY_C_CHAR || to->kind == TY_C_CHAR) return CONV_NUMERIC;
+    return type_c_lossless(from->kind, to->kind) ? CONV_WIDEN : CONV_NUMERIC;
+}
+
 ConvCell conv_cell(const Type *from, const Type *to) {
     int i = conv_index(from), j = conv_index(to);
+    if (type_is_c_int(from) || type_is_c_int(to)) { /* M6 */
+        if ((i >= 0 || type_is_c_int(from)) && (j >= 0 || type_is_c_int(to))) return conv_c_cell(from, to);
+        return CONV_NONE;
+    }
     if (i < 0 || j < 0) return CONV_NONE;
     return (ConvCell)conv_table[i][j];
+}
+
+ConvCell conv_cell_any(const Type *from, const Type *to) {
+    ConvCell c = conv_ref_cell(from, to);
+    if (c != CONV_NONE) return c;
+    return conv_cell(type_unqual(from), type_unqual(to));
+}
+
+/* ---- M6: the C interop table (conv.h "M6 C INTEROP CONVERSIONS") ------------
+ * Every rule as an example pair, in type_name spelling, in the SAME line
+ * format as conv_ref_rows below (one `{"<from>", "<to>", '<cell>'},` per
+ * line between the `conv_c_rows[] = {` line and `};`), so
+ * tools/gen_conv_tests.py can parse it (its M6 files; conv_ref_rows'
+ * parser stops at its own `};`). The cell of each row is
+ * conv_cell_any(from, to); test_conv.c checks every row and, independently,
+ * every pair of the per-target table. */
+static const ConvRefRow conv_c_rows[] = {
+    /* the natural C <-> fixed-width pairs: lossless both ways everywhere */
+    {"c_int",                    "c_int",                '='},
+    {"c_int",                    "i32",                  'W'},
+    {"i32",                      "c_int",                'W'},
+    {"c_uint",                   "u32",                  'W'},
+    {"u32",                      "c_uint",               'W'},
+    {"c_short",                  "i16",                  'W'},
+    {"i16",                      "c_short",              'W'},
+    {"c_ushort",                 "u16",                  'W'},
+    {"u16",                      "c_ushort",             'W'},
+    {"c_schar",                  "i8",                   'W'},
+    {"i8",                       "c_schar",              'W'},
+    {"c_uchar",                  "u8",                   'W'},
+    {"u8",                       "c_uchar",              'W'},
+    {"c_long",                   "i64",                  'W'},
+    {"i64",                      "c_long",               'W'},
+    {"c_ulong",                  "u64",                  'W'},
+    {"u64",                      "c_ulong",              'W'},
+    {"c_longlong",               "i64",                  'W'},
+    {"i64",                      "c_longlong",           'W'},
+    {"c_ulonglong",              "u64",                  'W'},
+    {"c_size",                   "usize",                'W'},
+    {"usize",                    "c_size",               'W'},
+    {"c_size",                   "u64",                  'W'},
+    {"c_ptrdiff",                "isize",                'W'},
+    {"isize",                    "c_ptrdiff",            'W'},
+    {"c_ssize",                  "isize",                'W'},
+    {"c_ssize",                  "i64",                  'W'},
+    /* widening and narrowing */
+    {"u32",                      "c_size",               'W'},
+    {"c_size",                   "u32",                  'c'},
+    {"c_int",                    "i64",                  'W'},
+    {"i64",                      "c_int",                'c'},
+    {"c_int",                    "c_long",               'W'},
+    {"c_long",                   "c_int",                'c'},
+    {"c_long",                   "c_longlong",           'W'},
+    {"c_uint",                   "i64",                  'W'},
+    {"c_uint",                   "i32",                  'c'},
+    {"c_int",                    "u32",                  'c'},
+    {"c_int",                    "c_uint",               'c'},
+    {"c_long",                   "c_ulong",              'c'},
+    {"u8",                       "c_int",                'W'},
+    {"c_uchar",                  "c_int",                'W'},
+    {"c_ushort",                 "c_int",                'W'},
+    {"c_size",                   "i64",                  'c'},
+    {"c_size",                   "c_ssize",              'c'},
+    /* c_char: never implicit (its signedness is target-defined) */
+    {"c_char",                   "c_char",               '='},
+    {"c_char",                   "i8",                   'c'},
+    {"c_char",                   "i16",                  'c'},
+    {"c_char",                   "c_int",                'c'},
+    {"c_char",                   "u8",                   'c'},
+    {"c_char",                   "c_schar",              'c'},
+    {"c_char",                   "c_uchar",              'c'},
+    {"i8",                       "c_char",               'c'},
+    {"u8",                       "c_char",               'c'},
+    {"c_schar",                  "c_char",               'c'},
+    {"c_int",                    "c_char",               'c'},
+    /* bool and floats */
+    {"bool",                     "c_int",                'B'},
+    {"bool",                     "c_size",               'B'},
+    {"bool",                     "c_char",               'c'},
+    {"c_int",                    "bool",                 'T'},
+    {"c_char",                   "bool",                 'T'},
+    {"c_int",                    "f64",                  'I'},
+    {"c_long",                   "f32",                  'I'},
+    {"f64",                      "c_int",                'S'},
+    {"f32",                      "c_size",               'S'},
+    /* string literals and pointers (pointees never convert implicitly) */
+    {"string literal",           "*const c_char",        'P'},
+    {"string literal",           "*c_char",              '-'},
+    {"string literal",           "*const c_schar",       '-'},
+    {"string literal",           "*const c_uchar",       '-'},
+    {"*c_char",                  "*const c_char",        'Q'},
+    {"*const c_char",            "*c_char",              'X'},
+    {"*c_char",                  "*u8",                  'X'},
+    {"*u8",                      "*c_char",              'X'},
+    {"*const c_char",            "*const u8",            'X'},
+    {"*c_char",                  "*i8",                  'X'},
+    {"*const c_char",            "*const void",          'V'},
+    {"*void",                    "*const c_char",        'O'},
+    {"*c_long",                  "*i64",                 'X'},
+    {"*i64",                     "*c_long",              'X'},
+    {"*c_int",                   "*i32",                 'X'},
+    {"*c_size",                  "*usize",               'X'},
+    {"*const c_char",            "usize",                'Y'},
+    {"c_size",                   "*void",                '-'},
+    {"c_int",                    "*c_int",               '-'},
+};
+
+const ConvRefRow *conv_c_rules(size_t *n) {
+    if (n) *n = sizeof conv_c_rows / sizeof conv_c_rows[0];
+    return conv_c_rows;
 }
 
 /* ---- M4: reference conversions ------------------------------------------------------ */
@@ -363,7 +493,8 @@ ConvCell conv_ref_cell(const Type *from, const Type *to) {
         return type_is_value(to) ? CONV_ZERO : CONV_NONE;
     case TY_UNTYPED_STR:
         if (to->kind == TY_STR) return CONV_LIT_STR;
-        if (to->kind == TY_PTR && type_unqual(to->elem)->kind == TY_U8 && type_quals(to->elem) == TQ_CONST)
+        if (to->kind == TY_PTR && (type_unqual(to->elem)->kind == TY_U8 || type_unqual(to->elem)->kind == TY_C_CHAR) &&
+            type_quals(to->elem) == TQ_CONST) /* M6: also *const c_char */
             return CONV_LIT_PTR;
         if (to->kind == TY_ARRAY && to->elem && to->elem->kind == TY_U8) return CONV_LIT_ARRAY;
         return CONV_NONE;
@@ -498,9 +629,19 @@ const Type *conv_common(const TypeTable *tt, const Type *a, const Type *b, DiagC
         if (err) *err = DIAG_E0313;
         return NULL;
     }
-    /* bool and a concrete integer: the bool widens ('B') to the integer */
-    if (type_is_bool(a) && type_is_integer(b)) return b;
-    if (type_is_bool(b) && type_is_integer(a)) return a;
+    /* bool and a concrete integer: the bool widens ('B') to the integer
+     * (M6: not to c_char, which converts implicitly from nothing) */
+    if (type_is_bool(a) && type_is_integer(b) && b->kind != TY_C_CHAR) return b;
+    if (type_is_bool(b) && type_is_integer(a) && a->kind != TY_C_CHAR) return a;
+    /* M6 mixing rule (conv.h "M6"): a c_* operand next to a DIFFERENT
+     * integer type: the other type when the c_* one converts to it
+     * losslessly, else the c_* type when the other converts to it, else an
+     * error (E0315 for mixed signedness, E0313 otherwise). */
+    if (type_is_c_int(a) != type_is_c_int(b) && type_is_integer(a) && type_is_integer(b)) {
+        const Type *ct = type_is_c_int(a) ? a : b, *o = type_is_c_int(a) ? b : a;
+        if (conv_cell(ct, o) == CONV_WIDEN) return o;
+        if (conv_cell(o, ct) == CONV_WIDEN) return ct;
+    }
     if (conv_cell(a, b) == CONV_WIDEN) return b;
     if (conv_cell(b, a) == CONV_WIDEN) return a;
     /* E0315 only for two integers of different signedness; any other pair
@@ -508,8 +649,10 @@ const Type *conv_common(const TypeTable *tt, const Type *a, const Type *b, DiagC
      * other non-operands first (E0303), so E0313 is reached only from this
      * function's unit test; floats (M3) and pointers (M4) make it live. */
     if (err)
-        *err = type_is_integer(a) && type_is_integer(b) && type_is_signed(a) != type_is_signed(b) ? DIAG_E0315
-                                                                                                  : DIAG_E0313;
+        *err = type_is_integer(a) && type_is_integer(b) && type_is_signed(a) != type_is_signed(b) &&
+                       a->kind != TY_C_CHAR && b->kind != TY_C_CHAR /* M6: host-independent code */
+                   ? DIAG_E0315
+                   : DIAG_E0313;
     return NULL;
 }
 

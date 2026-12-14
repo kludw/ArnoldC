@@ -1,0 +1,47 @@
+// Compile-time ifs hold every top-level declaration form (imports,
+// externs, attribute lines, records, enums, typedefs, functions, nested
+// compile-time ifs) and nest; only the taken arms are resolved, so the
+// untaken ones may import modules that do not exist and name undeclared
+// types. Modules have their own compile-time ifs, evaluated as they load.
+BECAUSE I'M GOING TO SAY PLEASE 1 + 1 == 2
+    COME WITH ME IF YOU WANT TO LIVE "picked"
+    I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size
+    BECAUSE I'M GOING TO SAY PLEASE @I LIED
+        COME WITH ME IF YOU WANT TO LIVE "never/loaded"
+        I'M A CYBERNETIC ORGANISM Shape
+            HEY CHRISTMAS TREE broken: NoSuchType
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+    BULLSHIT
+        I'M A CYBERNETIC ORGANISM Shape
+            HEY CHRISTMAS TREE sides: i32
+        LIVING TISSUE OVER A METAL ENDOSKELETON
+        CRUSH YOUR ENEMIES Kind: u8
+            ROUND
+            SQUARE
+        HEAR THE LAMENTATION OF THEIR WOMEN
+        IF I'M NOT ME THEN WHO THE HELL AM I Count: i64
+        @export("comptime_exported")
+        LISTEN TO ME VERY CAREFULLY exported() GIVE THESE PEOPLE AIR i32
+            I'LL BE BACK 5
+        HASTA LA VISTA, BABY
+    YOU HAVE NO RESPECT FOR LOGIC
+BULLSHIT
+    COME WITH ME IF YOU WANT TO LIVE "also/never"
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE s: Shape YOU SET US UP Shape{sides: 4}
+HEY CHRISTMAS TREE c: Count YOU SET US UP 9000000000
+TALK TO THE HAND s.sides, " ", I'M A COP YOU IDIOT(i32, Kind.SQUARE), " ", c, " ", strlen("abc"), " ", exported(), " ", picked.name()
+YOU HAVE BEEN TERMINATED
+// MODULE: picked.arnoldc
+// BECAUSE I'M GOING TO SAY PLEASE @os == "macos" CONSIDER THAT A DIVORCE @os == "linux"
+// LISTEN TO ME VERY CAREFULLY name() GIVE THESE PEOPLE AIR str
+//     I'LL BE BACK "picked"
+// HASTA LA VISTA, BABY
+// BULLSHIT
+// COME WITH ME IF YOU WANT TO LIVE "unknown/os"
+// YOU HAVE NO RESPECT FOR LOGIC
+// END-MODULE
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 4 1 9000000000 3 5 picked

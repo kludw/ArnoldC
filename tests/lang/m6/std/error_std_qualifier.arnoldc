@@ -1,0 +1,16 @@
+// std modules take part in the qualifier rules like any other: two
+// "math"s collide (E0602, fix-it: add AS), and a value named like a std
+// qualifier is E0603.
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math"
+COME WITH ME IF YOU WANT TO LIVE "math"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+
+HEY CHRISTMAS TREE errno: c_int
+
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// MODULE: math.arnoldc
+// ICE TO SEE YOU TAU: f64 YOU SET US UP 6.28
+// END-MODULE
+// EXPECT-ERROR E0602 @5
+// EXPECT-ERROR E0603 @8

@@ -1,0 +1,21 @@
+// An untyped constant expression passed to `...` is computed exactly and its
+// value picks the promoted type (decision (g)): c_int when it fits, else
+// c_long. So 3000000000 - 2999999999 is the c_int 1 (`%d`), and 1 << 40 is
+// the c_long 2^40 (`%ld`) - no masked shift count, no warning. An expression
+// that is not constant (`1 << k`) is picked by its literals.
+I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE k: i32 YOU SET US UP 4
+DO IT NOW printf("%d %ld\n", 3000000000 GET DOWN 2999999999, 1 WHAT A HOTHEAD 40)
+DO IT NOW printf("%d\n", (1 WHAT A HOTHEAD 40) HE HAD TO SPLIT (1 WHAT A HOTHEAD 20) HE HAD TO SPLIT 1024)
+DO IT NOW printf("%ld %d\n", 2147483647 GET UP 1, -(2147483647 GET UP 1))
+DO IT NOW printf("%d\n", 1 WHAT A HOTHEAD k)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// 1 1099511627776
+// 1024
+// 2147483648 -2147483648
+// 16
+// EXPECT-STDOUT-END

@@ -39,4 +39,14 @@ bool path_is_dir(const char *p);
  * afterwards. */
 bool path_mkdir_p(Arena *a, const char *p, bool private_);
 
+/* ---- M6 (the module loader, driver/loader.h) ---- */
+/* realpath(3) into the arena: the canonical absolute path of an existing
+ * file (symlinks, '.' and '..' resolved), or NULL (errno set). */
+char *path_realpath(Arena *a, const char *p);
+/* What stat(2) says about p (following symlinks): PATH_KIND_NONE when it
+ * does not exist (or cannot be examined: *err is errno then), else a
+ * regular file, a directory or something else (a FIFO, a device, ...). */
+typedef enum PathKind { PATH_KIND_NONE, PATH_KIND_FILE, PATH_KIND_DIR, PATH_KIND_OTHER } PathKind;
+PathKind path_kind(const char *p, int *err);
+
 #endif

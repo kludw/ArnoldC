@@ -1,0 +1,12 @@
+// @link("m") on an extern adds -lm when that extern's module is part of the
+// program (decision (j)); -l m on the command line works the same way.
+@link("m")
+I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64
+I'M A FRIEND OF SARAH CONNOR cbrt(x: f64) GIVE THESE PEOPLE AIR f64
+
+IT'S SHOWTIME
+TALK TO THE HAND sqrt(16.0), " ", sqrt(2.0), " ", cbrt(8.0)
+YOU HAVE BEEN TERMINATED
+// FLAGS: -l m
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 4 1.4142135623730951 2

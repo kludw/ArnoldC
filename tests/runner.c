@@ -3,7 +3,7 @@
  * Usage:
  *   runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter S]...
  *          [--timeout SECS] [--no-retry] [--compiler-arg ARG]... [--strict-c CC] [--keep]
- *          [--dialects LIST] [--update-goldens] [--verbose]
+ *          [--dialects LIST] [--update-goldens] [--verbose] [--host-cc CC]
  *          [DIR | FILE.arnoldc]...
  *
  * Every *.arnoldc below the given directories (default: tests/legacy and
@@ -116,6 +116,89 @@
  *   expectation the program must print nothing. When EXPECT-ERROR is used,
  *   every error the compiler reports must be expected.
  *
+ * M6 (modules and FFI; directives, no sidecars):
+ *              // NOT-A-TEST[: reason]   this .arnoldc is not a test (a
+ *                                        module imported by one, e.g.
+ *                                        examples/modules/); discovery
+ *                                        skips it (the line must be within
+ *                                        the first 4 KiB of the file)
+ *              // MODULE: rel/path       block: every following `// text`
+ *              // ...                    line, up to `// END-MODULE`, is a
+ *              // END-MODULE             line of the file rel/path (one
+ *                                        space after `//` dropped; any
+ *                                        extension: modules, C hosts, ...)
+ *              // ROOT: rel/path         where the test file itself goes
+ *                                        (default: its own file name)
+ *              // MKDIR: rel/path        an (empty) directory
+ *              // SYMLINK: rel/link -> target    a symbolic link
+ *              // CHMOD: OCTAL rel/path  permissions (restored afterwards)
+ *     With any of these the test is MATERIALISED: the test file is copied
+ *     to TMP/src/<ROOT> and every other file is written below TMP/src, and
+ *     that copy is compiled (the .tokens / .ast goldens still use the
+ *     original file; .lir uses the copy). Paths are relative, without `..`
+ *     components (link targets may be anything). Directive text may use
+ *     $SRC (TMP/src, or the test's own directory when not materialised),
+ *     $TESTDIR (the test's directory) and $TMP (the test's temp dir) in
+ *     FLAGS, MODE flags, ARGS, ENV, HOST-CFLAGS, HOST-LIBS and HOST-OBJECT (e.g.
+ *     `// FLAGS: -I $SRC/inc`, `// ENV: ARNOLDC_PATH=$SRC/a:$SRC/b`); in
+ *     FLAGS, HOST-CFLAGS, HOST-LIBS and HOST-OBJECT a "double-quoted" word
+ *     may hold blanks (ARGS stay literal).
+ *     A diagnostic expectation may name a file: `EXPECT-ERROR E0608
+ *     @util.arnoldc:3:7` matches a diagnostic whose file is util.arnoldc or
+ *     ends with /util.arnoldc (std modules: @std/libc/stdio.arnoldc:LINE);
+ *     an expectation WITHOUT a file only matches diagnostics in the root
+ *     file (or without a file).
+ *              // EMIT-HEADER: name.h    also pass --emit-header=TMP/inc/name.h
+ *                                        (without HOST-C that compile has no
+ *                                        -o and writes ONLY the header:
+ *                                        nothing is run, and the header must
+ *                                        compile on its own)
+ *              // EXPECT-HEADER-CONTAINS: text   that header must contain text
+ *              // EXPECT-C-CONTAINS: text        the generated C (--keep-c)
+ *              // EXPECT-C-NOT-CONTAINS: text    must / must not contain text
+ *              // NO-RUN                 compile (and check) only
+ *              // REQUIRES: WORD...      skip (report PASS, "skipped" with
+ *                                        -v) unless every WORD holds:
+ *                                        macos linux arm64 x86_64 non-root
+ *              // HOST-C: file.c         C HOST mode (repeatable): the test
+ *                                        is compiled with `-c -o TMP/prog.o
+ *                                        --emit-header=TMP/inc/<EMIT-HEADER
+ *                                        or the root's stem>.h`; each
+ *              // HOST-OBJECT: rel.arnoldc [FLAGS...]  is compiled the same
+ *                                        way into TMP/obj<k>.o with
+ *                                        TMP/inc/<its stem>.h; every header
+ *                                        must pass `HOSTCC -std=c11 -Wall
+ *                                        -Wextra -Wpedantic -Werror
+ *                                        -fsyntax-only` on its own; then
+ *                                        `HOSTCC -std=c11 -Wall -Wextra
+ *                                        -Wpedantic -Werror [-fsanitize=
+ *                                        $ARNOLDC_SANITIZE] -I TMP/inc -I
+ *                                        $SRC [HOST-CFLAGS] file.c...
+ *                                        TMP/prog.o TMP/obj*.o
+ *                                        <arnoldc --print-runtime>
+ *                                        [HOST-LIBS] -lm -o TMP/prog`
+ *                                        links the program, which then runs
+ *                                        and is checked as usual. file.c is
+ *                                        looked up in $SRC, then $TESTDIR.
+ *              // HOST-LIB: NAME a.c [b.c...]   before the compile, the
+ *                                        C files (looked up in $SRC, then
+ *                                        $TESTDIR) are compiled with
+ *                                        `HOSTCC -std=c11 -c` and archived
+ *                                        with `ar rcs` into TMP/libNAME.a
+ *                                        (repeatable): link it with
+ *                                        `// FLAGS: -L $TMP` and `-l NAME`
+ *                                        or an @link("NAME") line; works
+ *                                        with and without HOST-C
+ *              // HOST-CFLAGS: ...       extra host compile flags
+ *              // HOST-LIBS: ...         extra host link arguments (-lm ...)
+ *     HOSTCC: --host-cc CC (default $CC, else cc). With --strict-c every
+ *     generated C file (objects included) is checked as above, with the
+ *     builtin-redeclaration warning of the strict compiler's family
+ *     disabled (§4.10: clang -Wno-incompatible-library-redeclaration, gcc
+ *     -Wno-builtin-declaration-mismatch; probed with `CC --version`).
+ *     Expected link errors are ordinary diagnostics (`// EXPECT-ERROR
+ *     E0610 @LINE`).
+ *
  * XFAIL lists: a file named XFAIL in a test directory (or any ancestor of one)
  * lists tests as paths relative to that directory without the .arnoldc
  * extension, one per line, '#' comments.
@@ -138,6 +221,7 @@
  * Portable POSIX.1-2008 C11; no mutable globals (all state lives in Runner).
  */
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700 /* M6: realpath (XSI in glibc) */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #endif
@@ -365,12 +449,15 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, NULL);
 }
 
-/* Recursively remove a directory tree (best effort, does not follow links). */
+/* Recursively remove a directory tree (best effort, does not follow links;
+ * M6: makes directories searchable first, for `// CHMOD:` tests). */
 static void remove_tree(const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0) return;
     if (S_ISDIR(st.st_mode)) {
-        DIR *d = opendir(path);
+        DIR *d;
+        (void)chmod(path, 0700);
+        d = opendir(path);
         if (d) {
             struct dirent *e;
             while ((e = readdir(d)) != NULL) {
@@ -458,6 +545,10 @@ typedef struct Runner {
     char **strict_cc;      /* --strict-c: re-check the generated C with this cc (argv words) */
     size_t nstrict_cc;
     const char *strict_cc_text;
+    const char *strict_redecl;  /* M6: the strict cc's builtin-redeclaration flag, or NULL */
+    char **host_cc;        /* M6 --host-cc (argv words): HOST-C compiles and header checks */
+    size_t nhost_cc;
+    const char *host_cc_text;
     char **dialects;       /* --dialects */
     size_t ndialects;
     int jobs;
@@ -590,6 +681,34 @@ static void add_test(Runner *r, const char *path) {
     t->path = xstrdup(path);
 }
 
+/* M6: does the file declare `// NOT-A-TEST` (a module imported by another
+ * test) within its first 4 KiB? */
+static bool not_a_test(const char *path) {
+    char buf[4096];
+    ssize_t n;
+    size_t i = 0;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    n = read(fd, buf, sizeof buf);
+    close(fd);
+    if (n <= 0) return false;
+    while (i < (size_t)n) {
+        size_t e = i, k;
+        while (e < (size_t)n && buf[e] != '\n') e++;
+        k = i;
+        while (k < e && (buf[k] == ' ' || buf[k] == '\t')) k++;
+        if (e - k >= 2 && buf[k] == '/' && buf[k + 1] == '/') {
+            k += 2;
+            while (k < e && (buf[k] == ' ' || buf[k] == '\t')) k++;
+            if (e - k >= 10 && memcmp(buf + k, "NOT-A-TEST", 10) == 0 &&
+                (e - k == 10 || buf[k + 10] == ':' || buf[k + 10] == ' ' || buf[k + 10] == '\r'))
+                return true;
+        }
+        i = e + 1;
+    }
+    return false;
+}
+
 static int cmp_str(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
@@ -620,7 +739,8 @@ static void walk_dir(Runner *r, const char *dir) {
         if (lstat(child, &st) == 0) {
             if (S_ISDIR(st.st_mode)) {
                 walk_dir(r, child);
-            } else if (ends_with(names[i], ".arnoldc") && (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode))) {
+            } else if (ends_with(names[i], ".arnoldc") && (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode)) &&
+                       !not_a_test(child)) {
                 add_test(r, child);
             }
         }
@@ -823,8 +943,15 @@ typedef struct Expect {
     bool error;      /* EXPECT-ERROR vs EXPECT-WARNING */
     unsigned line, col; /* 0 = any */
     char *text;      /* NULL = any message, else a required substring */
+    char *file;      /* M6: NULL = the root file, else a path suffix */
     bool matched;
 } Expect;
+
+/* M6: one `// MODULE: path` block. */
+typedef struct ModFile {
+    char *path;
+    Buf text;
+} ModFile;
 
 typedef struct Spec {
     Buf in;
@@ -850,6 +977,29 @@ typedef struct Spec {
     size_t nenv;
     char **modes;       /* MODE names declared in the file */
     size_t nmodes;
+    /* M6 */
+    ModFile *files;     /* MODULE: blocks */
+    size_t nfiles;
+    char **mkdirs, **symlinks, **chmods; /* raw directive texts */
+    size_t nmkdirs, nsymlinks, nchmods;
+    char *root;         /* ROOT: */
+    char **host_c;      /* HOST-C: */
+    size_t nhost_c;
+    char **host_objects; /* HOST-OBJECT: raw "path [flags]" */
+    size_t nhost_objects;
+    char **host_cflags, **host_libs;
+    size_t nhost_cflags, nhost_libs;
+    char **host_lib_specs; /* HOST-LIB: raw "NAME file.c..." */
+    size_t nhost_lib_specs;
+    char **mode_flags;     /* this run's MODE flags, $SRC / $TESTDIR / $TMP expanded */
+    size_t nmode_flags;
+    bool mode_flags_set;
+    char *emit_header;  /* EMIT-HEADER: */
+    bool no_run;        /* NO-RUN */
+    char **header_needles, **c_needles, **c_antineedles;
+    size_t nheader_needles, nc_needles, nc_antineedles;
+    char **requires;    /* REQUIRES: words */
+    size_t nrequires;
     Buf error;          /* malformed test file */
 } Spec;
 
@@ -858,11 +1008,35 @@ static void push_str(char ***v, size_t *n, char *s) {
     (*v)[(*n)++] = s;
 }
 
+/* Blank-separated words, taken literally (ARGS: `""` is a two-byte
+ * argument). */
 static void split_words(const char *s, size_t n, char ***v, size_t *count) {
     size_t i = 0;
     while (i < n) {
         size_t j;
         while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+        j = i;
+        while (j < n && s[j] != ' ' && s[j] != '\t') j++;
+        if (j > i) push_str(v, count, xstrndup(s + i, j - i));
+        i = j;
+    }
+}
+
+/* M6: the same for compiler flags (FLAGS, HOST-CFLAGS, HOST-LIBS,
+ * HOST-OBJECT), where a word may be "double-quoted" to hold blanks (the
+ * quotes are dropped; no escapes), e.g. `-I "$SRC/dir with spaces"`. */
+static void split_flag_words(const char *s, size_t n, char ***v, size_t *count) {
+    size_t i = 0;
+    while (i < n) {
+        size_t j;
+        while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+        if (i < n && s[i] == '"') {
+            j = i + 1;
+            while (j < n && s[j] != '"') j++;
+            push_str(v, count, xstrndup(s + i + 1, j - i - 1));
+            i = j < n ? j + 1 : j;
+            continue;
+        }
         j = i;
         while (j < n && s[j] != ' ' && s[j] != '\t') j++;
         if (j > i) push_str(v, count, xstrndup(s + i, j - i));
@@ -894,7 +1068,18 @@ static bool parse_expect(const char *s, size_t n, bool error, bool allow_bare, S
     if (i < n && s[i] == '@') {
         unsigned long v = 0;
         i++;
-        if (i >= n || s[i] < '0' || s[i] > '9') return false;
+        if (i < n && (s[i] < '0' || s[i] > '9')) {
+            /* M6: @FILE:LINE[:COL] (FILE without blanks) */
+            size_t f = i;
+            while (i < n && s[i] != ':' && s[i] != ' ' && s[i] != '\t') i++;
+            if (i >= n || s[i] != ':' || i == f) return false;
+            e.file = xstrndup(s + f, i - f);
+            i++;
+        }
+        if (i >= n || s[i] < '0' || s[i] > '9') {
+            free(e.file);
+            return false;
+        }
         while (i < n && s[i] >= '0' && s[i] <= '9') v = v * 10 + (unsigned long)(s[i++] - '0');
         e.line = (unsigned)v;
         if (i < n && s[i] == ':') {
@@ -916,6 +1101,7 @@ static bool parse_expect(const char *s, size_t n, bool error, bool allow_bare, S
     }
     if (i != n) {
         free(e.text);
+        free(e.file);
         return false;
     }
     sp->expects = xrealloc(sp->expects, (sp->nexpects + 1) * sizeof *sp->expects);
@@ -998,6 +1184,8 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
     unsigned block_line = 0;
     Buf *block_buf = NULL;          /* &sp->out or &sp->err */
     const char *block_end = NULL;   /* "EXPECT-STDOUT-END" / "EXPECT-STDERR-END" */
+    ModFile *module = NULL;         /* M6: inside a MODULE block */
+    unsigned module_line = 0;
     if (len >= 3 && (unsigned char)src[0] == 0xEF && (unsigned char)src[1] == 0xBB && (unsigned char)src[2] == 0xBF)
         pos = 3;
     while (pos < len) {
@@ -1010,6 +1198,25 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
         pos = end + 1;
         lineno++;
 
+        if (module) {
+            /* M6: `// MODULE:` block content up to `// END-MODULE` */
+            size_t k = 0;
+            if (!comment_body(line, n, &b, &bl)) {
+                buf_printf(&sp->error, "line %u: MODULE block (line %u) interrupted by a non-comment line\n", lineno,
+                           module_line);
+                module = NULL;
+                continue;
+            }
+            while (k < bl && (b[k] == ' ' || b[k] == '\t')) k++;
+            if (bl - k >= 10 && memcmp(b + k, "END-MODULE", 10) == 0 && is_bare_or_colon(b + k + 10, bl - k - 10)) {
+                module = NULL;
+            } else {
+                rest_text(b, bl, 0, &t, &tl);
+                buf_add(&module->text, t, tl);
+                buf_addc(&module->text, '\n');
+            }
+            continue;
+        }
         if (!comment_body(line, n, &b, &bl)) {
             if (in_block) {
                 buf_printf(&sp->error, "line %u: %.*s-BEGIN block (line %u) interrupted by a non-comment line\n",
@@ -1057,7 +1264,71 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
             b += e;
             bl -= e;
         }
-        if (starts_with_word(b, bl, "MODE ", &after)) {
+        if (starts_with_word(b, bl, "MODULE:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            while (tl && (t[tl - 1] == ' ' || t[tl - 1] == '\t')) tl--;
+            if (tl == 0) {
+                buf_printf(&sp->error, "line %u: MODULE needs a path\n", lineno);
+            } else {
+                sp->files = xrealloc(sp->files, (sp->nfiles + 1) * sizeof *sp->files);
+                module = &sp->files[sp->nfiles++];
+                memset(module, 0, sizeof *module);
+                module->path = xstrndup(t, tl);
+                module_line = lineno;
+            }
+            continue;
+        }
+        if (starts_with_word(b, bl, "END-MODULE", &after) && is_bare_or_colon(b + after, bl - after)) {
+            buf_printf(&sp->error, "line %u: END-MODULE without MODULE\n", lineno);
+        } else if (starts_with_word(b, bl, "NOT-A-TEST", &after) && is_bare_or_colon(b + after, bl - after)) {
+            /* discovery only */
+        } else if (starts_with_word(b, bl, "ROOT:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            free(sp->root);
+            sp->root = xstrndup(t, tl);
+        } else if (starts_with_word(b, bl, "MKDIR:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->mkdirs, &sp->nmkdirs, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "SYMLINK:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            if (!mem_find(t, tl, " -> "))
+                buf_printf(&sp->error, "line %u: malformed SYMLINK (want `// SYMLINK: link -> target`)\n", lineno);
+            else
+                push_str(&sp->symlinks, &sp->nsymlinks, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "CHMOD:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->chmods, &sp->nchmods, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "HOST-C:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->host_c, &sp->nhost_c, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "HOST-OBJECT:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->host_objects, &sp->nhost_objects, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "HOST-LIB:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->host_lib_specs, &sp->nhost_lib_specs, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "HOST-CFLAGS:", &after)) {
+            split_flag_words(b + after, bl - after, &sp->host_cflags, &sp->nhost_cflags);
+        } else if (starts_with_word(b, bl, "HOST-LIBS:", &after)) {
+            split_flag_words(b + after, bl - after, &sp->host_libs, &sp->nhost_libs);
+        } else if (starts_with_word(b, bl, "EMIT-HEADER:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            free(sp->emit_header);
+            sp->emit_header = xstrndup(t, tl);
+        } else if (starts_with_word(b, bl, "NO-RUN", &after) && is_bare_or_colon(b + after, bl - after)) {
+            sp->no_run = true;
+        } else if (starts_with_word(b, bl, "REQUIRES:", &after)) {
+            split_words(b + after, bl - after, &sp->requires, &sp->nrequires);
+        } else if (starts_with_word(b, bl, "EXPECT-HEADER-CONTAINS:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->header_needles, &sp->nheader_needles, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "EXPECT-C-CONTAINS:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->c_needles, &sp->nc_needles, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "EXPECT-C-NOT-CONTAINS:", &after)) {
+            rest_text(b, bl, after, &t, &tl);
+            push_str(&sp->c_antineedles, &sp->nc_antineedles, xstrndup(t, tl));
+        } else if (starts_with_word(b, bl, "MODE ", &after)) {
             size_t k = after, a;
             while (k < bl && b[k] == ' ') k++;
             a = k;
@@ -1086,7 +1357,7 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
             else
                 push_str(&sp->env, &sp->nenv, xstrndup(t, tl));
         } else if (starts_with_word(b, bl, "FLAGS:", &after)) {
-            split_words(b + after, bl - after, &sp->flags, &sp->nflags);
+            split_flag_words(b + after, bl - after, &sp->flags, &sp->nflags);
         } else if (starts_with_word(b, bl, "EXPECT-STDOUT-NO-EOL:", &after)) {
             rest_text(b, bl, after, &t, &tl);
             buf_add(&sp->out, t, tl);
@@ -1154,6 +1425,7 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
     if (in_block)
         buf_printf(&sp->error, "line %u: %.*s-BEGIN block is never closed with %s\n", block_line,
                    (int)(strlen(block_end) - 4), block_end, block_end);
+    if (module) buf_printf(&sp->error, "line %u: MODULE block is never closed with END-MODULE\n", module_line);
 }
 
 static void parse_diag_sidecar(const char *text, size_t len, const char *path, Spec *sp) {
@@ -1325,6 +1597,7 @@ typedef struct Diag {
     unsigned line, col;
     const char *msg; /* points into the stderr buffer (JSON-escaped) */
     size_t msg_len;
+    char *file;      /* M6: the primary file (unescaped), NULL for "file":null */
     bool used;
 } Diag;
 
@@ -1391,6 +1664,34 @@ static size_t parse_json_diags(const Buf *err, Diag **out) {
             d.msg = p + 1;
             d.msg_len = json_string_len(p + 1, lend);
         }
+        p = json_field(line, (size_t)(lend - line), "file");
+        if (p && *p == '"') {
+            /* JSON-unescape the path (\" \\ \/ and \uXXXX for ASCII; other
+             * escapes keep the escaped character) */
+            size_t l = json_string_len(p + 1, lend), k;
+            Buf f = {0};
+            for (k = 0; k < l; k++) {
+                char ch = p[1 + k];
+                if (ch == '\\' && k + 1 < l) {
+                    char e2 = p[2 + k];
+                    k++;
+                    if (e2 == 'u' && k + 4 < l) {
+                        unsigned u = 0, h;
+                        for (h = 1; h <= 4; h++) {
+                            char x = p[1 + k + h];
+                            u = u * 16 + (unsigned)(x >= '0' && x <= '9' ? x - '0' : (x | 32) - 'a' + 10);
+                        }
+                        buf_addc(&f, (char)u);
+                        k += 4;
+                    } else {
+                        buf_addc(&f, e2 == 'n' ? '\n' : e2 == 't' ? '\t' : e2);
+                    }
+                } else {
+                    buf_addc(&f, ch);
+                }
+            }
+            d.file = f.data ? f.data : xstrdup("");
+        }
         v = xrealloc(v, (n + 1) * sizeof *v);
         v[n++] = d;
     }
@@ -1401,21 +1702,43 @@ static size_t parse_json_diags(const Buf *err, Diag **out) {
 static void describe_expect(Buf *b, const Expect *e) {
     buf_printf(b, "%s %s", e->error ? "EXPECT-ERROR" : "EXPECT-WARNING", e->code[0] ? e->code : "(any)");
     if (e->line) {
-        buf_printf(b, " @%u", e->line);
+        buf_printf(b, " @%s%s%u", e->file ? e->file : "", e->file ? ":" : "", e->line);
         if (e->col) buf_printf(b, ":%u", e->col);
     }
     if (e->text) buf_printf(b, " \"%s\"", e->text);
 }
 
 static void describe_diag(Buf *b, const Diag *d) {
-    buf_printf(b, "%s %s @%u:%u: %.*s", d->error ? "error" : "warning", d->code, d->line, d->col,
-               (int)(d->msg_len > 200 ? 200 : d->msg_len), d->msg ? d->msg : "");
+    buf_printf(b, "%s %s @%s%s%u:%u: %.*s", d->error ? "error" : "warning", d->code, d->file ? d->file : "",
+               d->file ? ":" : "", d->line, d->col, (int)(d->msg_len > 200 ? 200 : d->msg_len),
+               d->msg ? d->msg : "");
+}
+
+/* M6: is the diagnostic's file the one an expectation names? An expectation
+ * without a file means the root (the file passed to the compiler); a
+ * diagnostic without a file (CLI, link-level) matches any expectation. */
+static bool diag_file_matches(const Diag *d, const Expect *e, const char *root) {
+    if (!d->file || !*d->file) return true;
+    if (e->file) {
+        size_t n = strlen(d->file), m = strlen(e->file);
+        if (strcmp(d->file, e->file) == 0) return true;
+        return n > m && d->file[n - m - 1] == '/' && strcmp(d->file + n - m, e->file) == 0;
+    }
+    if (!root) return true;
+    {
+        const char *a = d->file, *b = root;
+        char ra[PATH_MAX], rb[PATH_MAX];
+        while (a[0] == '.' && a[1] == '/') a += 2;
+        while (b[0] == '.' && b[1] == '/') b += 2;
+        if (strcmp(a, b) == 0) return true;
+        return realpath(d->file, ra) && realpath(root, rb) && strcmp(ra, rb) == 0;
+    }
 }
 
 /* Returns true when every expectation is met (and, if strict_errors, no
  * unexpected error was reported; if sp->strict_warnings, no unexpected
  * warning either). Problems are appended to msg. */
-static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg) {
+static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, const char *root, Buf *msg) {
     Diag *ds = NULL;
     size_t nd = parse_json_diags(cerr, &ds), i, k;
     bool ok = true;
@@ -1435,6 +1758,7 @@ static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg)
                 if (!e->code[0] && d->error) continue;
                 if (e->line && e->line != d->line) continue;
                 if (e->col && e->col != d->col) continue;
+                if (e->line && !diag_file_matches(d, e, root)) continue;
                 if (e->text && (!d->msg || !mem_find(d->msg, d->msg_len, e->text))) continue;
                 d->used = true;
                 e->matched = true;
@@ -1461,6 +1785,7 @@ static bool check_diags(Spec *sp, const Buf *cerr, bool strict_errors, Buf *msg)
         }
     }
     if (!ok && nd == 0) buf_adds(msg, "(the compiler printed no JSON diagnostics)\n");
+    for (k = 0; k < nd; k++) free(ds[k].file);
     free(ds);
     return ok;
 }
@@ -1503,7 +1828,8 @@ typedef enum Verdict { V_OK, V_FAIL, V_CRASH } Verdict;
 /* Front-end goldens: for each existing FILE.{tokens,ast,lir} sidecar, the
  * stdout of `--emit=KIND` must match it (or, with --update-goldens, is
  * written to it). */
-static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, const Spec *sp, Buf *msg) {
+static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, const Spec *sp, const char *lir_path,
+                             Buf *msg) {
     static const char *const kinds[] = {"tokens", "ast", "lir"};
     char *base = xstrndup(t->path, strlen(t->path) - (ends_with(t->path, ".arnoldc") ? strlen(".arnoldc") : 0));
     Verdict v = V_OK;
@@ -1526,7 +1852,9 @@ static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, co
         push_str(&argv, &argc, emit.data);
         push_str(&argv, &argc, "--plain");
         push_str(&argv, &argc, "--color=never");
-        push_str(&argv, &argc, (char *)t->path);
+        /* M6: --emit=tokens / ast dump the root only; --emit=lir loads the
+         * whole program, so it needs the materialised copy */
+        push_str(&argv, &argc, (char *)(k == 2 && lir_path ? lir_path : t->path));
         for (i = 0; i < r->ncompiler_args; i++) push_str(&argv, &argc, r->compiler_args[i]);
         for (i = 0; i < sp->nflags; i++) push_str(&argv, &argc, sp->flags[i]);
         for (i = 0; i < t->nmode_flags; i++) push_str(&argv, &argc, t->mode_flags[i]);
@@ -1581,6 +1909,537 @@ static Verdict check_goldens(const Runner *r, const Test *t, const char *dir, co
     return v;
 }
 
+/* ---- M6 helpers: materialised tests, placeholders, C hosts ---------------- */
+
+/* mkdir -p for the directory part of path (dirs_only: path itself too). */
+static bool mkdir_parents(const char *path, bool dirs_only) {
+    char *p = xstrdup(path);
+    size_t i, n = strlen(p);
+    bool ok = true;
+    for (i = 1; i <= n && ok; i++) {
+        if (p[i] == '/' || (dirs_only && i == n)) {
+            char save = p[i];
+            p[i] = '\0';
+            if (mkdir(p, 0755) != 0 && errno != EEXIST) ok = false;
+            p[i] = save;
+        }
+    }
+    free(p);
+    return ok;
+}
+
+/* A relative path inside TMP/src: not empty, not absolute, no `..`. */
+static bool safe_rel_path(const char *p) {
+    const char *c = p;
+    if (!*p || *p == '/') return false;
+    for (;;) {
+        size_t len = strcspn(c, "/");
+        if (len == 2 && c[0] == '.' && c[1] == '.') return false;
+        if (!c[len]) return true;
+        c += len + 1;
+    }
+}
+
+static const char *base_name(const char *path) {
+    const char *s = strrchr(path, '/');
+    return s ? s + 1 : path;
+}
+
+/* "dir/name.ext" -> "name" (malloc). */
+static char *stem_of(const char *path) {
+    const char *b = base_name(path), *dot = strrchr(b, '.');
+    return xstrndup(b, dot && dot != b ? (size_t)(dot - b) : strlen(b));
+}
+
+/* Replace $SRC, $TESTDIR and $TMP (malloc). */
+static char *expand_vars(const char *s, const char *src, const char *testdir, const char *tmp) {
+    Buf b = {0};
+    while (*s) {
+        if (strncmp(s, "$SRC", 4) == 0) {
+            buf_adds(&b, src);
+            s += 4;
+        } else if (strncmp(s, "$TESTDIR", 8) == 0) {
+            buf_adds(&b, testdir);
+            s += 8;
+        } else if (strncmp(s, "$TMP", 4) == 0) {
+            buf_adds(&b, tmp);
+            s += 4;
+        } else {
+            buf_addc(&b, *s++);
+        }
+    }
+    buf_addc(&b, '\0');
+    return b.data;
+}
+
+static void expand_all(char **v, size_t n, const char *src, const char *testdir, const char *tmp) {
+    size_t i;
+    for (i = 0; i < n; i++) {
+        char *x = expand_vars(v[i], src, testdir, tmp);
+        free(v[i]);
+        v[i] = x;
+    }
+}
+
+/* REQUIRES words: NULL when all hold, else the first that does not. */
+static const char *unmet_requirement(const Spec *sp) {
+    size_t i;
+    for (i = 0; i < sp->nrequires; i++) {
+        const char *w = sp->requires[i];
+        bool ok;
+        if (strcmp(w, "macos") == 0) {
+#if defined(__APPLE__)
+            ok = true;
+#else
+            ok = false;
+#endif
+        } else if (strcmp(w, "linux") == 0) {
+#if defined(__linux__)
+            ok = true;
+#else
+            ok = false;
+#endif
+        } else if (strcmp(w, "arm64") == 0) {
+#if defined(__aarch64__) || defined(__arm64__)
+            ok = true;
+#else
+            ok = false;
+#endif
+        } else if (strcmp(w, "x86_64") == 0) {
+#if defined(__x86_64__)
+            ok = true;
+#else
+            ok = false;
+#endif
+        } else if (strcmp(w, "non-root") == 0) {
+            ok = geteuid() != 0;
+        } else {
+            return w; /* unknown words never hold (a typo must not skip silently: see below) */
+        }
+        if (!ok) return w;
+    }
+    return NULL;
+}
+
+static bool known_requirement(const char *w) {
+    return strcmp(w, "macos") == 0 || strcmp(w, "linux") == 0 || strcmp(w, "arm64") == 0 ||
+           strcmp(w, "x86_64") == 0 || strcmp(w, "non-root") == 0;
+}
+
+/* Write the MODULE / MKDIR / SYMLINK / CHMOD layout below src and copy the
+ * test itself to src/<ROOT>. */
+static bool materialise(const Spec *sp, const Buf *src_text, const char *test_path, const char *src, char **root_out,
+                        Buf *msg) {
+    size_t i;
+    const char *rootrel = sp->root ? sp->root : base_name(test_path);
+    char *root;
+    if (!safe_rel_path(rootrel)) {
+        buf_printf(msg, "malformed test: ROOT `%s` must be a relative path without `..`\n", rootrel);
+        return false;
+    }
+    if (!mkdir_parents(src, true)) {
+        buf_printf(msg, "cannot create %s: %s\n", src, strerror(errno));
+        return false;
+    }
+    for (i = 0; i < sp->nmkdirs; i++) {
+        char *p;
+        if (!safe_rel_path(sp->mkdirs[i])) {
+            buf_printf(msg, "malformed test: MKDIR `%s` must be a relative path without `..`\n", sp->mkdirs[i]);
+            return false;
+        }
+        p = path_join2(src, sp->mkdirs[i]);
+        if (!mkdir_parents(p, true)) {
+            buf_printf(msg, "cannot create %s: %s\n", p, strerror(errno));
+            free(p);
+            return false;
+        }
+        free(p);
+    }
+    for (i = 0; i < sp->nfiles; i++) {
+        char *p;
+        if (!safe_rel_path(sp->files[i].path)) {
+            buf_printf(msg, "malformed test: MODULE `%s` must be a relative path without `..`\n", sp->files[i].path);
+            return false;
+        }
+        p = path_join2(src, sp->files[i].path);
+        if (!mkdir_parents(p, false) ||
+            !write_file(p, sp->files[i].text.data ? sp->files[i].text.data : "", sp->files[i].text.len)) {
+            buf_printf(msg, "cannot write %s: %s\n", p, strerror(errno));
+            free(p);
+            return false;
+        }
+        free(p);
+    }
+    root = path_join2(src, rootrel);
+    if (!mkdir_parents(root, false) || !write_file(root, src_text->data ? src_text->data : "", src_text->len)) {
+        buf_printf(msg, "cannot write %s: %s\n", root, strerror(errno));
+        free(root);
+        return false;
+    }
+    for (i = 0; i < sp->nsymlinks; i++) {
+        const char *arrow = strstr(sp->symlinks[i], " -> ");
+        char *link = xstrndup(sp->symlinks[i], (size_t)(arrow - sp->symlinks[i]));
+        char *p;
+        if (!safe_rel_path(link)) {
+            buf_printf(msg, "malformed test: SYMLINK `%s` must be a relative path without `..`\n", link);
+            free(link);
+            return false;
+        }
+        p = path_join2(src, link);
+        if (!mkdir_parents(p, false) || symlink(arrow + 4, p) != 0) {
+            buf_printf(msg, "cannot create the symlink %s: %s\n", p, strerror(errno));
+            free(p);
+            free(link);
+            return false;
+        }
+        free(p);
+        free(link);
+    }
+    for (i = 0; i < sp->nchmods; i++) {
+        char *end;
+        long mode = strtol(sp->chmods[i], &end, 8);
+        char *p;
+        while (*end == ' ' || *end == '\t') end++;
+        if (end == sp->chmods[i] || mode < 0 || mode > 07777 || !safe_rel_path(end)) {
+            buf_printf(msg, "malformed test: CHMOD `%s` (want `// CHMOD: 000 rel/path`)\n", sp->chmods[i]);
+            return false;
+        }
+        p = path_join2(src, end);
+        if (chmod(p, (mode_t)mode) != 0) {
+            buf_printf(msg, "cannot chmod %s: %s\n", p, strerror(errno));
+            free(p);
+            return false;
+        }
+        free(p);
+    }
+    *root_out = root;
+    return true;
+}
+
+/* Undo CHMOD so the temp tree can be removed and nothing stays unreadable. */
+static void restore_modes(const Spec *sp, const char *src) {
+    size_t i;
+    for (i = 0; i < sp->nchmods; i++) {
+        char *end;
+        (void)strtol(sp->chmods[i], &end, 8);
+        while (*end == ' ' || *end == '\t') end++;
+        if (safe_rel_path(end)) {
+            char *p = path_join2(src, end);
+            struct stat st;
+            if (lstat(p, &st) == 0 && !S_ISLNK(st.st_mode)) (void)chmod(p, S_ISDIR(st.st_mode) ? 0755 : 0644);
+            free(p);
+        }
+    }
+}
+
+/* Run a compiler-like process; V_CRASH on a signal, hang, sanitizer report
+ * or ICE, V_FAIL when it could not run or exited non-zero, else V_OK.
+ * *out / *err receive its output. */
+static Verdict run_tool(const Runner *r, char **argv, const char *dir, const char *what, Buf *out, Buf *err,
+                        Buf *msg) {
+    char *o_path = path_join2(dir, "tool.stdout"), *e_path = path_join2(dir, "tool.stderr");
+    ProcOutcome o = run_proc(r, argv, NULL, o_path, e_path);
+    Verdict v = V_OK;
+    read_file(o_path, out);
+    read_file(e_path, err);
+    free(o_path);
+    free(e_path);
+    if (!o.spawned || o.interrupted) {
+        buf_printf(msg, "%s: cannot run (or interrupted)\n", what);
+        return V_FAIL;
+    }
+    if (o.timed_out || o.signaled || sanitizer_report(err) || reports_ice(err)) {
+        buf_printf(msg, "%s crashed (%s)\n", what,
+                   o.timed_out ? "timeout" : o.signaled ? signal_name(o.sig) : "sanitizer report or ICE");
+        v = V_CRASH;
+    } else if (o.exit_code != 0) {
+        buf_printf(msg, "%s failed (exit status %d)\n", what, o.exit_code);
+        v = V_FAIL;
+    }
+    if (v != V_OK) buf_add_lines(msg, "  | ", err->data, err->len, MAX_STDERR_LINES);
+    return v;
+}
+
+/* --strict-c: the generated C must be clean under -Wall -Wextra -Wpedantic
+ * -Werror -O2 (the builtin-redeclaration warning excepted, §4.10). */
+static Verdict strict_check(const Runner *r, const char *dir, const char *gen_c, Buf *msg) {
+    char **argv = NULL;
+    size_t argc = 0, i;
+    Buf sout = {0}, serr = {0};
+    char *s_out = path_join2(dir, "strict.stdout"), *s_err = path_join2(dir, "strict.stderr");
+    char *obj = path_join2(dir, "strict.o");
+    ProcOutcome o;
+    for (i = 0; i < r->nstrict_cc; i++) push_str(&argv, &argc, r->strict_cc[i]);
+    push_str(&argv, &argc, "-std=c11");
+    push_str(&argv, &argc, "-Wall");
+    push_str(&argv, &argc, "-Wextra");
+    push_str(&argv, &argc, "-Wpedantic");
+    push_str(&argv, &argc, "-Werror");
+    /* M6 (§4.10): a user extern is the user's claim */
+    if (r->strict_redecl) push_str(&argv, &argc, (char *)r->strict_redecl);
+    /* A real optimising compile: -fsyntax-only skips gcc's middle end,
+     * where -Wmaybe-uninitialized, -Warray-bounds etc. live. Same
+     * semantics flags as arnoldc's own build. */
+    push_str(&argv, &argc, "-O2");
+    push_str(&argv, &argc, "-fwrapv");
+    push_str(&argv, &argc, "-fno-strict-aliasing");
+    push_str(&argv, &argc, "-c");
+    push_str(&argv, &argc, (char *)gen_c);
+    push_str(&argv, &argc, "-o");
+    push_str(&argv, &argc, obj);
+    push_str(&argv, &argc, NULL);
+    o = run_proc(r, argv, NULL, s_out, s_err);
+    read_file(s_out, &sout);
+    read_file(s_err, &serr);
+    free(argv);
+    free(s_out);
+    free(s_err);
+    free(obj);
+    if (o.interrupted) {
+        buf_adds(msg, "interrupted\n");
+        return V_FAIL;
+    }
+    if (!o.spawned || o.timed_out || o.signaled || o.exit_code != 0) {
+        buf_printf(msg, "generated C %s is not clean under `%s -std=c11 -Wall -Wextra -Wpedantic -Werror -O2`\n",
+                   gen_c, r->strict_cc_text);
+        buf_add_lines(msg, "  | ", serr.data, serr.len, MAX_STDERR_LINES);
+        free(sout.data);
+        free(serr.data);
+        return V_FAIL;
+    }
+    free(sout.data);
+    free(serr.data);
+    return V_OK;
+}
+
+/* Common compiler arguments after the input: runner args, FLAGS, MODE
+ * flags, --std. */
+static void push_compile_flags(const Runner *r, const Test *t, const Spec *sp, char ***argv, size_t *argc,
+                               bool with_spec_flags) {
+    size_t i;
+    for (i = 0; i < r->ncompiler_args; i++) push_str(argv, argc, r->compiler_args[i]);
+    if (with_spec_flags)
+        for (i = 0; i < sp->nflags; i++) push_str(argv, argc, sp->flags[i]);
+    if (sp->mode_flags_set)
+        for (i = 0; i < sp->nmode_flags; i++) push_str(argv, argc, sp->mode_flags[i]);
+    else
+        for (i = 0; i < t->nmode_flags; i++) push_str(argv, argc, t->mode_flags[i]);
+    if (t->std) {
+        Buf f = {0};
+        buf_printf(&f, "--std=%s", t->std);
+        push_str(argv, argc, f.data);
+    }
+}
+
+/* Is flag one that changes the runtime archive's cache key (so it must be
+ * passed to --print-runtime too)? */
+static bool runtime_key_flag(const char *f) {
+    return strncmp(f, "-O", 2) == 0 || strcmp(f, "-g") == 0 || strcmp(f, "--checked") == 0 ||
+           strcmp(f, "--unchecked") == 0 || strncmp(f, "--cc", 4) == 0;
+}
+
+/* M6 HOST-LIB: TMP/libNAME.a from C files, before the compile. */
+static Verdict build_host_libs(const Runner *r, const Spec *sp, const char *dir, const char *src, const char *testdir,
+                               Buf *msg) {
+    size_t k, i;
+    for (k = 0; k < sp->nhost_lib_specs; k++) {
+        char **words = NULL, **argv = NULL, **objs = NULL;
+        size_t nwords = 0, argc = 0, nobjs = 0;
+        Buf lib = {0}, out = {0}, err = {0};
+        Verdict v;
+        split_words(sp->host_lib_specs[k], strlen(sp->host_lib_specs[k]), &words, &nwords);
+        if (nwords < 2) {
+            buf_adds(msg, "malformed test: HOST-LIB needs `NAME file.c...`\n");
+            return V_FAIL;
+        }
+        for (i = 1; i < nwords; i++) {
+            char *p = path_join2(src, words[i]);
+            Buf o = {0};
+            if (access(p, R_OK) != 0) {
+                free(p);
+                p = path_join2(testdir, words[i]);
+            }
+            if (access(p, R_OK) != 0) {
+                buf_printf(msg, "HOST-LIB file %s not found in %s or %s\n", words[i], src, testdir);
+                return V_FAIL;
+            }
+            buf_printf(&o, "%s/lib%s_%zu.o", dir, words[0], i);
+            argc = 0;
+            for (size_t h = 0; h < r->nhost_cc; h++) push_str(&argv, &argc, r->host_cc[h]);
+            push_str(&argv, &argc, "-std=c11");
+            push_str(&argv, &argc, "-c");
+            push_str(&argv, &argc, p);
+            push_str(&argv, &argc, "-o");
+            push_str(&argv, &argc, o.data);
+            push_str(&argv, &argc, NULL);
+            out.len = err.len = 0;
+            v = run_tool(r, argv, dir, "HOST-LIB compile", &out, &err, msg);
+            if (v == V_CRASH) v = V_FAIL; /* the host's cc, not arnoldc */
+            if (v != V_OK) return v;
+            push_str(&objs, &nobjs, o.data);
+        }
+        buf_printf(&lib, "%s/lib%s.a", dir, words[0]);
+        argc = 0;
+        push_str(&argv, &argc, "ar");
+        push_str(&argv, &argc, "rcs");
+        push_str(&argv, &argc, lib.data);
+        for (i = 0; i < nobjs; i++) push_str(&argv, &argc, objs[i]);
+        push_str(&argv, &argc, NULL);
+        out.len = err.len = 0;
+        v = run_tool(r, argv, dir, "HOST-LIB ar", &out, &err, msg);
+        if (v == V_CRASH) v = V_FAIL;
+        if (v != V_OK) return v;
+    }
+    return V_OK;
+}
+
+/* C HOST mode after the test's own object TMP/prog.o was built: the
+ * HOST-OBJECTs, header checks, the runtime archive and the host link. */
+static Verdict build_host(const Runner *r, const Test *t, const Spec *sp, const char *dir, const char *src,
+                          const char *testdir, const char *inc, const char *prog_o, char **headers, size_t nheaders,
+                          const char *prog, Buf *msg) {
+    char **objs = NULL, **argv = NULL;
+    size_t nobjs = 0, argc = 0, i, k;
+    Buf out = {0}, err = {0};
+    Verdict v;
+    char *runtime;
+    const char *san = getenv("ARNOLDC_SANITIZE");
+
+    push_str(&objs, &nobjs, xstrdup(prog_o));
+    for (k = 0; k < sp->nhost_objects; k++) {
+        char **words = NULL;
+        size_t nwords = 0;
+        char *path, *obj, *stem, *hdr;
+        Buf a = {0};
+        split_flag_words(sp->host_objects[k], strlen(sp->host_objects[k]), &words, &nwords);
+        if (nwords == 0) {
+            buf_adds(msg, "malformed test: empty HOST-OBJECT\n");
+            return V_FAIL;
+        }
+        path = words[0][0] == '/' ? xstrdup(words[0]) : path_join2(src, words[0]);
+        buf_printf(&a, "%s/obj%zu.o", dir, k + 1);
+        obj = a.data;
+        stem = stem_of(words[0]);
+        a.data = NULL;
+        a.len = a.cap = 0;
+        buf_printf(&a, "--emit-header=%s/%s.h", inc, stem);
+        hdr = a.data;
+        argc = 0;
+        push_str(&argv, &argc, (char *)r->compiler);
+        push_str(&argv, &argc, path);
+        push_str(&argv, &argc, "-c");
+        push_str(&argv, &argc, "-o");
+        push_str(&argv, &argc, obj);
+        push_str(&argv, &argc, hdr);
+        push_compile_flags(r, t, sp, &argv, &argc, false);
+        for (i = 1; i < nwords; i++) push_str(&argv, &argc, words[i]);
+        if (r->strict_cc) push_str(&argv, &argc, "--keep-c");
+        push_str(&argv, &argc, NULL);
+        out.len = err.len = 0;
+        v = run_tool(r, argv, dir, "HOST-OBJECT compile", &out, &err, msg);
+        if (v != V_OK) return v;
+        if (r->strict_cc) {
+            Buf g = {0};
+            buf_printf(&g, "%s.c", obj);
+            v = strict_check(r, dir, g.data, msg);
+            if (v != V_OK) return v;
+        }
+        push_str(&objs, &nobjs, obj);
+        push_str(&headers, &nheaders, xstrdup(hdr + strlen("--emit-header=")));
+    }
+    /* every header must stand on its own */
+    for (k = 0; k < nheaders; k++) {
+        struct stat st;
+        if (stat(headers[k], &st) != 0) {
+            buf_printf(msg, "--emit-header did not write %s\n", headers[k]);
+            return V_FAIL;
+        }
+        argc = 0;
+        for (i = 0; i < r->nhost_cc; i++) push_str(&argv, &argc, r->host_cc[i]);
+        push_str(&argv, &argc, "-std=c11");
+        push_str(&argv, &argc, "-Wall");
+        push_str(&argv, &argc, "-Wextra");
+        push_str(&argv, &argc, "-Wpedantic");
+        push_str(&argv, &argc, "-Werror");
+        push_str(&argv, &argc, "-fsyntax-only");
+        push_str(&argv, &argc, "-x");
+        push_str(&argv, &argc, "c");
+        push_str(&argv, &argc, headers[k]);
+        push_str(&argv, &argc, NULL);
+        out.len = err.len = 0;
+        v = run_tool(r, argv, dir, "header self-containment check (-fsyntax-only)", &out, &err, msg);
+        if (v != V_OK) return v;
+    }
+    /* the runtime archive, built for the same key-relevant flags */
+    argc = 0;
+    push_str(&argv, &argc, (char *)r->compiler);
+    push_str(&argv, &argc, "--print-runtime");
+    for (i = 0; i < r->ncompiler_args; i++)
+        if (runtime_key_flag(r->compiler_args[i])) push_str(&argv, &argc, r->compiler_args[i]);
+    for (i = 0; i < sp->nflags; i++)
+        if (runtime_key_flag(sp->flags[i])) push_str(&argv, &argc, sp->flags[i]);
+    for (i = 0; i < t->nmode_flags; i++)
+        if (runtime_key_flag(t->mode_flags[i])) push_str(&argv, &argc, t->mode_flags[i]);
+    push_str(&argv, &argc, NULL);
+    out.len = err.len = 0;
+    v = run_tool(r, argv, dir, "arnoldc --print-runtime", &out, &err, msg);
+    if (v != V_OK) return v;
+    while (out.len && (out.data[out.len - 1] == '\n' || out.data[out.len - 1] == '\r')) out.len--;
+    runtime = xstrndup(out.data ? out.data : "", out.len);
+    if (!*runtime || access(runtime, R_OK) != 0) {
+        buf_printf(msg, "arnoldc --print-runtime printed `%s`, which is not a readable file\n", runtime);
+        return V_FAIL;
+    }
+    /* the host program */
+    argc = 0;
+    for (i = 0; i < r->nhost_cc; i++) push_str(&argv, &argc, r->host_cc[i]);
+    push_str(&argv, &argc, "-std=c11");
+    push_str(&argv, &argc, "-Wall");
+    push_str(&argv, &argc, "-Wextra");
+    push_str(&argv, &argc, "-Wpedantic");
+    push_str(&argv, &argc, "-Werror");
+    if (san && *san) {
+        Buf f = {0};
+        buf_printf(&f, "-fsanitize=%s", san);
+        push_str(&argv, &argc, f.data);
+    }
+    push_str(&argv, &argc, "-I");
+    push_str(&argv, &argc, (char *)inc);
+    push_str(&argv, &argc, "-I");
+    push_str(&argv, &argc, (char *)src);
+    for (i = 0; i < sp->nhost_cflags; i++) push_str(&argv, &argc, sp->host_cflags[i]);
+    for (k = 0; k < sp->nhost_c; k++) {
+        char *p = path_join2(src, sp->host_c[k]);
+        if (access(p, R_OK) != 0) {
+            free(p);
+            p = path_join2(testdir, sp->host_c[k]);
+        }
+        if (access(p, R_OK) != 0) {
+            buf_printf(msg, "HOST-C file %s not found in %s or %s\n", sp->host_c[k], src, testdir);
+            return V_FAIL;
+        }
+        push_str(&argv, &argc, p);
+    }
+    for (k = 0; k < nobjs; k++) push_str(&argv, &argc, objs[k]);
+    push_str(&argv, &argc, runtime);
+    for (i = 0; i < sp->nhost_libs; i++) push_str(&argv, &argc, sp->host_libs[i]);
+    push_str(&argv, &argc, "-lm");
+    push_str(&argv, &argc, "-o");
+    push_str(&argv, &argc, (char *)prog);
+    push_str(&argv, &argc, NULL);
+    out.len = err.len = 0;
+    v = run_tool(r, argv, dir, "host C compile and link", &out, &err, msg);
+    if (v == V_CRASH) v = V_FAIL; /* the host's cc, not arnoldc */
+    return v;
+}
+
+static bool file_contains(const char *path, const char *needle) {
+    Buf b = {0};
+    bool found = read_file(path, &b) && mem_find(b.data ? b.data : "", b.len, needle) != NULL;
+    free(b.data);
+    return found;
+}
+
 static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *xfail_directive, Buf *msg) {
     const char *path = t->path;
     Buf src = {0}, cout = {0}, cerr = {0}, pout = {0}, perr = {0};
@@ -1592,7 +2451,12 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
     char **argv = NULL;
     size_t argc = 0, i;
     ProcOutcome o;
-    bool json;
+    bool json, host, materialised;
+    char *testdir, *srcdir, *root, *inc = path_join2(dir, "inc");
+    char *out_file, *header = NULL, *gen_c;
+    char **headers = NULL;
+    size_t nheaders = 0;
+    bool want_c, header_only;
 
     memset(&sp, 0, sizeof sp);
     if (!read_file(path, &src)) {
@@ -1601,47 +2465,115 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
     }
     load_spec(path, &src, &sp, t->mode);
     if (sp.no_sanitize) unsetenv("ARNOLDC_SANITIZE"); /* this worker process only */
+    /* decision (d): a 1.x program keeps its exact diagnostics, so a ported
+     * legacy case may not gain a warning nobody expected */
+    if (in_legacy_dir(path)) sp.strict_warnings = true;
+    *xfail_directive = sp.xfail;
+    for (i = 0; i < sp.nrequires; i++)
+        if (!known_requirement(sp.requires[i]))
+            buf_printf(&sp.error, "unknown REQUIRES word `%s` (macos linux arm64 x86_64 non-root)\n", sp.requires[i]);
+    if (sp.error.len) {
+        buf_adds(msg, "malformed test:\n");
+        buf_add_lines(msg, "  ", sp.error.data, sp.error.len, MAX_STDERR_LINES);
+        return V_FAIL;
+    }
+    {
+        const char *unmet = unmet_requirement(&sp);
+        if (unmet) {
+            buf_printf(msg, "skipped: REQUIRES %s does not hold here\n", unmet);
+            return V_OK;
+        }
+    }
+
+    /* ---- M6: materialise MODULE blocks etc., expand $SRC / $TESTDIR / $TMP ---- */
+    testdir = dirname_of(path);
+    materialised = sp.nfiles || sp.nmkdirs || sp.nsymlinks || sp.nchmods || sp.root;
+    if (materialised) {
+        srcdir = path_join2(dir, "src");
+        if (!materialise(&sp, &src, path, srcdir, &root, msg)) return V_FAIL;
+    } else {
+        srcdir = xstrdup(testdir);
+        root = xstrdup(path);
+    }
+    expand_all(sp.flags, sp.nflags, srcdir, testdir, dir);
+    expand_all(sp.args, sp.nargs, srcdir, testdir, dir);
+    expand_all(sp.env, sp.nenv, srcdir, testdir, dir);
+    expand_all(sp.host_cflags, sp.nhost_cflags, srcdir, testdir, dir);
+    expand_all(sp.host_libs, sp.nhost_libs, srcdir, testdir, dir);
+    expand_all(sp.host_objects, sp.nhost_objects, srcdir, testdir, dir);
+    for (i = 0; i < t->nmode_flags; i++) push_str(&sp.mode_flags, &sp.nmode_flags, xstrdup(t->mode_flags[i]));
+    expand_all(sp.mode_flags, sp.nmode_flags, srcdir, testdir, dir);
+    sp.mode_flags_set = true;
     for (i = 0; i < sp.nenv; i++) {
         char *eq = strchr(sp.env[i], '=');
         *eq = '\0';
         setenv(sp.env[i], eq + 1, 1); /* this worker process only */
         *eq = '=';
     }
-    /* decision (d): a 1.x program keeps its exact diagnostics, so a ported
-     * legacy case may not gain a warning nobody expected */
-    if (in_legacy_dir(path)) sp.strict_warnings = true;
-    *xfail_directive = sp.xfail;
-    if (sp.error.len) {
-        buf_adds(msg, "malformed test:\n");
-        buf_add_lines(msg, "  ", sp.error.data, sp.error.len, MAX_STDERR_LINES);
+    host = sp.nhost_c > 0;
+    if (sp.nhost_objects && !host) {
+        buf_adds(msg, "malformed test: HOST-OBJECT needs HOST-C\n");
         return V_FAIL;
+    }
+    if (host || sp.emit_header) {
+        char *stem = stem_of(root);
+        Buf h = {0};
+        if (!mkdir_parents(inc, true)) {
+            buf_printf(msg, "cannot create %s: %s\n", inc, strerror(errno));
+            return V_FAIL;
+        }
+        buf_printf(&h, "%s/%s", inc, sp.emit_header ? sp.emit_header : stem);
+        if (!sp.emit_header) buf_adds(&h, ".h");
+        header = h.data;
+        free(stem);
+        push_str(&headers, &nheaders, xstrdup(header));
     }
 
     /* ---- front-end goldens (.tokens / .ast / .lir sidecars) ---- */
     {
-        Verdict gv = check_goldens(r, t, dir, &sp, msg);
-        if (gv != V_OK) return gv;
+        Verdict gv = check_goldens(r, t, dir, &sp, materialised ? root : NULL, msg);
+        if (gv != V_OK) {
+            restore_modes(&sp, srcdir);
+            return gv;
+        }
+    }
+
+    /* ---- M6 HOST-LIB: static libraries the compile links ---- */
+    if (sp.nhost_lib_specs) {
+        Verdict lv = build_host_libs(r, &sp, dir, srcdir, testdir, msg);
+        if (lv != V_OK) {
+            restore_modes(&sp, srcdir);
+            return lv;
+        }
     }
 
     /* ---- compile ---- */
     json = sp.nexpects > 0 || sp.expect_fail || sp.strict_warnings;
+    out_file = host ? path_join2(dir, "prog.o") : xstrdup(prog);
+    want_c = (r->strict_cc || sp.nc_needles || sp.nc_antineedles) && !(sp.emit_header && !host);
     push_str(&argv, &argc, (char *)r->compiler);
-    push_str(&argv, &argc, (char *)path);
-    push_str(&argv, &argc, "-o");
-    push_str(&argv, &argc, prog);
-    for (i = 0; i < r->ncompiler_args; i++) push_str(&argv, &argc, r->compiler_args[i]);
-    for (i = 0; i < sp.nflags; i++) push_str(&argv, &argc, sp.flags[i]);
-    for (i = 0; i < t->nmode_flags; i++) push_str(&argv, &argc, t->mode_flags[i]);
-    if (t->std) {
-        Buf f = {0};
-        buf_printf(&f, "--std=%s", t->std);
-        push_str(&argv, &argc, f.data);
+    push_str(&argv, &argc, root);
+    if (host) push_str(&argv, &argc, "-c");
+    if (host || !header) { /* EMIT-HEADER alone: only the header (no -o) */
+        push_str(&argv, &argc, "-o");
+        push_str(&argv, &argc, out_file);
     }
+    if (header) {
+        Buf h = {0};
+        buf_printf(&h, "--emit-header=%s", header);
+        push_str(&argv, &argc, h.data);
+    }
+    push_compile_flags(r, t, &sp, &argv, &argc, true);
     if (json) push_str(&argv, &argc, "--diag-format=json");
-    if (r->strict_cc) push_str(&argv, &argc, "--keep-c");
+    /* --emit=KIND in the test's flags: a dump, which has no C to keep
+     * (arnoldc: E0637, --keep-c does not apply) */
+    for (i = 0; want_c && i < argc; i++)
+        if (argv[i] && (strncmp(argv[i], "--emit=", 7) == 0 || strcmp(argv[i], "--emit") == 0)) want_c = false;
+    if (want_c) push_str(&argv, &argc, "--keep-c");
     push_str(&argv, &argc, NULL);
 
     o = run_proc(r, argv, NULL, c_out, c_err);
+    restore_modes(&sp, srcdir);
     read_file(c_out, &cout);
     read_file(c_err, &cerr);
     if (!o.spawned) {
@@ -1686,7 +2618,7 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
             else buf_printf(msg, "compiler exited with status %d, expected 1 (compile error)\n", o.exit_code);
             ok = false;
         }
-        if (ok && !check_diags(&sp, &cerr, true, msg)) ok = false;
+        if (ok && !check_diags(&sp, &cerr, true, root, msg)) ok = false;
         if (!ok) {
             buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
             return V_FAIL;
@@ -1698,49 +2630,76 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
         buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
         return V_FAIL;
     }
-    if ((sp.nexpects || sp.strict_warnings) && !check_diags(&sp, &cerr, false, msg)) {
+    if ((sp.nexpects || sp.strict_warnings) && !check_diags(&sp, &cerr, false, root, msg)) {
         buf_add_lines(msg, "  | ", cerr.data, cerr.len, MAX_STDERR_LINES);
         return V_FAIL;
     }
 
-    /* ---- generated-C hygiene (--strict-c) ---- */
-    if (r->strict_cc) {
-        Buf sout = {0}, serr = {0};
-        char *gen_c = path_join2(dir, "prog.c");
-        char *s_out = path_join2(dir, "strict.stdout"), *s_err = path_join2(dir, "strict.stderr");
+    /* ---- generated-C hygiene (--strict-c) and EXPECT-C-* ---- */
+    {
+        Buf g = {0};
+        buf_printf(&g, "%s.c", out_file);
+        gen_c = g.data;
+    }
+    header_only = header && !host; /* --emit-header alone writes only the header */
+    if (header_only && (sp.nc_needles || sp.nc_antineedles)) {
+        buf_adds(msg, "malformed test: EXPECT-C-* needs a compile (EMIT-HEADER alone only writes the header)\n");
+        return V_FAIL;
+    }
+    if (r->strict_cc && !header_only) {
+        Verdict sv = strict_check(r, dir, gen_c, msg);
+        if (sv != V_OK) return sv;
+    }
+    for (i = 0; i < sp.nc_needles; i++) {
+        if (!file_contains(gen_c, sp.c_needles[i])) {
+            buf_printf(msg, "generated C %s does not contain `%s`\n", gen_c, sp.c_needles[i]);
+            return V_FAIL;
+        }
+    }
+    for (i = 0; i < sp.nc_antineedles; i++) {
+        if (file_contains(gen_c, sp.c_antineedles[i])) {
+            buf_printf(msg, "generated C %s contains `%s`\n", gen_c, sp.c_antineedles[i]);
+            return V_FAIL;
+        }
+    }
+    for (i = 0; i < sp.nheader_needles; i++) {
+        if (!header || !file_contains(header, sp.header_needles[i])) {
+            buf_printf(msg, "header %s does not contain `%s`\n", header ? header : "(no EMIT-HEADER)",
+                       sp.header_needles[i]);
+            return V_FAIL;
+        }
+    }
+
+    /* ---- C host (HOST-C / HOST-OBJECT) ---- */
+    if (host) {
+        Verdict hv = build_host(r, t, &sp, dir, srcdir, testdir, inc, out_file, headers, nheaders, prog, msg);
+        if (hv != V_OK) return hv;
+    } else if (header) {
+        /* EMIT-HEADER without a host: the header must still stand alone */
+        Verdict hv;
+        size_t k = 0;
+        Buf hout = {0}, herr = {0};
         argc = 0;
-        for (i = 0; i < r->nstrict_cc; i++) push_str(&argv, &argc, r->strict_cc[i]);
+        for (k = 0; k < r->nhost_cc; k++) push_str(&argv, &argc, r->host_cc[k]);
         push_str(&argv, &argc, "-std=c11");
         push_str(&argv, &argc, "-Wall");
         push_str(&argv, &argc, "-Wextra");
         push_str(&argv, &argc, "-Wpedantic");
         push_str(&argv, &argc, "-Werror");
-        /* A real optimising compile: -fsyntax-only skips gcc's middle end,
-         * where -Wmaybe-uninitialized, -Warray-bounds etc. live. Same
-         * semantics flags as arnoldc's own build. */
-        push_str(&argv, &argc, "-O2");
-        push_str(&argv, &argc, "-fwrapv");
-        push_str(&argv, &argc, "-fno-strict-aliasing");
-        push_str(&argv, &argc, "-c");
-        push_str(&argv, &argc, gen_c);
-        push_str(&argv, &argc, "-o");
-        push_str(&argv, &argc, path_join2(dir, "strict.o"));
+        push_str(&argv, &argc, "-fsyntax-only");
+        push_str(&argv, &argc, "-x");
+        push_str(&argv, &argc, "c");
+        push_str(&argv, &argc, header);
         push_str(&argv, &argc, NULL);
-        o = run_proc(r, argv, NULL, s_out, s_err);
-        read_file(s_out, &sout);
-        read_file(s_err, &serr);
-        if (o.interrupted) {
-            buf_adds(msg, "interrupted\n");
+        hv = run_tool(r, argv, dir, "header self-containment check (-fsyntax-only)", &hout, &herr, msg);
+        if (hv != V_OK) return hv == V_CRASH ? V_FAIL : hv;
+    }
+    if (sp.no_run || header_only) {
+        if (sp.has_out || sp.has_err || sp.nstderr_needles || sp.exit_code) {
+            buf_adds(msg, "malformed test: NO-RUN with run expectations\n");
             return V_FAIL;
         }
-        if (!o.spawned || o.timed_out || o.signaled || o.exit_code != 0) {
-            buf_printf(msg, "generated C is not clean under `%s -std=c11 -Wall -Wextra -Wpedantic -Werror -O2`\n",
-                       r->strict_cc_text);
-            buf_add_lines(msg, "  | ", serr.data, serr.len, MAX_STDERR_LINES);
-            return V_FAIL;
-        }
-        free(sout.data);
-        free(serr.data);
+        return V_OK;
     }
 
     /* ---- run ---- */
@@ -2005,10 +2964,34 @@ static size_t retry_timeouts(Runner *r, const size_t *order, size_t n) {
 static void usage(FILE *f) {
     fputs("usage: runner [--arnoldc PATH | --compiler PATH] [-j N | --jobs N] [--filter SUBSTR]...\n"
           "              [--timeout SECS] [--no-retry] [--compiler-arg ARG]... [--strict-c CC] [--keep]\n"
+          "              [--host-cc CC]\n"
           "              [--dialects default,t1] [--update-goldens] [-v | --verbose]\n"
           "              [DIR | FILE.arnoldc]...\n"
           "Runs every *.arnoldc test below the given directories (default: tests/legacy tests/lang).\n",
           f);
+}
+
+/* M6: the builtin-redeclaration warning flag of a compiler family, from
+ * `CC --version` (clang: -Wno-incompatible-library-redeclaration; gcc:
+ * -Wno-builtin-declaration-mismatch; unknown: NULL). */
+static const char *probe_redecl_flag(const char *cc_text) {
+    Buf cmd = {0}, out = {0};
+    FILE *f;
+    char tmp[512];
+    size_t n;
+    const char *flag = NULL;
+    buf_printf(&cmd, "%s --version 2>&1", cc_text);
+    f = popen(cmd.data, "r");
+    free(cmd.data);
+    if (!f) return NULL;
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) buf_add(&out, tmp, n);
+    pclose(f);
+    if (out.data && mem_find(out.data, out.len, "clang")) flag = "-Wno-incompatible-library-redeclaration";
+    else if (out.data && (mem_find(out.data, out.len, "gcc") || mem_find(out.data, out.len, "GCC") ||
+                          mem_find(out.data, out.len, "Free Software Foundation")))
+        flag = "-Wno-builtin-declaration-mismatch";
+    free(out.data);
+    return flag;
 }
 
 static int default_jobs(void) {
@@ -2103,6 +3086,12 @@ int main(int argc, char **argv) {
             r.nstrict_cc = 0;
             split_list(val, " \t", &r.strict_cc, &r.nstrict_cc);
             if (r.nstrict_cc == 0) goto missing;
+        } else if (TAKES_VALUE("--host-cc")) {
+            if (!val || !*val) goto missing;
+            r.host_cc_text = val;
+            r.nhost_cc = 0;
+            split_list(val, " \t", &r.host_cc, &r.nhost_cc);
+            if (r.nhost_cc == 0) goto missing;
         } else if (TAKES_VALUE("--dialects")) {
             if (!val || !*val) goto missing;
             r.ndialects = 0;
@@ -2144,6 +3133,16 @@ int main(int argc, char **argv) {
         fprintf(stderr, "runner: compiler '%s' is not executable: %s\n", r.compiler, strerror(errno));
         return 2;
     }
+
+    /* M6: the host compiler (HOST-C tests, header checks) and the strict
+     * compiler's builtin-redeclaration flag (§4.10) */
+    if (!r.host_cc) {
+        const char *cc = getenv("CC");
+        r.host_cc_text = cc && *cc ? cc : "cc";
+        split_list(r.host_cc_text, " \t", &r.host_cc, &r.nhost_cc);
+        if (r.nhost_cc == 0) push_str(&r.host_cc, &r.nhost_cc, "cc");
+    }
+    if (r.strict_cc) r.strict_redecl = probe_redecl_flag(r.strict_cc_text);
 
     discover(&r, roots, nroots);
     order = xmalloc((r.ntests ? r.ntests : 1) * sizeof *order);

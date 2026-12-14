@@ -1,0 +1,39 @@
+// The link runs with LC_ALL=C (LC_MESSAGES and LANGUAGE dropped), because
+// its stderr is parsed for undefined symbols (E0610) and a translated
+// linker (GNU binutils under LANG=de_DE.UTF-8: "nicht definierter Verweis
+// auf") would not be recognised. The --cc wrapper fails any link that does
+// not run in the C locale; under a German environment the program still
+// builds, and an undefined extern is still E0610 at its line.
+// MODULE: cc.sh
+// #!/bin/sh
+// for a in "$@"; do
+//     case $a in -c|-E|--version|-dM|-print-file-name=*) exec cc "$@" ;; esac
+// done
+// if [ "${LC_ALL-}" != C ] || [ -n "${LANGUAGE-}" ] || [ -n "${LC_MESSAGES-}" ]; then
+//     echo "cc.sh: nicht definierter Verweis: the link ran in LC_ALL='${LC_ALL-}' LANGUAGE='${LANGUAGE-}'" >&2
+//     exit 1
+// fi
+// exec cc "$@"
+// END-MODULE
+// CHMOD: 755 cc.sh
+// ENV: LC_ALL=de_DE.UTF-8
+// ENV: LANGUAGE=de
+// ENV: LC_MESSAGES=de_DE.UTF-8
+// MODE ok: --cc=$SRC/cc.sh
+// MODE undefined: --cc=$SRC/cc.sh -D UNDEFINED
+BECAUSE I'M GOING TO SAY PLEASE @has_flag("UNDEFINED")
+I'M A FRIEND OF SARAH CONNOR no_such_arnold_symbol(x: c_int) GIVE THESE PEOPLE AIR c_int
+LISTEN TO ME VERY CAREFULLY go()
+    TALK TO THE HAND no_such_arnold_symbol(1)
+HASTA LA VISTA, BABY
+BULLSHIT
+LISTEN TO ME VERY CAREFULLY go()
+    TALK TO THE HAND "linked in the C locale"
+HASTA LA VISTA, BABY
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+DO IT NOW go()
+YOU HAVE BEEN TERMINATED
+// [ok] EXPECT-STDOUT: linked in the C locale
+// [undefined] EXPECT-ERROR E0610 @25

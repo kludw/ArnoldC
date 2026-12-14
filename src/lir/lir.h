@@ -562,6 +562,82 @@
  *     LGlobal.align from VarDecl.attrs (globals); lir_add_local zeroes the
  *     LVar it appends (sty, quals, align: set by the caller).
  */
+/*
+ * M6 LOWERING CONTRACT ("I'M A FRIEND OF SARAH CONNOR"; input: an
+ * AstProgram for which sema_check_program returned true, sema.h S57-S68 in
+ * addition to the above; P3 owns lower*.c, lir_dump.c, emit*.c, mangle.c).
+ *   program    lower_program_ast(c, prog): ONE LProgram for the whole program
+ *              (§2: one generated TU). LFuncs: every DECL_MAIN / DECL_FUNC of
+ *              AstProgram.funcs in that order (the root's main included;
+ *              IT'S SHOWTIME of an imported module never exists: E0606),
+ *              then one LFunc per DISTINCT extern C symbol (ExternInfo.
+ *              canonical, AstProgram.externs order). LGlobals: AstProgram.
+ *              globals in order (LGlobalId == Symbol.index, unchanged), then
+ *              one per distinct extern variable symbol (LGlobalId = its
+ *              position after them; lowering maps a SYM_GLOBAL whose owner
+ *              is a DECL_EXTERN_VAR through ext.canonical). LProgram.main /
+ *              legacy_entry / load_failure come from the ROOT module.
+ *              lower_program(c, m) is lower_program_ast(c,
+ *              ast_program_single(m)).
+ *   names      every LFunc / LGlobal records the MANGLING path of its
+ *              declaring module (module_path = Decl.module->mangle_path, ""
+ *              when NULL); emit_c mangles with it (never LProgram.
+ *              module_path, which stays "" for compatibility). Linkage:
+ *                LLINK_STATIC  everything defined in ArnoldC (functions,
+ *                              globals, constants, string pools, types):
+ *                              `static`, mangled (mangle.h);
+ *                LLINK_EXPORT  an @export function: defined with external
+ *                              linkage under c_name, preceded by its
+ *                              prototype `AR_EXPORT R c_name(P...);`; calls
+ *                              from ArnoldC use c_name too;
+ *                LLINK_EXTERN  an extern function / variable: NO definition;
+ *                              its prototype `R c_name(P...);` /
+ *                              `extern T c_name;` comes BEFORE every other
+ *                              prototype, global and function (brief (n)),
+ *                              with the exact C spellings of sig (c_* types,
+ *                              `char const *`, fn-pointer parameters through
+ *                              their t_F typedefs, `...` when variadic,
+ *                              `(void)` for no parameters, no parameter
+ *                              names), so redeclaring a libc builtin is
+ *                              libc's prototype up to spelling.
+ *              With -c (LProgram.emit_c_main false) IT'S SHOWTIME is still
+ *              the static MANGLE_MAIN_FUNC and no C `main` is written;
+ *              --main sets emit_c_main again.
+ *   c types    a value of a c_* type keeps its LType class (ltype_of: the
+ *              fixed-width LType of the host width and signedness: c_int ->
+ *              LT_I32, c_long -> LT_I64, c_size -> LT_USIZE, c_char -> LT_I8
+ *              or LT_U8), and EVERY LExpr, LVar, LGlobal, temp and return
+ *              of a c_* type carries sty = that type, so emit_c spells it
+ *              exactly ("long", "char", "size_t"): `&x` of a c_long local
+ *              is a `long *`, matching extern prototypes. Arithmetic helpers
+ *              (ar_div_i64, ...) take the value through C's conversions.
+ *   calls      LS_CALL to an extern or export LFunc calls its c_name. A
+ *              variadic call (call.variadic) passes args[0..nfixed) converted
+ *              as usual and the rest already promoted (S57): LS_CALL.args
+ *              holds all of them, left to right; nothing else differs (C
+ *              applies no further promotion to an already-promoted value).
+ *   variadic   a variadic DEFINITION (LFunc.variadic): if its body uses
+ *   bodies     @va_arg or @va_rest (LFunc.uses_va), the function declares
+ *              `va_list a_ap;` and lowering emits LS_VA_START first in the
+ *              body and LS_VA_END before EVERY LS_RETURN (fall-off
+ *              included). I WON'T BE BACK and panics end the process without
+ *              it (documented; like defers in M7). @va_arg(T) ->
+ *              LS_VA_ARG dst := va_arg(a_ap, T) into a fresh temp of T (in
+ *              source order, like a call). @va_rest() as argument k of a call
+ *              -> at that argument's position LS_VA_COPY slot (a function-
+ *              wide `va_list a_va<slot>`, slot < LFunc.nva_copies, one per
+ *              @va_rest occurrence), the argument is LE_VA_LIST(slot), and
+ *              right after the LS_CALL LS_VA_END_COPY slot. A variadic
+ *              definition with LLINK_EXPORT is callable from C unchanged.
+ *   linking    LProgram.link_libs: the @link libraries of every extern that
+ *              is part of the program (canonical and duplicates), deduped,
+ *              in first-seen order (AstProgram.externs order, lines in
+ *              order); the driver appends them after -l libraries of the
+ *              command line (cc.h LinkPlan).
+ * DUMP (lir_dump.c, P3 fixes the text): `extern func printf(*const c_char,
+ *   ...) c_int`, `export func score`, `va_start`, `va_end`, `set %t =
+ *   va_arg i32`, `va_copy #0`, `va_end #0`, `(va_list #0)`.
+ */
 #ifndef ARNOLDC_LIR_LIR_H
 #define ARNOLDC_LIR_LIR_H
 
@@ -593,6 +669,8 @@ typedef enum LType {
     LT_AGG,     /* M4: [N]T wrapper struct, []T or str (sty = that type);
                    M5: also a record (struct / union) */
     LT_FN,      /* M5: a function pointer (sty = the TY_FN type) */
+    LT_VA_LIST, /* M6: a va_list copy (only LE_VA_LIST, only as an argument of
+                   a c_va_list extern parameter; sty = the c_va_list type) */
     LT_COUNT_
 } LType;
 
@@ -607,7 +685,7 @@ static inline unsigned ltype_bits(LType t) {
     case LT_I16: case LT_U16: return 16;
     case LT_I32: case LT_U32: case LT_F32: return 32;
     case LT_I64: case LT_U64: case LT_ISIZE: case LT_USIZE: case LT_F64: case LT_PTR: case LT_FN: return 64;
-    case LT_VOID: case LT_AGG: case LT_COUNT_: break;
+    case LT_VOID: case LT_AGG: case LT_VA_LIST: case LT_COUNT_: break;
     }
     return 0;
 }
@@ -675,8 +753,12 @@ typedef enum LExprKind {
                        address p of the record (C: &(p)->f_<name>) */
     LE_RECORD_LIT,  /* record_lit: a record value from (field, value) inits
                        (LT_AGG, sty the record; missing fields zero) */
-    LE_FUNC         /* func: a function as a value (LT_FN, sty its fn type;
-                       C: its mangled name) */
+    LE_FUNC,        /* func: a function as a value (LT_FN, sty its fn type;
+                       C: its mangled name; M6: an extern's / export's c_name) */
+    /* M6 */
+    LE_VA_LIST      /* va_list: the va_list copy `a_va<slot>` (LT_VA_LIST),
+                       only as an LS_CALL argument (M6 contract "variadic
+                       bodies") */
 } LExprKind;
 
 /* M4: what LE_ADDR takes the address of. */
@@ -749,6 +831,9 @@ struct LExpr {
         } field_addr;
         struct { LRecordInit *inits; /* vec, field declaration order */ } record_lit;
         struct { const struct LFunc *fn; } func;
+        /* M6 */
+        struct { uint32_t slot; } va;        /* LE_VA_LIST (not named va_list:
+                                               <stdarg.h> names) */
     };
 };
 
@@ -823,8 +908,15 @@ typedef enum LStmtKind {
     LS_FREE,          /* free_: ar_free(ptr) (null is a no-op) */
     LS_PRINT_PTR,     /* print_ptr: ar_write_ptr(stream, value): "0x" + lowercase
                          hex, "0x0" for null */
-    LS_PRINT_BYTES    /* print_bytes: the bytes of a str VALUE (LT_AGG, sty
+    LS_PRINT_BYTES,   /* print_bytes: the bytes of a str VALUE (LT_AGG, sty
                          str), embedded NULs included */
+    /* M6 (variadic definitions, contract "variadic bodies") */
+    LS_VA_START,      /* va_start(a_ap, <last fixed parameter>) */
+    LS_VA_END,        /* va_end(a_ap) */
+    LS_VA_ARG,        /* va_arg: dst := va_arg(a_ap, T), T = the temp's type
+                         (its sty spelling for c_* / pointers / records) */
+    LS_VA_COPY,       /* va_copy: va_copy(a_va<slot>, a_ap) */
+    LS_VA_END_COPY    /* va_copy: va_end(a_va<slot>) */
     /* M5: no new statement kinds (indirect calls are LS_CALL with
      * callee_value, the null-function check is LS_CHECK LCHK_FN) */
 } LStmtKind;
@@ -890,8 +982,21 @@ typedef struct LStmt {
         struct { LExpr *ptr; } free_;
         struct { LExpr *value; LPrintStream stream; } print_ptr;
         struct { LExpr *value; LPrintStream stream; } print_bytes;
+        /* M6 */
+        struct {
+            LTempId dst;      /* LS_VA_ARG */
+            uint32_t slot;    /* LS_VA_COPY / LS_VA_END_COPY */
+        } va;                 /* every LS_VA_* (not va_arg / va_copy: those
+                                 are <stdarg.h> macros) */
     };
 } LStmt;
+
+/* M6: linkage of a function or global (contract "names"). */
+typedef enum LLinkage {
+    LLINK_STATIC = 0, /* defined here, `static`, mangled */
+    LLINK_EXPORT,     /* @export function: external, AR_EXPORT, c_name */
+    LLINK_EXTERN      /* extern function / variable: declared only, c_name */
+} LLinkage;
 
 /* M3: a global variable or constant (see "globals" in the M3 contract). */
 typedef struct LGlobal {
@@ -909,6 +1014,11 @@ typedef struct LGlobal {
     Span span;        /* the declaration */
     bool is_const;    /* ICE TO SEE YOU: never referenced by LIR (folded) */
     uint32_t align;   /* M5: @align(n) (_Alignas(n)); 0: natural */
+    /* M6 */
+    const char *module_path; /* mangling path of the declaring module ("") */
+    LLinkage linkage; /* LLINK_STATIC, or LLINK_EXTERN for an extern variable
+                         (init NULL; `extern T c_name;`) */
+    StrId c_name;     /* LLINK_EXTERN: the C symbol; NULL otherwise */
 } LGlobal;
 
 typedef struct LVar {
@@ -949,6 +1059,17 @@ struct LFunc {
                          lir_new_temp / lir_new_temp_sty */
     uint32_t nlabels;
     LStmt **body;     /* vec */
+    /* M6 */
+    const char *module_path; /* mangling path of the declaring module ("") */
+    LLinkage linkage; /* LLINK_EXTERN: no body, no locals */
+    StrId c_name;     /* LLINK_EXPORT / LLINK_EXTERN: the C symbol */
+    const struct FuncSig *sig; /* the sema signature (exact parameter and
+                         result types for prototypes; c_* spellings) */
+    bool variadic;    /* a final `...` (sig->variadic) */
+    bool uses_va;     /* the body uses @va_arg / @va_rest: `va_list a_ap`,
+                         LS_VA_START / LS_VA_END */
+    uint32_t nva_copies; /* va_list copy slots a_va0 .. a_va<n-1> */
+    StrId *links;     /* LLINK_EXTERN: @link libraries of its declarations */
 };
 
 typedef struct LProgram {
@@ -972,6 +1093,15 @@ typedef struct LProgram {
                                 first-use order (emit_types.c asserts their
                                 _Alignof / offsetof; records also get their
                                 sizeof and every field offset asserted) */
+    /* M6 */
+    const AstProgram *ast;   /* the program it was lowered from (NULL for a
+                                hand-built LProgram) */
+    bool emit_c_main;        /* write the C `main` (false only with -c and
+                                without --main); lowering sets it from the
+                                options (P3: emit_c must treat a zeroed
+                                hand-built LProgram as M5 did) */
+    StrId *link_libs;        /* vec: @link libraries, deduped, first-seen
+                                order (contract "linking") */
 } LProgram;
 
 /* ---- construction helpers (inline so every phase can build LIR) ---------- */
@@ -1230,6 +1360,10 @@ static inline LExpr *lir_func(Arena *a, const struct LFunc *fn, const struct Typ
  * NULL; reports E0199 for constructs not lowered yet in this milestone
  * (M2+ node kinds). lower.c. */
 LProgram *lower_program(struct Compiler *c, const AstModule *m);
+/* M6: lower a whole program that passed sema_check_program (contract "M6").
+ * Until P3 lands it, a one-module program is lowered through lower_program
+ * and a larger one reports E0199. lower.c. */
+LProgram *lower_program_ast(struct Compiler *c, const AstProgram *p);
 
 /* --emit=lir (lir_dump.c), deterministic text, e.g.
  *     func main() void

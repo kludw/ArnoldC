@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "diag/suggest.h"
+#include "sema/module.h"
 #include "sema/sema_internal.h"
 #include "util/vec.h"
 
@@ -42,7 +43,34 @@ static const char *qual_words(unsigned q) {
 
 /* ---- M5: user type names ---------------------------------------------------------- */
 
-Symbol *sema_lookup_type(const Sema *s, StrId name) { return name ? (Symbol *)map_get(&s->types, name) : NULL; }
+Symbol *sema_lookup_type(const Sema *s, StrId name) { return name ? (Symbol *)map_get(s->types, name) : NULL; }
+
+Symbol *sema_type_name_sym(const Sema *s, const AstModule *m, const TypeExpr *te) {
+    if (!te || te->kind != TYPEX_NAME || !te->name.name) return NULL;
+    if (te->qualifier.name) {
+        const Decl *imp;
+        bool priv = false;
+        Symbol *sym;
+        if (te->sym || s->qualified) return te->sym && te->sym->kind == SYM_TYPE ? te->sym : NULL; /* pass 1q */
+        /* before pass 1q (enum bases through typedefs): a silent peek */
+        imp = module_find_qualifier(m, te->qualifier.name);
+        sym = imp ? module_lookup_qualified(m, imp->import_.target, te->name.name, true, &priv) : NULL;
+        return sym && !priv ? sym : NULL;
+    }
+    if (type_lookup(s->tt, te->name.name)) return NULL;
+    if (!m || !s->mods || m->index >= vec_len(s->p->modules) || s->p->modules[m->index] != m) return sema_lookup_type(s, te->name.name);
+    return (Symbol *)map_get(&s->mods[m->index].types, te->name.name);
+}
+
+/* M6 E0621: `c_va_list` outside the direct type of an extern parameter. */
+static void report_va_list(Sema *s, const TypeExpr *te) {
+    Diagnostic *dg = diag_report(E(s), DIAG_E0621, te->span, "`c_va_list` cannot be used here");
+    diag_primary_label(E(s), dg, "only the type of an extern function's parameter");
+    diag_note(E(s), dg, span_none(), "a C `va_list` is an array on x86-64 and a pointer on Apple arm64: it cannot be "
+                                     "copied, stored or returned portably");
+    diag_help(E(s), dg, "declare the C function that takes it (`I'M A FRIEND OF SARAH CONNOR vprintf(fmt: *const "
+                        "c_char, ap: c_va_list) GIVE THESE PEOPLE AIR c_int`) and pass `@va_rest()` to it");
+}
 
 /* The span of a user type's declared name (notes), from its Type. */
 static Span user_type_span(const Type *t) {
@@ -73,11 +101,17 @@ static void report_unknown_type(Sema *s, const TypeExpr *te) {
     Symbol *val = s->module_scope ? scope_lookup_local(s->module_scope, te->name.name) : NULL;
     Diagnostic *dg;
     /* one cause, one error: `Mood.A` already reported the undeclared `Mood` */
-    if (te->name.name && map_get(&s->undeclared_bases, te->name.name)) return;
+    if (te->name.name && map_get(s->undeclared_bases, te->name.name)) return;
     dg = diag_report(E(s), DIAG_E0305, te->span, "unknown type `%s`", te->name.name);
-    if (te->name.name) map_put(&s->unknown_types, te->name.name, (void *)te);
+    if (te->name.name) map_put(s->unknown_types, te->name.name, (void *)te);
+    static const char *const c_names[] = {"c_char",  "c_schar",     "c_uchar",      "c_short", "c_ushort",
+                                          "c_int",   "c_uint",      "c_long",       "c_ulong", "c_longlong",
+                                          "c_ulonglong", "c_size",  "c_ssize",      "c_ptrdiff", "c_float",
+                                          "c_double", "c_va_list"};
     for (i = 0; i < sizeof names / sizeof names[0]; i++) vec_push(&s->c->arena, cands, intern_cstr(&s->c->strs, names[i]));
-    for (i = 0; i < vec_len(s->m->types); i++) {
+    for (i = 0; !s->d.t1 && i < sizeof c_names / sizeof c_names[0]; i++) /* M6 */
+        vec_push(&s->c->arena, cands, intern_cstr(&s->c->strs, c_names[i]));
+    for (i = 0; i < vec_len(s->m->types); i++) { /* M6: this module's own types (unqualified names) */
         const Decl *d = s->m->types[i];
         StrId n = d->kind == DECL_RECORD ? d->record.name.name : d->kind == DECL_ENUM ? d->enum_.name.name
                                                                                        : d->typedef_.name.name;
@@ -92,10 +126,16 @@ static void report_unknown_type(Sema *s, const TypeExpr *te) {
         diag_note(E(s), dg, sema_lookup_func(s, te->name.name)->decl_span, "`%s` is a method, not a type",
                   te->name.name);
     if (sug) diag_help(E(s), dg, "did you mean `%s`?", sug);
-    else
+    else if (s->d.t1)
         diag_help(E(s), dg, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32), bool, f32, f64, "
                             "str, the records, unions, enums and typedefs declared at the top level, and *T, [N]T, "
                             "[]T and fn(A) R built from them");
+    else
+        diag_help(E(s), dg, "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int (= i32), bool, f32, f64, "
+                            "str, the C types c_char c_schar c_uchar c_short c_ushort c_int c_uint c_long c_ulong "
+                            "c_longlong c_ulonglong c_size c_ssize c_ptrdiff c_float c_double c_va_list, the "
+                            "records, unions, enums and typedefs declared at the top level (another module's as "
+                            "`q.T`), and *T, [N]T, []T and fn(A) R built from them");
 }
 
 /* A TYPEX_NAME: builtin names first (reserved), then the user types (M5;
@@ -105,6 +145,12 @@ static const Type *name_type(Sema *s, TypeExpr *n, bool silent) {
     const Type *t;
     Symbol *sym;
     if (!n->name.name) return NULL;
+    if (n->qualifier.name) { /* M6: `q.T`, resolved (or reported) by pass 1q */
+        sym = n->sym;
+        if (!sym || sym->kind != SYM_TYPE) return NULL;
+        t = sym->type;
+        return !t || type_is_poison(t) ? NULL : t;
+    }
     t = type_lookup(s->tt, n->name.name);
     if (t) return t;
     sym = sema_lookup_type(s, n->name.name);
@@ -209,7 +255,7 @@ static const Type *fn_type_of(Sema *s, TypeExpr *n, const Type *res) {
         ps[i] = pt;
     }
     if (bad) return NULL;
-    return type_fn(s->c, ps, (uint32_t)np, res);
+    return type_fn_v(s->c, ps, (uint32_t)np, res, n->fn.variadic && np > 0); /* M6: `fn(A, ...) R` */
 }
 
 const Type *sema_type_expr_in(Sema *s, TypeExpr *te, const char *what_quals) {
@@ -218,6 +264,8 @@ const Type *sema_type_expr_in(Sema *s, TypeExpr *te, const char *what_quals) {
     const Type *t = NULL;
     size_t i, len;
     bool bad = false;
+    bool va_ok = s->va_list_ok; /* M6: consumed here (the root only) */
+    s->va_list_ok = false;
     if (!te) return NULL;
     for (n = te; n;) {
         vec_push(&s->c->arena, chain, n);
@@ -240,6 +288,10 @@ const Type *sema_type_expr_in(Sema *s, TypeExpr *te, const char *what_quals) {
         case TYPEX_NAME:
             t = name_type(s, n, false); /* M5: user types */
             if (!t) bad = true;
+            else if (type_is_c_va_list(t) && !(va_ok && len == 1)) { /* M6 */
+                report_va_list(s, n);
+                bad = true;
+            }
             break;
         case TYPEX_QUAL:
             if (parent ? parent->kind != TYPEX_PTR : what_quals != NULL) {
@@ -336,11 +388,20 @@ const Type *sema_object_type(Sema *s, TypeExpr *te, const char *what) { return v
 /* The shape of a TYPEX_NAME: builtin, record (must be complete unless
  * opaque), enum, or a typedef's shape (TC, resolve.c). */
 static const Type *name_shape(Sema *s, TypeExpr *n, bool silent) {
-    const Type *t = n->name.name ? type_lookup(s->tt, n->name.name) : NULL;
+    const Type *t = n->name.name && !n->qualifier.name ? type_lookup(s->tt, n->name.name) : NULL;
     const Decl *d;
     Symbol *sym;
+    if (type_is_c_va_list(t)) { /* M6: never a field */
+        if (!silent) report_va_list(s, n);
+        return NULL;
+    }
     if (t || !n->name.name) return t;
-    sym = sema_lookup_type(s, n->name.name);
+    if (n->qualifier.name) { /* M6: `q.T` (pass 1q) */
+        sym = sema_type_name_sym(s, s->m, n);
+        if (!sym) return NULL;
+    } else {
+        sym = sema_lookup_type(s, n->name.name);
+    }
     if (!sym) {
         if (!silent) report_unknown_type(s, n);
         return NULL;

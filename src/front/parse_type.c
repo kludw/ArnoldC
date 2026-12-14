@@ -1,5 +1,5 @@
-/* parse_type.c - the type grammar (§4.2; parse_expr.h "M2 GRAMMAR" and "M4
- * GRAMMAR").
+/* parse_type.c - the type grammar (§4.2; parse_expr.h "M2 GRAMMAR", "M4
+ * GRAMMAR", "M5 GRAMMAR" and "M6 GRAMMAR").
  *
  *   type     := qualrun? ctor
  *   qualrun  := ( `const` | `volatile` | EVERYTHING FREEZES )+   TYPEX_QUAL
@@ -11,8 +11,14 @@
  *   base     := IDENT                 i8 i16 i32 i64 isize u8 u16 u32 u64
  *                                     usize, int (= i32), bool, f32, f64,
  *                                     void (sema rejects it outside return
- *                                     types, E0307), str (M4); any other
- *                                     name is resolved by sema (E0305)
+ *                                     types, E0307), str (M4), the C
+ *                                     interop names c_char ... c_ptrdiff,
+ *                                     c_float, c_double, c_va_list (M6);
+ *                                     any other name is resolved by sema
+ *                                     (E0305)
+ *             | name '.' IDENT        M6: a qualified type name `q.T`
+ *                                     (TYPEX_NAME with qualifier q; the `.`
+ *                                     and T on the same line)
  *             | KC_TYPE phrase        MILK IS FOR BABIES (i8),
  *                                     YOU'RE ONE UGLY MOTHERFUCKER (i32),
  *                                     BIG MISTAKE (i64), TRUE LIES (bool),
@@ -23,7 +29,9 @@
  *             | `fn` '(' [type (',' type)*] ')' type     M5: TYPEX_FN (the
  *                                     lowercase IDENT fn followed by `(`;
  *                                     the result is mandatory, E0129, and is
- *                                     the chain child; `...` E0199 (M6); a
+ *                                     the chain child; M6: a final `...`
+ *                                     after at least one parameter,
+ *                                     fn.variadic (E0616 otherwise); a
  *                                     parameter name E0101; fn_head)
  *
  * An alias phrase becomes TypeExpr{name = its keywords.def doc ("i64"),
@@ -52,9 +60,8 @@
  *
  * Errors: a missing `]` / WATT RANGE is E0122 (label at the opening token);
  * a constructor or qualifier run not followed by a type, or no type at all,
- * is E0114. Hooks for later milestones report E0199: the reserved names of
- * the C interop types (c_*, M6) and variadic fn types (M6). A
- * misspelt alias or constructor phrase (`BIG MISTEAK`, `POINT BLNK`) gets
+ * is E0114. (The M5 E0199 hooks for the C interop type names and
+ * variadic fn types are gone: both are M6 types.) A misspelt alias or constructor phrase (`BIG MISTEAK`, `POINT BLNK`) gets
  * E0110 with a suggestion and is parsed as the phrase.
  */
 #include <string.h>
@@ -63,42 +70,11 @@
 #include "front/parse_internal.h"
 #include "util/vec.h"
 
-static TypeExpr *later_type(Parser *p, Span span, const char *what, const char *milestone) {
-    p_unsupported(p, span, what, milestone);
-    return NULL;
-}
-
-/* Type names of later milestones (§4.2): E0199 with their milestone rather
- * than E0305 "unknown type" with an edit-distance suggestion. */
-static const struct {
-    const char *name;
-    const char *what;
-    const char *milestone;
-} later_names[] = {
-    {"c_char", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_schar", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_uchar", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_short", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_ushort", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_int", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_uint", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_long", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_ulong", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_longlong", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_ulonglong", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_size", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_ssize", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_ptrdiff", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_float", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_double", "C interop types (`c_int`, `c_char`, ...)", "M6"},
-    {"c_va_list", "variadic argument lists (`c_va_list`)", "M6"},
-};
-
+/* M6: no type name is reserved for a later milestone any more (the C
+ * interop types c_* and c_va_list are universe types since M6, resolved by
+ * sema like the other builtin names). Kept for parse.h's contract. */
 const char *parse_type_name_is_later(const char *name) {
-    size_t i;
-    if (!name) return NULL;
-    for (i = 0; i < sizeof later_names / sizeof later_names[0]; i++)
-        if (strcmp(later_names[i].name, name) == 0) return later_names[i].what;
+    (void)name;
     return NULL;
 }
 
@@ -190,7 +166,8 @@ static TypeExpr *expected_type(Parser *p, const TypeExpr *prev) {
         diag_note(de, d, span_none(), "a qualifier applies to the type written after it: `const i32`, `*const u8`");
     diag_help(de, d,
               "the types of this milestone are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int, bool, f32, f64, str, "
-              "the names of records, unions, enums and typedefs, function types `fn(A, B) R`, (as a return type) "
+              "the C types (c_int, c_char, c_long, c_size, ...), the names of records, unions, enums and typedefs "
+              "(`q.T` for one of an imported module), function types `fn(A, B) R`, (as a return type) "
               "void, and from them `*T`, `[N]T`, `[]T`, qualified by `const` / `volatile` (aliases: `MILK IS FOR "
               "BABIES`, `YOU'RE ONE UGLY MOTHERFUCKER`, `BIG MISTAKE`, `TRUE LIES`, `THE ICE AGE`, `THERE IS NO "
               "BATHROOM`, `POINT BLANK T`, `EVERYTHING FREEZES T`, `PHASED PLASMA RIFLE IN THE N WATT RANGE T`)");
@@ -251,16 +228,37 @@ static void missing_close(Parser *p, Token open, const char *want, const Expr *s
     if (size) diag_fixit(de, d, p_after(p_outer_span(size)), open.kind == TK_LBRACKET ? "]" : " WATT RANGE");
 }
 
+/* M6: is the cursor at `q.T` - a name, `.`, then an identifier, the `.`
+ * and the T on the same line (inside brackets, where the lexer suppresses
+ * NEWLINE, a line break before them is TF_NL_BEFORE)? A type is never
+ * followed by `.` otherwise, so this is unambiguous. */
+static bool qualified_name_at(Parser *p) {
+    const Token *dot = p_peek_at(p, 1), *n = p_peek_at(p, 2);
+    return dot->kind == TK_DOT && !(dot->flags & TF_NL_BEFORE) && n->kind == TK_IDENT && !(n->flags & TF_NL_BEFORE);
+}
+
+/* M6: `q.T` at the cursor (qualified_name_at): a TYPEX_NAME with the
+ * qualifier q and the name T, spanning both. */
+static TypeExpr *qualified_type(Parser *p) {
+    Token q = p_advance(p), n;
+    TypeExpr *ty;
+    p_advance(p); /* `.` */
+    n = p_advance(p);
+    ty = name_type(p, span_join(q.span, n.span), n.v.s, TK_NONE);
+    ty->name.span = n.span;
+    ty->qualifier = p_name_expr(p, &q)->name;
+    return ty;
+}
+
 /* The base of a type at the cursor, or NULL after reporting. `prev`: the
  * constructor before it (messages). Sets *retry when a phrase typo was
  * rewritten into a constructor phrase (the caller loops again). */
 static TypeExpr *parse_base(Parser *p, const TypeExpr *prev, bool *retry) {
     const Token *t = p_peek(p);
     *retry = false;
+    if ((t->kind == TK_IDENT || keyword_is_soft(t->kind)) && qualified_name_at(p)) return qualified_type(p);
     if (t->kind == TK_IDENT) {
         static const char *const bathroom[] = {"THERE", "IS", "NO", "BATHROOM", NULL};
-        const char *name = t->v.s;
-        size_t i;
         unsigned nb = match_words(p, bathroom);
         if (nb) {
             /* THERE IS NO BATHROOM: the Arnold spelling of `void` */
@@ -268,9 +266,6 @@ static TypeExpr *parse_base(Parser *p, const TypeExpr *prev, bool *retry) {
             while (nb--) p_advance(p);
             return name_type(p, sp, compiler_intern(p->c, "void", 4), TK_NONE);
         }
-        for (i = 0; i < sizeof later_names / sizeof later_names[0]; i++)
-            if (strcmp(name, later_names[i].name) == 0)
-                return later_type(p, t->span, later_names[i].what, later_names[i].milestone);
         /* `BIG MISTEAK`, `POINT BLNK`: a misspelt alias phrase (§7 phrase typos) */
         if (p_peek_at(p, 1)->kind == TK_IDENT && p_phrase_typo_if(p, accept_type_phrase)) {
             t = p_peek(p);
@@ -337,7 +332,33 @@ static TypeExpr *fn_head(Parser *p, unsigned *size_depth) {
             unsigned dp = 0;
             t = p_peek(p);
             if (t->kind == TK_ELLIPSIS) {
-                p_unsupported(p, t->span, "variadic function types (`...` in `fn(...)`)", "M6");
+                /* M6: `...` after at least one parameter type, last */
+                Token el = p_advance(p);
+                if (vec_len(node->fn.params) == 0) {
+                    d = diag_report(de, DIAG_E0616, el.span, "`...` needs a parameter type before it");
+                    diag_primary_label(de, d, "no parameter before `...`");
+                    diag_note(de, d, span_none(), "a C variadic function has at least one named parameter");
+                    diag_help(de, d, "write the fixed parameters first: `fn(*const c_char, ...) c_int`");
+                } else if (p_kind(p) == TK_COMMA) {
+                    d = diag_report(de, DIAG_E0616, el.span, "`...` must be the last parameter of a function type");
+                    diag_primary_label(de, d, "more parameters follow");
+                    diag_help(de, d, "move `...` to the end of the parameter list");
+                } else {
+                    node->fn.variadic = true;
+                    node->fn.ellipsis_span = el.span;
+                }
+                if (p_kind(p) == TK_COMMA) {
+                    p_advance(p);
+                    continue;
+                }
+                if (p_kind(p) == TK_RPAREN) break;
+                t = p_peek_bracket_recover(p);
+                if (!already_reported_tok(t)) {
+                    d = diag_report(de, DIAG_E0113, p_kind_at_eol(t->kind) ? p_after(el.span) : t->span,
+                                    "expected `)` after `...` in the function type, found %s", p_describe(p, t));
+                    diag_primary_label(de, d, "expected `)`");
+                    diag_label(de, d, lp.span, "`(` opened here");
+                }
                 goto fail;
             }
             if ((t->kind == TK_IDENT || keyword_is_soft(t->kind)) && p_peek_at(p, 1)->kind == TK_COLON) {
@@ -360,10 +381,6 @@ static TypeExpr *fn_head(Parser *p, unsigned *size_depth) {
             }
             if (t->kind == TK_RPAREN) break;
             t = p_peek_bracket_recover(p);
-            if (t->kind == TK_ELLIPSIS) {
-                p_unsupported(p, t->span, "variadic function types (`...` in `fn(...)`)", "M6");
-                goto fail;
-            }
             if (!already_reported_tok(t)) {
                 LineCol lc = p_line_col(p, lp.span);
                 d = diag_report(de, DIAG_E0113, p_kind_at_eol(t->kind) ? p_after(p->last_span) : t->span,

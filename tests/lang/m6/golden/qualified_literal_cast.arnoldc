@@ -1,0 +1,17 @@
+// AST golden (M6): qualified type names in type position (`geo.Point`,
+// `*geo.Point`), the composite literal `geo.Point{x: 1}` (the M5 `Name{`
+// rule for `q.T`), the cast `I'M A COP YOU IDIOT(geo.Point, p)`, the type
+// arguments of PUMPING IRON and @offset_of, and the enum member
+// `geo.Mood.ANGRY` (two members in the AST; sema resolves the qualifier).
+COME WITH ME IF YOU WANT TO LIVE "mods/geo"
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE p: geo.Point YOU SET US UP geo.Point{x: 1}
+HEY CHRISTMAS TREE q: *geo.Point YOU SET US UP SARAH CONNOR p
+TALK TO THE HAND I'M A COP YOU IDIOT(geo.Point, p).x, " ", q.y
+TALK TO THE HAND PUMPING IRON(geo.Point), " ", @offset_of(geo.Point, y)
+TALK TO THE HAND I'M A COP YOU IDIOT(i32, geo.Mood.ANGRY)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 1 0
+// EXPECT-STDOUT: 8 4
+// EXPECT-STDOUT: 1
