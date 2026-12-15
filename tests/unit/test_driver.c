@@ -1059,13 +1059,19 @@ static void test_cli(TestState *ts, const char *dir) {
     CHECK(ts, r.exited && r.exit_code == 0);
     CHECK_STR(ts, r.out, "hello world\n");
 
-    /* `fmt` and `explain` are E0199 naming the milestone that brings them. */
-    r = CLI("'%s' --plain fmt hello.arnoldc", bin);
-    CHECK(ts, r.exited && r.exit_code == 1 && r.err &&
-                  strstr(r.err, "error[E0199]: `fmt` is not supported yet in this milestone (planned for M8)"));
-    r = CLI("'%s' --plain explain E0101", bin);
-    CHECK(ts, r.exited && r.exit_code == 1 && r.err &&
-                  strstr(r.err, "error[E0199]: `explain` is not supported yet in this milestone (planned for M8)"));
+    /* M8: `explain` prints a code's explanation (any case; exit 0), an
+     * unknown code is E0640 (exit 1), a usage error of fmt / explain
+     * exits 2 (E0637). The fmt formatter itself is P1's (its own tests). */
+    r = CLI("'%s' --plain explain e0101", bin);
+    CHECK(ts, r.exited && r.exit_code == 0 && r.out && strncmp(r.out, "E0101: ", 7) == 0); /* --plain: no banner; "# " dropped */
+    r = CLI("'%s' --plain explain E9999", bin);
+    CHECK(ts, r.exited && r.exit_code == 1 && r.err && strstr(r.err, "error[E0640]"));
+    r = CLI("'%s' --plain explain", bin);
+    CHECK(ts, r.exited && r.exit_code == 2 && r.err && strstr(r.err, "error[E0637]"));
+    r = CLI("'%s' --plain fmt --check --stdout hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 2 && r.err && strstr(r.err, "error[E0637]"));
+    r = CLI("'%s' --plain fmt -O2 hello.arnoldc", bin);
+    CHECK(ts, r.exited && r.exit_code == 2 && r.err && strstr(r.err, "error[E0637]"));
 
     /* An -o in a missing directory is the user's problem (E0631), not an ICE. */
     r = CLI("'%s' --plain hello.arnoldc -o no/such/dir/x", bin);

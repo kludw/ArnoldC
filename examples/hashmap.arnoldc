@@ -22,28 +22,28 @@ ICE TO SEE YOU FNV_OFFSET: u64 YOU SET US UP 0xcbf29ce484222325
 ICE TO SEE YOU FNV_PRIME: u64 YOU SET US UP 0x100000001b3
 
 IT'S SHOWTIME
-HEY CHRISTMAS TREE m: Map YOU SET US UP Map{buckets: REMEMBER IT FOR YOU WHOLESALE(*Entry, 4)}
-HEY CHRISTMAS TREE text: str YOU SET US UP "come with me if you want to live i'll be back get to the chopper do it now do it now get to the chopper hasta la vista baby i'll be back you're fired get your ass to mars consider that a divorce it's not a tumor i'll be back"
-TALK TO THE HAND "words: ", count_words(&m, text), ", distinct: ", m.count, ", buckets: ", m.buckets.len, ", resizes: ", m.resizes
-TALK TO THE HAND "fnv1a: ", fnv1a(""), " ", fnv1a("a"), " ", fnv1a("chopper")
-TALK TO THE HAND "str_eq: ", str_eq("back", "back"), str_eq("back", "baby"), str_eq("be", "back"), str_eq("", ""), str_eq(text[0:4], "come")
+    HEY CHRISTMAS TREE m: Map YOU SET US UP Map{buckets: REMEMBER IT FOR YOU WHOLESALE(*Entry, 4)}
+    HEY CHRISTMAS TREE text: str YOU SET US UP "come with me if you want to live i'll be back get to the chopper do it now do it now get to the chopper hasta la vista baby i'll be back you're fired get your ass to mars consider that a divorce it's not a tumor i'll be back"
+    TALK TO THE HAND "words: ", count_words(&m, text), ", distinct: ", m.count, ", buckets: ", m.buckets.len, ", resizes: ", m.resizes
+    TALK TO THE HAND "fnv1a: ", fnv1a(""), " ", fnv1a("a"), " ", fnv1a("chopper")
+    TALK TO THE HAND "str_eq: ", str_eq("back", "back"), str_eq("back", "baby"), str_eq("be", "back"), str_eq("", ""), str_eq(text[0:4], "come")
 
-HEY CHRISTMAS TREE probes: [5]str YOU SET US UP {"do", "now", "i'll", "back", "terminator"}
-TWO WEEKS i FROM 0 UNTIL probes.len
-    HEY CHRISTMAS TREE n: i64 YOU SET US UP -1
-    HEY CHRISTMAS TREE found: bool YOU SET US UP map_get(&m, probes[i], &n)
-    TALK TO THE HAND "get ", probes[i], ": ", found, " ", n
-CHILL
+    HEY CHRISTMAS TREE probes: [5]str YOU SET US UP {"do", "now", "i'll", "back", "terminator"}
+    TWO WEEKS i FROM 0 UNTIL probes.len
+        HEY CHRISTMAS TREE n: i64 YOU SET US UP -1
+        HEY CHRISTMAS TREE found: bool YOU SET US UP map_get(&m, probes[i], &n)
+        TALK TO THE HAND "get ", probes[i], ": ", found, " ", n
+    CHILL
 
-TALK TO THE HAND "put baby=100: new ", map_put(&m, "baby", 100), ", put t-800=800: new ", map_put(&m, "t-800", 800)
-HEY CHRISTMAS TREE gone: [4]str YOU SET US UP {"the", "now", "terminator", "the"}
-TWO WEEKS i FROM 0 UNTIL gone.len
-    TALK TO THE HAND "del ", gone[i], ": ", map_del(&m, gone[i])
-CHILL
-TALK TO THE HAND "distinct: ", m.count, ", buckets: ", m.buckets.len, ", resizes: ", m.resizes
-DO IT NOW dump(&m)
-DO IT NOW map_free(&m)
-TALK TO THE HAND "after free: ", m.count, " entries, ", m.buckets.len, " buckets"
+    TALK TO THE HAND "put baby=100: new ", map_put(&m, "baby", 100), ", put t-800=800: new ", map_put(&m, "t-800", 800)
+    HEY CHRISTMAS TREE gone: [4]str YOU SET US UP {"the", "now", "terminator", "the"}
+    TWO WEEKS i FROM 0 UNTIL gone.len
+        TALK TO THE HAND "del ", gone[i], ": ", map_del(&m, gone[i])
+    CHILL
+    TALK TO THE HAND "distinct: ", m.count, ", buckets: ", m.buckets.len, ", resizes: ", m.resizes
+    DO IT NOW dump(&m)
+    DO IT NOW map_free(&m)
+    TALK TO THE HAND "after free: ", m.count, " entries, ", m.buckets.len, " buckets"
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY fnv1a(s: str) GIVE THESE PEOPLE AIR u64

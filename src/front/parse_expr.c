@@ -153,6 +153,14 @@ void p_symbol_warning(Parser *p, const Token *t, TokenKind phrase) {
     Diagnostic *d;
     const char *text = p->src->text;
     bool space_before, space_after;
+    if (p->trace && !tk_is_keyword(t->kind) && phrase != TK_NONE && t->span.file == p->src->id) {
+        /* M8: the phrase `arnoldc fmt --arnold` writes for this symbol */
+        FmtTok ft;
+        ft.lo = t->span.lo;
+        ft.role = FR_NONE;
+        ft.phrase = (uint16_t)phrase;
+        vec_push(&p->c->arena, p->trace->toks, ft);
+    }
     if (tk_is_keyword(t->kind) || phrase == TK_NONE || !diag_is_enabled(e, DIAG_W0413)) return;
     d = diag_report(e, DIAG_W0413, t->span, "C symbol `%s` used instead of its Arnold phrase `%s`",
                     p_spelling(t->kind), p_spelling(phrase));
@@ -293,6 +301,26 @@ static Expr *too_deep(Parser *p, Span at) {
 }
 
 Expr *p_too_deep(Parser *p, Span at) { return too_deep(p, at); }
+
+/* E0111 at the binary operator `op` that made the tree too tall: an
+ * unparenthesised chain `a + b + c ...` is a tree as tall as it is long
+ * (every later pass walks it), so more than MAX_EXPR_DEPTH operators in a
+ * row are too deep even with no parenthesis at all (M8 exit audit: the
+ * message said "nested" and underlined the whole multi-kilobyte chain). */
+static Expr *too_deep_chain(Parser *p, Span op, Span whole) {
+    if (!p->expr_too_deep) {
+        DiagEngine *de = &p->c->diag;
+        Diagnostic *d = diag_report(de, DIAG_E0111, op, "expression nested too deeply (more than %u levels)",
+                                    (unsigned)MAX_EXPR_DEPTH);
+        diag_primary_label(de, d, "level %u starts here", (unsigned)MAX_EXPR_DEPTH + 1);
+        diag_note(de, d, span_none(),
+                  "every operator of an unparenthesised chain such as `a + b + c` nests its left side one level "
+                  "deeper");
+        diag_help(de, d, "split the expression with intermediate variables, or group the chain: `(a + b) + (c + d)`");
+        p->expr_too_deep = true;
+    }
+    return error_expr(p, whole);
+}
 
 /* M5: the same limit reached at a `fn(` parameter list of a type. */
 void p_type_too_deep(Parser *p, Span at) {
@@ -527,6 +555,7 @@ static const char *callee_text(Parser *p, const Expr *callee) {
  * height on entry and the call's on return. */
 static Expr *call_expr(Parser *p, Expr *callee, unsigned *depth) {
     Token lp = p_advance(p), rp;
+    p_fmt_role(p, &lp, FR_CALL_PAREN);
     DiagEngine *de = &p->c->diag;
     Expr *e = ast_new_expr(&p->c->arena, EXPR_CALL, p_outer_span(callee));
     unsigned dmax = 0;
@@ -601,6 +630,7 @@ static Expr *index_or_slice(Parser *p, Expr *base, unsigned *depth) {
     Expr *lo = NULL, *hi = NULL, *e;
     unsigned dl = 0, dh = 0;
     bool slice = false;
+    p_fmt_role(p, &lb, FR_INDEX_BRACKET);
     memset(&colon, 0, sizeof colon);
     p->hdr_brackets++;
     if (p_kind(p) != TK_COLON) {
@@ -613,6 +643,7 @@ static Expr *index_or_slice(Parser *p, Expr *base, unsigned *depth) {
     if (p_kind(p) == TK_COLON) {
         slice = true;
         colon = p_advance(p);
+        p_fmt_role(p, &colon, FR_SLICE_COLON);
         if (p_kind(p) != TK_RBRACKET) {
             hi = pratt(p, OP_LOWEST_BP, "as the upper bound of the slice", TK_NONE, &dh);
             if (hi->kind == EXPR_ERROR) {
@@ -671,6 +702,7 @@ bool p_member_word(Parser *p, Ident *out) {
         Token ph;
         if (!ident_text(text, len)) return false;
         ph = p_advance(p);
+        p_fmt_role(p, &ph, FR_RESPLIT);
         out->name = compiler_intern(p->c, text, len);
         out->span = ph.word_spans[0];
         p->last_span = out->span;
@@ -1210,7 +1242,7 @@ static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
         }
         d = diag_report(de, DIAG_E0009, it.span, "unknown intrinsic `@%s`", name);
         diag_primary_label(de, d, "no such intrinsic");
-        diag_help(de, d, "the intrinsics of this milestone are `@min(T)`, `@max(T)`, `@align_of(T)`, `@offset_of(T, "
+        diag_help(de, d, "the intrinsics are `@min(T)`, `@max(T)`, `@align_of(T)`, `@offset_of(T, "
                          "field)`, `@va_arg(T)`, `@va_rest()`, `@os`, `@arch`, `@debug`, `@flag(\"NAME\")` and "
                          "`@has_flag(\"NAME\")`");
         return error_expr(p, it.span);
@@ -1245,6 +1277,7 @@ static bool at_named_elem(Parser *p) {
  * every later mismatched one, silently). */
 static Expr *brace_expr(Parser *p, TypeExpr *type, unsigned *depth) {
     Token lb = p_advance(p), rb;
+    if (type) p_fmt_role(p, &lb, FR_BRACE_ATTACHED);
     DiagEngine *de = &p->c->diag;
     Expr *e = ast_new_expr(&p->c->arena, EXPR_BRACE, lb.span), *last = NULL;
     const TypeExpr *type_name = type;
@@ -1267,9 +1300,10 @@ static Expr *brace_expr(Parser *p, TypeExpr *type, unsigned *depth) {
         }
         memset(&fname, 0, sizeof fname);
         if (named) {
-            Token nt = p_advance(p);
+            Token nt = p_advance(p), colon;
             fname = p_name_expr(p, &nt)->name;
-            p_advance(p); /* `:` */
+            colon = p_advance(p); /* `:` */
+            p_fmt_role(p, &colon, FR_TYPE_COLON);
         }
         el = pratt(p, OP_LOWEST_BP, named ? "after `:` in the composite literal" : "in the brace literal", TK_NONE, &dl);
         if (el->kind == EXPR_ERROR) {
@@ -1422,13 +1456,16 @@ static Expr *prefix_expr(Parser *p, const OpInfo *op, unsigned *depth) {
      * `-5` is a literal, not a symbol operator, so no W0413 */
     if (op->un == UN_NEG && p_kind(p) == TK_INT) {
         Token it = p_advance(p);
+        p_fmt_role(p, &ot, FR_NEG_LITERAL);
         return postfix(p, int_expr(p, &it, true, ot.span), depth);
     }
     /* M3: the same for a float literal (`-0.0` stays negative zero) */
     if (op->un == UN_NEG && p_kind(p) == TK_FLOAT) {
         Token ft = p_advance(p);
+        p_fmt_role(p, &ot, FR_NEG_LITERAL);
         return postfix(p, p_float_expr(p, &ft, true, ot.span), depth);
     }
+    p_fmt_role(p, &ot, FR_PREFIX);
     p_symbol_warning(p, &ot, unop_phrase(op->un));
     operand = pratt(p, OP_PREFIX_BP, NULL, ot.kind, depth);
     if (operand->kind == EXPR_ERROR) return operand;
@@ -1527,6 +1564,18 @@ static Expr *nud(Parser *p, unsigned min_bp, const char *ctx, TokenKind ctx_tok,
     }
     op = op_prefix(t->kind);
     if (op) return prefix_expr(p, op, depth);
+    if (t->kind == TK_GT && ctx_tok == TK_MINUS && p->last_span.file == t->span.file &&
+        p->last_span.hi == t->span.lo && p->last_span.hi == p->last_span.lo + 1) {
+        /* M8 review: C's `p->x`, lexed as `p - >x`: one E0403 that says
+         * what to write instead of "`>` cannot start an operand" */
+        Span arrow = span_make(t->span.file, p->last_span.lo, t->span.hi);
+        Diagnostic *d = diag_report(de, DIAG_E0403, arrow,
+                                    "`->` is not an ArnoldC operator: `.` reaches through one pointer");
+        diag_primary_label(de, d, "write `.` here");
+        diag_help(de, d, "with `p: *T`, `p.x` is the field `x` of the record `p` points to");
+        diag_fixit(de, d, arrow, ".");
+        return error_expr(p, arrow);
+    }
     if (op_infix(t->kind)) {
         /* E0403: an infix-only operator in operand position (`YOU'RE FIRED p`
          * is not a dereference) */
@@ -1590,12 +1639,13 @@ static Expr *pratt_loop(Parser *p, unsigned min_bp, const char *ctx, TokenKind c
         }
         if (op_left_bp(op) < min_bp) return lhs;
         ot = p_advance(p);
+        p_fmt_role(p, &ot, FR_BINARY);
         p_symbol_warning(p, &ot, binop_phrase(op->bin));
         rhs = pratt(p, op_right_bp(op), NULL, ot.kind, &dr);
         if (rhs->kind == EXPR_ERROR) return rhs;
         lhs = binary_expr(p, op, ot.span, lhs, rhs);
         *depth = 1 + max2(*depth, dr);
-        if (*depth > MAX_EXPR_DEPTH) return too_deep(p, lhs->span);
+        if (*depth > MAX_EXPR_DEPTH) return dr < *depth - 1 ? too_deep_chain(p, ot.span, lhs->span) : too_deep(p, lhs->span);
     }
 }
 
@@ -1706,6 +1756,7 @@ Expr *parse_lvalue_expr(Parser *p, TokenKind after, Span after_span) {
      * E0111, never a deep recursion) */
     while (is_deref_tok(p_kind(p))) {
         Token dt = p_advance(p);
+        p_fmt_role(p, &dt, FR_PREFIX);
         if (vec_len(derefs) >= MAX_EXPR_DEPTH) return too_deep(p, dt.span);
         p_symbol_warning(p, &dt, TK_OPEN_YOUR_MIND);
         vec_push(&p->c->arena, derefs, dt.span);

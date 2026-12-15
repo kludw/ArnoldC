@@ -1,0 +1,3 @@
+# fmt goldens hold exact bytes (CRLF, a BOM, tabs, CRs inside strings):
+# never let git convert line endings here.
+* -text

@@ -1,0 +1,7 @@
+// M8: under --std=t1 the cast that would carry an alias type is itself
+// ArnoldC 2 syntax: one E0109 at the cast phrase, nothing about the type.
+// FLAGS: --std=t1 --error-limit=0
+IT'S SHOWTIME
+TALK TO THE HAND I'M A COP YOU IDIOT(PHASED PLASMA RIFLE IN THE 2 WATT RANGE THE ICE AGE, 3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @5:18

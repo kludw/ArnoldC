@@ -1,0 +1,6 @@
+// E0102: `as` in lower case after an import path is not the `AS` of a
+// module qualifier (with a fix-it to capitalise it).
+COME WITH ME IF YOU WANT TO LIVE "std/io" as io
+IT'S SHOWTIME
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0102 @3:43 "or `AS` after the module path"

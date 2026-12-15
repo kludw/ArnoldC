@@ -74,6 +74,16 @@ struct Compiler;
  * diagnostics for whatever failed (check diag_has_errors before sema). */
 AstProgram *loader_load_program(struct Compiler *c, const char *root_path);
 
+/* M8: the same for a root that is already in the source map (fmt reads
+ * standard input; the fuzz harnesses and unit tests add in-memory text
+ * with source_add). `root` is the root's parsed module, or NULL to parse
+ * src here with parse_module. src->path names the root exactly like
+ * root_path above (relative imports are resolved against its directory;
+ * a path such as "<stdin>" resolves them against the current directory).
+ * Never NULL. Reads the file system only for imports (and $ARNOLDC_STD /
+ * $ARNOLDC_PATH). */
+AstProgram *loader_load_program_src(struct Compiler *c, const SourceFile *src, AstModule *root);
+
 /* The natural mangling path of a module (mangle.h "M6"): for the root, its
  * file stem ("prog" for an empty, "." or ".." stem); otherwise the
  * normalised import spelling without ".arnoldc", a leading "/" or "./".

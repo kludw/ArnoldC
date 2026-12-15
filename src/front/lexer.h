@@ -257,8 +257,15 @@ typedef struct Token {
                             `_`; finite, >= 0) */
         StrId s;         /* TK_IDENT: name; TK_STRING: decoded bytes
                             (intern_len = length, may contain NUL);
-                            TK_INTRINSIC: name without '@';
-                            TK_SHUT_UP: comment text */
+                            TK_INTRINSIC: name without '@' */
+        struct {
+            uint32_t lo, hi; /* TK_SHUT_UP: the comment text's byte range in
+                                the token's file (lex_comment_text_of): not
+                                interned while lexing, since a legacy atom
+                                list re-lexes the rest of a line after every
+                                re-split SHUT UP (review fix: interning made
+                                that quadratic in time and memory) */
+        } text;
     } v;
 } Token;
 
@@ -309,6 +316,13 @@ typedef struct Lexer {
     int consumed_nesting;  /* `nesting` right after the last token lexer_next
                               returned from a scan: lexer_rescan_from restores
                               it, undoing brackets of discarded lookahead */
+    /* SHUT UP comment text cache for the current line (lex_comment_text) */
+    bool cm_valid;
+    uint32_t cm_from, cm_end, cm_trim;
+    bool u8_known;
+    uint32_t u8_from, u8_bad; /* first invalid UTF-8 byte at or after u8_from
+                                 in the comment (UINT32_MAX: none) */
+    uint32_t u8_reported;     /* last W0004 offset + 1 (0: none) */
 } Lexer;
 
 void lexer_init(Lexer *lx, struct Compiler *c, const SourceFile *src);
@@ -347,6 +361,11 @@ bool lexer_break_line_before_peek(Lexer *lx);
  * Returns an arena array of *count tokens. Non-keyword tokens are returned
  * unchanged (count 1). */
 Token *lex_resplit(struct Compiler *c, const Token *tok, size_t *count);
+
+/* The comment text of a TK_SHUT_UP token (leading and trailing blanks
+ * removed, no '\n'; may contain NUL: intern_len), interned on demand from
+ * the token's file in c->sources. */
+StrId lex_comment_text_of(struct Compiler *c, const Token *tok);
 
 /* --emit=tokens: lex the whole file and append one line per token:
  *     <line>:<col>-<line>:<col> <KIND>[ <payload>]

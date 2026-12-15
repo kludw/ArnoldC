@@ -106,6 +106,7 @@
 typedef struct Dumper {
     const SourceFile *src;
     StrBuf *out;
+    bool no_spans; /* M8: AST_DUMP_NO_SPANS */
 } Dumper;
 
 /* Indentation stops growing past this depth, so the dump of a long
@@ -126,6 +127,7 @@ static const Stmt *else_if_arm(const Stmt *s) {
 }
 
 static void pos(Dumper *d, Span s) {
+    if (d->no_spans) return; /* M8: --no-spans */
     if (span_is_none(s) || !d->src || s.file != d->src->id) {
         strbuf_puts(d->out, " @?");
         return;
@@ -894,7 +896,8 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         strbuf_puts(d->out, "(static-assert");
         pos(d, decl->span);
         strbuf_push(d->out, ' ');
-        if (decl->assert_.cond_text) quoted(d, decl->assert_.cond_text, intern_len(decl->assert_.cond_text));
+        if (decl->assert_.cond_text)
+            quoted(d, decl->assert_.cond_text, intern_len(decl->assert_.cond_text));
         strbuf_push(d->out, ' ');
         dump_expr(d, decl->assert_.cond);
         if (decl->assert_.msg) {
@@ -1016,12 +1019,17 @@ static void ctif_range(const Decl *ct, uint32_t *lo, uint32_t *hi) {
     }
 }
 
-void ast_dump(const AstModule *m, StrBuf *out) {
+void ast_dump(const AstModule *m, StrBuf *out) { ast_dump_ex(m, out, 0); }
+
+void ast_dump_ex(const AstModule *m, StrBuf *out, unsigned flags) {
     Dumper d;
     d.src = m->src;
     d.out = out;
+    d.no_spans = (flags & AST_DUMP_NO_SPANS) != 0;
     strbuf_puts(out, "(module ");
-    if (m->src && m->src->path) {
+    if (d.no_spans) {
+        strbuf_puts(out, "\"\""); /* M8: no file name either */
+    } else if (m->src && m->src->path) {
         const char *base = path_basename(m->src->path);
         quoted(&d, base, strlen(base));
     } else {

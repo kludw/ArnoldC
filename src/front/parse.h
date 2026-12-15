@@ -119,6 +119,11 @@
 
 struct Compiler;
 
+/* The parser's bound on expression nesting (parse_internal.h
+ * MAX_EXPR_DEPTH, E0111): exported for fmt --migrate, which never builds a
+ * one-line chain this deep. */
+#define PARSE_MAX_EXPR_DEPTH 1000
+
 /* Parse one file. Never returns NULL: on errors the module contains what
  * could be parsed (STMT_ERROR / EXPR_ERROR placeholders where a construct
  * failed), and diagnostics are in c->diag (check diag_has_errors). Reads

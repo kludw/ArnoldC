@@ -8,33 +8,41 @@ Although the one-liners of Arnold Schwarzenegger are fairly well known the true 
 
 ## HelloWorld.arnoldc
 
-	IT'S SHOWTIME
-	TALK TO THE HAND "hello world"
-	YOU HAVE BEEN TERMINATED
+```arnoldc
+IT'S SHOWTIME
+TALK TO THE HAND "hello world"
+YOU HAVE BEEN TERMINATED
+```
 
 ## Quick Start
 
 ArnoldC is now compiled by `arnoldc`, a dependency-free C11 compiler that turns your one-liners into C and hands them to the system `cc`. All it needs is a C compiler (clang or gcc) and `make`. No JVM. No excuses.
 
-	make
-	printf "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nYOU HAVE BEEN TERMINATED\n" > hello.arnoldc
-	./arnoldc hello.arnoldc
-	./hello
+```sh
+make
+printf "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nYOU HAVE BEEN TERMINATED\n" > hello.arnoldc
+./arnoldc hello.arnoldc
+./hello
+```
 
 Or compile and run in one go (the jar's `-run` still works too):
 
-	./arnoldc run hello.arnoldc
-	./arnoldc -run hello.arnoldc
+```sh
+./arnoldc run hello.arnoldc
+./arnoldc -run hello.arnoldc
+```
 
 To create some "audible" output you can try the -declaim option. It speaks through `say` on macOS (`hello.aiff`) or `espeak-ng` on Linux (`hello.wav`), and writes the speech as `hello.txt` when neither is around:
 
-	./arnoldc -declaim hello.arnoldc
+```sh
+./arnoldc -declaim hello.arnoldc
+```
 
 `make install` puts `arnoldc` in `/usr/local/bin`; `./arnoldc --help` lists the options. Every program that ran on the old `ArnoldC.jar` compiles unchanged; the handful of places where the JVM did something accidental (16-bit literals, read-int losing input, ...) are listed in [docs/MIGRATION.md](docs/MIGRATION.md), and `--std=t1` brings back the old behaviour where that is possible.
 
 ## ArnoldC 2 is in progress
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`); M7 ("STANDARD ISSUE") adds defer, assertions, panic, statics, for-in loops, goto and a standard library written in ArnoldC itself (try `examples/defer_showcase.arnoldc`, and `examples/wc.arnoldc`, `cat.arnoldc` and `grep_lite.arnoldc`, which match your system's tools byte for byte: `make test-clones`). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`); M7 ("STANDARD ISSUE") adds defer, assertions, panic, statics, for-in loops, goto and a standard library written in ArnoldC itself (try `examples/defer_showcase.arnoldc`, and `examples/wc.arnoldc`, `cat.arnoldc` and `grep_lite.arnoldc`, which match your system's tools byte for byte: `make test-clones`); M8 ("WHAT THE FUCK DID I DO WRONG") adds the tools that make it pleasant to use and hard to crash: a formatter that also migrates 1.x code, `arnoldc explain` for every diagnostic, an editor grammar, the language reference and fuzzing (see [Tooling](#tooling) below). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
 
 ## Brief overview of the keywords
 
@@ -194,22 +202,25 @@ Goto `SEE YOU AT THE PARTY retry` jumps to `LET'S PARTY retry` in the same or an
 
 `std/io`, `str`, `mem`, `math`, `os`, `fs`, `vec`, `map` and `arena` are written in ArnoldC and ship inside the compiler ([docs/STD.md](docs/STD.md) has every function). Heap results belong to you: give them back with `YOU'VE JUST BEEN ERASED` (or `str.free_str`), ideally in a defer on the next line.
 
-	COME WITH ME IF YOU WANT TO LIVE "std/io"
-	COME WITH ME IF YOU WANT TO LIVE "std/str"
-	COME WITH ME IF YOU WANT TO LIVE "std/fs"
+```arnoldc
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
 
-	IT'S SHOWTIME
-	HEY CHRISTMAS TREE lines: []str
-	BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.lines("hitlist.txt", &lines)
-	    WHAT THE FUCK DID I DO WRONG "no hit list, no mission"
-	YOU HAVE NO RESPECT FOR LOGIC
-	REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.free_lines(lines)
-	TWO WEEKS line IN lines
-	    BECAUSE I'M GOING TO SAY PLEASE str.contains(line, "Connor")
-	        DO IT NOW io.writeln(line)
-	    YOU HAVE NO RESPECT FOR LOGIC
-	CHILL
-	YOU HAVE BEEN TERMINATED
+IT'S SHOWTIME
+HEY CHRISTMAS TREE lines: []str
+BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.lines("hitlist.txt", &lines)
+    WHAT THE FUCK DID I DO WRONG "no hit list, no mission"
+YOU HAVE NO RESPECT FOR LOGIC
+REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.free_lines(lines)
+TWO WEEKS line IN lines
+    BECAUSE I'M GOING TO SAY PLEASE str.contains(line, "Connor")
+        DO IT NOW io.writeln(line)
+    YOU HAVE NO RESPECT FOR LOGIC
+CHILL
+YOU HAVE BEEN TERMINATED
+// NO-RUN: it reads your hitlist.txt, so make test-docs only compiles it
+```
 
 `std/os.run` starts programs without a shell, `std/map` keeps its own copies of the keys, `std/vec` grows by doubling, `std/arena` frees everything at once, and every programming error (an index past the end, an element size of 0) panics in every build mode. Every module has its own tests, written in ArnoldC, under `tests/std/`.
 
@@ -217,15 +228,72 @@ Goto `SEE YOU AT THE PARTY retry` jumps to `LET'S PARTY retry` in the same or an
 
 Calling C needs only an extern line, or one of the bindings that ship inside the compiler: `std/libc/stdio`, `stdlib`, `string`, `math`, `errno` and (M7) `posix` (`make test-headers` proves every prototype against your system's headers).
 
-	COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
-	IT'S SHOWTIME
-	DO IT NOW stdio.printf("%s has %d targets\n", "T-800", 3)
-	YOU HAVE BEEN TERMINATED
+```arnoldc
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+IT'S SHOWTIME
+DO IT NOW stdio.printf("%s has %d targets\n", "T-800", 3)
+YOU HAVE BEEN TERMINATED
+```
 
 Calling ArnoldC from C: export the functions, build an object and a header, and link with the runtime archive (`make install` installs it as `/usr/local/lib/libarnold_rt.a`; `arnoldc --print-runtime` prints where the compiler keeps its own copy). Only exported functions are visible outside the object, so any number of ArnoldC objects fit into one program:
 
-	./arnoldc -c examples/ffi/score.arnoldc -o score.o --emit-header=score.h
-	cc -I. examples/ffi/score_host.c score.o "$(./arnoldc --print-runtime)" -lm -o score
-	./score
+```sh
+./arnoldc -c examples/ffi/score.arnoldc -o score.o --emit-header=score.h
+cc -I. examples/ffi/score_host.c score.o "$(./arnoldc --print-runtime)" -lm -o score
+./score
+```
 
 The header is plain C11 that is also valid C23 and C++11 or later (the prototypes sit inside `extern "C"`), so a C++ host includes it unchanged. `--emit-header=FILE` alone writes just the header, also for a library without `IT'S SHOWTIME`. A flag that does not fit the command (`-l` with `-c`, `-o` with `check`, `--print-runtime` with `run`, ...) is an error rather than silently ignored, and so are two outputs of one run that name the same file (also `out.o` and `OUT.O` on macOS's case-insensitive disks); [docs/MIGRATION.md](docs/MIGRATION.md) has the full flag table. With `-g` a debugger stops on `.arnoldc` lines (on macOS arnoldc writes `OUT.dSYM` next to the executable for it).
+
+## Tooling
+
+### `arnoldc fmt`: GET TO THE CHOPPER, in the right place
+
+```sh
+./arnoldc fmt prog.arnoldc                # rewrite in place (atomically)
+./arnoldc fmt --check src/*.arnoldc       # name the files that would change, exit 1 if any
+./arnoldc fmt --stdout prog.arnoldc       # print instead of rewriting; - or no file: stdin to stdout
+./arnoldc fmt --migrate old.arnoldc       # 1.x forms -> modern ArnoldC 2, same behaviour
+./arnoldc fmt --arnold prog.arnoldc       # every C symbol -> its Arnold phrase
+```
+
+`fmt` prints the token stream back with one canonical layout: four spaces per block, one space between tokens (none inside brackets, before commas or around `.`), one blank line at most, LF line endings, one final newline. Every comment stays exactly where it was. It never joins or splits statements and never changes identifiers, literal spellings, phrase-versus-symbol or alias-versus-type choices; it only puts back the comma of `HASTA LA VISTA, BABY` that you forgot (W0002). It is idempotent, its output parses to the same AST, and a file with syntax errors is never touched.
+
+`--migrate` turns the 1.x shapes into ArnoldC 2 while preserving behaviour exactly, 32-bit wrapping, int truthiness and top-to-bottom chains included: a chain becomes one line with exactly the parentheses its meaning needs (`GET TO THE CHOPPER x HERE IS MY INVITATION (a GET UP b) YOU'RE FIRED c`), legacy calls become `DO IT NOW f(a, b)`, legacy methods get typed headers (and an explicit `I'LL BE BACK 1` where the JVM's implicit one used to lurk), and two-line declarations become one. Every one of the 81 runnable ported 1.x tests prints the same bytes after `fmt --migrate`, without a single warning, and the 8 that never compiled are refused with their error codes, untouched. `--arnold` is for purists: `x + 1` becomes `x GET UP 1`, `*p` becomes `OPEN YOUR MIND p` (the parser decides which `*` is which), and afterwards `-Wsymbols` has nothing left to say, except about a symbol inside a `TRUST ME` condition (a failing assertion quotes its condition, and fmt never changes what your program prints) or a symbol whose phrase would run into the identifier next to it (`KNOCK && x` stays: `KNOCK KNOCK KNOCK x` would lex as something else).
+
+### `arnoldc explain`: WHAT THE FUCK DID I DO WRONG?
+
+```sh
+./arnoldc explain E0302        # what is wrong, why ArnoldC says so, an example and its fix
+./arnoldc explain --list       # every code, its severity, its -W flag and its short text
+```
+
+Every error and warning has a page in [docs/diagnostics/](docs/diagnostics/), embedded in the compiler, and every example on those pages is a test: the example really triggers the code and the fix really compiles without it. [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) explains the format, `--plain`, `--diag-format=json`, the `-W` flags, and lists all the codes; `make check-codes` makes sure each of them has a test.
+
+### Editor support
+
+`editors/vscode/` is a minimal VS Code extension generated from the same `keywords.def` the compiler is built from: phrases are matched longest first with apostrophe-aware word boundaries, so `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE` is one keyword and `GETUP` is no keyword at all. Install it by linking it into your extensions folder:
+
+```sh
+ln -s "$PWD/editors/vscode" ~/.vscode/extensions/arnoldc.arnoldc-2.0.0
+```
+
+The grammar (`editors/vscode/syntaxes/arnoldc.tmLanguage.json`) is a plain TextMate grammar, so any editor that reads those can use it. `make docs` regenerates it with `docs/KEYWORDS.md` and the other generated docs, `make check-docs` fails when one is stale, and `make test-editors` checks that every phrase gets the right colour.
+
+### Fuzzing
+
+The lexer, the parser, the checker and the formatter are fuzzed, in process, with a fresh compiler per input: `make fuzz FUZZ_TARGET=fuzz_parse FUZZ_TIME=900` uses libFuzzer where the C compiler has it and a portable mutational fuzzer (seeded from every program in the repository, armed with every phrase and operator, and fond of 10,000-deep nesting) everywhere else, always under ASan and UBSan. A nightly CI job runs every target; every crash it ever found is replayed by `make test`. Nesting too deep is error E0111, never a stack overflow.
+
+### Documentation
+
+| Document | What is in it |
+|---|---|
+| [docs/LANGUAGE.md](docs/LANGUAGE.md) | the language reference: lexical structure, the complete grammar, types and conversions, every statement, the run-time guarantees |
+| [docs/KEYWORDS.md](docs/KEYWORDS.md) | every phrase, its role, its C symbol and how faithful the quote is (generated) |
+| [docs/STD.md](docs/STD.md) | the standard library |
+| [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | every error and warning (generated; `arnoldc explain` prints the details) |
+| [docs/DEBUGGING.md](docs/DEBUGGING.md) | `-g`, `#line`, gdb and lldb, sanitizers, panics and internal compiler errors |
+| [docs/MIGRATION.md](docs/MIGRATION.md) | coming from the 1.x jar, and the decisions of every milestone |
+| [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md) | the plan behind ArnoldC 2 |
+
+Every complete program in these documents is compiled and run by `make test` (`make test-docs`), so the docs cannot drift away from the compiler. YOU HAVE BEEN TERMINATED.

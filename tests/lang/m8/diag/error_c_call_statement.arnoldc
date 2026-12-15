@@ -1,0 +1,9 @@
+// M8 review fix: a C-style call statement `f(1)` is E0101 with the help
+// (and fix-it) to write `DO IT NOW f(1)`; the message itself is unchanged.
+LISTEN TO ME VERY CAREFULLY f(a: i32)
+    TALK TO THE HAND a
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0101 @7:1 "expected a statement, found identifier `f`"

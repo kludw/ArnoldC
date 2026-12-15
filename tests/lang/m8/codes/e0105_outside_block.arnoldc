@@ -1,0 +1,10 @@
+// E0105: statements live between IT'S SHOWTIME and YOU HAVE BEEN
+// TERMINATED, or in a method; at the top level they are rejected (and
+// parsing continues with the rest of the file).
+TALK TO THE HAND "too early"
+IT'S SHOWTIME
+TALK TO THE HAND "fine"
+YOU HAVE BEEN TERMINATED
+GET TO THE CHOPPER x
+// EXPECT-ERROR E0105 @4:1 "`TALK TO THE HAND` outside of `IT'S SHOWTIME` or a method"
+// EXPECT-ERROR E0105 @8:1 "`GET TO THE CHOPPER` outside"

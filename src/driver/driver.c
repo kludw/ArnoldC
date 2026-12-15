@@ -32,6 +32,8 @@
 #include "sema/comptime.h"
 #include "sema/sema.h"
 #include "tools/declaim.h"
+#include "tools/explain.h"
+#include "tools/fmt.h"
 #include "util/path.h"
 #include "util/vec.h"
 
@@ -597,6 +599,23 @@ static int run_program(Compiler *c, const char *exe) {
     return proc_status(&r);
 }
 
+/* M8 test hook (docs/DEBUGGING.md "Test hooks"; tests/cli/e0699_ice.sh):
+ * with ARNOLDC_INTERNAL_TEST=ice in the environment the compiler reports an
+ * internal compiler error right after lowering, exactly as a broken sema
+ * guarantee would (E0699, exit status 1, no C and no executable), so the ICE
+ * path can be tested without a compiler bug. Compiled into every build; it
+ * costs one getenv per compilation. Any other value is ignored. */
+static void internal_test_hook(Compiler *c) {
+    const char *h = getenv("ARNOLDC_INTERNAL_TEST");
+    Diagnostic *d;
+    if (!h || strcmp(h, "ice") != 0) return;
+    d = diag_report(&c->diag, DIAG_E0699, span_none(),
+                    "I'M A CYBORG, NOT PERFECT: internal compiler error: lowering: injected by the test hook "
+                    "ARNOLDC_INTERNAL_TEST=ice");
+    diag_note(&c->diag, d, span_none(), "unset ARNOLDC_INTERNAL_TEST to compile normally");
+    diag_help(&c->diag, d, "this is a bug in arnoldc, not in your program; please report it with the source file");
+}
+
 static int compile_file(Compiler *c, bool *keep_temp) {
     const Options *o = &c->opts;
     const char *input = o->input_path;
@@ -648,7 +667,7 @@ static int compile_file(Compiler *c, bool *keep_temp) {
             return 1;
         }
         if (o->emit == EMIT_TOKENS) lex_dump_tokens(c, src, &sb);
-        else ast_dump(parse_module(c, src), &sb);
+        else ast_dump_ex(parse_module(c, src), &sb, o->ast_no_spans ? AST_DUMP_NO_SPANS : 0u);
         if (!write_dump(c, dump_out, &sb)) return 1;
         return diag_has_errors(&c->diag) ? 1 : 0;
     }
@@ -669,6 +688,7 @@ static int compile_file(Compiler *c, bool *keep_temp) {
     }
     if (!sema_check_program(c, prog) || diag_has_errors(&c->diag)) return 1;
     p = lower_program_ast(c, prog);
+    internal_test_hook(c);
     if (o->emit == EMIT_LIR) {
         lir_dump(p, &sb);
         if (!write_dump(c, dump_out, &sb)) return 1;
@@ -715,14 +735,6 @@ static int print_runtime(Compiler *c, bool *keep_temp) {
     return fflush(stdout) == 0 ? 0 : 1;
 }
 
-/* E0199 for a subcommand of a later milestone, naming that milestone (like
- * the parser's p_unsupported). */
-static int not_in_this_milestone(Compiler *c, const char *what, const char *milestone) {
-    diag_report(&c->diag, DIAG_E0199, span_none(), "`%s` is not supported yet in this milestone (planned for %s)", what,
-                milestone);
-    return 1;
-}
-
 int driver_run(Compiler *c) {
     bool keep_temp = false;
     int status, sig;
@@ -742,8 +754,8 @@ int driver_run(Compiler *c) {
     case CMD_RUN:
     case CMD_CHECK: status = compile_file(c, &keep_temp); break;
     case CMD_PRINT_RUNTIME: status = print_runtime(c, &keep_temp); break;
-    case CMD_FMT: status = not_in_this_milestone(c, "fmt", "M8"); break;
-    case CMD_EXPLAIN: status = not_in_this_milestone(c, "explain", "M8"); break;
+    case CMD_FMT: status = fmt_main(c); break;         /* M8: src/tools/fmt.h */
+    case CMD_EXPLAIN: status = explain_main(c); break; /* M8: src/tools/explain.h */
     case CMD_DECLAIM: status = declaim_command(c); break;
     case CMD_LIST_KEYWORDS:
     case CMD_HELP:

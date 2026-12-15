@@ -1,0 +1,31 @@
+// NOT-A-TEST: fmt input (golden: migrate_kept.migrate.expected) - the legacy
+// forms --migrate keeps, and why
+IT'S SHOWTIME
+// an f64 accumulator: the chain stays (one line would compute differently),
+// but its mixed step operand gets the parentheses W0407 asks for
+HEY CHRISTMAS TREE f: f64 YOU SET US UP 1.5
+GET TO THE CHOPPER f
+HERE IS MY INVITATION f
+GET UP 2.0 YOU'RE FIRED 2.0
+ENOUGH TALK
+// a constant prefix that wraps around: the chain stays
+HEY CHRISTMAS TREE w
+YOU SET US UP 0
+GET TO THE CHOPPER w
+HERE IS MY INVITATION 2147483647
+GET UP 1
+HE HAD TO SPLIT 2
+ENOUGH TALK
+// a variable named like the method: `twice(...)` would not call the method
+HEY CHRISTMAS TREE twice YOU SET US UP 3
+DO IT NOW twice twice
+TALK TO THE HAND f, " ", w
+YOU HAVE BEEN TERMINATED
+
+// code after a return: a modern header would warn (W0507), so it stays
+LISTEN TO ME VERY CAREFULLY twice
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n
+TALK TO THE HAND n
+I'LL BE BACK
+TALK TO THE HAND "never"
+HASTA LA VISTA, BABY

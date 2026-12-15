@@ -1,0 +1,16 @@
+// W0002: a phrase written without its punctuation is accepted with a
+// warning (1.x programs often dropped the comma of HASTA LA VISTA, BABY);
+// the fix-it inserts it. Also a second missing-punctuation phrase.
+LISTEN TO ME VERY CAREFULLY hello
+TALK TO THE HAND "hello"
+HASTA LA VISTA BABY
+
+IT'S SHOWTIME
+DO IT NOW hello
+DILLON YOU SON OF A BITCH "to stderr"
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0002 @6:10 "is missing its `,`"
+// EXPECT-WARNING W0002 @10:1 "is missing its `!`"
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: hello
+// EXPECT-STDERR-CONTAINS: to stderr

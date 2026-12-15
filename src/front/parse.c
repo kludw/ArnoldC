@@ -74,9 +74,12 @@
 const Token *p_peek(Parser *p) { return lexer_peek(&p->lx, 0); }
 const Token *p_peek_at(Parser *p, unsigned k) { return lexer_peek(&p->lx, k); }
 TokenKind p_kind(Parser *p) { return lexer_peek(&p->lx, 0)->kind; }
+static void fmt_note_line(Parser *p, const Token *t);
+
 Token p_advance(Parser *p) {
     Token t = lexer_next(&p->lx);
     if (t.kind != TK_NEWLINE && t.kind != TK_EOF) p->last_span = t.span;
+    if (p->trace) fmt_note_line(p, &t);
     /* an error token (an unterminated string) that ran across line breaks
      * to the end of the file swallowed whatever closers followed it */
     if (already_reported_tok(&t) && t.span.file == p->src->id && t.span.hi >= p->src->len && t.span.hi > t.span.lo &&
@@ -182,13 +185,13 @@ static bool already_reported(TokenKind k) { return k == TK_ERROR; }
 Stmt *p_error_stmt(Parser *p, Span span) { return ast_new_stmt(&p->c->arena, STMT_ERROR, span); }
 Expr *p_error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
 
-#define MILESTONE_NOTE                                                                                      \
-    "this milestone (M7) accepts ArnoldC 1.x plus expressions over typed integers, booleans and floats, typed " \
-    "functions, globals and constants, the loop, jump, switch and exit statements, pointers, arrays, slices, " \
-    "strings and the heap, records, unions, enums, typedefs and function types, modules, C interop (externs, " \
-    "c_* types, variadics, @export, @link) and compile-time ifs, and defer, assertions, panics, static locals, " \
-    "for-in loops, goto and the standard library (the alias types and the `PHASED PLASMA RIFLE` array syntax " \
-    "are accepted since M4); @inline and @noreturn arrive in M9"
+#define MILESTONE_NOTE                                                                                     \
+    "this milestone (M8, " ARNOLDC_VERSION ") accepts ArnoldC 1.x plus expressions over typed integers, "   \
+    "booleans and floats, typed functions, globals and constants, the loop, jump, switch and exit "         \
+    "statements, pointers, arrays, slices, strings and the heap, records, unions, enums, typedefs and "     \
+    "function types, modules, C interop (externs, c_* types, variadics, @export, @link), compile-time ifs, " \
+    "defer, assertions, panics, static locals, for-in loops, goto and the standard library, with the alias " \
+    "types and the `PHASED PLASMA RIFLE` array syntax; @inline and @noreturn arrive in M9"
 
 void p_unsupported(Parser *p, Span span, const char *what, const char *milestone) {
     Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, span, "%s are not supported yet in this milestone", what);
@@ -386,6 +389,44 @@ static bool frame_takes_mid(const BlockFrame *f, TokenKind k) {
     return (f->mid == TK_BULLSHIT && is_else_token(k)) || (f->mid == TK_MY_DADDY_IS && is_arm_token(k));
 }
 
+/* ---- M8: the fmt trace (fmt_trace.h) ---------------------------------------------- */
+
+void p_fmt_role(Parser *p, const Token *t, FmtRole role) {
+    FmtTok ft;
+    if (!p->trace || t->span.file != p->src->id) return;
+    ft.lo = t->span.lo;
+    ft.role = (uint8_t)role;
+    ft.phrase = TK_NONE;
+    vec_push(&p->c->arena, p->trace->toks, ft);
+}
+
+/* The fmt depth weight of a frame: a switch counts twice (its arms are one
+ * level in, the arms' statements two). */
+static unsigned fmt_frame_weight(const BlockFrame *f) {
+    return f->opener == TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO ? 2u : 1u;
+}
+
+/* A token starting a physical line was consumed: its logical line's block
+ * depth (fmt_trace.h (3)) is the weight of the open frames plus fmt_bias,
+ * less the innermost frame's weight for its own closer and one level for
+ * its middle phrase (BULLSHIT, a switch arm). */
+static void fmt_note_line(Parser *p, const Token *t) {
+    size_t n = vec_len(p->blocks), i;
+    unsigned d = p->fmt_bias;
+    FmtLine ln;
+    if (!(t->flags & TF_LINE_START) || t->kind == TK_NEWLINE || t->kind == TK_EOF || t->span.file != p->src->id)
+        return;
+    for (i = 0; i < n; i++) d += fmt_frame_weight(&p->blocks[i]);
+    if (n > 0) {
+        const BlockFrame *f = &p->blocks[n - 1];
+        if (t->kind == f->closer) d -= fmt_frame_weight(f);
+        else if (frame_takes_mid(f, t->kind)) d -= 1;
+    }
+    ln.lo = t->span.lo;
+    ln.depth = (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d);
+    vec_push(&p->c->arena, p->trace->lines, ln);
+}
+
 /* Does a frame below the innermost one accept `k` (as its closer, as its
  * BULLSHIT / else-if / switch arm, or - for function frames - as any
  * function closer)? */
@@ -431,9 +472,20 @@ static bool line_starts_with_phrase(const char *s, const char *e, const char *ph
  * keeps a file of n stray closers linear under --error-limit=0. */
 static bool own_closer_follows(Parser *p, BlockFrame *f, const Token *t) {
     const char *text = p->src->text, *end = text + p->src->len, *line;
-    size_t n = vec_len(p->blocks), i;
+    size_t n = vec_len(p->blocks), i, nouter = 0;
     unsigned depth = 0;
+    /* The DISTINCT closers of the enclosing frames, collected once: a
+     * handful of phrases, however deep the nesting (M8 fuzz finding: the
+     * scan tested every enclosing frame's closer on every line, so 1000
+     * nested blocks with stray closers took O(frames x lines x depth),
+     * 25 s under ASan for a 2.8 MB input). */
+    TokenKind outer[16];
     if (f->scan_until != 0 && t->span.hi < f->scan_until) return f->scan_answer;
+    for (i = 0; i + 1 < n; i++) {
+        size_t j = 0;
+        while (j < nouter && outer[j] != p->blocks[i].closer) j++;
+        if (j == nouter && nouter < sizeof outer / sizeof outer[0]) outer[nouter++] = p->blocks[i].closer;
+    }
     line = text + t->span.hi;
     while (line < end && *line != '\n') line++;
     while (line < end) {
@@ -442,6 +494,7 @@ static bool own_closer_follows(Parser *p, BlockFrame *f, const Token *t) {
         line++; /* past the '\n' */
         le = line;
         while (le < end && *le != '\n') le++;
+        while (line < le && (*line == ' ' || *line == '\t')) line++; /* blanks once, not per phrase */
         bool opens = false;
         for (i = 0; i < N_BODY_OPENERS && !opens; i++)
             if (closer_for(body_openers[i]) == f->closer && line_starts_with_phrase(line, le, p_phrase(body_openers[i])))
@@ -455,8 +508,8 @@ static bool own_closer_follows(Parser *p, BlockFrame *f, const Token *t) {
                    line_starts_with_phrase(line, le, p_phrase(TK_LISTEN_TO_ME_VERY_CAREFULLY))) {
             decided = 0;
         } else {
-            for (i = 0; i + 1 < n && decided < 0; i++)
-                if (line_starts_with_phrase(line, le, p_phrase(p->blocks[i].closer))) decided = 0;
+            for (i = 0; i < nouter && decided < 0; i++)
+                if (line_starts_with_phrase(line, le, p_phrase(outer[i]))) decided = 0;
         }
         if (decided >= 0) {
             f->scan_until = (uint32_t)(line - text);
@@ -751,6 +804,62 @@ static Token *take_line(Parser *p) {
     return toks;
 }
 
+/* Does the rest of the current line, from the next token on, hold a token
+ * the lexer already reported? Each line is scanned (consumed and pushed
+ * back) at most once: the answer for any later position on it comes from
+ * Parser.typo_*, so typo recovery stays linear however often it is tried
+ * on one long line. */
+static bool rest_of_line_has_lex_error(Parser *p) {
+    const Token *t = p_peek(p);
+    uint32_t file = t->span.file, lo = t->span.lo;
+    Span saved = p->last_span;
+    Token *toks = NULL;
+    size_t i, n;
+    if (p_kind_at_eol(t->kind)) return false;
+    if (p->typo_scan_file == file && lo >= p->typo_scan_lo && lo < p->typo_scan_hi)
+        return p->typo_has_err && p->typo_err_lo >= lo;
+    if (p->typo_scan_file == file && lo < p->typo_scan_lo && p->typo_scan_lo > 0) {
+        /* an earlier position of the line already scanned (tokens pushed
+         * back are met again): scan only the part before it */
+        while (!p_at_eol(p) && p_peek(p)->span.lo < p->typo_scan_lo) {
+            Token tk = p_advance(p);
+            vec_push(&p->c->arena, toks, tk);
+        }
+        if (p_at_eol(p) || p_peek(p)->span.lo != p->typo_scan_lo) {
+            /* not the same line after all: start over below */
+            lexer_push_front(&p->lx, toks, vec_len(toks));
+            toks = NULL;
+        } else {
+            n = vec_len(toks);
+            if (!p->typo_has_err) /* else the last error is still the cached one */
+                for (i = 0; i < n; i++)
+                    if (already_reported(toks[i].kind)) {
+                        p->typo_has_err = true;
+                        p->typo_err_lo = toks[i].span.lo;
+                    }
+            lexer_push_front(&p->lx, toks, n);
+            p->typo_scan_lo = lo;
+            p->last_span = saved;
+            return p->typo_has_err && p->typo_err_lo >= lo;
+        }
+    }
+    toks = take_line(p);
+    n = vec_len(toks);
+    p->typo_scan_file = file;
+    p->typo_scan_lo = lo;
+    p->typo_scan_hi = n ? toks[n - 1].span.hi : lo;
+    if (p->typo_scan_hi <= lo) p->typo_scan_hi = lo + 1;
+    p->typo_has_err = false;
+    for (i = 0; i < n; i++)
+        if (already_reported(toks[i].kind)) {
+            p->typo_has_err = true;
+            p->typo_err_lo = toks[i].span.lo;
+        }
+    lexer_push_front(&p->lx, toks, n);
+    p->last_span = saved;
+    return p->typo_has_err && p->typo_err_lo >= lo;
+}
+
 static bool line_has_lex_error(const Token *toks) {
     size_t i;
     for (i = 0; i < vec_len(toks); i++)
@@ -777,35 +886,46 @@ static bool apostrophe_word_error(Parser *p, const Token *t) {
     return apos;
 }
 
+/* Phrase-typo recovery. Only the leading ALL-CAPS words of the line (at
+ * most TYPO_MAX_WORDS) and the token after them are consumed to look for a
+ * suggestion; the rest of the line is looked at (once per line) only when
+ * a suggestion is accepted. (M8: it used to consume and push back the whole
+ * rest of the line on every call, quadratic in time and arena memory on a
+ * long line of operands followed by words - found by fuzzing.) */
 bool p_phrase_typo_if(Parser *p, bool (*accept)(TokenKind)) {
-    Token *toks;
+    Token toks[TYPO_MAX_WORDS + 1];
     SuggestWord words[TYPO_MAX_WORDS];
-    size_t nwords = 0, i;
+    size_t ntoks = 0, nwords = 0, i;
     PhraseSuggestion sug;
     Token synth;
-    Span words_span;
+    Span words_span, saved_last;
     bool lexer_reported = false, other_error = false;
     DiagEngine *e = &p->c->diag;
 
     if (p_kind(p) != TK_IDENT && !apostrophe_word_error(p, p_peek(p))) return false;
-    toks = take_line(p);
-    for (i = 0; i < vec_len(toks) && nwords < TYPO_MAX_WORDS; i++) {
+    saved_last = p->last_span;
+    /* the words, and the token that ends them (if it is on this line) */
+    while (ntoks < TYPO_MAX_WORDS + 1 && !p_at_eol(p)) {
         size_t len;
-        const char *text = span_text(p->src, toks[i].span, &len);
-        if (apostrophe_word_error(p, &toks[i])) {
+        const char *text;
+        toks[ntoks++] = p_advance(p);
+        if (ntoks > TYPO_MAX_WORDS) break;
+        text = span_text(p->src, toks[ntoks - 1].span, &len);
+        if (apostrophe_word_error(p, &toks[ntoks - 1])) {
             lexer_reported = true;
-        } else if (toks[i].kind != TK_IDENT || !all_caps_word(text, len)) {
+        } else if (toks[ntoks - 1].kind != TK_IDENT || !all_caps_word(text, len)) {
             break;
         }
         words[nwords].text = text;
         words[nwords].len = len;
         nwords++;
     }
-    for (; i < vec_len(toks); i++)
+    for (i = nwords; i < ntoks; i++)
         if (already_reported(toks[i].kind)) other_error = true;
     if (nwords == 0 || other_error || !suggest_phrase(words, nwords, p->dialect.t1, &sug) || sug.words_used == 0 ||
-        sug.words_used > nwords || (accept && !accept(sug.kind))) {
-        lexer_push_front(&p->lx, toks, vec_len(toks)); /* untouched */
+        sug.words_used > nwords || (accept && !accept(sug.kind)) || rest_of_line_has_lex_error(p)) {
+        lexer_push_front(&p->lx, toks, ntoks); /* untouched */
+        p->last_span = saved_last;
         return false;
     }
     /* the apostrophe words of a used prefix were reported by the lexer, but
@@ -813,11 +933,13 @@ bool p_phrase_typo_if(Parser *p, bool (*accept)(TokenKind)) {
     lexer_reported = false;
     for (i = 0; i < sug.words_used; i++)
         if (toks[i].kind == TK_ERROR) lexer_reported = true;
-    for (i = sug.words_used; i < vec_len(toks); i++)
+    for (i = sug.words_used; i < ntoks; i++)
         if (already_reported(toks[i].kind)) {
-            lexer_push_front(&p->lx, toks, vec_len(toks));
+            lexer_push_front(&p->lx, toks, ntoks);
+            p->last_span = saved_last;
             return false;
         }
+    p->last_span = saved_last;
     words_span = span_join(toks[0].span, toks[sug.words_used - 1].span);
     if (!lexer_reported) {
         /* a lexer-rejected apostrophe word already has its error, with this
@@ -835,7 +957,7 @@ bool p_phrase_typo_if(Parser *p, bool (*accept)(TokenKind)) {
     synth.flags = (uint16_t)(toks[0].flags & (TF_SPACE_BEFORE | TF_LINE_START));
     synth.nwords = 1;
     synth.word_spans = NULL;
-    lexer_push_front(&p->lx, toks + sug.words_used, vec_len(toks) - sug.words_used);
+    lexer_push_front(&p->lx, toks + sug.words_used, ntoks - sug.words_used);
     lexer_push_front(&p->lx, &synth, 1);
     return true;
 }
@@ -885,6 +1007,12 @@ void p_unknown_line(Parser *p, const char *expected) {
         diag_primary_label(e, d, "not valid here");
         if (tk_is_keyword(first_tok.kind) && (kw_class(first_tok.kind) == KC_CLAUSE || kw_class(first_tok.kind) == KC_BINOP))
             diag_help(e, d, "`%s` is only valid as part of another statement", p_phrase(first_tok.kind));
+        else if (first_tok.kind == TK_IDENT && vec_len(toks) >= 2 && toks[1].kind == TK_LPAREN &&
+                 toks[1].span.lo == first_tok.span.hi && strcmp(expected, "a statement") == 0) {
+            /* M8 review: a C-style call statement `f(1)` */
+            diag_help(e, d, "to call `%s` as a statement, write `DO IT NOW %s(...)`", first_tok.v.s, first_tok.v.s);
+            diag_fixit(e, d, span_make(first_tok.span.file, first_tok.span.lo, first_tok.span.lo), "DO IT NOW ");
+        }
     }
     if (decl_hint && d) {
         Span head = span_make(line.file, line.lo, vec_last(toks).span.lo);
@@ -1431,6 +1559,7 @@ static Stmt *parse_assign_from(Parser *p, const Token *kw, bool step) {
         else p_recover(p);
         return p_error_stmt(p, s->span);
     }
+    p_fmt_role(p, &ot, FR_COMPOUND_OP);
     p_symbol_warning(p, &ot, binop_phrase(op->bin));
     v = parse_expr(p, arena_printf(&p->c->arena, "after `%s`", p_spelling(ot.kind)));
     if (v->kind == EXPR_ERROR) {
@@ -1778,6 +1907,7 @@ static Stmt *parse_for(Parser *p, const LoopInfo *label) {
     t = p_peek(p);
     if (is_for_ptr(t->kind)) {
         Token amp = p_advance(p);
+        p_fmt_role(p, &amp, FR_PREFIX);
         h.by_ptr = true;
         h.ptr_span = amp.span;
         h.ptr_kind = amp.kind;
@@ -1806,6 +1936,7 @@ static Stmt *parse_for(Parser *p, const LoopInfo *label) {
             memset(&h.var, 0, sizeof h.var);
             if (is_for_ptr(p_kind(p))) {
                 Token amp = p_advance(p);
+                p_fmt_role(p, &amp, FR_PREFIX);
                 h.by_ptr = true;
                 h.ptr_span = amp.span;
                 h.ptr_kind = amp.kind;
@@ -2174,6 +2305,12 @@ static bool parse_assert_info(Parser *p, const Token *kw, AssertInfo *a, Span *s
     a->cond = c;
     a->cond_span = p_outer_span(c);
     a->cond_text = cond_source_text(p, a->cond_span);
+    if (p->trace && a->cond_span.file == p->src->id) { /* M8: fmt keeps this text as written */
+        FmtSpan vs;
+        vs.lo = a->cond_span.lo;
+        vs.hi = a->cond_span.hi;
+        vec_push(&p->c->arena, p->trace->verbatim, vs);
+    }
     *span = span_join(kw->span, a->cond_span);
     if (p_kind(p) == TK_COMMA) {
         Token comma = p_advance(p);
@@ -3855,6 +3992,7 @@ static bool parse_param_line(Parser *p, const Token *pt, Param *prm) {
  * order (decision (l)). */
 static void parse_main(Parser *p) {
     Token open = p_advance(p);
+    p->fmt_bias++; /* M8 fmt: header lines one level under IT'S SHOWTIME */
     Decl *decl = ast_new_decl(&p->c->arena, DECL_MAIN, open.span);
     FuncDecl *f = &decl->func;
     BlockEnd end;
@@ -3913,6 +4051,7 @@ static void parse_main(Parser *p) {
             break;
         }
     }
+    p->fmt_bias--;
     push_frame(p, TK_ITS_SHOWTIME, open.span);
     p->cur_func = f;
     end = parse_block_stmts(p, &f->body);
@@ -3932,6 +4071,7 @@ static void parse_main(Parser *p) {
  * without `: type` is E0101 (dropped too). Consumes the line. */
 static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f, bool is_extern) {
     Token lp = p_advance(p), rp;
+    p_fmt_role(p, &lp, FR_CALL_PAREN);
     DiagEngine *e = &p->c->diag;
     Diagnostic *d;
     const char *usage = is_extern ? "an extern is written `I'M A FRIEND OF SARAH CONNOR f(a: c_int, b: *const c_char) "
@@ -4061,6 +4201,7 @@ static void parse_compact_header(Parser *p, const Token *open, FuncDecl *f, bool
  * parameter and return types are M3 (E0109 under t1). */
 static void parse_method(Parser *p, const FfiAttrs *ffi) {
     Token open = p_advance(p);
+    p->fmt_bias++; /* M8 fmt: legacy header lines one level under the opener */
     Decl *decl = ast_new_decl(&p->c->arena, DECL_FUNC, open.span);
     FuncDecl *f = &decl->func;
     DiagEngine *e = &p->c->diag;
@@ -4143,6 +4284,7 @@ static void parse_method(Parser *p, const FfiAttrs *ffi) {
         break;
     }
 
+    p->fmt_bias--;
     push_frame(p, TK_LISTEN_TO_ME_VERY_CAREFULLY, open.span);
     p->cur_func = f;
     end = parse_block_stmts(p, &f->body);
@@ -4659,8 +4801,16 @@ static void parse_top_level(Parser *p, bool *saw_anything) {
 
 static AstModule *parse_file(Compiler *c, const SourceFile *src, bool is_root);
 
+static AstModule *parse_file_traced(Compiler *c, const SourceFile *src, bool is_root, FmtTrace *trace);
+
 AstModule *parse_module(Compiler *c, const SourceFile *src) {
     return parse_file(c, src, true);
+}
+
+AstModule *p_parse_module_traced(Compiler *c, const SourceFile *src, FmtTrace *trace) {
+    /* as parse_imported_module: fmt formats any module, so a file with no
+     * declaration (empty, or only comments) is no E0108 here */
+    return parse_file_traced(c, src, false, trace);
 }
 
 AstModule *parse_imported_module(Compiler *c, const SourceFile *src) {
@@ -4668,6 +4818,10 @@ AstModule *parse_imported_module(Compiler *c, const SourceFile *src) {
 }
 
 static AstModule *parse_file(Compiler *c, const SourceFile *src, bool is_root) {
+    return parse_file_traced(c, src, is_root, NULL);
+}
+
+static AstModule *parse_file_traced(Compiler *c, const SourceFile *src, bool is_root, FmtTrace *trace) {
     Parser p;
     bool saw_anything = false;
     DiagEngine *e = &c->diag;
@@ -4677,6 +4831,7 @@ static AstModule *parse_file(Compiler *c, const SourceFile *src, bool is_root) {
     p.dialect = compiler_dialect(c);
     p.m = ARENA_NEW(&c->arena, AstModule);
     p.m->src = src;
+    p.trace = trace;
     lexer_init(&p.lx, c, src);
     parse_top_level(&p, &saw_anything);
     if (is_root && !saw_anything && !diag_has_errors(e)) {

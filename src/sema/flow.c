@@ -981,17 +981,20 @@ static const char *jv_slot_desc(JvmSim *v, uint32_t slot) {
 static bool jv_assignable(JvmSim *v, const uint8_t *state, uint32_t fi, Span span, bool jump) {
     const uint8_t *f = v->frames[fi];
     size_t i, n = vec_len(state) > vec_len(f) ? vec_len(state) : vec_len(f);
-    LineCol lc = v->s->m->src ? source_line_col(v->s->m->src, v->frame_spans[fi].lo) : (LineCol){0, 0};
     for (i = 0; i < n; i++) {
         uint8_t have = i < vec_len(state) ? state[i] : (uint8_t)JT_TOP;
         uint8_t want = i < vec_len(f) ? f[i] : (uint8_t)JT_TOP;
         const char *name;
         if (want == JT_TOP || have == want) continue;
         name = jv_slot_desc(v, (uint32_t)i);
+        /* M8: the frame's line only on failure (it used to be computed,
+         * with a column scan, for every frame check) */
         jv_fail(v, span,
                 arena_printf(&v->s->c->arena,
                              "VerifyError: %s the stack-map frame of line %u, which lists %s as an int, but %s %s %s",
-                             jump ? "this jump reaches" : "the code falls into", (unsigned)lc.line, name, name,
+                             jump ? "this jump reaches" : "the code falls into",
+                             (unsigned)(v->s->m->src ? source_line_of(v->s->m->src, v->frame_spans[fi].lo) : 0),
+                             name, name,
                              jv_type_name(have), jump ? "here" : "on that path"));
         v->fail_scoping = true;
         return false;

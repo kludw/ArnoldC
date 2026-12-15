@@ -1,0 +1,11 @@
+// M8: a local of type c_va_list initialised with @va_rest() is one E0621
+// (at the type), not a second one for the initialiser.
+LISTEN TO ME VERY CAREFULLY f(n: c_int, ...) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE rest: c_va_list YOU SET US UP @va_rest()
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND f(1)
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0621 @4:30

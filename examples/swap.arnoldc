@@ -2,23 +2,23 @@
 // pointers, swapping two pointers through **T, swapping array elements and
 // two whole arrays (values) through pointers to them.
 IT'S SHOWTIME
-HEY CHRISTMAS TREE a: i64 YOU SET US UP 1984
-HEY CHRISTMAS TREE b: i64 YOU SET US UP 2029
-DO IT NOW swap(&a, SARAH CONNOR b)
-TALK TO THE HAND "a = ", a, ", b = ", b
-HEY CHRISTMAS TREE pa: *i64 YOU SET US UP &a
-HEY CHRISTMAS TREE pb: *i64 YOU SET US UP &b
-DO IT NOW swap_ptrs(&pa, &pb)
-TALK TO THE HAND "*pa = ", *pa, ", *pb = ", *pb
-HEY CHRISTMAS TREE line: [5]i64 YOU SET US UP {1, 2, 3, 4, 5}
-TWO WEEKS i FROM 0 UNTIL line.len / 2
-    DO IT NOW swap(&line[i], &line[line.len - 1 - i])
-CHILL
-TALK TO THE HAND "reversed ", line[0], line[1], line[2], line[3], line[4]
-HEY CHRISTMAS TREE t800: [4]u8 YOU SET US UP "T800"
-HEY CHRISTMAS TREE t850: [4]u8 YOU SET US UP "T850"
-DO IT NOW swap_arrays(&t800, &t850)
-TALK TO THE HAND I'M A COP YOU IDIOT(str, t800[:]), " ", I'M A COP YOU IDIOT(str, t850[:])
+    HEY CHRISTMAS TREE a: i64 YOU SET US UP 1984
+    HEY CHRISTMAS TREE b: i64 YOU SET US UP 2029
+    DO IT NOW swap(&a, SARAH CONNOR b)
+    TALK TO THE HAND "a = ", a, ", b = ", b
+    HEY CHRISTMAS TREE pa: *i64 YOU SET US UP &a
+    HEY CHRISTMAS TREE pb: *i64 YOU SET US UP &b
+    DO IT NOW swap_ptrs(&pa, &pb)
+    TALK TO THE HAND "*pa = ", *pa, ", *pb = ", *pb
+    HEY CHRISTMAS TREE line: [5]i64 YOU SET US UP {1, 2, 3, 4, 5}
+    TWO WEEKS i FROM 0 UNTIL line.len / 2
+        DO IT NOW swap(&line[i], &line[line.len - 1 - i])
+    CHILL
+    TALK TO THE HAND "reversed ", line[0], line[1], line[2], line[3], line[4]
+    HEY CHRISTMAS TREE t800: [4]u8 YOU SET US UP "T800"
+    HEY CHRISTMAS TREE t850: [4]u8 YOU SET US UP "T850"
+    DO IT NOW swap_arrays(&t800, &t850)
+    TALK TO THE HAND I'M A COP YOU IDIOT(str, t800[:]), " ", I'M A COP YOU IDIOT(str, t850[:])
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY swap(x: *i64, y: *i64)

@@ -36,7 +36,7 @@ qualifier lives in its own namespace (§4.9), so `str` the type and `str` the
 module coexist: `HEY CHRISTMAS TREE b: str.Builder` is the record type of
 module `str`, `HEY CHRISTMAS TREE s: str` the primitive.
 
-```
+```arnoldc
 COME WITH ME IF YOU WANT TO LIVE "std/io"
 COME WITH ME IF YOU WANT TO LIVE "std/str"
 
@@ -47,6 +47,7 @@ DO IT NOW str.append(&b, "GET TO THE CHOPPER ")
 DO IT NOW str.append_int(&b, 3)
 DO IT NOW io.writeln(str.to_str(&b))
 YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: GET TO THE CHOPPER 3
 ```
 
 ## Conventions

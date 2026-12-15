@@ -130,7 +130,7 @@ static bool hash_known(EmitNames *n, const Type *t, uint64_t *out) {
 static uint64_t structural_hash(Compiler *c, const Type *t) {
     EmitNames *n = names_of(c);
     const Type **stack = NULL;
-    uint64_t h;
+    uint64_t h = 0; /* gcc -O2 cannot see that the final hash_known sets it */
     if (hash_known(n, t, &h)) return h;
     vec_push(&c->arena, stack, t);
     while (vec_len(stack)) {
@@ -549,10 +549,15 @@ static void assert_msg(StrBuf *out, const char *prefix, const Type *t) {
     strbuf_puts(out, "\");\n");
 }
 
-/* A cut in a long pointer chain (see PTR_TYPEDEF_EVERY). */
-static void emit_ptr_cut(Compiler *c, StrBuf *out, const Type *u) {
+/* A cut in a long pointer chain (see PTR_TYPEDEF_EVERY). Its depth comes
+ * from the collection pass (TCollect.seen), not from ptr_depth: walking
+ * the chain again for every cut made a chain of n stars cost O(n^2 / 16)
+ * (M8, found by fuzzing: 400,000 stars took 17 s). */
+static void emit_ptr_cut(Compiler *c, TCollect *tc, StrBuf *out, const Type *u) {
+    void *v;
+    size_t d = map_get_ex(&tc->seen, u, &v) ? (size_t)(uintptr_t)v - 1 : ptr_depth(u);
     strbuf_puts(out, "typedef ");
-    spell_d(c, out, u, ptr_depth(u), true);
+    spell_d(c, out, u, d, true);
     strbuf_printf(out, " %s;\n", struct_name(c, u));
 }
 
@@ -603,7 +608,7 @@ static void emit_m4_section(Compiler *c, TCollect *tc, StrBuf *out) {
     for (i = 0; i < vec_len(tc->aggs); i++) {
         const Type *u = tc->aggs[i];
         if (u->kind == TY_PTR) {
-            emit_ptr_cut(c, out, u);
+            emit_ptr_cut(c, tc, out, u);
         } else {
             emit_body(c, out, u, tc->guard);
             emit_size_assert(out, struct_name(c, u), u);
@@ -812,7 +817,7 @@ static void emit_m5_section(Compiler *c, TCollect *tc, StrBuf *out) {
     for (i = 0; i < vec_len(phase2); i++) {
         const Type *u = phase2[i];
         if (u->kind == TY_PTR) {
-            emit_ptr_cut(c, out, u);
+            emit_ptr_cut(c, tc, out, u);
         } else if (u->kind == TY_FN) {
             uint32_t k;
             strbuf_puts(out, "typedef ");

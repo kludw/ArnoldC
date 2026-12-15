@@ -1,0 +1,10 @@
+// -Wsymbols (W0413) still reports the user's own symbol operators when
+// std modules are imported, and only those: none from inside std/str.
+// FLAGS: -Wsymbols
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+IT'S SHOWTIME
+    TALK TO THE HAND str.find("ab", "b") + 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0413 @6:42 "C symbol `+` used instead of its Arnold phrase `GET UP`"
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 2

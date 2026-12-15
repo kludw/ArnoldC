@@ -894,6 +894,10 @@ static void test_enums(TestState *ts) {
     fx_run(ts, &fx, DMAIN("TALK TO THE HAND Mood.ANGY\n"));
     CHECK(ts, has_note(&fx, DIAG_E0334, "did you mean `Mood.ANGRY`?"));
     compiler_free(&fx.c);
+    /* M8: an unknown name before `.MEMBER` is E0202, with the closest enum */
+    fx_run(ts, &fx, DMAIN("TALK TO THE HAND Mod.ANGRY\n"));
+    CHECK(ts, has_note(&fx, DIAG_E0202, "did you mean the enum `Mood`?"));
+    compiler_free(&fx.c);
     /* operators, conversions, conditions */
     expect(ts,
            DMAIN("HEY CHRISTMAS TREE m: Mood YOU SET US UP Mood.ANGRY\n"  /* 24 */
@@ -1577,7 +1581,37 @@ static void test_review_helps(TestState *ts) {
     CHECK(ts, has_note(&fx, DIAG_W0205, "methods and variables live in separate namespaces: the legacy call "
                                         "`DO IT NOW twice a b` still calls the method, but the parenthesised call "
                                         "`twice(...)` uses normal scoping and refers to this declaration"));
+    compiler_free(&fx.c);    /* M8 review: an enum member as a condition is not told to compare
+     * itself with a member (a constant comparison); a variable still is */
+    fx_run(ts, &fx, DMAIN("HEY CHRISTMAS TREE m: Mood\nTRUST ME Mood.ANGRY\n"));
+    CHECK_STR(ts, codes(&fx), "E0306:25");
+    CHECK(ts, has_note(&fx, DIAG_E0306, "`Mood.ANGRY` is a constant of `Mood`, not a truth value; compare a value "
+                                        "of type `Mood` with it: `x YOU ARE NOT YOU YOU ARE ME Mood.ANGRY`"));
+    CHECK(ts, !has_note(&fx, DIAG_E0306, "compare it with a member"));
     compiler_free(&fx.c);
+    fx_run(ts, &fx, DMAIN("HEY CHRISTMAS TREE m: Mood\nTRUST ME m\n"));
+    CHECK(ts, has_note(&fx, DIAG_E0306, "compare it with a member: `m IT'S NOT A TUMOR Mood.CALM`"));
+    compiler_free(&fx.c);
+    /* M8 review: E0203 for an extern and a function of one name is at the
+     * later of the two, the note at the earlier, in either order */
+    {
+        const char *srcs[2] = {"I'M A FRIEND OF SARAH CONNOR g()\nLISTEN TO ME VERY CAREFULLY g()\n"
+                               "HASTA LA VISTA, BABY\n" MAIN(""),
+                               "LISTEN TO ME VERY CAREFULLY g()\nHASTA LA VISTA, BABY\n"
+                               "I'M A FRIEND OF SARAH CONNOR g()\n" MAIN("")};
+        const char *want[2] = {"2:29", "3:30"};
+        uint32_t note_lo[2] = {29, 28}; /* `g` of the earlier declaration (0-based) */
+        int k;
+        for (k = 0; k < 2; k++) {
+            const Diagnostic *d;
+            fx_run(ts, &fx, srcs[k]);
+            CHECK_STR(ts, pos_of(&fx, DIAG_E0203), want[k]);
+            d = first_diag(&fx, DIAG_E0203);
+            CHECK(ts, d && vec_len(d->notes) >= 1 && d->notes[0].span.lo == note_lo[k] &&
+                          strncmp(d->notes[0].msg, "`g` first declared here", 23) == 0);
+            compiler_free(&fx.c);
+        }
+    }
 }
 
 int main(void) {

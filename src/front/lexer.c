@@ -464,23 +464,64 @@ static void apostrophe_typo_help(Lexer *lx, Diagnostic *d, uint32_t start, StrId
 }
 
 /* SHUT UP (§4.1): the token carries the rest of the line as its comment
- * text (leading and trailing blanks removed, no '\n'), and the lexer skips
- * it, so comment text is never tokenised. tok->span stays the phrase. */
+ * text (leading and trailing blanks removed, no '\n'; tok->v.text, the
+ * byte range), and the lexer skips it, so comment text is never
+ * tokenised. tok->span stays the phrase.
+ *
+ * Linear in the line however often it is re-lexed: a legacy atom list
+ * re-splits every SHUT UP into two names and re-lexes from after UP
+ * (lexer_rescan_from), so `DO IT NOW f SHUT UP SHUT UP ...` meets the rest
+ * of one line once per SHUT UP. The line's end, its trimmed end and its
+ * first invalid UTF-8 byte are therefore cached per line (Lexer.cm_*), the
+ * text is not interned here (lex_comment_text_of), and W0004 is reported
+ * once per byte. (Review fix: all three used to be redone per SHUT UP,
+ * quadratic in time and memory; found by fuzz_check.) */
 static void lex_comment_text(Lexer *lx, Token *tok) {
+    const char *text = lx->src->text;
     uint32_t q = lx->pos, e, end;
-    size_t bad;
-    while (q < lx->src->len && is_hspace((unsigned char)lx->src->text[q])) q++;
-    end = q;
-    while (end < lx->src->len && lx->src->text[end] != '\n') end++;
-    e = end;
-    while (e > q && is_hspace((unsigned char)lx->src->text[e - 1])) e--;
-    tok->v.s = lx_intern(lx, q, e);
-    if (!utf8_valid(lx->src->text + q, e - q, &bad)) {
-        uint32_t b = q + (uint32_t)bad;
+    while (q < lx->src->len && is_hspace((unsigned char)text[q])) q++;
+    if (lx->cm_valid && q >= lx->cm_from && q <= lx->cm_end) {
+        end = lx->cm_end; /* no '\n' in [cm_from, cm_end) */
+    } else {
+        uint32_t t;
+        end = q;
+        while (end < lx->src->len && text[end] != '\n') end++;
+        t = end;
+        while (t > q && is_hspace((unsigned char)text[t - 1])) t--;
+        lx->cm_valid = true;
+        lx->cm_from = q;
+        lx->cm_end = end;
+        lx->cm_trim = t;
+        lx->u8_from = q;
+        lx->u8_bad = UINT32_MAX;
+        lx->u8_known = false;
+    }
+    /* the bytes in [cm_trim, cm_end) are blanks, the one before cm_trim is
+     * not (or cm_trim == cm_from) */
+    e = lx->cm_trim > q ? lx->cm_trim : q;
+    tok->v.text.lo = q;
+    tok->v.text.hi = e;
+    if (!lx->u8_known || q < lx->u8_from || lx->u8_bad < q) {
+        /* q is a code point boundary (after a blank or the P of UP) */
+        size_t bad;
+        lx->u8_from = q;
+        lx->u8_bad = utf8_valid(text + q, e - q, &bad) ? UINT32_MAX : q + (uint32_t)bad;
+        lx->u8_known = true;
+    }
+    if (lx->u8_bad < e && lx->u8_bad + 1u != lx->u8_reported) {
+        uint32_t b = lx->u8_bad;
+        lx->u8_reported = b + 1u;
         diag_report(&lx->c->diag, DIAG_W0004, sp(lx, b, b + 1), "invalid UTF-8 in comment (byte 0x%02X)",
                     (unsigned)at(lx, b));
     }
     lx->pos = end;
+}
+
+StrId lex_comment_text_of(Compiler *c, const Token *tok) {
+    const SourceFile *f = source_get(&c->sources, tok->span.file);
+    uint32_t lo = tok->v.text.lo, hi = tok->v.text.hi;
+    if (!f || tok->kind != TK_SHUT_UP || hi > f->len || lo > hi) return intern(&c->strs, "", 0);
+    return intern(&c->strs, f->text + lo, hi - lo);
 }
 
 /* Word or phrase starting at lx->pos (an ident-start character or '@'). */
@@ -1384,6 +1425,32 @@ static Token lex_non_ascii(Lexer *lx) {
     Diagnostic *d;
     Token tok;
     valid = utf8_decode(lx->src->text + s, lx->src->len - s, &cp, &adv);
+    if (valid && cp == 0x201C) {
+        /* M8: `“I'll be back”` (a word processor's curly quotes): one error
+         * for the whole quoted text, with a fix-it, instead of a cascade
+         * (E0003 for each quote, E0006 for the apostrophe word between) */
+        static const char close_q[] = "\xE2\x80\x9D";
+        uint32_t j = s + (uint32_t)adv, e = j;
+        while (e < lx->src->len && lx->src->text[e] != '\n' &&
+               !(e + 3 <= lx->src->len && memcmp(lx->src->text + e, close_q, 3) == 0))
+            e++;
+        if (e + 3 <= lx->src->len && memcmp(lx->src->text + e, close_q, 3) == 0) {
+            bool plain = true;
+            uint32_t k;
+            for (k = j; k < e; k++)
+                if (lx->src->text[k] == '"' || lx->src->text[k] == '\\') plain = false;
+            lx->pos = e + 3;
+            tok = make_tok(TK_ERROR, sp(lx, s, e + 3));
+            d = diag_report(&lx->c->diag, DIAG_E0003, sp(lx, s, e + 3),
+                            "curly quotes `\xE2\x80\x9C...\xE2\x80\x9D` outside a string literal or comment");
+            diag_primary_label(&lx->c->diag, d, "these are U+201C and U+201D, not `\"`");
+            diag_help(&lx->c->diag, d, "string literals use straight double quotes: \"...\"");
+            if (plain)
+                diag_fixit(&lx->c->diag, d, sp(lx, s, e + 3),
+                           arena_printf(&lx->c->arena, "\"%.*s\"", (int)(e - j), lx->src->text + j));
+            return tok;
+        }
+    }
     while (at(lx, i) >= 0x80) i++;
     lx->pos = i;
     tok = make_tok(TK_ERROR, sp(lx, s, i));
@@ -1603,7 +1670,7 @@ Token *lex_resplit(struct Compiler *c, const Token *tok, size_t *count) {
         } else if (!reported) {
             Diagnostic *d;
             reported = true;
-            d = diag_report(&c->diag, DIAG_E0011, s, "%s cannot be used as identifiers: `%.*s` is not a valid name",
+            d = diag_report(&c->diag, DIAG_E0011, s, "the words of %s cannot be used as identifiers: `%.*s` is not a valid name",
                             token_kind_describe(tok->kind), (int)len, text);
             diag_primary_label(&c->diag, d, "not an identifier");
             diag_label(&c->diag, d, tok->span, "this phrase is in a position that only takes names");
@@ -1633,7 +1700,7 @@ void lex_dump_tokens(struct Compiler *c, const SourceFile *src, StrBuf *out) {
             if (t.flags & TF_MISSING_PUNCT) strbuf_puts(out, " missing-punct");
             if (t.kind == TK_SHUT_UP) {
                 strbuf_puts(out, " text=\"");
-                strbuf_append_escaped(out, t.v.s, intern_len(t.v.s), ESC_SHOW);
+                strbuf_append_escaped(out, src->text + t.v.text.lo, t.v.text.hi - t.v.text.lo, ESC_SHOW);
                 strbuf_push(out, '"');
             }
         } else if (t.kind == TK_IDENT) {

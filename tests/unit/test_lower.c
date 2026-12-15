@@ -2789,7 +2789,7 @@ static void test_floats(TestState *ts, Env *env) {
     CHECK(ts, strstr(ctext, "    ar_exit(((int32_t)7LL));\n") != NULL);
     CHECK(ts, strstr(ctext, "    (void)a_g__2gu;\n") != NULL);
     CHECK(ts, strstr(ctext, "#pragma STDC FP_CONTRACT OFF\n") != NULL);
-    CHECK(ts, strstr(ctext, "    return a__showtime();\n}\n") != NULL);
+    CHECK(ts, strstr(ctext, " return a__showtime(); }\n") != NULL); /* M8: one-line C main */
     CHECK(ts, strstr(ctext, "break;") == NULL && strstr(ctext, "continue;") == NULL);
     run_expect(ts, env, &exe, "floats", "", strbuf_cstr(&want), 7, NULL);
     /* the dump formats of the new kinds */
@@ -5467,7 +5467,8 @@ static void test_c_shape(TestState *ts, Env *env) {
     CHECK(ts, strstr(c, "static AR_UNUSED int32_t a___3sub(int32_t v_a, int32_t v_b);\n") != NULL);
     CHECK(ts, strstr(c, "#line 10 \"prog.arnoldc\"\n    a_t1 = a___4fact(((int32_t)10LL));\n") != NULL);
     CHECK(ts, strstr(c, "#line 16 \"prog.arnoldc\"\n    a___5shout(v_r);\n") != NULL);
-    CHECK(ts, strstr(c, "#line 48 \"prog.arnoldc\"\n    return ((int32_t)1LL);\n}\n") != NULL);
+    /* M8 review: the closing brace on the last statement's line */
+    CHECK(ts, strstr(c, "#line 48 \"prog.arnoldc\"\n    return ((int32_t)1LL);\n#line 48 \"prog.arnoldc\"\n}\n") != NULL);
     CHECK(ts, strstr(c, "#line 29 \"prog.arnoldc\"\n    a_t2 = ((int32_t)ar_b2u(ar_gt_s((int64_t)a_t1, (int64_t)v_n)));\n") !=
                   NULL);
     compiler_free(&b.c);
@@ -5480,7 +5481,8 @@ static void test_c_shape(TestState *ts, Env *env) {
         CHECK(ts, emit_c_program(&b.c, p, &out));
         c = strbuf_cstr(&out);
     }
-    CHECK(ts, strstr(c, "    int32_t v_x = 0;\n    int32_t a_l1_x = 0;\n") != NULL);
+    /* M8 review: each prologue line under the function header's #line */
+    CHECK(ts, strstr(c, "    int32_t v_x = 0;\n#line ") != NULL && strstr(c, "    int32_t a_l1_x = 0;\n") != NULL);
     CHECK(ts, strstr(c, "    a_l1_x = ((int32_t)2LL);\n") != NULL);
     CHECK(ts, strstr(c, "a_L1:;\n") != NULL);
     compiler_free(&b.c);

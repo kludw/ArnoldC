@@ -1,0 +1,24 @@
+// M8: AST golden of the array phrase PHASED PLASMA RIFLE IN THE N WATT
+// RANGE T (two phrase tokens around a full size expression; §4.2) and the
+// other alias phrases. The dump keeps the phrase each type was written
+// with (`(array PHASED_PLASMA_RIFLE_IN_THE ...)`, `(type i64 BIG_MISTAKE)`)
+// while the canonical spelling `[4]i64` dumps without it: the two are one
+// type for sema (same_types.arnoldc), and `arnoldc fmt` never changes which
+// spelling was used. Nested: an array of arrays, a pointer to an array of
+// const pointers, slices of the phrase, the phrase in a cast, PUMPING IRON
+// and a fn type, and a size that is a constant expression.
+ICE TO SEE YOU N: usize YOU SET US UP 2
+HEY CHRISTMAS TREE a: PHASED PLASMA RIFLE IN THE 4 WATT RANGE BIG MISTAKE
+HEY CHRISTMAS TREE b: [4]i64
+HEY CHRISTMAS TREE c: PHASED PLASMA RIFLE IN THE N GET UP 1 WATT RANGE PHASED PLASMA RIFLE IN THE 2 WATT RANGE TRUE LIES
+HEY CHRISTMAS TREE d: POINT BLANK PHASED PLASMA RIFLE IN THE 2 WATT RANGE POINT BLANK EVERYTHING FREEZES MILK IS FOR BABIES
+HEY CHRISTMAS TREE e: []PHASED PLASMA RIFLE IN THE 3 WATT RANGE THE ICE AGE
+HEY CHRISTMAS TREE f: fn(PHASED PLASMA RIFLE IN THE 2 WATT RANGE YOU'RE ONE UGLY MOTHERFUCKER) THERE IS NO BATHROOM
+
+IT'S SHOWTIME
+TALK TO THE HAND PUMPING IRON(PHASED PLASMA RIFLE IN THE (N) WATT RANGE i8), " ", c[2][1]
+HEY CHRISTMAS TREE p: *void YOU SET US UP I'M A COP YOU IDIOT(POINT BLANK PHASED PLASMA RIFLE IN THE 4 WATT RANGE BIG MISTAKE, &a)
+TALK TO THE HAND p == I'M A COP YOU IDIOT(*void, &a), " ", a.len, b.len, e.len
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 2 0
+// EXPECT-STDOUT: 1 440

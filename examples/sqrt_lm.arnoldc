@@ -10,7 +10,7 @@ HASTA LA VISTA, BABY
 IT'S SHOWTIME
     TALK TO THE HAND "sqrt(2) = ", math.sqrt(2.0)
     TALK TO THE HAND "distance to the target: ", distance(30.0, 40.0), " m"
-    TALK TO THE HAND "f32: ", math.sqrtf(0.25), ", circle of radius 2: ", math.PI * math.pow(2.0, 2.0)
+    TALK TO THE HAND "f32: ", math.sqrtf(0.25), ", circle of radius 2: ", math.PI * 2.0 * 2.0
     TALK TO THE HAND "sqrt(-1) is not a number: ", math.sqrt(-1.0) != math.sqrt(-1.0)
 YOU HAVE BEEN TERMINATED
 // EXPECT-NO-OTHER-WARNINGS

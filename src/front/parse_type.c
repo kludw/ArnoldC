@@ -165,7 +165,7 @@ static TypeExpr *expected_type(Parser *p, const TypeExpr *prev) {
     if (prev && prev->kind == TYPEX_QUAL)
         diag_note(de, d, span_none(), "a qualifier applies to the type written after it: `const i32`, `*const u8`");
     diag_help(de, d,
-              "the types of this milestone are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int, bool, f32, f64, str, "
+              "the types are i8 i16 i32 i64 isize u8 u16 u32 u64 usize, int, bool, f32, f64, str, "
               "the C types (c_int, c_char, c_long, c_size, ...), the names of records, unions, enums and typedefs "
               "(`q.T` for one of an imported module), function types `fn(A, B) R`, (as a return type) "
               "void, and from them `*T`, `[N]T`, `[]T`, qualified by `const` / `volatile` (aliases: `MILK IS FOR "
@@ -316,6 +316,7 @@ static bool can_start_type(const Token *t) {
 static TypeExpr *fn_head(Parser *p, unsigned *size_depth) {
     DiagEngine *de = &p->c->diag;
     Token fnt = p_advance(p), lp = p_advance(p), rp;
+    p_fmt_role(p, &lp, FR_CALL_PAREN);
     TypeExpr *node = new_type(p, TYPEX_FN, fnt.span, TK_NONE);
     const Token *t;
     Diagnostic *d;
@@ -431,13 +432,17 @@ TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth) {
             node = qual_run(p);
         } else if (t->kind == TK_STAR || t->kind == TK_POINT_BLANK) {
             Token st = p_advance(p);
+            p_fmt_role(p, &st, FR_TYPE_STAR);
             node = new_type(p, TYPEX_PTR, st.span, st.kind == TK_POINT_BLANK ? TK_POINT_BLANK : TK_NONE);
         } else if (t->kind == TK_LBRACKET && p_peek_at(p, 1)->kind == TK_RBRACKET) {
             Token lb = p_advance(p), rb = p_advance(p);
+            p_fmt_role(p, &lb, FR_TYPE_BRACKET);
+            p_fmt_role(p, &rb, FR_TYPE_BRACKET);
             node = new_type(p, TYPEX_SLICE, span_join(lb.span, rb.span), TK_NONE);
         } else if (t->kind == TK_LBRACKET || t->kind == TK_PHASED_PLASMA_RIFLE_IN_THE) {
             Token open = p_advance(p), close;
             bool bracket = open.kind == TK_LBRACKET;
+            p_fmt_role(p, &open, FR_TYPE_BRACKET);
             unsigned d = 0;
             Expr *size;
             if (bracket) p->hdr_brackets++;
@@ -459,6 +464,7 @@ TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth) {
                 return NULL;
             }
             close = p_advance(p);
+            p_fmt_role(p, &close, FR_TYPE_BRACKET);
             node = new_type(p, TYPEX_ARRAY, span_join(open.span, close.span),
                             bracket ? TK_NONE : TK_PHASED_PLASMA_RIFLE_IN_THE);
             node->array.size = size;

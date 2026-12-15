@@ -122,70 +122,70 @@ LISTEN TO ME VERY CAREFULLY usage() GIVE THESE PEOPLE AIR i32
 HASTA LA VISTA, BABY
 
 IT'S SHOWTIME
-I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
-GIVE THESE PEOPLE AIR i32
-HEY CHRISTMAS TREE o: Opts
-HEY CHRISTMAS TREE first: usize YOU SET US UP 1
-STICK AROUND first < args.len KNOCK KNOCK args[first].len > 1 KNOCK KNOCK args[first][0] == '-'
-    HEY CHRISTMAS TREE flag: str YOU SET US UP args[first]
-    IT'S TURBO TIME first
-    BECAUSE I'M GOING TO SAY PLEASE str.eq(flag, "--")
-        GET OUT
-    YOU HAVE NO RESPECT FOR LOGIC
-    TWO WEEKS ch IN flag[1:]
-        WHO IS YOUR DADDY AND WHAT DOES HE DO ch
-        MY DADDY IS 'i'
-            GET TO THE CHOPPER o.ignore_case HERE IS MY INVITATION @NO PROBLEMO
-        MY DADDY IS 'v'
-            GET TO THE CHOPPER o.invert HERE IS MY INVITATION @NO PROBLEMO
-        MY DADDY IS 'n'
-            GET TO THE CHOPPER o.numbers HERE IS MY INVITATION @NO PROBLEMO
-        MY DADDY IS 'c'
-            GET TO THE CHOPPER o.count HERE IS MY INVITATION @NO PROBLEMO
-        YOU LACK DISCIPLINE
-            I'LL BE BACK usage()
-        STOP WHINING
+    I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+    GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE o: Opts
+    HEY CHRISTMAS TREE first: usize YOU SET US UP 1
+    STICK AROUND first < args.len KNOCK KNOCK args[first].len > 1 KNOCK KNOCK args[first][0] == '-'
+        HEY CHRISTMAS TREE flag: str YOU SET US UP args[first]
+        IT'S TURBO TIME first
+        BECAUSE I'M GOING TO SAY PLEASE str.eq(flag, "--")
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        TWO WEEKS ch IN flag[1:]
+            WHO IS YOUR DADDY AND WHAT DOES HE DO ch
+                MY DADDY IS 'i'
+                    GET TO THE CHOPPER o.ignore_case HERE IS MY INVITATION @NO PROBLEMO
+                MY DADDY IS 'v'
+                    GET TO THE CHOPPER o.invert HERE IS MY INVITATION @NO PROBLEMO
+                MY DADDY IS 'n'
+                    GET TO THE CHOPPER o.numbers HERE IS MY INVITATION @NO PROBLEMO
+                MY DADDY IS 'c'
+                    GET TO THE CHOPPER o.count HERE IS MY INVITATION @NO PROBLEMO
+                YOU LACK DISCIPLINE
+                    I'LL BE BACK usage()
+            STOP WHINING
+        CHILL
     CHILL
-CHILL
-BECAUSE I'M GOING TO SAY PLEASE first >= args.len
-    I'LL BE BACK usage()
-YOU HAVE NO RESPECT FOR LOGIC
-// the fixed strings of PATTERN, one per "\n"-separated part
-HEY CHRISTMAS TREE pats: []str YOU SET US UP str.split(args[first], "\n")
-REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED pats
-HEY CHRISTMAS TREE files: []str YOU SET US UP args[first + 1:]
-GET TO THE CHOPPER o.prefix HERE IS MY INVITATION files.len > 1
-HEY CHRISTMAS TREE stdin_only: [1]str YOU SET US UP {"-"}
-BECAUSE I'M GOING TO SAY PLEASE files.len == 0
-    GET TO THE CHOPPER files HERE IS MY INVITATION stdin_only
-YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE first >= args.len
+        I'LL BE BACK usage()
+    YOU HAVE NO RESPECT FOR LOGIC
+    // the fixed strings of PATTERN, one per "\n"-separated part
+    HEY CHRISTMAS TREE pats: []str YOU SET US UP str.split(args[first], "\n")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED pats
+    HEY CHRISTMAS TREE files: []str YOU SET US UP args[first + 1:]
+    GET TO THE CHOPPER o.prefix HERE IS MY INVITATION files.len > 1
+    HEY CHRISTMAS TREE stdin_only: [1]str YOU SET US UP {"-"}
+    BECAUSE I'M GOING TO SAY PLEASE files.len == 0
+        GET TO THE CHOPPER files HERE IS MY INVITATION stdin_only
+    YOU HAVE NO RESPECT FOR LOGIC
 
-HEY CHRISTMAS TREE total: u64 YOU SET US UP 0
-HEY CHRISTMAS TREE failed: bool YOU SET US UP @I LIED
-TWO WEEKS name IN files
-    HEY CHRISTMAS TREE data: []u8
-    HEY CHRISTMAS TREE label: str YOU SET US UP name
-    HEY CHRISTMAS TREE ok: bool
-    BECAUSE I'M GOING TO SAY PLEASE str.eq(name, "-")
-        GET TO THE CHOPPER ok HERE IS MY INVITATION io.read_all_into(&data)
-        GET TO THE CHOPPER label HERE IS MY INVITATION "(standard input)"
-    BULLSHIT
-        GET TO THE CHOPPER ok HERE IS MY INVITATION fs.read_all(name, &data)
+    HEY CHRISTMAS TREE total: u64 YOU SET US UP 0
+    HEY CHRISTMAS TREE failed: bool YOU SET US UP @I LIED
+    TWO WEEKS name IN files
+        HEY CHRISTMAS TREE data: []u8
+        HEY CHRISTMAS TREE label: str YOU SET US UP name
+        HEY CHRISTMAS TREE ok: bool
+        BECAUSE I'M GOING TO SAY PLEASE str.eq(name, "-")
+            GET TO THE CHOPPER ok HERE IS MY INVITATION io.read_all_into(&data)
+            GET TO THE CHOPPER label HERE IS MY INVITATION "(standard input)"
+        BULLSHIT
+            GET TO THE CHOPPER ok HERE IS MY INVITATION fs.read_all(name, &data)
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
+            HEY CHRISTMAS TREE why: str YOU SET US UP str.from_c(string.strerror(errno.get()))
+            DO IT NOW io.ewrite("grep_lite: ")
+            DO IT NOW io.ewrite(label)
+            DO IT NOW io.ewrite(": ")
+            DO IT NOW io.ewriteln(why)
+            GET TO THE CHOPPER failed HERE IS MY INVITATION @NO PROBLEMO
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
+        GET TO THE CHOPPER total GET UP search(I'M A COP YOU IDIOT(str, data), label, pats, &o)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE failed
+        I'LL BE BACK 2
     YOU HAVE NO RESPECT FOR LOGIC
-    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
-        HEY CHRISTMAS TREE why: str YOU SET US UP str.from_c(string.strerror(errno.get()))
-        DO IT NOW io.ewrite("grep_lite: ")
-        DO IT NOW io.ewrite(label)
-        DO IT NOW io.ewrite(": ")
-        DO IT NOW io.ewriteln(why)
-        GET TO THE CHOPPER failed HERE IS MY INVITATION @NO PROBLEMO
-        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
-    YOU HAVE NO RESPECT FOR LOGIC
-    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
-    GET TO THE CHOPPER total GET UP search(I'M A COP YOU IDIOT(str, data), label, pats, &o)
-CHILL
-BECAUSE I'M GOING TO SAY PLEASE failed
-    I'LL BE BACK 2
-YOU HAVE NO RESPECT FOR LOGIC
-I'LL BE BACK IF IT BLEEDS total > 0 WE CAN KILL IT 0 BULLSHIT 1
+    I'LL BE BACK IF IT BLEEDS total > 0 WE CAN KILL IT 0 BULLSHIT 1
 YOU HAVE BEEN TERMINATED

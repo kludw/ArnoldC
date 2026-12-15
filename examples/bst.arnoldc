@@ -20,27 +20,27 @@ I'M A CYBERNETIC ORGANISM Tree
 LIVING TISSUE OVER A METAL ENDOSKELETON
 
 IT'S SHOWTIME
-HEY CHRISTMAS TREE tree: Tree
-HEY CHRISTMAS TREE seed: u32 YOU SET US UP 1985
-HEY CHRISTMAS TREE fresh: i32
-TWO WEEKS i FROM 0 UNTIL 24
-    GET TO THE CHOPPER seed HERE IS MY INVITATION seed * 1103515245 + 12345
-    BECAUSE I'M GOING TO SAY PLEASE insert(&tree, I'M A COP YOU IDIOT(i32, (seed >> 16) % 100))
-        IT'S TURBO TIME fresh
-    YOU HAVE NO RESPECT FOR LOGIC
-CHILL
-TALK TO THE HAND "inserted 24 keys, ", fresh, " distinct, size ", tree.size, ", height ", height(tree.root)
-DO IT NOW show("in order", &tree)
+    HEY CHRISTMAS TREE tree: Tree
+    HEY CHRISTMAS TREE seed: u32 YOU SET US UP 1985
+    HEY CHRISTMAS TREE fresh: i32
+    TWO WEEKS i FROM 0 UNTIL 24
+        GET TO THE CHOPPER seed HERE IS MY INVITATION seed * 1103515245 + 12345
+        BECAUSE I'M GOING TO SAY PLEASE insert(&tree, I'M A COP YOU IDIOT(i32, (seed >> 16) % 100))
+            IT'S TURBO TIME fresh
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND "inserted 24 keys, ", fresh, " distinct, size ", tree.size, ", height ", height(tree.root)
+    DO IT NOW show("in order", &tree)
 
-HEY CHRISTMAS TREE doomed: [7]i32 YOU SET US UP {tree.root.key, 3, 50, 89, 66, 12, 77}
-TWO WEEKS i FROM 0 UNTIL doomed.len
-    TALK TO THE HAND "remove ", doomed[i], ": ", kind(tree.root, doomed[i]), " -> ", remove(&tree, doomed[i])
-CHILL
-DO IT NOW show("after", &tree)
-TALK TO THE HAND "ordered: ", ordered(tree.root, -1, 100), ", size ", tree.size, ", height ", height(tree.root)
+    HEY CHRISTMAS TREE doomed: [7]i32 YOU SET US UP {tree.root.key, 3, 50, 89, 66, 12, 77}
+    TWO WEEKS i FROM 0 UNTIL doomed.len
+        TALK TO THE HAND "remove ", doomed[i], ": ", kind(tree.root, doomed[i]), " -> ", remove(&tree, doomed[i])
+    CHILL
+    DO IT NOW show("after", &tree)
+    TALK TO THE HAND "ordered: ", ordered(tree.root, -1, 100), ", size ", tree.size, ", height ", height(tree.root)
 
-HEY CHRISTMAS TREE before: usize YOU SET US UP tree.size
-TALK TO THE HAND "freed ", destroy(&tree.root), " of ", before, " nodes, root is null: ", tree.root == @PLAIN ZERO
+    HEY CHRISTMAS TREE before: usize YOU SET US UP tree.size
+    TALK TO THE HAND "freed ", destroy(&tree.root), " of ", before, " nodes, root is null: ", tree.root == @PLAIN ZERO
 YOU HAVE BEEN TERMINATED
 
 SHUT UP insert key, or count a duplicate; true when the key is new

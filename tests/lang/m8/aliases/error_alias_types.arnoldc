@@ -1,0 +1,15 @@
+// M8: type errors name the canonical type an alias stands for: a
+// BIG MISTAKE is an `i64`, so assigning it to an i32 needs a cast (E0302);
+// a zero-length PHASED PLASMA RIFLE IN THE 0 WATT RANGE array is E0321
+// (`[0]T` is not ISO C), like the symbol spelling; THERE IS NO BATHROOM is
+// `void`, which is no variable type (E0307).
+// FLAGS: --error-limit=0
+HEY CHRISTMAS TREE empty: PHASED PLASMA RIFLE IN THE 0 WATT RANGE YOU'RE ONE UGLY MOTHERFUCKER
+HEY CHRISTMAS TREE nothing: THERE IS NO BATHROOM
+IT'S SHOWTIME
+HEY CHRISTMAS TREE big: BIG MISTAKE YOU SET US UP 1
+HEY CHRISTMAS TREE small: i32 YOU SET US UP big
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0321 @7:54
+// EXPECT-ERROR E0307 @8:29
+// EXPECT-ERROR E0302 @11:45 "`i64`"

@@ -216,7 +216,7 @@ static void test_every_phrase(TestState *ts) {
             /* the comment phrase takes the rest of the line as its text */
             CHECK_STR(ts, kinds(&c, v), "SHUT_UP NEWLINE EOF");
             CHECK(ts, v[0].nwords == 2 && v[0].span.hi == 7);
-            CHECK_STR(ts, v[0].v.s, "x");
+            CHECK_STR(ts, lex_comment_text_of(&c, &v[0]), "x");
             compiler_free(&c);
             continue;
         }
@@ -1233,17 +1233,17 @@ static void test_comments(TestState *ts) {
     f = add_src(&c, "SHUT UP   this is it's \"text\" // GET UP 'x  \nx SHUT UP\nSHUT UP\ty\n");
     v = lex_all(&c, f);
     CHECK_STR(ts, kinds(&c, v), "SHUT_UP NEWLINE IDENT SHUT_UP NEWLINE SHUT_UP NEWLINE EOF");
-    CHECK_STR(ts, v[0].v.s, "this is it's \"text\" // GET UP 'x");
+    CHECK_STR(ts, lex_comment_text_of(&c, &v[0]), "this is it's \"text\" // GET UP 'x");
     CHECK(ts, v[0].span.lo == 0 && v[0].span.hi == 7 && v[0].nwords == 2);
     CHECK(ts, v[0].word_spans[1].lo == 5 && v[0].word_spans[1].hi == 7);
     CHECK(ts, v[1].span.lo == 44); /* the NEWLINE is the line's own */
-    CHECK(ts, intern_len(v[3].v.s) == 0);
+    CHECK(ts, intern_len(lex_comment_text_of(&c, &v[3])) == 0);
     CHECK(ts, (v[3].flags & TF_SPACE_BEFORE) && !(v[3].flags & TF_LINE_START));
-    CHECK_STR(ts, v[5].v.s, "y");
+    CHECK_STR(ts, lex_comment_text_of(&c, &v[5]), "y");
     CHECK(ts, vec_len(c.diag.diags) == 0);
     /* at end of file without a newline; inside brackets; in a statement */
     CHECK_STR(ts, lex1(&c, "SHUT UP the end", DIAG_W0004, &n, &t), "SHUT_UP NEWLINE EOF");
-    CHECK_STR(ts, t.v.s, "the end");
+    CHECK_STR(ts, lex_comment_text_of(&c, &t), "the end");
     CHECK_STR(ts, lex_kinds(&c, "f(a, SHUT UP note )\n b)\n"),
               "IDENT LPAREN IDENT COMMA SHUT_UP IDENT RPAREN NEWLINE EOF");
     CHECK_STR(ts, lex_kinds(&c, "TALK TO THE HAND \"SHUT UP\" SHUT UP \"b\""),
@@ -1253,7 +1253,7 @@ static void test_comments(TestState *ts) {
     /* CRLF: no CR in the text */
     v = lex_all(&c, add_src(&c, "SHUT UP crlf \r\nx // y\r\n"));
     CHECK_STR(ts, kinds(&c, v), "SHUT_UP NEWLINE IDENT NEWLINE EOF");
-    CHECK_STR(ts, v[0].v.s, "crlf");
+    CHECK_STR(ts, lex_comment_text_of(&c, &v[0]), "crlf");
     v = lex_all(&c, add_src(&c, "'A'\r\na -1\r\nb - 0x1F\r\n'\r'\r\n"));
     CHECK_STR(ts, kinds(&c, v), "CHAR NEWLINE IDENT MINUS INT NEWLINE IDENT MINUS INT NEWLINE CHAR NEWLINE EOF");
     CHECK(ts, (v[3].flags & TF_SPACE_BEFORE) && (v[3].flags & TF_DIGIT_AFTER) && v[8].v.i == 31 && v[10].v.i == 13);
@@ -1261,7 +1261,7 @@ static void test_comments(TestState *ts) {
     CHECK_STR(ts, lex1(&c, "SHUT UP \xC3\xA4\xC3\xB6\n", DIAG_W0004, &n, &t), "SHUT_UP NEWLINE EOF");
     CHECK(ts, n == 0);
     CHECK_STR(ts, lex1(&c, "SHUT UP caf\xE9\n", DIAG_W0004, &n, &t), "SHUT_UP NEWLINE EOF");
-    CHECK(ts, n == 1 && intern_len(t.v.s) == 4 && (unsigned char)t.v.s[3] == 0xE9);
+    CHECK(ts, n == 1 && intern_len(lex_comment_text_of(&c, &t)) == 4 && (unsigned char)lex_comment_text_of(&c, &t)[3] == 0xE9);
     {
         const Diagnostic *d = c.diag.diags[vec_len(c.diag.diags) - 1];
         CHECK(ts, d->code == DIAG_W0004 && d->span.lo == 11 && d->span.hi == 12);
@@ -1285,7 +1285,7 @@ static void test_rescan(TestState *ts) {
     CHECK(ts, lexer_peek(&lx, 2)->kind == TK_TALK_TO_THE_HAND);
     t = lexer_next(&lx);
     CHECK(ts, t.kind == TK_SHUT_UP);
-    CHECK_STR(ts, t.v.s, "x -1 GET UP");
+    CHECK_STR(ts, lex_comment_text_of(&c, &t), "x -1 GET UP");
     r = lex_resplit(&c, &t, &n);
     CHECK(ts, n == 2 && r[0].kind == TK_IDENT && r[1].kind == TK_IDENT);
     lexer_rescan_from(&lx, t.word_spans[1].hi);
@@ -1308,10 +1308,24 @@ static void test_rescan(TestState *ts) {
     CHECK(ts, lexer_next(&lx).kind == TK_NEWLINE);
     CHECK(ts, lexer_next(&lx).kind == TK_EOF);
     CHECK(ts, vec_len(c.diag.diags) == 0);
+    /* review fix: re-lexing the rest of a line after every re-split SHUT
+     * UP neither copies the comment text again nor repeats its W0004 */
+    {
+        size_t w0 = count_code(&c, DIAG_W0004), k;
+        lexer_init(&lx, &c, add_src(&c, "SHUT UP SHUT UP SHUT UP caf\xE9  \nx\n"));
+        for (k = 0; k < 3; k++) {
+            t = lexer_next(&lx);
+            CHECK(ts, t.kind == TK_SHUT_UP);
+            CHECK(ts, t.v.text.hi == 28 && t.v.text.lo == 8u * (k + 1));
+            lexer_rescan_from(&lx, t.word_spans[1].hi);
+        }
+        CHECK_STR(ts, lex_comment_text_of(&c, &t), "caf\xE9");
+        CHECK(ts, count_code(&c, DIAG_W0004) == w0 + 1);
+    }
     /* rescanning at end of file */
     lexer_init(&lx, &c, add_src(&c, "SHUT UP"));
     t = lexer_next(&lx);
-    CHECK(ts, t.kind == TK_SHUT_UP && intern_len(t.v.s) == 0);
+    CHECK(ts, t.kind == TK_SHUT_UP && intern_len(lex_comment_text_of(&c, &t)) == 0);
     CHECK(ts, lexer_next(&lx).kind == TK_NEWLINE);
     CHECK(ts, lexer_next(&lx).kind == TK_EOF);
     lexer_rescan_from(&lx, t.word_spans[1].hi);

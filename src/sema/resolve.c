@@ -577,9 +577,18 @@ static void collect_extern(Sema *s, Decl *d, uint32_t index, bool funcs) {
         prev = sema_lookup_func(s, name.name);
         if (prev && prev->owner && prev->owner->kind == DECL_EXTERN_FUNC) return; /* one C symbol: E0614 checks it */
         if (prev) {
-            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0203, name.span, "DUPLICATE METHOD: %s", name.name);
-            diag_primary_label(&s->c->diag, dg, "an extern function named like a function of this module");
-            diag_note(&s->c->diag, dg, prev->decl_span, "`%s` first declared here", name.name);
+            /* externs are collected after the functions: report at whichever
+             * declaration comes second in the source, as E0214 does (review
+             * fix: an extern before the function was reported at the extern,
+             * with the later function called the "first" declaration) */
+            bool extern_second = prev->decl_span.lo < name.span.lo;
+            Span second = extern_second ? name.span : prev->decl_span;
+            Span first = extern_second ? prev->decl_span : name.span;
+            Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0203, second, "DUPLICATE METHOD: %s", name.name);
+            diag_primary_label(&s->c->diag, dg,
+                               extern_second ? "an extern function named like a function of this module"
+                                             : "a function named like an extern function of this module");
+            diag_note(&s->c->diag, dg, first, "`%s` first declared here", name.name);
             diag_help(&s->c->diag, dg, "functions and externs share the function namespace of a module; rename "
                                        "one of them (an extern's name is its C symbol)");
             return;
@@ -1216,6 +1225,8 @@ static void check_static_size(Sema *s) {
         if (!t || type_is_poison(t)) continue;
         total += t->size; /* each at most TYPE_MAX_OBJECT_SIZE: no overflow */
         if (total <= TYPE_MAX_STATIC_SIZE) continue;
+        s->static_total = total;
+        s->static_reported = true;
         dg = diag_report(&s->c->diag, DIAG_E0341, v->type ? v->type->span : v->name.span,
                          "global variables too large: `%s: %s` brings static storage to %llu bytes%s",
                          v->name.name ? v->name.name : "?", type_name(t), (unsigned long long)total,
@@ -1230,6 +1241,7 @@ static void check_static_size(Sema *s) {
                       type_name(t->elem), (unsigned long long)t->count);
         return;
     }
+    s->static_total = total; /* M8: STAY HERE statics add to it (check_stmt.c) */
 }
 
 /* ---- M5: cycles through types ---------------------------------------------------------- */

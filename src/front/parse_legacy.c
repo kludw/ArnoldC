@@ -170,10 +170,12 @@ Expr *parse_atom(Parser *p, const char *context, Span ctx_span) {
     case TK_MINUS:
         if ((t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_INT) {
             Token minus = p_advance(p);
+            p_fmt_role(p, &minus, FR_NEG_LITERAL);
             return parse_int_literal(p, true, minus.span);
         }
         if ((t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_FLOAT) { /* M3, default dialect */
             Token minus = p_advance(p), ft = p_advance(p);
+            p_fmt_role(p, &minus, FR_NEG_LITERAL);
             return p_float_expr(p, &ft, true, minus.span);
         }
         break;
@@ -291,7 +293,7 @@ static void check_step_mix(Parser *p, const Expr *chain, const Token *op, const 
     diag_fixit(e, d, span_make(os.file, os.hi, os.hi), ")");
 }
 
-Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
+static Stmt *chain_body(Parser *p, const Token *kw, Stmt *s) {
     DiagEngine *e = &p->c->diag;
     const Expr *target = s->assign.target;
     const char *name = target->kind == EXPR_NAME && target->parens == 0
@@ -351,7 +353,9 @@ Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
         t = p_peek(p);
         k = t->kind;
         if (k == TK_ENOUGH_TALK) {
-            Token end = p_advance(p);
+            Token end;
+            if (p->fmt_bias > 0) p->fmt_bias--; /* M8 fmt: ENOUGH TALK at the opener's depth */
+            end = p_advance(p);
             s->assign.end_span = end.span;
             p_expect_eol(p, "`ENOUGH TALK`");
             break;
@@ -367,6 +371,7 @@ Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
                 p_skip_line(p);
                 continue;
             }
+            p_fmt_role(p, &op, FR_CHAIN_OP);
             p_symbol_warning(p, &op, binop_phrase(binop_from_token(op.kind)));
             operand = parse_legacy_slot(p, arena_printf(a, "after `%s`", p_spelling(op.kind)), op.span);
             if (!operand) {
@@ -396,6 +401,17 @@ Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
     return s;
 }
 
+/* M8 fmt: the chain's lines are one level under GET TO THE CHOPPER (fmt_bias;
+ * restored on every path). */
+Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
+    unsigned saved = p->fmt_bias;
+    Stmt *r;
+    p->fmt_bias = saved + 1;
+    r = chain_body(p, kw, s);
+    p->fmt_bias = saved;
+    return r;
+}
+
 /* ---- DO IT NOW ----------------------------------------------------------------------- */
 
 /* Re-split the phrase token at the cursor into identifiers (pushed back in
@@ -405,6 +421,7 @@ Stmt *parse_chain_body(Parser *p, const Token *kw, Stmt *s) {
  * so `DO IT NOW f SHUT UP x` passes SHUT, UP and x. */
 static bool resplit_here(Parser *p, Span **resplit_spans) {
     Token tok = p_advance(p);
+    p_fmt_role(p, &tok, FR_RESPLIT);
     size_t n, i;
     Token *toks = lex_resplit(p->c, &tok, &n);
     for (i = 0; i < n; i++)
@@ -483,6 +500,7 @@ bool parse_atom_list(Parser *p, Expr ***args, Span **resplit_spans) {
             }
             if ((t->flags & TF_SPACE_BEFORE) && (t->flags & TF_DIGIT_AFTER) && p_peek_at(p, 1)->kind == TK_INT) {
                 Token minus = p_advance(p);
+                p_fmt_role(p, &minus, FR_ATOM_NEG);
                 if (!p->dialect.new_syntax && int_is_t2_form(p, p_peek(p))) {
                     p_t1_reject(p, p_peek(p)->span, "this integer literal form (hexadecimal, binary or `_`)");
                     return false;
@@ -568,6 +586,7 @@ static Expr *paren_arg(Parser *p, Span lp_span) {
 static bool parse_paren_args(Parser *p, Expr *call) {
     DiagEngine *e = &p->c->diag;
     Token lp = p_advance(p);
+    p_fmt_role(p, &lp, FR_CALL_PAREN);
     Diagnostic *d;
     if (p_kind(p) != TK_RPAREN) {
         for (;;) {

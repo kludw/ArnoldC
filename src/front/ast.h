@@ -1615,5 +1615,12 @@ void ast_program_index(Arena *a, AstProgram *p);
  * One node per line, two-space indentation, "@line:col" of the node's span
  * start, strings escaped with ESC_SHOW. */
 void ast_dump(const AstModule *m, StrBuf *out);
+/* M8: ast_dump with flags. AST_DUMP_NO_SPANS (--emit=ast --no-spans): no
+ * "@line:col" tags and an empty module name (`(module ""`), so two files
+ * that differ only in layout, comments, file name or position (fmt's
+ * AST-equivalence invariant, decision (b)) dump identically. Spellings
+ * the AST records (alias phrases, literal radix, ...) are still shown. */
+#define AST_DUMP_NO_SPANS 1u
+void ast_dump_ex(const AstModule *m, StrBuf *out, unsigned flags);
 
 #endif

@@ -1,0 +1,3 @@
+// NOT-A-TEST: fmt input (golden: only_comments.expected) - a module with no
+// declaration formats too (no E0108 for fmt)
+// an indented comment goes to column 0

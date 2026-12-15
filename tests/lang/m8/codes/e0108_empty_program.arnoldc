@@ -1,0 +1,4 @@
+// E0108: a file with nothing but comments and blank lines is an empty
+// program (the root file needs IT'S SHOWTIME or a method).
+
+// EXPECT-ERROR E0108 "empty program"

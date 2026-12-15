@@ -1,0 +1,10 @@
+// E0102: one statement per line; a second operand after a complete
+// statement is "expected end of line".
+IT'S SHOWTIME
+TALK TO THE HAND 1 2
+HEY CHRISTMAS TREE x: i32 YOU SET US UP 1 2
+I'LL BE BACK 0 0
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0102 @4:20 "after the `TALK TO THE HAND` operand"
+// EXPECT-ERROR E0102 @5:43 "after the initial value"
+// EXPECT-ERROR E0102 @6:16 "after the return value"

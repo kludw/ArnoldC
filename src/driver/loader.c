@@ -339,6 +339,7 @@ static AstModule *load_module(Loader *ld, const Hit *hit, Decl *from) {
         }
         if (hit->display) src->path = hit->display;
     }
+    src->is_std = hit->is_std; /* before parsing: the parser reports W0413 */
     m = parse_imported_module(c, src);
     m->canon_path = hit->identity;
     m->is_std = hit->is_std;
@@ -368,11 +369,20 @@ const char *loader_natural_mangle_path(Compiler *c, const char *import_spelling,
 }
 
 AstProgram *loader_load_program(Compiler *c, const char *root_path) {
-    Loader ld;
     SourceFile *src;
-    AstModule *root;
-    size_t qi;
     int err = 0;
+    src = read_source(c, root_path, &err);
+    if (!src) {
+        diag_report(&c->diag, DIAG_E0630, span_none(), "cannot read `%s`: %s", root_path, strerror(err));
+        return NULL;
+    }
+    return loader_load_program_src(c, src, NULL);
+}
+
+AstProgram *loader_load_program_src(Compiler *c, const SourceFile *src, AstModule *root) {
+    Loader ld;
+    const char *root_path = src->path;
+    size_t qi;
     const char **paths;
     memset(&ld, 0, sizeof ld);
     ld.c = c;
@@ -386,12 +396,7 @@ AstProgram *loader_load_program(Compiler *c, const char *root_path) {
     ld.std_dir = getenv("ARNOLDC_STD");
     if (ld.std_dir && !*ld.std_dir) ld.std_dir = NULL;
 
-    src = read_source(c, root_path, &err);
-    if (!src) {
-        diag_report(&c->diag, DIAG_E0630, span_none(), "cannot read `%s`: %s", root_path, strerror(err));
-        return NULL;
-    }
-    root = parse_module(c, src);
+    if (!root) root = parse_module(c, src);
     root->is_root = true;
     root->index = 0;
     root->canon_path = path_realpath(&c->arena, ld.cwd && !path_is_absolute(root_path)

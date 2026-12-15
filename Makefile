@@ -3,6 +3,7 @@
 #   make            build ./arnoldc
 #   make unit       build and run every tests/unit/test_*.c
 #   make test       unit tests + test-lex + the end-to-end runner over tests/ and examples/
+#                   + (M8) $(M8_TEST_TARGETS): mk/m8-tests.mk
 #   make test-legacy  runner over tests/legacy only
 #   make test-lex   --emit=tokens over every tests/legacy file (M0 exit criterion)
 #   make asan|ubsan build into build-asan/ or build-ubsan/ and run the suite
@@ -77,7 +78,13 @@ EMBED_TOOL := $(BUILD)/tools/embed
 # M6: every std module under lib/std (importable as "std/..."; the loader
 # looks up "lib/std/..."), in a fixed order so the binary is reproducible.
 STD_SOURCES := $(shell find lib/std -name '*.arnoldc' 2>/dev/null | LC_ALL=C sort)
-EMBED_INPUTS := runtime/arnold_rt_api.h runtime/arnold_rt.c $(STD_SOURCES)
+# M8: the `arnoldc explain` texts, docs/diagnostics/<CODE>.md (not the
+# format spec docs/diagnostics/README.md), embedded under those names.
+DIAG_DOCS := $(shell find docs/diagnostics -name '[EW][0-9][0-9][0-9][0-9].md' 2>/dev/null | LC_ALL=C sort)
+EMBED_INPUTS := runtime/arnold_rt_api.h runtime/arnold_rt.c $(STD_SOURCES) $(DIAG_DOCS)
+# The list itself is a prerequisite (rewritten only when it changes), so a
+# removed or newly added std module or explanation re-embeds too.
+EMBED_LIST := $(BUILD)/gen/embed.list
 
 UNIT_SRCS := $(wildcard tests/unit/test_*.c)
 UNIT_BINS := $(patsubst tests/unit/%.c,$(BUILD)/unit/%,$(UNIT_SRCS))
@@ -113,7 +120,7 @@ GEN_DIR := $(BUILD)/gen-test
 
 DEPS := $(OBJS:.o=.d) $(GEN_EMBED_O:.o=.d) $(UNIT_BINS:=.d) $(RUNNER).d $(GEN_LEGACY).d
 
-.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1 runtime-archive
+.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1 runtime-archive FORCE
 
 all: $(BIN)
 
@@ -131,7 +138,11 @@ $(EMBED_TOOL): tools/embed.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ tools/embed.c
 
-$(GEN_EMBED_C): $(EMBED_TOOL) $(EMBED_INPUTS)
+$(EMBED_LIST): FORCE
+	@mkdir -p $(dir $@)
+	@t=$@.tmp.$$$$; echo '$(EMBED_INPUTS)' > $$t; if cmp -s $$t $@; then rm -f $$t; else mv $$t $@; fi
+
+$(GEN_EMBED_C): $(EMBED_TOOL) $(EMBED_INPUTS) $(EMBED_LIST)
 	@mkdir -p $(dir $@)
 	$(EMBED_TOOL) $@ $(EMBED_INPUTS)
 
@@ -154,8 +165,11 @@ $(RUNNER): tests/runner.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -MP -o $@ tests/runner.c
 
+# M8: `make test` also runs $(M8_TEST_TARGETS) (mk/m8-tests.mk: doc tests,
+# check-codes, check-docs, fmt, CLI tests, fuzz regressions ...).
 test: $(BIN) unit test-lex $(RUNNER)
 	$(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests examples
+	$(MAKE) $(M8_TEST_TARGETS)
 
 test-legacy: $(BIN) $(RUNNER)
 	$(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests/legacy
@@ -226,8 +240,7 @@ asan:
 ubsan:
 	$(MAKE) BUILD=build-ubsan SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined" test
 
-fuzz:
-	@echo "fuzz: libFuzzer targets (tests/fuzz/*.c) run on Linux CI only (Apple clang ships without libFuzzer)."
+# fuzz: M8, mk/m8-tests.mk (P3 section).
 
 # ---- runtime archive (M6, §4.10) -------------------------------------------------
 # The installed libarnold_rt.a: runtime/arnold_rt.c compiled with the same
@@ -393,5 +406,14 @@ test-asan-programs: $(BIN) $(RUNNER)
 include mk/m6-tests.mk
 # M7: gen-defer, test-clones and the std targets (P4 owns mk/m7-tests.mk).
 include mk/m7-tests.mk
+# M8: doc tests, check-codes, docs generation, fmt, explain, CLI, fuzz and
+# debugger targets (one section per package; see the file's header).
+include mk/m8-tests.mk
+
+# An always-out-of-date prerequisite (the embed list, written through a
+# per-process temp file so concurrent make runs in one tree, e.g. several
+# `make fuzz` targets at once, do not race on it); defined last so it
+# never becomes the default goal.
+FORCE:
 
 -include $(DEPS) $(GEN_EXPR).d $(GEN_LAYOUT).d

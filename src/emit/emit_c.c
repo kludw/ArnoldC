@@ -429,9 +429,11 @@ static LineCol span_pos(Emitter *E, Span s) {
  * where <col> is the column of `col_span` or 0: the position arguments of
  * ar_div_ / ar_mod_ / ar_read_int / ar_panic. */
 static void emit_pos_args(Emitter *E, Span line_span, Span col_span) {
-    LineCol l = span_pos(E, line_span);
+    /* the line alone is a binary search; only the column scans its line */
+    const SourceFile *lf = span_file(E, line_span);
+    uint32_t line = lf ? source_line_of(lf, line_span.lo) : 0;
     LineCol c = span_pos(E, col_span);
-    if (l.line) strbuf_printf(E->out, ", __FILE__, %u, %u", (unsigned)l.line, (unsigned)(c.line ? c.col : 0));
+    if (line) strbuf_printf(E->out, ", __FILE__, %u, %u", (unsigned)line, (unsigned)(c.line ? c.col : 0));
     else strbuf_printf(E->out, ", __FILE__, __LINE__, %u", (unsigned)(c.line ? c.col : 0));
 }
 
@@ -451,11 +453,10 @@ static const char *file_lit_of(Emitter *E, const SourceFile *sf) {
 }
 
 static void line_directive(Emitter *E, Span s) {
-    LineCol lc;
     const SourceFile *sf = span_file(E, s);
     if (!sf) return;
-    lc = source_line_col(sf, s.lo);
-    strbuf_printf(E->out, "#line %u \"%s\"\n", (unsigned)lc.line, file_lit_of(E, sf));
+    /* the line only (a binary search): no column scan per statement */
+    strbuf_printf(E->out, "#line %u \"%s\"\n", (unsigned)source_line_of(sf, s.lo), file_lit_of(E, sf));
 }
 
 /* M6: a declaration's mangling module path (LFunc / LGlobal.module_path),
@@ -2217,11 +2218,38 @@ static void emit_globals(Emitter *E) {
     if (vec_len(E->p->globals)) strbuf_push(E->out, '\n');
 }
 
+/* The prologue of a function (the local declarations, `(void)` lines and
+ * zeroing) is emitted into `pro`; each of its C lines is preceded by the
+ * header's #line here, so its code belongs to the header line (M8 review
+ * fix: it counted up from the header and claimed the first statements'
+ * lines, so a breakpoint there could stop in the zeroing first). */
+static void emit_prologue_lines(Emitter *E, const LFunc *f, const StrBuf *pro) {
+    StrBuf dir;
+    StrBuf *out = E->out;
+    size_t i = 0;
+    strbuf_init(&dir, &E->c->arena);
+    E->out = &dir;
+    line_directive(E, f->span);
+    E->out = out;
+    while (i < pro->len) {
+        size_t j = i;
+        while (j < pro->len && pro->data[j] != '\n') j++;
+        if (j < pro->len) j++;
+        if (dir.len) strbuf_append(out, dir.data, dir.len);
+        strbuf_append(out, pro->data + i, j - i);
+        i = j;
+    }
+}
+
 static void emit_func(Emitter *E, const LFunc *f) {
     size_t i;
+    StrBuf pro;
+    StrBuf *out = E->out;
     line_directive(E, f->span);
     emit_signature(E, f);
     strbuf_puts(E->out, " {\n");
+    strbuf_init(&pro, &E->c->arena);
+    E->out = &pro;
     E->cur_fn = f; /* M7: a static's initialiser may take `&` of an earlier static */
     for (i = f->nparams; i < vec_len(f->locals); i++) {
         const LVar *v = &f->locals[i];
@@ -2271,7 +2299,13 @@ static void emit_func(Emitter *E, const LFunc *f) {
     for (i = 1; i < vec_len(f->temp_types); i++)
         if (deep_array(E, f->temp_types[i], i < vec_len(f->temp_stys) ? f->temp_stys[i] : NULL))
             strbuf_printf(E->out, "    ar_zero_bytes(&a_t%u, sizeof a_t%u);\n", (unsigned)i, (unsigned)i);
+    E->out = out;
+    emit_prologue_lines(E, f, &pro);
     for (i = 0; i < vec_len(f->body); i++) emit_stmt(E, f, f->body[i]);
+    /* the closing brace (the epilogue's code) on the line of the last
+     * statement, the closing LS_RETURN at the closer: not one line further
+     * down, past the end of the file for the last function (M8 review) */
+    if (vec_len(f->body) && !span_is_none(vec_last(f->body)->span)) line_directive(E, vec_last(f->body)->span);
     strbuf_puts(E->out, "}\n\n");
     E->cur_fn = NULL;
 }
@@ -2441,31 +2475,42 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
     /* M6: no C main in a -c object unless --main (a hand-built LProgram,
      * ast == NULL, always has one, as in M5) */
     if (p->ast && !p->emit_c_main) return E.ok;
+    /* The C main wrapper is ONE C line after its #line (M8 review fix): a
+     * multi-line wrapper counted up from the IT'S SHOWTIME line, so its
+     * statements claimed the user's next lines (a breakpoint on the first
+     * statement of IT'S SHOWTIME got a second location in C main, and short
+     * programs had line-table rows past the end of the file). Without an
+     * entry point the wrapper gets a line of its own synthetic file instead
+     * of inheriting the last function's line numbers. */
     if (p->main) line_directive(&E, p->main->span);
     else if (p->legacy_entry) line_directive(&E, p->legacy_entry->span);
-    strbuf_puts(out, "int main(int argc, char **argv) {\n");
-    strbuf_puts(out, "    ar_rt_init(argc, argv);\n");
+    else strbuf_puts(out, "#line 1 \"<arnoldc main>\"\n");
+    strbuf_puts(out, "int main(int argc, char **argv) { ar_rt_init(argc, argv);");
     if (p->load_failure) {
-        /* --std=t1: the 1.x JVM could not load or start this program */
-        if (!span_is_none(p->load_failure_span)) line_directive(&E, p->load_failure_span);
-        strbuf_printf(out, "    ar_panic(AR_PANIC_LEGACY_LOAD, __FILE__, __LINE__, %u, \"",
+        /* --std=t1: the 1.x JVM could not load or start this program; the
+         * panic (and the rest of the wrapper) on the load failure's line */
+        if (!span_is_none(p->load_failure_span)) {
+            strbuf_push(out, '\n');
+            line_directive(&E, p->load_failure_span);
+        }
+        strbuf_printf(out, " ar_panic(AR_PANIC_LEGACY_LOAD, __FILE__, __LINE__, %u, \"",
                       (unsigned)span_pos(&E, p->load_failure_span).col);
         strbuf_append_escaped(out, p->load_failure, intern_len(p->load_failure), ESC_C);
-        strbuf_puts(out, "\");\n");
+        strbuf_puts(out, "\");");
     } else if (p->main && p->main->ret == LT_I32) {
         /* IT'S SHOWTIME / GIVE THESE PEOPLE AIR i32: the exit status */
-        strbuf_printf(out, "    return %s(%s);\n}\n", MANGLE_MAIN_FUNC, p->main->nparams ? "ar_args()" : "");
+        strbuf_printf(out, " return %s(%s); }\n", MANGLE_MAIN_FUNC, p->main->nparams ? "ar_args()" : "");
         return E.ok;
     } else if (p->main) {
         /* M4: `args: []str` is the runtime's argument slice */
-        strbuf_printf(out, "    %s(%s);\n", MANGLE_MAIN_FUNC, p->main->nparams ? "ar_args()" : "");
+        strbuf_printf(out, " %s(%s);", MANGLE_MAIN_FUNC, p->main->nparams ? "ar_args()" : "");
     } else if (p->legacy_entry) {
         /* no IT'S SHOWTIME: the method `main` is the entry point (1.x) */
-        strbuf_printf(out, "    (void)%s(", func_c_name(&E, p->legacy_entry));
+        strbuf_printf(out, " (void)%s(", func_c_name(&E, p->legacy_entry));
         for (i = 0; i < p->legacy_entry->nparams; i++) strbuf_puts(out, i ? ", 0" : "0");
-        strbuf_puts(out, ");\n");
+        strbuf_puts(out, ");");
     }
-    strbuf_puts(out, "    return 0;\n}\n");
+    strbuf_puts(out, " return 0; }\n");
     return E.ok;
 }
 

@@ -1,0 +1,10 @@
+// a BOM, CRLF line ends, tabs (golden: crlf_bom_tabs.expected)
+// NOT-A-TEST: fmt input (the BOM hides the directive on the first line)
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE s: str YOU SET US UP "one
+two"
+    BECAUSE I'M GOING TO SAY PLEASE s.len > 3 // tab before a comment
+        TALK TO THE HAND s
+    YOU HAVE NO RESPECT FOR LOGIC
+
+YOU HAVE BEEN TERMINATED

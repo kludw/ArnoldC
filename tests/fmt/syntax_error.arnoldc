@@ -1,0 +1,3 @@
+// NOT-A-TEST: fmt input (golden: syntax_error.fail) - never rewritten
+IT'S SHOWTIME
+    TALK TO THE HAND "unclosed"

@@ -299,6 +299,12 @@ typedef struct Sema {
     struct LabelRec **label_list; /* vec: the current function's labels, source order */
     struct GotoRec *gotos;  /* vec: its SEE YOU AT THE PARTY statements (resolved
                                after the body: labels may follow the goto) */
+    /* M8: bytes of static storage so far: the globals (resolve.c
+     * check_static_size), then every STAY HERE static local as its
+     * declaration is checked (check_stmt.c); E0341 once past
+     * TYPE_MAX_STATIC_SIZE (static_reported) */
+    uint64_t static_total;
+    bool static_reported;
 } Sema;
 
 /* M6: sema's tables of one module (Sema.mods[AstModule.index]). The scope

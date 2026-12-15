@@ -41,7 +41,23 @@ typedef struct SourceFile {
     bool had_crlf;
     uint32_t *crlf_lf;   /* vec, ascending: offset (in text) of every '\n' that
                             was preceded by a dropped '\r' */
+    uint32_t *col_marks; /* M8: vec of (offset, column - 1) pairs, ascending:
+                            on a line longer than SOURCE_COL_MARK bytes, a
+                            checkpoint at the first code-point boundary at or
+                            after every SOURCE_COL_MARK bytes, so
+                            source_line_col scans at most that many bytes
+                            (it used to scan the whole line prefix: --emit
+                            dumps and per-call column checks were quadratic
+                            on long lines, found by fuzzing) */
+    bool is_std;         /* M8: a std module (embedded or ARNOLDC_STD; set by
+                            the loader before parsing): the diagnostics
+                            engine reports no off-by-default (opt-in lint)
+                            warning located in it, like a C compiler's
+                            system headers (-Wsymbols on the std's own
+                            symbol operators) */
 } SourceFile;
+
+#define SOURCE_COL_MARK 256u
 
 typedef struct SourceMap {
     Arena *arena;

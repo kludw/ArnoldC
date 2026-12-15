@@ -1,0 +1,6 @@
+// M8: text in a word processor's curly quotes is one error (E0003, with a
+// fix-it to straight quotes), not a cascade of E0003 / E0006 / E0003.
+IT'S SHOWTIME
+TALK TO THE HAND “I'll be back”
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0003 @4:18 "curly quotes"

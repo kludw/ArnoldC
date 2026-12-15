@@ -379,6 +379,30 @@ static void check_static_decl(Sema *s, Stmt *st, const Type *T, bool bad_type) {
                               arena_printf(&s->c->arena, "`%s`", type_name(type_unqual(T))));
     v->sym = declare_value(s, SYM_VAR, &v->name, st, T);
     if (v->sym) v->sym->is_static = true;
+    if (!type_is_poison(T) && !s->static_reported) {
+        /* M8: a static local lives in static storage like a global (E0341
+         * counted the globals only, so `STAY HERE ... [3000000000]u8`
+         * slipped through) */
+        const Type *u = type_unqual(T);
+        s->static_total += u->size; /* each at most TYPE_MAX_OBJECT_SIZE: no overflow */
+        if (s->static_total > TYPE_MAX_STATIC_SIZE) {
+            Diagnostic *dg;
+            s->static_reported = true;
+            dg = diag_report(&s->c->diag, DIAG_E0341, v->type ? v->type->span : v->name.span,
+                             "static local too large: `STAY HERE %s: %s` brings static storage to %llu bytes%s",
+                             v->name.name ? v->name.name : "?", type_name(u),
+                             (unsigned long long)s->static_total,
+                             u->size > TYPE_MAX_STATIC_SIZE ? "" : " (with the globals and statics before it)");
+            diag_primary_label(&s->c->diag, dg, "more than %llu bytes (1 GiB) of static storage in total",
+                               (unsigned long long)TYPE_MAX_STATIC_SIZE);
+            diag_note(&s->c->diag, dg, span_none(),
+                      "a STAY HERE local lives in static storage like a global, which the default code model of "
+                      "the targets addresses within 2 GiB (x86-64) or 4 GiB (arm64) together with the code");
+            if (type_is_array(u))
+                diag_help(&s->c->diag, dg, "allocate it on the heap: `REMEMBER IT FOR YOU WHOLESALE(%s, %llu)`",
+                          type_name(u->elem), (unsigned long long)u->count);
+        }
+    }
 }
 
 static void check_decl(Sema *s, Stmt *st) {
@@ -430,7 +454,9 @@ static void check_decl(Sema *s, Stmt *st) {
         } else {
             Expr *saved = s->brace_ok;
             s->brace_ok = v->init; /* the type had the error */
+            s->va_rest_ok = true;  /* M8: `x: c_va_list YOU SET US UP @va_rest()` is one E0621 */
             sema_expr(s, v->init);
+            s->va_rest_ok = false;
             s->brace_ok = saved;
             if (!v->init->type) v->init->type = s->t_poison;
         }

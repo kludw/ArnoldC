@@ -1,0 +1,25 @@
+// NOT-A-TEST: fmt input (golden: migrate_warnings.migrate.expected) - forms
+// --migrate rewrites although a warning the original already has sits
+// inside them (W0205: a value named like a method), and the literals of a
+// legacy call it has to keep
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE r YOU SET US UP 0
+    GET TO THE CHOPPER r HERE IS MY INVITATION f(3)
+    TALK TO THE HAND r
+    // a variable named like a method: its two-line declaration still joins
+    HEY CHRISTMAS TREE g YOU SET US UP 2
+    TALK TO THE HAND g
+    // the legacy call of g stays (`g(...)` would be the variable), but its
+    // literals outside 16 bits become hexadecimal: the same values, no W0005
+    DO IT NOW g 0x177B5 -0x9C40
+YOU HAVE BEEN TERMINATED
+
+// a parameter named like a method (W0205): the header is still migrated
+LISTEN TO ME VERY CAREFULLY f(g: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK g
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY g(n: i32, m: i32)
+    TALK TO THE HAND n
+    TALK TO THE HAND m
+HASTA LA VISTA, BABY

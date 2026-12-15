@@ -1053,6 +1053,32 @@ static void test_resplit(TestState *ts) {
 
 /* ---- declaim ------------------------------------------------------------------------- */
 
+/* M8 review: C habits get a hint - `p->x` is one E0403 about `->` with a
+ * fix-it to `.`, a call statement `f(1)` is E0101 with a `DO IT NOW` help */
+static void test_c_habits(TestState *ts) {
+    Fixture fx;
+    parse_t2(&fx, "IT'S SHOWTIME\nTALK TO THE HAND p->x\nYOU HAVE BEEN TERMINATED\n");
+    expect_one(ts, &fx, DIAG_E0403, 2, 19, "p->x");
+    CHECK(ts, diag_mentions(&fx, 0, "`->` is not an ArnoldC operator"));
+    CHECK(ts, has_fixit(&fx, 0, "."));
+    compiler_free(&fx.c);
+    /* `p - >x` with a space is the ordinary E0403 */
+    parse_t2(&fx, "IT'S SHOWTIME\nTALK TO THE HAND p - >x\nYOU HAVE BEEN TERMINATED\n");
+    expect_one(ts, &fx, DIAG_E0403, 2, 22, "p - >x");
+    CHECK(ts, diag_mentions(&fx, 0, "`>` is an infix operator"));
+    compiler_free(&fx.c);
+    parse_t2(&fx, "IT'S SHOWTIME\nf(1, 2)\nYOU HAVE BEEN TERMINATED\n");
+    expect_one(ts, &fx, DIAG_E0101, 2, 1, "f(1, 2)");
+    CHECK(ts, diag_mentions(&fx, 0, "to call `f` as a statement, write `DO IT NOW f(...)`"));
+    CHECK(ts, has_fixit(&fx, 0, "DO IT NOW "));
+    compiler_free(&fx.c);
+    /* a bare name with a space before `(` gets no call help */
+    parse_t2(&fx, "IT'S SHOWTIME\nf (1)\nYOU HAVE BEEN TERMINATED\n");
+    expect_one(ts, &fx, DIAG_E0101, 2, 1, "f (1)");
+    CHECK(ts, !diag_mentions(&fx, 0, "DO IT NOW"));
+    compiler_free(&fx.c);
+}
+
 static void test_declaim_m7(TestState *ts) {
     Fixture fx;
     StrBuf sb;
@@ -1095,6 +1121,7 @@ int main(void) {
     test_depth(&ts);
     test_resplit(&ts);
     test_declaim_m7(&ts);
+    test_c_habits(&ts);
     printf("test_parse_m7: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;
 }

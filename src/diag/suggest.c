@@ -55,16 +55,20 @@ static bool words_close(const SuggestWord *a, const SuggestWord *b) {
     return char_distance(a->text, a->len, b->text, b->len, limit) <= limit;
 }
 
-/* Word-level OSA distance between in[0..m) and ph[0..n). */
-static size_t word_distance(const SuggestWord *in, size_t m, const SuggestWord *ph, size_t n) {
-    size_t d[SUG_MAX_WORDS + 1][SUG_MAX_WORDS + 1];
+/* Word-level OSA distances between every prefix in[0..m), m <= mmax,
+ * and ph[0..n): d[m][n] afterwards. One pass (the rows of a prefix are
+ * those of the longer input), and every word pair compared once: M8
+ * (fuzzing) found phrase-typo recovery spending ~3 ms per call recomputing
+ * them for each prefix length. */
+static void word_distances(const SuggestWord *in, size_t mmax, const SuggestWord *ph, size_t n,
+                           size_t d[SUG_MAX_WORDS + 1][SUG_MAX_WORDS + 1]) {
     bool eq[SUG_MAX_WORDS][SUG_MAX_WORDS];
     size_t i, j;
-    for (i = 0; i < m; i++)
+    for (i = 0; i < mmax; i++)
         for (j = 0; j < n; j++) eq[i][j] = words_close(&in[i], &ph[j]);
-    for (i = 0; i <= m; i++) d[i][0] = i;
+    for (i = 0; i <= mmax; i++) d[i][0] = i;
     for (j = 0; j <= n; j++) d[0][j] = j;
-    for (i = 1; i <= m; i++) {
+    for (i = 1; i <= mmax; i++) {
         for (j = 1; j <= n; j++) {
             size_t cost = eq[i - 1][j - 1] ? 0 : 1;
             size_t v = min3(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
@@ -73,7 +77,6 @@ static size_t word_distance(const SuggestWord *in, size_t m, const SuggestWord *
             d[i][j] = v;
         }
     }
-    return d[m][n];
 }
 
 /* Split a keywords.def phrase into words; in-phrase punctuation (the ','
@@ -109,21 +112,22 @@ bool suggest_phrase(const SuggestWord *words, size_t nwords, bool t1_only, Phras
     for (k = (int)TK_KW_FIRST_ + 1; k < (int)TK_KW_LAST_; k++) {
         const KeywordInfo *ki = keyword_info((TokenKind)k);
         SuggestWord ph[SUG_MAX_WORDS];
-        size_t n, m, limit;
+        size_t dist[SUG_MAX_WORDS + 1][SUG_MAX_WORDS + 1];
+        size_t n, m, mmax, limit;
         if (!ki || ki->cls == KC_ATLIT) continue;
         if (t1_only && ki->since != SINCE_T1) continue;
         n = phrase_words(ki->phrase, ph);
         if (n < 2) continue;
         limit = n >= 5 ? 2 : 1;
         if (limit > n - 2) limit = n - 2; /* at least two words must match */
-        for (m = 1; m <= nwords; m++) {
+        /* a prefix cannot be closer than its length difference */
+        mmax = n + limit < nwords ? n + limit : nwords;
+        if (mmax + limit < n) continue;
+        word_distances(words, mmax, ph, n, dist);
+        for (m = 1; m <= mmax; m++) {
             size_t d;
-            /* a prefix cannot be closer than its length difference */
-            if ((m > n ? m - n : n - m) > limit) {
-                if (m > n) break;
-                continue;
-            }
-            d = word_distance(words, m, ph, n);
+            if ((m > n ? m - n : n - m) > limit) continue;
+            d = dist[m][n];
             if (d <= limit && (!found || d < best_d)) {
                 found = true;
                 best_d = d;

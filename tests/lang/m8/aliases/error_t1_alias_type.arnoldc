@@ -1,0 +1,15 @@
+// M8: --std=t1 rejects every type annotation, so an alias phrase can never
+// act as a type there: the typed declaration, the typed legacy parameter
+// and the typed result are E0109 (ArnoldC 2 syntax), one error each.
+// FLAGS: --std=t1 --error-limit=0
+LISTEN TO ME VERY CAREFULLY f
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a: BIG MISTAKE
+GIVE THESE PEOPLE AIR TRUE LIES
+I'LL BE BACK a
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x: PHASED PLASMA RIFLE IN THE 4 WATT RANGE MILK IS FOR BABIES
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @6:53
+// EXPECT-ERROR E0109 @7:23
+// EXPECT-ERROR E0109 @11:21

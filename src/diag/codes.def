@@ -43,7 +43,12 @@ X(E0107, ERROR,   1, "",                   "expected an identifier")
 X(E0108, ERROR,   1, "",                   "empty program: expected IT'S SHOWTIME or LISTEN TO ME VERY CAREFULLY")
 X(E0109, ERROR,   1, "",                   "not part of the 1.x language accepted by --std=t1")
 X(E0110, ERROR,   1, "",                   "unknown phrase (a run of words that is not an Arnold phrase; see the suggestion)")
-X(E0111, ERROR,   1, "",                   "blocks nested too deeply")
+/* M8 decision: E0111 is THE "nesting too deep" code of the whole front
+ * end (blocks, compile-time ifs, expressions, `fn(` types, brace literals,
+ * anonymous members); the fuzzers' deep-nesting generators must hit it
+ * (never a stack overflow). Short text widened in M8 (the code is
+ * unchanged). */
+X(E0111, ERROR,   1, "",                   "nested too deeply: blocks, expressions or types beyond the parser's limit")
 X(E0112, ERROR,   1, "",                   "expected an expression")
 X(E0113, ERROR,   1, "",                   "unbalanced parentheses: expected `)`")
 X(E0114, ERROR,   1, "",                   "expected a type")
@@ -91,7 +96,7 @@ X(E0214, ERROR,   1, "",                   "DUPLICATE TYPE: a top-level name is 
 X(E0215, ERROR,   1, "",                   "duplicate field name in a record (anonymous members' fields included)")
 X(E0216, ERROR,   1, "",                   "duplicate member name in an enum")
 X(E0217, ERROR,   1, "",                   "a local variable, parameter or loop variable cannot be named like a type")
-X(E0218, ERROR,   1, "",                   "TYPE NOT DECLARED: unknown record, enum or typedef in `T{...}` / `T.MEMBER`")
+X(E0218, ERROR,   1, "",                   "TYPE NOT DECLARED: unknown record or typedef in a composite literal `T{...}`")
 X(E0219, ERROR,   1, "",                   "a type is not a value (use `T{...}`, `T.MEMBER`, `PUMPING IRON(T)` or `@PLAIN ZERO`)")
 X(E0220, ERROR,   1, "",                   "a builtin type name (i32, str, void, fn, ...) cannot be declared as a type")
 
@@ -145,12 +150,12 @@ X(E0332, ERROR,   1, "",                   "the value needs a known target type 
 X(E0333, ERROR,   1, "",                   "string literal longer than the `[N]u8` array it initialises")
 X(E0334, ERROR,   1, "",                   "no such member (arrays, slices and `str` have `.len`; slices and `str` also `.ptr`; M5: record fields, enum members; `.` dereferences one pointer level only)")
 X(E0335, ERROR,   1, "",                   "cannot slice an array that is not a place (store it in a variable first)")
-X(E0336, ERROR,   1, "",                   "arrays, slices, `str`, records and unions cannot be compared with `==` / `<` (compare elements or fields; std/str.eq later); function values only with `==` / `!=`")
+X(E0336, ERROR,   1, "",                   "arrays, slices, `str`, records and unions cannot be compared with `==` / `<` (compare elements or fields; strings with std/str.eq); function values only with `==` / `!=`")
 X(E0337, ERROR,   1, "",                   "this value cannot be printed (arrays, slices, records, unions and function values have no automatic formatting; cast `[]u8` to `str`)")
 X(E0338, ERROR,   1, "",                   "`YOU'VE JUST BEEN ERASED` needs an assignable pointer or slice place")
 X(E0339, ERROR,   1, "",                   "the arguments of `IT'S SHOWTIME` must be declared `name: []str`")
 X(E0340, ERROR,   1, "",                   "type qualifier not allowed here (only on a declared object's type or on a pointer's pointee)")
-X(E0341, ERROR,   1, "",                   "global variables too large for static storage (1 GiB in total; use the heap)")
+X(E0341, ERROR,   1, "",                   "globals and static locals too large for static storage (1 GiB in total; use the heap)")
 /* M5 */
 X(E0342, ERROR,   1, "",                   "invalid `@align(n)`: n must be a constant power of two from 1 to 4096, at least the natural alignment")
 X(E0343, ERROR,   1, "",                   "invalid `@offset_of(T, field)`: T must be a record type and field one of its fields (a dotted path through nested members)")
@@ -211,7 +216,7 @@ X(E0516, ERROR,   1, "",                   "the defers of this function expand t
  * Owners: loader (P3) E0600 E0601; parser (P1) E0605 E0609 E0616 E0618
  * E0624 E0626 (syntax side); sema (P2) the rest; driver (P3) E0610 E0611. */
 X(E0600, ERROR,   1, "",                   "module not found (the error lists every location searched)")
-X(E0601, ERROR,   1, "",                   "cannot read module (a directory, an unreadable file, or not a source file)")
+X(E0601, ERROR,   1, "",                   "cannot read module (an unreadable file, or not a regular file)")
 X(E0602, ERROR,   1, "",                   "two imports in one file have the same qualifier (add `AS name` to one of them)")
 X(E0603, ERROR,   1, "",                   "a value is declared with the same name as one of its file's module qualifiers")
 X(E0604, ERROR,   1, "",                   "the import has no usable qualifier: its last path component is not an identifier (add `AS name`), or the path is empty")
@@ -250,4 +255,6 @@ X(E0637, ERROR,   1, "",                   "invalid command line")
 X(W0638, WARNING, 0, "runtime-cache",      "no writable runtime cache directory; building the runtime in the temp dir")
 /* M5 */
 X(E0639, ERROR,   1, "",                   "the C compiler crashed on the generated code (usually one of its own limits)")
+/* M8: `arnoldc explain CODE` (src/tools/explain.c) */
+X(E0640, ERROR,   1, "",                   "unknown diagnostic code: `arnoldc explain` takes an E#### or W#### code listed by `arnoldc explain --list`")
 X(E0699, ERROR,   1, "",                   "I'M A CYBORG, NOT PERFECT: internal compiler error")

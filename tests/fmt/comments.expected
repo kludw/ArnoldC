@@ -1,0 +1,24 @@
+// NOT-A-TEST: fmt input (golden: comments.expected)
+// a file comment, then a blank line
+
+// a second block of comments
+HEY CHRISTMAS TREE G: i32 YOU SET US UP 7 // trailing on a global
+// own-line, before main: re-indented to column 0
+IT'S SHOWTIME // trailing on the opener
+    // own-line at the start of a body (indented like the line below)
+    TALK TO THE HAND "a // not a comment" // but this is
+    SHUT UP a SHUT UP comment line
+    TALK TO THE HAND G SHUT UP a trailing SHUT UP comment
+    BECAUSE I'M GOING TO SAY PLEASE G > 1
+        // deep comment
+        TALK TO THE HAND "big"
+    // before BULLSHIT: indented like BULLSHIT
+    BULLSHIT // trailing on BULLSHIT
+        TALK TO THE HAND "small"
+    // last in the else arm, before the closer
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND G, (G GET UP // a comment inside brackets
+        1) // and after the continuation
+// before the closer
+YOU HAVE BEEN TERMINATED // trailing on the closer
+// at the end of the file

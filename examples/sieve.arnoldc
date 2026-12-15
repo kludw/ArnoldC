@@ -5,21 +5,21 @@ ICE TO SEE YOU LIMIT: usize YOU SET US UP 10000
 HEY CHRISTMAS TREE composite: [LIMIT]bool
 
 IT'S SHOWTIME
-DO IT NOW sieve(&composite)
-WHISPER TO THE HAND "primes below 100:"
-TWO WEEKS n: usize FROM 2 UNTIL 100
-    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
-        WHISPER TO THE HAND " ", n
-    YOU HAVE NO RESPECT FOR LOGIC
-CHILL
-TALK TO THE HAND ""
-HEY CHRISTMAS TREE count: i32
-TWO WEEKS n: usize FROM 2 UNTIL composite.len
-    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
-        IT'S TURBO TIME count
-    YOU HAVE NO RESPECT FOR LOGIC
-CHILL
-TALK TO THE HAND count, " primes below ", LIMIT, ", the table is ", PUMPING IRON([LIMIT]bool), " bytes"
+    DO IT NOW sieve(&composite)
+    WHISPER TO THE HAND "primes below 100:"
+    TWO WEEKS n: usize FROM 2 UNTIL 100
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
+            WHISPER TO THE HAND " ", n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND ""
+    HEY CHRISTMAS TREE count: i32
+    TWO WEEKS n: usize FROM 2 UNTIL composite.len
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE composite[n]
+            IT'S TURBO TIME count
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND count, " primes below ", LIMIT, ", the table is ", PUMPING IRON([LIMIT]bool), " bytes"
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY sieve(table: *[LIMIT]bool)

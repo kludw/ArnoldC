@@ -1425,7 +1425,7 @@ static const char *emit_compile_run(TestState *ts, EmitEnv *env, const char *nam
     CHECK(ts, strstr(c_out.data, "#include <stdio.h>") == NULL);
     CHECK(ts, strstr(c_out.data, "#define AR_RT_API_H") != NULL);
     CHECK(ts, strstr(c_out.data, "static AR_UNUSED void " MANGLE_MAIN_FUNC "(void)") != NULL);
-    CHECK(ts, strstr(c_out.data, "int main(int argc, char **argv) {\n    ar_rt_init(argc, argv);\n") != NULL);
+    CHECK(ts, strstr(c_out.data, "int main(int argc, char **argv) { ar_rt_init(argc, argv);") != NULL);
     if (env->have_cc) {
         char cmd[2048];
         const char *c_path = arena_printf(&fx.c.arena, "%s/%s.c", env->dir, name);
@@ -1473,7 +1473,7 @@ static void test_emit(TestState *ts) {
     if (c_text) {
         CHECK(ts, strstr(c_text, "#line 2 \"hello.arnoldc\"\n    ar_print_str(\"hello world\", 11);\n") != NULL);
         CHECK(ts, strstr(c_text, "#line 3 \"hello.arnoldc\"\n    return;\n") != NULL);
-        CHECK(ts, strstr(c_text, "    " MANGLE_MAIN_FUNC "();\n    return 0;\n}\n") != NULL);
+        CHECK(ts, strstr(c_text, " " MANGLE_MAIN_FUNC "(); return 0; }\n") != NULL); /* M8: one-line C main */
         free(c_text);
     }
 
@@ -1527,8 +1527,9 @@ static void test_emit(TestState *ts) {
         CHECK(ts, p->main == NULL && vec_len(p->funcs) == 0);
         strbuf_init(&out, &fx.c.arena);
         CHECK(ts, emit_c_program(&fx.c, p, &out));
-        CHECK(ts, strstr(out.data, "int main(int argc, char **argv) {\n    ar_rt_init(argc, argv);\n    return 0;\n}\n") !=
-                      NULL);
+        /* M8 review: one C line, mapped to a synthetic file (no entry point) */
+        CHECK(ts, strstr(out.data, "#line 1 \"<arnoldc main>\"\nint main(int argc, char **argv) { ar_rt_init(argc, "
+                                   "argv); return 0; }\n") != NULL);
         CHECK(ts, strstr(out.data, MANGLE_MAIN_FUNC) == NULL);
         compiler_free(&fx.c);
     }

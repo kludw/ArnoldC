@@ -6,7 +6,8 @@
  *  "notes":[{"kind":"note"|"help","message":"..","file":..|null,"line":..,"col":..}],
  *  "fixits":[{"file":..,"line":..,"col":..,"end":{..},"replacement":".."}]}
  *
- * A span-less location is "file":null,"line":0,"col":0,"end":null.
+ * A span-less location is "file":null,"line":0,"col":0 (plus "end":null on
+ * diagnostics, labels and fix-its; notes never carry "end").
  * Columns are 1-based code points; "end" is exclusive.
  */
 #include <string.h>

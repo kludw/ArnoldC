@@ -1511,6 +1511,13 @@ void sema_to_bool(Sema *s, Expr **pe, bool cond, const char *what) {
                       sema_span_text(s, e->span));
         else if (type_is_slice(t) || type_is_str(t))
             diag_help(E(s), dg, "test its length: `%s.len IT'S NOT A TUMOR 0`", sema_span_text(s, e->span));
+        else if (type_is_enum(t) && t->enm->nmembers && e->cv.known) /* M8 review fix */
+            /* a member (or an enum constant) compared with a member would be
+             * a constant comparison; point at the variable it should test */
+            diag_help(E(s), dg,
+                      "`%s` is a constant of `%s`, not a truth value; compare a value of type `%s` with it: "
+                      "`x YOU ARE NOT YOU YOU ARE ME %s`",
+                      sema_span_text(s, e->span), type_name(t), type_name(t), sema_span_text(s, e->span));
         else if (type_is_enum(t) && t->enm->nmembers) /* M5 */
             diag_help(E(s), dg, "compare it with a member: `%s IT'S NOT A TUMOR %s.%s`", sema_span_text(s, e->span),
                       type_name(t), t->enm->members[0].name);
@@ -1644,6 +1651,17 @@ Symbol *sema_resolve_value(Sema *s, Expr *e, bool read) {
             if (q) {
                 diag_help(E(s), dg, "did you mean the module qualifier `%s`?", q);
                 diag_fixit(E(s), dg, e->span, q);
+            } else { /* M8: `Mod.CALM` for the enum `Mood` (`T.MEMBER`) */
+                StrId *cands = NULL, t;
+                size_t i;
+                for (i = 0; i < vec_len(s->m->types); i++)
+                    if (s->m->types[i]->kind == DECL_ENUM && s->m->types[i]->enum_.name.name)
+                        vec_push(&s->c->arena, cands, s->m->types[i]->enum_.name.name);
+                t = suggest_name(name, cands, vec_len(cands));
+                if (t) {
+                    diag_help(E(s), dg, "did you mean the enum `%s`?", t);
+                    diag_fixit(E(s), dg, e->span, t);
+                }
             }
         }
         if (imp) { /* M6 */
@@ -1797,8 +1815,8 @@ static void report_operand_error(Sema *s, DiagCode err, Span op_span, BinOp op, 
             diag_help(E(s), dg, "compare their fields one by one");
         } else {
             diag_note(E(s), dg, span_none(), "arrays, slices and `str` have no built-in comparison");
-            diag_help(E(s), dg, "compare their lengths and elements in a loop (byte comparison of strings comes with "
-                                "std/str.eq)");
+            diag_help(E(s), dg, "compare their lengths and elements in a loop; for strings use `str.eq` / `str.cmp` "
+                                "(COME WITH ME IF YOU WANT TO LIVE \"std/str\")");
         }
         return;
     }

@@ -3,21 +3,21 @@
 // most 100 steps). Prints the root, its square and the number of steps;
 // negative input gives NaN and the infinities pass through unchanged.
 IT'S SHOWTIME
-DO IT NOW show(2.0)
-DO IT NOW show(10.0)
-DO IT NOW show(0.25)
-DO IT NOW show(1e10)
-DO IT NOW show(12345.678)
-DO IT NOW show(1e-6)
-DO IT NOW show(0.0)
-DO IT NOW show(-4.0)
-HEY CHRISTMAS TREE z: f64
-DO IT NOW show(1.0 HE HAD TO SPLIT z)
-HEY CHRISTMAS TREE total: f64
-TWO WEEKS k FROM 1 UNTIL 11
-    GET TO THE CHOPPER total GET UP root(I'M A COP YOU IDIOT(f64, k))
-CHILL
-TALK TO THE HAND "sum of sqrt(1..10) = ", total
+    DO IT NOW show(2.0)
+    DO IT NOW show(10.0)
+    DO IT NOW show(0.25)
+    DO IT NOW show(1e10)
+    DO IT NOW show(12345.678)
+    DO IT NOW show(1e-6)
+    DO IT NOW show(0.0)
+    DO IT NOW show(-4.0)
+    HEY CHRISTMAS TREE z: f64
+    DO IT NOW show(1.0 HE HAD TO SPLIT z)
+    HEY CHRISTMAS TREE total: f64
+    TWO WEEKS k FROM 1 UNTIL 11
+        GET TO THE CHOPPER total GET UP root(I'M A COP YOU IDIOT(f64, k))
+    CHILL
+    TALK TO THE HAND "sum of sqrt(1..10) = ", total
 YOU HAVE BEEN TERMINATED
 
 HEY CHRISTMAS TREE steps: i32

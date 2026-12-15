@@ -1,0 +1,18 @@
+// M8: syntax errors around the alias phrases. A type phrase where a value
+// must stand is E0112; a misspelt alias or constructor phrase is E0110
+// with its suggestion (and parsed as the phrase, so nothing follows from
+// it); an array phrase whose size is not closed by WATT RANGE on the same
+// line is E0122.
+// FLAGS: --error-limit=0
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a YOU SET US UP POINT BLANK
+HEY CHRISTMAS TREE b YOU SET US UP 1 GET UP BIG MISTAKE
+HEY CHRISTMAS TREE c: BIG MISTEAK YOU SET US UP 1
+HEY CHRISTMAS TREE d: POINT BLNK i32
+HEY CHRISTMAS TREE e: PHASED PLASMA RIFLE IN THE 3 BIG MISTAKE
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0112 @8:36
+// EXPECT-ERROR E0112 @9:45
+// EXPECT-ERROR E0110 @10:23 "BIG MISTEAK"
+// EXPECT-ERROR E0110 @11:23
+// EXPECT-ERROR E0122 @12:52

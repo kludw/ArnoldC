@@ -1,0 +1,11 @@
+// M8 review fix: E0203 for an extern and a function of one name is
+// reported at the second of the two in the source, with the note on the
+// first, whichever of them is the extern (as E0214 does).
+I'M A FRIEND OF SARAH CONNOR g() GIVE THESE PEOPLE AIR i32
+LISTEN TO ME VERY CAREFULLY g() GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK 1
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+TALK TO THE HAND g()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0203 @5:29 "DUPLICATE METHOD: g"

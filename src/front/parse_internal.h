@@ -15,6 +15,7 @@
 #include "front/lexer.h"
 #include "front/parse.h"
 #include "front/parse_expr.h"
+#include "front/fmt_trace.h"
 
 /* One open block on the BlockStack (§7): {opener, span, expected closer}. */
 typedef struct BlockFrame {
@@ -63,7 +64,28 @@ typedef struct Parser {
      * BlockFrame on `blocks`. An explicit stack, so the top-level loop never
      * recurses into nested compile-time ifs. */
     Decl **ctifs;
+    /* M8 (`arnoldc fmt`, fmt_trace.h): the trace being recorded (NULL for
+     * every ordinary parse: then nothing below costs anything), and the
+     * extra block depth of the lines being parsed that no BlockFrame
+     * covers (legacy header lines under their opener, chain lines). */
+    FmtTrace *trace;
+    unsigned fmt_bias;
+    /* M8 (fuzzing: phrase-typo recovery was quadratic on long lines): the
+     * one line p_phrase_typo_if scanned to its end, [typo_scan_lo,
+     * typo_scan_hi) in file typo_scan_file (0: none yet), and the start of
+     * the last token on it the lexer already reported (typo_err_lo, valid
+     * when typo_has_err). A line is scanned at most once. */
+    uint32_t typo_scan_file, typo_scan_lo, typo_scan_hi, typo_err_lo;
+    bool typo_has_err;
 } Parser;
+
+/* ---- M8: the fmt trace (parse.c; fmt_trace.h) ------------------------------- */
+
+/* Record the role of the token at `t` (Span.lo key) when a trace is being
+ * recorded; a no-op otherwise. */
+void p_fmt_role(Parser *p, const Token *t, FmtRole role);
+/* parse_module recording *trace (parse_module_traced, fmt_trace.c). */
+AstModule *p_parse_module_traced(Compiler *c, const SourceFile *src, FmtTrace *trace);
 
 /* ---- token helpers (parse.c) ------------------------------------------------ */
 
@@ -224,7 +246,7 @@ TypeExpr *p_parse_type_in_expr(Parser *p, unsigned *size_depth);
  * like nested blocks (E0111), so a pathological line cannot overflow the
  * stack. Real expressions stay far below. (M5: moved here from
  * parse_expr.c so parse_type.c bounds fn types with the same counter.) */
-#define MAX_EXPR_DEPTH 1000
+#define MAX_EXPR_DEPTH PARSE_MAX_EXPR_DEPTH
 /* M4/M5: E0111 "expression nested too deeply", once per statement-level
  * expression (Parser.expr_too_deep); returns an EXPR_ERROR. parse_expr.c. */
 Expr *p_too_deep(Parser *p, Span at);

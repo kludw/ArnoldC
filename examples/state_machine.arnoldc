@@ -15,58 +15,58 @@ HEY CHRISTMAS TREE passes: i32
 HEY CHRISTMAS TREE alarms: i32
 
 IT'S SHOWTIME
-GIVE THESE PEOPLE AIR i32
-HEY CHRISTMAS TREE events: u64 YOU SET US UP 0x9C3D_7A61_E258_44B6
-HEY CHRISTMAS TREE state: u8 YOU SET US UP LOCKED
-HEY CHRISTMAS TREE skipped: i32
-TWO WEEKS step FROM 0 UNTIL 64
-    BECAUSE I'M GOING TO SAY PLEASE events == 0
-        TALK TO THE HAND "| end of input after ", step, " events"
-        GET OUT
-    YOU HAVE NO RESPECT FOR LOGIC
-    HEY CHRISTMAS TREE event: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, events % 4)
-    GET TO THE CHOPPER events EVERYBODY CHILL 2
-    BECAUSE I'M GOING TO SAY PLEASE event == NOISE
-        IT'S TURBO TIME skipped
-        DON'T DISTURB MY FRIEND HE'S DEAD TIRED
-    YOU HAVE NO RESPECT FOR LOGIC
-    GET TO THE CHOPPER state HERE IS MY INVITATION next(state, event)
-    WHO IS YOUR DADDY AND WHAT DOES HE DO state
-    MY DADDY IS LOCKED
-        WHISPER TO THE HAND "L"
-    MY DADDY IS UNLOCKED
-        WHISPER TO THE HAND "U"
-    MY DADDY IS ALARM
-        WHISPER TO THE HAND "!"
-    STOP WHINING
-CHILL
-TALK TO THE HAND "coins=", coins, " passes=", passes, " alarms=", alarms, " noise=", skipped
-I'LL BE BACK alarms
+    GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE events: u64 YOU SET US UP 0x9C3D_7A61_E258_44B6
+    HEY CHRISTMAS TREE state: u8 YOU SET US UP LOCKED
+    HEY CHRISTMAS TREE skipped: i32
+    TWO WEEKS step FROM 0 UNTIL 64
+        BECAUSE I'M GOING TO SAY PLEASE events == 0
+            TALK TO THE HAND "| end of input after ", step, " events"
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE event: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, events % 4)
+        GET TO THE CHOPPER events EVERYBODY CHILL 2
+        BECAUSE I'M GOING TO SAY PLEASE event == NOISE
+            IT'S TURBO TIME skipped
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER state HERE IS MY INVITATION next(state, event)
+        WHO IS YOUR DADDY AND WHAT DOES HE DO state
+            MY DADDY IS LOCKED
+                WHISPER TO THE HAND "L"
+            MY DADDY IS UNLOCKED
+                WHISPER TO THE HAND "U"
+            MY DADDY IS ALARM
+                WHISPER TO THE HAND "!"
+        STOP WHINING
+    CHILL
+    TALK TO THE HAND "coins=", coins, " passes=", passes, " alarms=", alarms, " noise=", skipped
+    I'LL BE BACK alarms
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY next(state: u8, event: i32) GIVE THESE PEOPLE AIR u8
     WHO IS YOUR DADDY AND WHAT DOES HE DO state
-    MY DADDY IS LOCKED
-        WHO IS YOUR DADDY AND WHAT DOES HE DO event
-        MY DADDY IS COIN
-            IT'S TURBO TIME coins
-            I'LL BE BACK UNLOCKED
-        MY DADDY IS PUSH
-            IT'S TURBO TIME alarms
-            I'LL BE BACK ALARM
-        STOP WHINING
-    MY DADDY IS UNLOCKED
-        WHO IS YOUR DADDY AND WHAT DOES HE DO event
-        MY DADDY IS COIN
-            IT'S TURBO TIME coins
-        MY DADDY IS PUSH
-            IT'S TURBO TIME passes
-            I'LL BE BACK LOCKED
-        STOP WHINING
-    MY DADDY IS ALARM
-        BECAUSE I'M GOING TO SAY PLEASE event == RESET
-            I'LL BE BACK LOCKED
-        YOU HAVE NO RESPECT FOR LOGIC
+        MY DADDY IS LOCKED
+            WHO IS YOUR DADDY AND WHAT DOES HE DO event
+                MY DADDY IS COIN
+                    IT'S TURBO TIME coins
+                    I'LL BE BACK UNLOCKED
+                MY DADDY IS PUSH
+                    IT'S TURBO TIME alarms
+                    I'LL BE BACK ALARM
+            STOP WHINING
+        MY DADDY IS UNLOCKED
+            WHO IS YOUR DADDY AND WHAT DOES HE DO event
+                MY DADDY IS COIN
+                    IT'S TURBO TIME coins
+                MY DADDY IS PUSH
+                    IT'S TURBO TIME passes
+                    I'LL BE BACK LOCKED
+            STOP WHINING
+        MY DADDY IS ALARM
+            BECAUSE I'M GOING TO SAY PLEASE event == RESET
+                I'LL BE BACK LOCKED
+            YOU HAVE NO RESPECT FOR LOGIC
     STOP WHINING
     I'LL BE BACK state
 HASTA LA VISTA, BABY

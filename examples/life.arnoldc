@@ -6,32 +6,32 @@ ICE TO SEE YOU ROWS: usize YOU SET US UP 8
 ICE TO SEE YOU COLS: usize YOU SET US UP 10
 
 IT'S SHOWTIME
-HEY CHRISTMAS TREE grid: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
-HEY CHRISTMAS TREE next: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
-HEY CHRISTMAS TREE glider: [5][2]usize YOU SET US UP {{0, 1}, {1, 2}, {2, 0}, {2, 1}, {2, 2}}
-TWO WEEKS k FROM 0 UNTIL glider.len
-    DO IT NOW set(grid, glider[k][0], glider[k][1])
-CHILL
-TWO WEEKS c: usize FROM 6 UNTIL 9
-    DO IT NOW set(grid, 5, c)
-CHILL
-TWO WEEKS gen FROM 0 UNTIL 5
-    TALK TO THE HAND "generation ", gen, ":"
-    DO IT NOW show(grid)
-    BECAUSE I'M GOING TO SAY PLEASE gen < 4
-        DO IT NOW step(grid, next)
-        HEY CHRISTMAS TREE t: []u8 YOU SET US UP grid
-        GET TO THE CHOPPER grid HERE IS MY INVITATION next
-        GET TO THE CHOPPER next HERE IS MY INVITATION t
-    YOU HAVE NO RESPECT FOR LOGIC
-CHILL
-HEY CHRISTMAS TREE alive: i32
-TWO WEEKS i FROM 0 UNTIL grid.len
-    GET TO THE CHOPPER alive GET UP grid[i]
-CHILL
-TALK TO THE HAND "alive: ", alive
-YOU'VE JUST BEEN ERASED grid
-YOU'VE JUST BEEN ERASED next
+    HEY CHRISTMAS TREE grid: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
+    HEY CHRISTMAS TREE next: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)
+    HEY CHRISTMAS TREE glider: [5][2]usize YOU SET US UP {{0, 1}, {1, 2}, {2, 0}, {2, 1}, {2, 2}}
+    TWO WEEKS k FROM 0 UNTIL glider.len
+        DO IT NOW set(grid, glider[k][0], glider[k][1])
+    CHILL
+    TWO WEEKS c: usize FROM 6 UNTIL 9
+        DO IT NOW set(grid, 5, c)
+    CHILL
+    TWO WEEKS gen FROM 0 UNTIL 5
+        TALK TO THE HAND "generation ", gen, ":"
+        DO IT NOW show(grid)
+        BECAUSE I'M GOING TO SAY PLEASE gen < 4
+            DO IT NOW step(grid, next)
+            HEY CHRISTMAS TREE t: []u8 YOU SET US UP grid
+            GET TO THE CHOPPER grid HERE IS MY INVITATION next
+            GET TO THE CHOPPER next HERE IS MY INVITATION t
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE alive: i32
+    TWO WEEKS i FROM 0 UNTIL grid.len
+        GET TO THE CHOPPER alive GET UP grid[i]
+    CHILL
+    TALK TO THE HAND "alive: ", alive
+    YOU'VE JUST BEEN ERASED grid
+    YOU'VE JUST BEEN ERASED next
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY set(g: []u8, r: usize, c: usize)

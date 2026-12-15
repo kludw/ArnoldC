@@ -10,6 +10,12 @@
  *      = fix-it: replace `x` with `y`
  *
  * The banner is printed by diag_flush, not here. Colour only when asked.
+ *
+ * A source line wider than LINE_MAX_CELLS display cells is shown as a
+ * window of LINE_WINDOW cells around the first primary mark (or the first
+ * mark), with `...` where it was cut; a mark outside the window points at
+ * that `...` (M8 exit audit: E0111 on a 10000-column expression echoed the
+ * whole line and a caret line as long).
  */
 #include <string.h>
 
@@ -18,6 +24,9 @@
 #include "util/vec.h"
 
 #define TAB_WIDTH 4
+#define LINE_MAX_CELLS 200 /* wider lines are cut to a window: */
+#define LINE_WINDOW 160    /* its width in cells, */
+#define LINE_BEFORE 40     /* of which before the anchor mark */
 
 #define COL_RESET "\x1b[0m"
 #define COL_BOLD "\x1b[1m"
@@ -107,6 +116,23 @@ static void echo_line(StrBuf *sb, const char *s, size_t n) {
     }
 }
 
+/* The byte offset in s[0..n) where display cell `cell` starts, rounded
+ * down to a character start (*at: that character's first cell). */
+static size_t byte_at_cell(const char *s, size_t n, size_t cell, size_t *at) {
+    size_t i = 0, cells = 0;
+    while (i < n) {
+        uint32_t cp;
+        size_t adv = 1, w = 1;
+        if (s[i] == '\t') w = TAB_WIDTH;
+        else if ((unsigned char)s[i] >= 0x80) utf8_decode(s + i, n - i, &cp, &adv);
+        if (cells + w > cell) break;
+        cells += w;
+        i += adv;
+    }
+    *at = cells;
+    return i;
+}
+
 static unsigned digits(uint32_t v) {
     unsigned d = 1;
     while (v >= 10) {
@@ -169,6 +195,53 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
     const char *mark_col = d->severity == SEV_ERROR ? COL_ERROR : COL_WARNING;
     char *cells;
     Mark **pending = NULL; /* secondary marks with text that need connector lines */
+    size_t nm = vec_len(g->marks), total = cells_of(ltext, llen);
+    Mark *mk = (Mark *)arena_alloc(e->arena, (nm ? nm : 1) * sizeof *mk);
+    size_t b_lo = 0, b_hi = llen;
+    bool cut_l = false, cut_r = false;
+    memcpy(mk, g->marks, nm * sizeof *mk);
+    if (total > LINE_MAX_CELLS) {
+        /* a window around the anchor; marks shifted into it, or onto the
+         * `...` on their side */
+        size_t anchor = nm ? mk[0].cell_lo : 0, w_lo, w_hi, c_lo, c_hi, shift, disp_hi;
+        for (i = 0; i < nm; i++)
+            if (mk[i].primary) {
+                anchor = mk[i].cell_lo;
+                break;
+            }
+        w_lo = anchor > LINE_BEFORE ? anchor - LINE_BEFORE : 0;
+        w_hi = w_lo + LINE_WINDOW;
+        if (w_hi > total) {
+            w_hi = total;
+            w_lo = total > LINE_WINDOW ? total - LINE_WINDOW : 0;
+        }
+        b_lo = byte_at_cell(ltext, llen, w_lo, &c_lo);
+        b_hi = byte_at_cell(ltext, llen, w_hi, &c_hi);
+        if (w_hi >= total) {
+            b_hi = llen;
+            c_hi = total;
+        }
+        cut_l = b_lo > 0;
+        cut_r = b_hi < llen;
+        shift = cut_l ? 3 : 0; /* display cell of window cell c_lo */
+        disp_hi = shift + (c_hi - c_lo);
+        for (i = 0; i < nm; i++) {
+            size_t lo = mk[i].cell_lo, hi = mk[i].cell_hi;
+            if (hi <= c_lo) {
+                lo = 0;
+                hi = 3;
+            } else if (lo >= c_hi) {
+                lo = disp_hi;
+                hi = disp_hi + 3;
+            } else {
+                lo = shift + ((lo > c_lo ? lo : c_lo) - c_lo);
+                hi = shift + ((hi < c_hi ? hi : c_hi) - c_lo);
+                if (hi <= lo) hi = lo + 1;
+            }
+            mk[i].cell_lo = lo;
+            mk[i].cell_hi = hi;
+        }
+    }
 
     if (g->file != d->span.file && !g->has_primary) {
         strbuf_repeat(sb, ' ', width);
@@ -179,30 +252,32 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
     }
     gutter(sb, color, width, g->line);
     if (llen) strbuf_push(sb, ' ');
-    echo_line(sb, ltext, llen);
+    if (cut_l) strbuf_puts(sb, "...");
+    echo_line(sb, ltext + b_lo, b_hi - b_lo);
+    if (cut_r) strbuf_puts(sb, "...");
     strbuf_push(sb, '\n');
 
-    for (i = 0; i < vec_len(g->marks); i++)
-        if (g->marks[i].cell_hi > ncells) ncells = g->marks[i].cell_hi;
+    for (i = 0; i < nm; i++)
+        if (mk[i].cell_hi > ncells) ncells = mk[i].cell_hi;
     cells = (char *)arena_alloc(e->arena, ncells + 1);
     memset(cells, ' ', ncells);
-    for (i = 0; i < vec_len(g->marks); i++) {
-        const Mark *m = &g->marks[i];
+    for (i = 0; i < nm; i++) {
+        const Mark *m = &mk[i];
         for (j = m->cell_lo; j < m->cell_hi; j++)
             if (m->primary || cells[j] != '^') cells[j] = m->primary ? '^' : '-';
     }
     /* The text of the rightmost-ending labelled mark goes inline (the primary
      * wins a tie); every other label hangs from a connector line under its own
      * mark, so a label never appears to belong to a mark further right. */
-    for (i = 0; i < vec_len(g->marks); i++) {
-        const Mark *m = &g->marks[i];
+    for (i = 0; i < nm; i++) {
+        const Mark *m = &mk[i];
         const Mark *cur;
         if (!m->msg) continue;
         if (inline_idx == (size_t)-1) {
             inline_idx = i;
             continue;
         }
-        cur = &g->marks[inline_idx];
+        cur = &mk[inline_idx];
         if (m->cell_hi > cur->cell_hi || (m->cell_hi == cur->cell_hi && m->primary && !cur->primary))
             inline_idx = i;
     }
@@ -216,15 +291,15 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
     }
     if (inline_idx != (size_t)-1) {
         strbuf_push(sb, ' ');
-        put_col(sb, color, g->marks[inline_idx].primary ? mark_col : COL_GUTTER);
-        put_text(sb, g->marks[inline_idx].msg);
+        put_col(sb, color, mk[inline_idx].primary ? mark_col : COL_GUTTER);
+        put_text(sb, mk[inline_idx].msg);
         put_col(sb, color, COL_RESET);
     }
     strbuf_push(sb, '\n');
 
     /* connector lines for the remaining labelled marks, sorted by column */
-    for (i = 0; i < vec_len(g->marks); i++)
-        if (g->marks[i].msg && i != inline_idx) vec_push(e->arena, pending, &g->marks[i]);
+    for (i = 0; i < nm; i++)
+        if (mk[i].msg && i != inline_idx) vec_push(e->arena, pending, &mk[i]);
     for (i = 1; i < vec_len(pending); i++) { /* insertion sort by cell_lo */
         Mark *m = pending[i];
         j = i;
@@ -240,6 +315,10 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
         gutter(sb, color, width, 0);
         strbuf_push(sb, ' ');
         for (k = 0; k <= i; k++) {
+            /* marks may share a cell (the long-line window moves every
+             * mark outside it onto its `...`): one '|' per cell (fuzz
+             * finding: cell_lo - col was negative) */
+            if (pending[k]->cell_lo < col) continue;
             strbuf_repeat(sb, ' ', pending[k]->cell_lo - col);
             put_col(sb, color, COL_GUTTER);
             strbuf_push(sb, '|');
@@ -252,13 +331,14 @@ static void render_group(const DiagEngine *e, const Diagnostic *d, const Group *
         strbuf_push(sb, ' ');
         col = 0;
         for (k = 0; k < i; k++) {
+            if (pending[k]->cell_lo < col) continue;
             strbuf_repeat(sb, ' ', pending[k]->cell_lo - col);
             put_col(sb, color, COL_GUTTER);
             strbuf_push(sb, '|');
             put_col(sb, color, COL_RESET);
             col = pending[k]->cell_lo + 1;
         }
-        strbuf_repeat(sb, ' ', pending[i]->cell_lo - col);
+        if (pending[i]->cell_lo > col) strbuf_repeat(sb, ' ', pending[i]->cell_lo - col);
         put_col(sb, color, COL_GUTTER);
         put_text(sb, pending[i]->msg);
         put_col(sb, color, COL_RESET);

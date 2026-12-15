@@ -1,0 +1,7 @@
+# tools/check_codes.todo - diagnostic codes still WITHOUT a test (the
+# ratchet of tools/check_codes.sh, `make check-codes`). Owner: P2.
+# Remove a code as soon as a test covers it (the check fails otherwise);
+# never add one. The M8 exit criterion is an empty list: every code of
+# codes.def is covered (runner tests: tests/lang/m8/codes/ for the
+# source-level codes; CLI tests: tests/cli/*.sh with `# COVERS:` for the
+# driver and environment codes and E0640).

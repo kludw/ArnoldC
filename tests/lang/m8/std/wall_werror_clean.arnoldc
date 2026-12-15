@@ -1,0 +1,26 @@
+// -Wall -Werror with every std module imported: the std's own symbol
+// operators are not the user's to fix, so the opt-in lint -Wsymbols
+// (W0413) reports nothing located in a std module (like a C compiler's
+// system headers), and the std has no default-on warning either. Exit
+// audit of M8: 102 W0413 for a one-line program importing std/str.
+// FLAGS: -Wall -Werror
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "std/math"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/math" AS libc_math
+COME WITH ME IF YOU WANT TO LIVE "std/libc/posix"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+IT'S SHOWTIME
+    TALK TO THE HAND str.find("clean", "n")
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT: 4

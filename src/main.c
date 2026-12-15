@@ -6,10 +6,13 @@
  *   arnoldc check FILE.arnoldc
  *   arnoldc -run FILE.arnoldc | -declaim FILE.arnoldc     (legacy jar syntax)
  *   arnoldc declaim FILE.arnoldc                          (speech, or a .txt)
- *   arnoldc fmt | explain CODE                            (not in M1: E0199)
+ *   arnoldc fmt [--migrate] [--arnold] [--check | --stdout] [--std=t1|t2] [FILE... | -]
+ *   arnoldc explain CODE | arnoldc explain --list         (M8)
  *
  * Exit status: 0 on success, 1 on any compile or command-line error, or the
- * program's own status for `run`.
+ * program's own status for `run`. M8: `fmt` and `explain` exit 2 on a
+ * command-line error (E0637: usage), 1 on errors in a file, an unknown code
+ * (E0640) or --check differences.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,11 +30,15 @@ static const char USAGE[] =
     "       arnoldc -run FILE.arnoldc               legacy: compile and run\n"
     "       arnoldc declaim FILE.arnoldc            speak the program (FILE.aiff/.wav, else FILE.txt)\n"
     "       arnoldc -declaim FILE.arnoldc           legacy spelling of declaim\n"
+    "       arnoldc fmt [--migrate] [--arnold] [--check | --stdout] [FILE... | -]\n"
+    "                                               format in place (none or -: stdin to stdout)\n"
+    "       arnoldc explain CODE | --list           explain a diagnostic code (E0302, W0407, ...)\n"
     "\n"
     "options:\n"
     "  -o FILE                  output path (default: FILE without .arnoldc, or FILE.out)\n"
     "  --emit=tokens|ast|lir|c  print an intermediate form (to stdout, or to -o FILE;\n"
     "                           -o - is stdout) and stop (--emit=exe: the default build)\n"
+    "  --no-spans               with --emit=ast: no @line:col tags and no file name\n"
     "  --keep-c                 keep the generated C next to the output as OUT.c\n"
     "  -O0 | -O1 | -O2          optimisation level passed to the C compiler (default -O0)\n"
     "  --checked | --unchecked  run-time bounds, slice and null checks (default: checked at\n"
@@ -57,6 +64,14 @@ static const char USAGE[] =
     "  -W<name> -Wno-<name> -Werror -Wall\n"
     "  --print-runtime          print the path of the runtime archive (libarnold_rt.a)\n"
     "  --list-keywords          print every Arnold phrase\n"
+    "fmt options:\n"
+    "  --migrate                rewrite legacy 1.x forms as modern ArnoldC 2 (same behaviour)\n"
+    "  --arnold                 rewrite C symbol operators as their Arnold phrases\n"
+    "                           (not inside a TRUST ME condition: its message quotes it)\n"
+    "  --check                  rewrite nothing: list the files that would change (exit 1 if any)\n"
+    "  --stdout                 print the formatted text instead of rewriting the files\n"
+    "explain options:\n"
+    "  --list                   every diagnostic code with its severity and short text\n"
     "  --version, --help\n"
     "  (a flag that does not apply to the command, e.g. -l with -c or -o with check,\n"
     "  is an error; docs/MIGRATION.md (M6) has the flag table)\n"
@@ -91,9 +106,13 @@ static void list_keywords(void) {
  * it below; given in any other mode it is E0637 naming the flag and the
  * mode (never silently ignored). The diagnostics flags (--diag-format,
  * --plain, --color, --error-limit, -W...) apply everywhere; --help and
- * --version print and exit whatever else is given; `fmt` / `explain` are
- * not implemented yet (E0199). docs/MIGRATION.md (M6, "flag x mode table")
- * is the user-facing copy of this table. */
+ * --version print and exit whatever else is given. docs/MIGRATION.md (M6,
+ * "flag x mode table"; M8 adds the fmt / explain rows) is the user-facing
+ * copy of this table. M8: `fmt` takes any number of files (Options.inputs)
+ * and the --migrate / --arnold / --check / --stdout flags (--check with
+ * --stdout is E0637), plus --std, and -I / -D only with --migrate (the
+ * only fmt mode that checks the program); `explain` takes exactly one code
+ * or --list. --no-spans applies to --emit=ast only. */
 typedef enum CliMode {
     MODE_EXE,      /* build: an executable (default; -o FILE or the derived name) */
     MODE_OBJ,      /* build -c: an object */
@@ -107,7 +126,9 @@ typedef enum CliMode {
     MODE_DECLAIM,  /* declaim / -declaim */
     MODE_RUNTIME,  /* --print-runtime */
     MODE_KEYWORDS, /* --list-keywords */
-    MODE_EXEMPT    /* --help, --version, fmt, explain: no rules */
+    MODE_FMT,      /* M8: fmt */
+    MODE_EXPLAIN,  /* M8: explain */
+    MODE_EXEMPT    /* --help, --version: no rules */
 } CliMode;
 
 #define MB(m) (1u << (m))
@@ -118,7 +139,9 @@ typedef enum CliMode {
 
 typedef enum CliFlag {
     FL_INPUT, FL_O, FL_KEEP_C, FL_C, FL_MAIN, FL_EMIT, FL_EMIT_EXE, FL_EMIT_HEADER, FL_LIB, FL_LIBDIR,
-    FL_OPT, FL_G, FL_CHECKS, FL_INCLUDE, FL_DEFINE, FL_STD, FL_CC, FL_COUNT
+    FL_OPT, FL_G, FL_CHECKS, FL_INCLUDE, FL_DEFINE, FL_STD, FL_CC,
+    /* M8 */
+    FL_MIGRATE, FL_ARNOLD, FL_FMT_CHECK, FL_STDOUT, FL_LIST, FL_NO_SPANS, FL_COUNT
 } CliFlag;
 
 typedef struct FlagRule {
@@ -127,7 +150,7 @@ typedef struct FlagRule {
 } FlagRule;
 
 static const FlagRule FLAG_RULES[FL_COUNT] = {
-    /* FL_INPUT */ {M_PROGRAM | MB(MODE_DECLAIM), "this mode reads no program"},
+    /* FL_INPUT */ {M_PROGRAM | MB(MODE_DECLAIM) | MB(MODE_FMT), "this mode reads no program"},
     /* FL_O */ {MB(MODE_EXE) | MB(MODE_OBJ) | MB(MODE_TOKENS) | MB(MODE_AST) | MB(MODE_LIR) | MB(MODE_C) | MB(MODE_RUN),
                 "-o names the executable, object or --emit output (or the executable `run` builds)"},
     /* FL_KEEP_C */ {MB(MODE_EXE) | MB(MODE_OBJ) | MB(MODE_RUN),
@@ -151,10 +174,20 @@ static const FlagRule FLAG_RULES[FL_COUNT] = {
     /* FL_OPT */ {M_PROGRAM | MB(MODE_RUNTIME), "-O selects the code (and the runtime) of a build"},
     /* FL_G */ {M_PROGRAM | MB(MODE_RUNTIME), "-g selects the debug info of a build (and of the runtime)"},
     /* FL_CHECKS */ {M_PROGRAM, "--checked / --unchecked select the run-time checks of the program's code"},
-    /* FL_INCLUDE */ {M_PROGRAM, "-I is the module search path of a program"},
-    /* FL_DEFINE */ {M_PROGRAM, "-D defines a build flag of a program"},
-    /* FL_STD */ {M_PROGRAM | MB(MODE_DECLAIM), "--std selects the dialect a program is read in"},
+    /* FL_INCLUDE */ {M_PROGRAM | MB(MODE_FMT),
+                     "-I is the module search path of a program (fmt: --migrate only)"},
+    /* FL_DEFINE */ {M_PROGRAM | MB(MODE_FMT), "-D defines a build flag of a program (fmt: --migrate only)"},
+    /* FL_STD */ {M_PROGRAM | MB(MODE_DECLAIM) | MB(MODE_FMT), "--std selects the dialect a program is read in"},
     /* FL_CC */ {M_PROGRAM | MB(MODE_RUNTIME), "--cc selects the C compiler of a build (and of the runtime)"},
+    /* M8 */
+    /* FL_MIGRATE */ {MB(MODE_FMT), "--migrate is a mode of `arnoldc fmt`"},
+    /* FL_ARNOLD */ {MB(MODE_FMT), "--arnold is a mode of `arnoldc fmt`"},
+    /* FL_FMT_CHECK */ {MB(MODE_FMT), "--check is an option of `arnoldc fmt` (use the `check` command to check a "
+                                      "program)"},
+    /* FL_STDOUT */ {MB(MODE_FMT), "--stdout is an option of `arnoldc fmt` (dumps go to standard output with "
+                                   "`-o -`)"},
+    /* FL_LIST */ {MB(MODE_EXPLAIN), "--list is an option of `arnoldc explain`"},
+    /* FL_NO_SPANS */ {MB(MODE_AST), "--no-spans only applies to `--emit=ast`"},
 };
 
 static const char *mode_name(CliMode m) {
@@ -171,6 +204,8 @@ static const char *mode_name(CliMode m) {
     case MODE_DECLAIM: return "`declaim` (it only speaks the program)";
     case MODE_RUNTIME: return "`--print-runtime`";
     case MODE_KEYWORDS: return "`--list-keywords`";
+    case MODE_FMT: return "`fmt` (it formats source files)";
+    case MODE_EXPLAIN: return "`explain` (it explains a diagnostic code)";
     default: return "this command";
     }
 }
@@ -182,6 +217,8 @@ static CliMode cli_mode(const Options *o) {
     case CMD_DECLAIM: return MODE_DECLAIM;
     case CMD_PRINT_RUNTIME: return MODE_RUNTIME;
     case CMD_LIST_KEYWORDS: return MODE_KEYWORDS;
+    case CMD_FMT: return MODE_FMT;
+    case CMD_EXPLAIN: return MODE_EXPLAIN;
     case CMD_BUILD:
         switch (o->emit) {
         case EMIT_TOKENS: return MODE_TOKENS;
@@ -209,6 +246,7 @@ typedef struct Cli {
     const char **defines;
     const char **link_libs;
     const char **lib_dirs;
+    const char **inputs; /* M8: fmt's files */
     bool command_seen;
     const char *command_spelling; /* how the command was given (`run`, `-run`, `--print-runtime`) */
     Command exempt;               /* CMD_HELP / CMD_VERSION if asked for (the last wins), else CMD_BUILD */
@@ -228,10 +266,13 @@ static void check_flag_rules(Cli *cli) {
     size_t f;
     if (m == MODE_EXEMPT) return;
     if (cli->o->input_path) seen(cli, FL_INPUT, cli->o->input_path);
+    if (m == MODE_EXPLAIN && cli->o->input_path) /* a second positional of explain */
+        cli_error(cli, arena_printf(cli->arena, "`explain` takes one code, not also `%s`", cli->o->input_path));
     for (f = 0; f < FL_COUNT; f++) {
         const char *sp = cli->flag_seen[f];
         if (!sp || (FLAG_RULES[f].modes & MB(m))) continue;
         if (f == FL_MAIN && !cli->o->compile_only) continue; /* its own message below */
+        if (f == FL_INPUT && m == MODE_EXPLAIN) continue;    /* its own message above */
         if (f == FL_INPUT)
             cli_error(cli, arena_printf(cli->arena, "an input file (`%s`) does not apply to %s", sp, mode_name(m)));
         else
@@ -261,6 +302,11 @@ static void positional(Cli *cli, const char *arg) {
     Options *o = cli->o;
     if (o->command == CMD_EXPLAIN && !o->explain_code) {
         o->explain_code = arg;
+        return;
+    }
+    if (o->command == CMD_FMT) { /* M8: any number of files */
+        if (!o->input_path) o->input_path = arg;
+        vec_push(cli->arena, cli->inputs, arg);
         return;
     }
     if (!o->input_path) {
@@ -369,6 +415,24 @@ static void parse_args(Cli *cli, int argc, char **argv) {
             seen(cli, FL_KEEP_C, a);
         } else if (strcmp(a, "--plain") == 0) {
             o->plain = true;
+        } else if (strcmp(a, "--migrate") == 0) { /* M8: fmt */
+            o->fmt_migrate = true;
+            seen(cli, FL_MIGRATE, a);
+        } else if (strcmp(a, "--arnold") == 0) {
+            o->fmt_arnold = true;
+            seen(cli, FL_ARNOLD, a);
+        } else if (strcmp(a, "--check") == 0) {
+            o->fmt_check = true;
+            seen(cli, FL_FMT_CHECK, a);
+        } else if (strcmp(a, "--stdout") == 0) {
+            o->fmt_stdout = true;
+            seen(cli, FL_STDOUT, a);
+        } else if (strcmp(a, "--list") == 0) { /* M8: explain */
+            o->explain_list = true;
+            seen(cli, FL_LIST, a);
+        } else if (strcmp(a, "--no-spans") == 0) { /* M8: --emit=ast */
+            o->ast_no_spans = true;
+            seen(cli, FL_NO_SPANS, a);
         } else if (option_is(a, "--emit")) {
             EmitMode k;
             const char *sp;
@@ -511,6 +575,8 @@ int main(int argc, char **argv) {
     opts.nlink_libs = vec_len(cli.link_libs);
     opts.lib_dirs = cli.lib_dirs;
     opts.nlib_dirs = vec_len(cli.lib_dirs);
+    opts.inputs = cli.inputs; /* M8: fmt */
+    opts.ninputs = vec_len(cli.inputs);
     /* --emit-header with nothing else to write (no -o, -c, --emit): only
      * the header */
     opts.header_only = opts.emit_header_path && opts.command == CMD_BUILD && !opts.compile_only &&
@@ -518,6 +584,28 @@ int main(int argc, char **argv) {
     if (opts.emit_main && !opts.compile_only && opts.command != CMD_HELP && opts.command != CMD_VERSION)
         cli_error(&cli, "`--main` only applies with `-c` (an executable always has its C main)");
     check_flag_rules(&cli);
+    if (opts.command == CMD_FMT) { /* M8 combinations */
+        if (opts.fmt_check && opts.fmt_stdout)
+            cli_error(&cli, "`--check` cannot be combined with `--stdout` (--check prints the names of the files "
+                            "that would change)");
+        if (opts.fmt_migrate && opts.std == STD_T1)
+            /* before any file is read: a usage error (exit 2), not t1 parse
+             * errors in the modern file (the check in fmt_migrate stays for
+             * library callers) */
+            cli_error(&cli, "`arnoldc fmt --migrate` writes ArnoldC 2: it cannot be combined with --std=t1 (drop "
+                            "--std=t1: the migrated program keeps the default dialect's behaviour)");
+        if (!opts.fmt_migrate && (cli.flag_seen[FL_INCLUDE] || cli.flag_seen[FL_DEFINE]))
+            cli_error(&cli, arena_printf(&cli_arena, "`%s` only applies to `fmt --migrate` (the only fmt mode that "
+                                                     "checks the program)",
+                                         cli.flag_seen[FL_INCLUDE] ? "-I" : "-D"));
+    } else if (opts.command == CMD_EXPLAIN) {
+        if (opts.explain_list && opts.explain_code)
+            cli_error(&cli, arena_printf(&cli_arena, "`explain --list` takes no code (got `%s`)", opts.explain_code));
+        else if (!opts.explain_list && !opts.explain_code && vec_len(cli.errors) == 0)
+            /* only when nothing else was wrong: `explain --bogus` is one
+             * error (the unknown option), not also "needs a code" (review) */
+            cli_error(&cli, "`explain` needs a code (e.g. `arnoldc explain E0302`) or `--list`");
+    }
 
     if (argc < 2) {
         fputs(USAGE, stderr);
@@ -550,7 +638,11 @@ int main(int argc, char **argv) {
     for (i = 0; i < vec_len(cli.unsupported); i++)
         diag_report(&c.diag, DIAG_E0199, span_none(), "`%s` is not supported yet in this milestone",
                     cli.unsupported[i]);
-    status = diag_has_errors(&c.diag) ? 1 : driver_run(&c);
+    if (diag_has_errors(&c.diag))
+        /* M8: a usage error of fmt / explain exits 2 (decision (a)) */
+        status = vec_len(cli.errors) && (opts.command == CMD_FMT || opts.command == CMD_EXPLAIN) ? 2 : 1;
+    else
+        status = driver_run(&c);
     diag_flush(&c.diag, stderr);
     fflush(stdout);
     compiler_free(&c);

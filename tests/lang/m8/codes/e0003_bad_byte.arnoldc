@@ -1,0 +1,6 @@
+// E0003: an invalid UTF-8 byte outside a string literal is reported
+// by its value.
+IT'S SHOWTIME
+HEY CHRISTMAS TREE xÿ YOU SET US UP 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0003 @4:21 "0xFF"

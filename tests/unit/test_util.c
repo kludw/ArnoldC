@@ -322,6 +322,50 @@ static void test_path(TestState *ts, const char *tmpdir) {
 }
 
 /* --------------------------------------------------------------- source -- */
+/* M8: SourceFile.col_marks (column checkpoints on long lines, found by
+ * fuzzing) must give exactly the column a scan from the line start gives,
+ * at every offset: ASCII, multi-byte and invalid UTF-8, short and long
+ * lines, a final line without a newline. */
+static void test_source_col_marks(TestState *ts) {
+    Arena a;
+    SourceMap sm;
+    const SourceFile *f;
+    char *text;
+    size_t n = 0, cap = 9000, i;
+    unsigned seed = 12345u;
+    bool ok = true;
+    arena_init(&a, 0);
+    text = malloc(cap);
+    if (!text) abort();
+    while (n + 8 < cap) {
+        unsigned r;
+        seed = seed * 1103515245u + 12345u;
+        r = (seed >> 16) % 100u;
+        if (r < 60) text[n++] = 'A';
+        else if (r < 75) { text[n++] = (char)0xC3; text[n++] = (char)0xA4; }
+        else if (r < 85) { text[n++] = (char)0xE2; text[n++] = (char)0x80; text[n++] = (char)0x9C; }
+        else if (r < 92) text[n++] = (char)0xC3; /* truncated sequence */
+        else if (r < 97) text[n++] = (char)0x80; /* stray continuation */
+        else if (r < 98) text[n++] = '\n';
+        else { text[n++] = (char)0xF0; text[n++] = (char)0x9F; text[n++] = (char)0x92; text[n++] = (char)0xAA; }
+    }
+    source_map_init(&sm, &a);
+    f = source_add(&sm, "long.arnoldc", text, n);
+    CHECK(ts, vec_len(f->col_marks) > 0);
+    for (i = 0; i <= f->len && ok; i++) {
+        LineCol lc = source_line_col(f, (uint32_t)i);
+        uint32_t start = f->line_starts[lc.line - 1];
+        if (lc.col != utf8_column(f->text + start, i - start)) {
+            fprintf(stderr, "col_marks: offset %zu: column %u, expected %u\n", i, lc.col,
+                    utf8_column(f->text + start, i - start));
+            ok = false;
+        }
+    }
+    CHECK(ts, ok);
+    free(text);
+    arena_free(&a);
+}
+
 static void test_source(TestState *ts, const char *tmpdir) {
     Arena a;
     SourceMap sm;
@@ -519,6 +563,65 @@ static void test_diag(TestState *ts) {
                   "   1 |     X \xEF\xBF\xBD Y\n"
                   "     |          ^\n");
     }
+    {
+        /* M8 exit audit: a line wider than 200 cells is shown as a window
+         * of 160 cells, 40 before the primary mark, cut with `...`; marks
+         * outside it point at the `...` on their side */
+        char line[402];
+        SourceFile *h;
+        StrBuf want;
+        memset(line, 'x', 100);
+        memcpy(line + 100, "PRIMARY", 7);
+        memset(line + 107, 'y', 293);
+        line[400] = '\n';
+        line[401] = '\0';
+        h = source_add(&sm, "long.arnoldc", line, 401);
+        d = diag_report(&e, DIAG_E0006, span_make(h->id, 100, 107), "long line");
+        diag_primary_label(&e, d, "here");
+        diag_label(&e, d, span_make(h->id, 0, 5), "left");
+        diag_label(&e, d, span_make(h->id, 390, 395), "right");
+        strbuf_init(&want, &a);
+        strbuf_puts(&want, "long.arnoldc:1:101: error[E0006]: long line\n   1 | ...");
+        strbuf_repeat(&want, 'x', 40);
+        strbuf_puts(&want, "PRIMARY");
+        strbuf_repeat(&want, 'y', 113);
+        strbuf_puts(&want, "...\n     | ---");
+        strbuf_repeat(&want, ' ', 40);
+        strbuf_puts(&want, "^^^^^^^");
+        strbuf_repeat(&want, ' ', 113);
+        strbuf_puts(&want, "--- right\n     | |");
+        strbuf_repeat(&want, ' ', 42);
+        strbuf_puts(&want, "|\n     | |");
+        strbuf_repeat(&want, ' ', 42);
+        strbuf_puts(&want, "here\n     | |\n     | left\n");
+        CHECK_STR(ts, render_one(&e, d, false), strbuf_cstr(&want));
+        /* a line of exactly 200 cells is shown whole */
+        line[200] = '\n';
+        h = source_add(&sm, "edge.arnoldc", line, 201);
+        d = diag_report(&e, DIAG_E0006, span_make(h->id, 199, 200), "edge");
+        out = render_one(&e, d, false);
+        CHECK(ts, strstr(out, "...") == NULL && strstr(out, "PRIMARYyyy") != NULL);
+        /* the window stops at the end of the line */
+        line[200] = 'y';
+        h = source_add(&sm, "end.arnoldc", line, 401);
+        d = diag_report(&e, DIAG_E0006, span_make(h->id, 399, 400), "end");
+        out = render_one(&e, d, false);
+        CHECK(ts, strstr(out, "   1 | ...y") != NULL && strstr(out, "y\n     |") != NULL);
+        CHECK(ts, strstr(out, "y...") == NULL);
+        /* fuzz finding: two labelled marks left of the window share the
+         * `...` cell; their connectors share one '|' (the padding before a
+         * second mark at the same cell used to be -1 bytes) */
+        line[200] = 'y';
+        h = source_add(&sm, "two.arnoldc", line, 401);
+        d = diag_report(&e, DIAG_E0006, span_make(h->id, 100, 107), "two left");
+        diag_primary_label(&e, d, "here");
+        diag_label(&e, d, span_make(h->id, 0, 5), "left one");
+        diag_label(&e, d, span_make(h->id, 10, 15), "left two");
+        out = render_one(&e, d, false);
+        CHECK(ts, strstr(out, "\n     | left one\n") != NULL || strstr(out, "\n     | left two\n") != NULL);
+        CHECK(ts, strstr(out, "left one") != NULL && strstr(out, "left two") != NULL && strstr(out, "here") != NULL);
+        CHECK(ts, strlen(out) < 2000);
+    }
 
     /* -W flags, -Werror */
     CHECK(ts, diag_apply_wflag(&e, "no-missing-comma"));
@@ -648,6 +751,7 @@ int main(void) {
     test_utf8(&ts);
     test_path(&ts, dir);
     test_source(&ts, dir);
+    test_source_col_marks(&ts);
     test_diag(&ts);
     test_compiler(&ts);
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

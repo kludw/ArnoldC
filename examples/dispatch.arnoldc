@@ -30,40 +30,40 @@ I'M A CYBERNETIC ORGANISM Command
 LIVING TISSUE OVER A METAL ENDOSKELETON
 
 IT'S SHOWTIME
-TWO WEEKS i: u8 FROM 0 UNTIL 5
-    HEY CHRISTMAS TREE op: Op YOU SET US UP I'M A COP YOU IDIOT(Op, i)
-    TALK TO THE HAND "op ", op, " (", describe(op), "): 17 ", symbols[i], " 5 = ", calc(op, 17, 5)
-CHILL
+    TWO WEEKS i: u8 FROM 0 UNTIL 5
+        HEY CHRISTMAS TREE op: Op YOU SET US UP I'M A COP YOU IDIOT(Op, i)
+        TALK TO THE HAND "op ", op, " (", describe(op), "): 17 ", symbols[i], " 5 = ", calc(op, 17, 5)
+    CHILL
 
-HEY CHRISTMAS TREE f: BinOp YOU SET US UP mul
-TALK TO THE HAND "local: ", f(6, 7), ", same as the table: ", f == table[I'M A COP YOU IDIOT(usize, Op.MUL)], ", not add: ", f != add
-TALK TO THE HAND "picked: ", (pick("-"))(10, 4), " ", pick("%")(17, 5), ", unknown is null: ", pick("^") == @PLAIN ZERO
-BECAUSE I'M GOING TO SAY PLEASE NOT TO BE pick("**")
-    TALK TO THE HAND "no ** operator"
-YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE f: BinOp YOU SET US UP mul
+    TALK TO THE HAND "local: ", f(6, 7), ", same as the table: ", f == table[I'M A COP YOU IDIOT(usize, Op.MUL)], ", not add: ", f != add
+    TALK TO THE HAND "picked: ", (pick("-"))(10, 4), " ", pick("%")(17, 5), ", unknown is null: ", pick("^") == @PLAIN ZERO
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE pick("**")
+        TALK TO THE HAND "no ** operator"
+    YOU HAVE NO RESPECT FOR LOGIC
 
-SHUT UP (6 + 7) * (10 - 4) / 3 on the stack machine
-HEY CHRISTMAS TREE prog: [11]Command YOU SET US UP {
-    Command{name: "push", run: push, arg: 6},
-    Command{name: "push", run: push, arg: 7},
-    Command{"apply", apply, I'M A COP YOU IDIOT(i64, Op.ADD)},
-    {"push", push, 10},
-    {name: "push", run: push, arg: 4},
-    {"apply", apply, I'M A COP YOU IDIOT(i64, Op.SUB)},
-    {"emit", emit},
-    {"apply", apply, I'M A COP YOU IDIOT(i64, Op.MUL)},
-    {"push", push, 3},
-    {"apply", apply, I'M A COP YOU IDIOT(i64, Op.DIV)},
-    {"emit", emit, 0},
-}
-HEY CHRISTMAS TREE m: Machine YOU SET US UP Machine{on_result: report}
-TWO WEEKS pc FROM 0 UNTIL prog.len
-    DO IT NOW prog[pc].run(&m, prog[pc].arg)
-CHILL
-HEY CHRISTMAS TREE quiet: Machine
-TALK TO THE HAND "steps: ", prog.len, ", depth: ", m.sp, ", quiet machine has no callback: ", quiet.on_result == @PLAIN ZERO
-GET TO THE CHOPPER quiet.on_result HERE IS MY INVITATION m.on_result
-DO IT NOW quiet.on_result("copied callback", 42)
+    SHUT UP (6 + 7) * (10 - 4) / 3 on the stack machine
+    HEY CHRISTMAS TREE prog: [11]Command YOU SET US UP {
+        Command{name: "push", run: push, arg: 6},
+        Command{name: "push", run: push, arg: 7},
+        Command{"apply", apply, I'M A COP YOU IDIOT(i64, Op.ADD)},
+        {"push", push, 10},
+        {name: "push", run: push, arg: 4},
+        {"apply", apply, I'M A COP YOU IDIOT(i64, Op.SUB)},
+        {"emit", emit},
+        {"apply", apply, I'M A COP YOU IDIOT(i64, Op.MUL)},
+        {"push", push, 3},
+        {"apply", apply, I'M A COP YOU IDIOT(i64, Op.DIV)},
+        {"emit", emit, 0},
+    }
+    HEY CHRISTMAS TREE m: Machine YOU SET US UP Machine{on_result: report}
+    TWO WEEKS pc FROM 0 UNTIL prog.len
+        DO IT NOW prog[pc].run(&m, prog[pc].arg)
+    CHILL
+    HEY CHRISTMAS TREE quiet: Machine
+    TALK TO THE HAND "steps: ", prog.len, ", depth: ", m.sp, ", quiet machine has no callback: ", quiet.on_result == @PLAIN ZERO
+    GET TO THE CHOPPER quiet.on_result HERE IS MY INVITATION m.on_result
+    DO IT NOW quiet.on_result("copied callback", 42)
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY add(a: i64, b: i64) GIVE THESE PEOPLE AIR i64
@@ -92,12 +92,12 @@ HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY describe(op: Op) GIVE THESE PEOPLE AIR str
     WHO IS YOUR DADDY AND WHAT DOES HE DO op
-    MY DADDY IS Op.ADD, Op.MUL
-        I'LL BE BACK "commutative"
-    MY DADDY IS Op.SUB
-        I'LL BE BACK "subtraction"
-    YOU LACK DISCIPLINE
-        I'LL BE BACK "division"
+        MY DADDY IS Op.ADD, Op.MUL
+            I'LL BE BACK "commutative"
+        MY DADDY IS Op.SUB
+            I'LL BE BACK "subtraction"
+        YOU LACK DISCIPLINE
+            I'LL BE BACK "division"
     STOP WHINING
 HASTA LA VISTA, BABY
 

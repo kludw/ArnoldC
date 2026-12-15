@@ -218,6 +218,30 @@
  * virus scanner at 200% CPU, load 15) does not fail a gen-test run while a
  * real hang still FAILs. --no-retry turns this off.
  *
+ * M8 DOC TESTS (--doc). `runner --doc [OPTIONS] FILE.md|DIR...` tests the
+ * fenced code blocks of Markdown files instead of .arnoldc files (DIR: every
+ * *.md below it, sorted). Every block fenced with ``` or ~~~ (CommonMark:
+ * up to 3 spaces of indentation, which is removed from the block's lines;
+ * the closing fence uses the same character, at least as many, and nothing
+ * else) whose info string's first word is exactly `arnoldc` is one complete
+ * test case: the block's lines are written to TMP/doc/<k>/<stem>.arnoldc
+ * (<stem>: the Markdown file's name without .md, so a panic location reads
+ * `E0302.arnoldc:3:5`) and run exactly like a test file, with every inline
+ * directive above. Line and column numbers of directives (EXPECT-ERROR
+ * E0302 @3:48) count from the block's first line (the line after the
+ * opening fence) - the example as a reader copies it. ONE difference from
+ * test files: a block with no EXPECT-STDOUT* directive may print anything
+ * (it must still compile and exit with status 0, or EXPECT-EXIT; under
+ * --strict-c its C must be clean). Blocks tagged anything else
+ * (`arnoldc-fragment`, `text`, `c`, no tag) are not run. A block is skipped
+ * when the last non-blank line before its opening fence is exactly
+ *     <!-- doctest: skip (REASON) -->
+ * (REASON non-empty). A malformed `<!-- doctest:` line, a skip line not
+ * followed by a fence, or an unclosed fence is a FAIL of the run. Tests are
+ * named FILE.md:LINE (LINE: the opening fence's line); --filter matches
+ * those names. Without any arnoldc block the run passes (with a note).
+ * XFAIL files do not apply (use `// XFAIL: reason` in the block).
+ *
  * Portable POSIX.1-2008 C11; no mutable globals (all state lives in Runner).
  */
 #define _POSIX_C_SOURCE 200809L
@@ -526,6 +550,9 @@ typedef struct Test {
     bool retried;        /* run a second time after a timeout (see main) */
     char *msg;
     double secs;
+    /* M8 --doc */
+    char *label;         /* "FILE.md:LINE" (reported and filtered by), or NULL */
+    bool doc;            /* a doc test: stdout unchecked without EXPECT-STDOUT */
 } Test;
 
 typedef struct Slot {
@@ -558,6 +585,10 @@ typedef struct Runner {
     bool verbose;
     bool keep;
     bool update_goldens;   /* --update-goldens: rewrite .tokens/.ast/.lir sidecars */
+    bool doc_mode;         /* M8 --doc: test the arnoldc blocks of Markdown files */
+    size_t doc_errors;     /* malformed Markdown (unclosed fence, bad skip line) */
+    size_t doc_skipped;    /* arnoldc blocks skipped with <!-- doctest: skip (...) --> */
+    size_t doc_files;      /* Markdown files read */
 
     Test *tests;
     size_t ntests, tests_cap;
@@ -802,6 +833,8 @@ static void expand_dialects(Runner *r) {
         if (!in_legacy_dir(old[i].path)) {
             add_test(r, old[i].path);
             r->tests[r->ntests - 1].xfail = old[i].xfail;
+            r->tests[r->ntests - 1].label = old[i].label;
+            r->tests[r->ntests - 1].doc = old[i].doc;
             free(old[i].path);
             continue;
         }
@@ -812,6 +845,8 @@ static void expand_dialects(Runner *r) {
             add_test(r, old[i].path);
             t = &r->tests[r->ntests - 1];
             t->xfail = old[i].xfail;
+            t->label = old[i].label;
+            t->doc = old[i].doc;
             t->dialect = r->dialects[d];
             t->std = strcmp(r->dialects[d], "default") == 0 ? NULL : r->dialects[d];
         }
@@ -875,6 +910,8 @@ static void expand_modes(Runner *r) {
             r->tests[r->ntests - 1].xfail = old[i].xfail;
             r->tests[r->ntests - 1].dialect = old[i].dialect;
             r->tests[r->ntests - 1].std = old[i].std;
+            r->tests[r->ntests - 1].label = old[i].label;
+            r->tests[r->ntests - 1].doc = old[i].doc;
         }
         for (m = 0; m < nm; m++) {
             Test *t;
@@ -883,6 +920,8 @@ static void expand_modes(Runner *r) {
             t->xfail = old[i].xfail;
             t->dialect = old[i].dialect;
             t->std = old[i].std;
+            t->label = old[i].label;
+            t->doc = old[i].doc;
             t->mode = names[m];
             split_words(flags[m], strlen(flags[m]), &t->mode_flags, &t->nmode_flags);
             free(flags[m]);
@@ -894,8 +933,14 @@ static void expand_modes(Runner *r) {
     free(old);
 }
 
+static void discover_docs(Runner *r, char **roots, size_t nroots);
+
 static void discover(Runner *r, char **roots, size_t nroots) {
     size_t i, k;
+    if (r->doc_mode) {
+        discover_docs(r, roots, nroots);
+        nroots = 0; /* the XFAIL matching and expansions below still apply */
+    }
     for (i = 0; i < nroots; i++) {
         char *root = xstrdup(roots[i]);
         size_t len = strlen(root);
@@ -930,8 +975,230 @@ static bool selected(const Runner *r, const Test *t) {
     size_t i;
     if (r->nfilters == 0) return true;
     for (i = 0; i < r->nfilters; i++)
-        if (strstr(t->path, r->filters[i])) return true;
+        if (strstr(t->label ? t->label : t->path, r->filters[i])) return true;
     return false;
+}
+
+/* ------------------------------------------------------------------------ */
+/* M8: doc tests (--doc; see the header)                                    */
+/* ------------------------------------------------------------------------ */
+
+#define DOC_SKIP_PREFIX "<!-- doctest:"
+
+/* A fence line: up to 3 spaces, then 3+ '`' or '~'. Sets the fence char,
+ * its length, the indentation and the info string (trimmed). Backtick
+ * fences may not have a backtick in the info string. */
+static bool doc_fence(const char *l, size_t n, char *ch, size_t *flen, size_t *indent, const char **info,
+                      size_t *ilen) {
+    size_t i = 0, k;
+    while (i < n && i < 4 && l[i] == ' ') i++;
+    if (i > 3 || i >= n || (l[i] != '`' && l[i] != '~')) return false;
+    k = i;
+    while (k < n && l[k] == l[i]) k++;
+    if (k - i < 3) return false;
+    *ch = l[i];
+    *flen = k - i;
+    *indent = i;
+    while (k < n && (l[k] == ' ' || l[k] == '\t')) k++;
+    *info = l + k;
+    *ilen = n - k;
+    while (*ilen && ((*info)[*ilen - 1] == ' ' || (*info)[*ilen - 1] == '\t')) (*ilen)--;
+    if (*ch == '`' && memchr(*info, '`', *ilen)) return false;
+    return true;
+}
+
+/* Does line l close a fence of `ch` x flen? */
+static bool doc_fence_closes(const char *l, size_t n, char ch, size_t flen) {
+    size_t i = 0, k;
+    while (i < n && i < 4 && l[i] == ' ') i++;
+    if (i > 3) return false;
+    k = i;
+    while (k < n && l[k] == ch) k++;
+    if (k - i < flen) return false;
+    while (k < n && (l[k] == ' ' || l[k] == '\t')) k++;
+    return k == n;
+}
+
+static void doc_error(Runner *r, const char *md, size_t line, const char *what) {
+    fprintf(stderr, "runner: %s:%zu: %s\n", md, line, what);
+    r->doc_errors++;
+}
+
+/* Is the (trimmed) line a doctest comment, and a valid skip? */
+static bool doc_skip_line(const char *l, size_t n, bool *valid) {
+    static const char tail[] = ") -->";
+    const char *pre = DOC_SKIP_PREFIX " skip (";
+    size_t a = 0;
+    while (a < n && (l[a] == ' ' || l[a] == '\t')) a++;
+    while (n > a && (l[n - 1] == ' ' || l[n - 1] == '\t')) n--;
+    l += a;
+    n -= a;
+    if (n < strlen(DOC_SKIP_PREFIX) || memcmp(l, DOC_SKIP_PREFIX, strlen(DOC_SKIP_PREFIX)) != 0) return false;
+    *valid = n > strlen(pre) + strlen(tail) && memcmp(l, pre, strlen(pre)) == 0 &&
+             memcmp(l + n - strlen(tail), tail, strlen(tail)) == 0;
+    return true;
+}
+
+static void doc_add_test(Runner *r, const char *md, size_t line, const Buf *body) {
+    const char *base = strrchr(md, '/');
+    Buf dir = {0}, file = {0}, label = {0};
+    size_t i;
+    Test *t;
+    base = base ? base + 1 : md;
+    buf_printf(&dir, "%s/doc", r->tmp_base);
+    (void)mkdir(dir.data, 0700);
+    buf_printf(&dir, "/%zu", r->ntests);
+    if (mkdir(dir.data, 0700) != 0) {
+        doc_error(r, md, line, "cannot create the doc test's directory");
+        free(dir.data);
+        return;
+    }
+    buf_printf(&file, "%s/", dir.data);
+    for (i = 0; base[i] && !(strcmp(base + i, ".md") == 0); i++) {
+        char ch = base[i];
+        bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
+        buf_addc(&file, ok ? ch : '_');
+    }
+    if (i == 0) buf_adds(&file, "doc");
+    buf_adds(&file, ".arnoldc");
+    if (!write_file(file.data, body->data ? body->data : "", body->len)) {
+        doc_error(r, md, line, "cannot write the doc test's file");
+    } else {
+        add_test(r, file.data);
+        t = &r->tests[r->ntests - 1];
+        buf_printf(&label, "%s:%zu", md, line);
+        t->label = label.data;
+        t->doc = true;
+        label.data = NULL;
+    }
+    free(dir.data);
+    free(file.data);
+}
+
+static void doc_scan_file(Runner *r, const char *md) {
+    Buf text = {0}, body = {0};
+    size_t pos = 0, lineno = 0;
+    bool in_fence = false, run = false, skip_pending = false;
+    char fch = 0;
+    size_t flen = 0, findent = 0, fline = 0, skip_line = 0;
+    if (!read_file(md, &text)) {
+        fprintf(stderr, "runner: cannot read %s: %s\n", md, strerror(errno));
+        r->doc_errors++;
+        return;
+    }
+    r->doc_files++;
+    while (pos < text.len) {
+        size_t end = pos, n;
+        const char *l = text.data + pos;
+        const char *info = NULL;
+        size_t ilen = 0, ind = 0, fl = 0;
+        char ch = 0;
+        bool valid = false;
+        while (end < text.len && text.data[end] != '\n') end++;
+        n = end - pos;
+        if (n && l[n - 1] == '\r') n--;
+        pos = end + 1;
+        lineno++;
+        if (in_fence) {
+            if (doc_fence_closes(l, n, fch, flen)) {
+                if (run) doc_add_test(r, md, fline, &body);
+                in_fence = false;
+                continue;
+            }
+            if (run) {
+                size_t k = 0;
+                while (k < findent && k < n && l[k] == ' ') k++;
+                buf_add(&body, l + k, n - k);
+                buf_addc(&body, '\n');
+            }
+            continue;
+        }
+        if (doc_fence(l, n, &ch, &fl, &ind, &info, &ilen)) {
+            size_t w = 0;
+            while (w < ilen && info[w] != ' ' && info[w] != '\t') w++;
+            in_fence = true;
+            fch = ch;
+            flen = fl;
+            findent = ind;
+            fline = lineno;
+            body.len = 0;
+            run = w == strlen("arnoldc") && memcmp(info, "arnoldc", w) == 0;
+            if (skip_pending && run) {
+                run = false;
+                r->doc_skipped++;
+            }
+            skip_pending = false;
+            continue;
+        }
+        {
+            size_t k = 0;
+            while (k < n && (l[k] == ' ' || l[k] == '\t')) k++;
+            if (k == n) continue; /* blank */
+        }
+        if (skip_pending) doc_error(r, md, skip_line, "`<!-- doctest: skip (...) -->` is not followed by a code block");
+        skip_pending = false;
+        if (doc_skip_line(l, n, &valid)) {
+            if (!valid) {
+                doc_error(r, md, lineno, "malformed doctest comment (expected `<!-- doctest: skip (REASON) -->`)");
+            } else {
+                skip_pending = true;
+                skip_line = lineno;
+            }
+        }
+    }
+    if (in_fence) doc_error(r, md, fline, "code block never closed");
+    else if (skip_pending) doc_error(r, md, skip_line, "`<!-- doctest: skip (...) -->` is not followed by a code block");
+    free(text.data);
+    free(body.data);
+}
+
+static void doc_walk(Runner *r, const char *dir) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char **names = NULL;
+    size_t n = 0, i;
+    if (!d) {
+        fprintf(stderr, "runner: cannot open directory %s: %s\n", dir, strerror(errno));
+        r->doc_errors++;
+        return;
+    }
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        names = xrealloc(names, (n + 1) * sizeof *names);
+        names[n++] = xstrdup(e->d_name);
+    }
+    closedir(d);
+    if (n) qsort(names, n, sizeof *names, cmp_str);
+    for (i = 0; i < n; i++) {
+        char *child = path_join2(dir, names[i]);
+        struct stat st;
+        if (lstat(child, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) doc_walk(r, child);
+            else if (ends_with(names[i], ".md") && S_ISREG(st.st_mode)) doc_scan_file(r, child);
+        }
+        free(child);
+        free(names[i]);
+    }
+    free(names);
+}
+
+static void discover_docs(Runner *r, char **roots, size_t nroots) {
+    size_t i;
+    for (i = 0; i < nroots; i++) {
+        char *root = xstrdup(roots[i]);
+        size_t len = strlen(root);
+        struct stat st;
+        while (len > 1 && root[len - 1] == '/') root[--len] = '\0';
+        if (stat(root, &st) != 0) {
+            fprintf(stderr, "runner: %s: %s\n", root, strerror(errno));
+            r->doc_errors++;
+        } else if (S_ISDIR(st.st_mode)) {
+            doc_walk(r, root);
+        } else {
+            doc_scan_file(r, root);
+        }
+        free(root);
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2745,7 +3012,9 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
             buf_printf(msg, "program sanitizer report (%s)\n", sanitizer_report(&perr));
             ok = false;
         }
-        if (!o.timed_out && (pout.len != sp.out.len || (pout.len && memcmp(pout.data, sp.out.data, pout.len) != 0))) {
+        /* M8 --doc: without EXPECT-STDOUT a doc block may print anything */
+        if (!o.timed_out && (sp.has_out || !t->doc) &&
+            (pout.len != sp.out.len || (pout.len && memcmp(pout.data, sp.out.data, pout.len) != 0))) {
             describe_mismatch(msg, "stdout", &sp.out, &pout);
             ok = false;
         }
@@ -2968,7 +3237,9 @@ static void usage(FILE *f) {
           "              [--host-cc CC]\n"
           "              [--dialects default,t1] [--update-goldens] [-v | --verbose]\n"
           "              [DIR | FILE.arnoldc]...\n"
-          "Runs every *.arnoldc test below the given directories (default: tests/legacy tests/lang).\n",
+          "       runner --doc [OPTIONS] FILE.md|DIR...\n"
+          "Runs every *.arnoldc test below the given directories (default: tests/legacy tests/lang);\n"
+          "with --doc, every ```arnoldc block of the Markdown files (see tests/runner.c).\n",
           f);
 }
 
@@ -3062,6 +3333,8 @@ int main(int argc, char **argv) {
             r.no_retry = true;
         } else if (strcmp(arg, "--update-goldens") == 0) {
             r.update_goldens = true;
+        } else if (strcmp(arg, "--doc") == 0) {
+            r.doc_mode = true;
         } else if (TAKES_VALUE("--arnoldc") || TAKES_VALUE("--compiler")) {
             if (!val) goto missing;
             r.compiler = val;
@@ -3124,6 +3397,10 @@ int main(int argc, char **argv) {
 #undef TAKES_VALUE
     }
     if (nroots == 0) {
+        if (r.doc_mode) {
+            fputs("runner: --doc needs Markdown files or directories\n", stderr);
+            return 2;
+        }
         push_str(&roots, &nroots, "tests/legacy");
         push_str(&roots, &nroots, "tests/lang");
     }
@@ -3145,21 +3422,7 @@ int main(int argc, char **argv) {
     }
     if (r.strict_cc) r.strict_redecl = probe_redecl_flag(r.strict_cc_text);
 
-    discover(&r, roots, nroots);
-    order = xmalloc((r.ntests ? r.ntests : 1) * sizeof *order);
-    for (i = 0; i < r.ntests; i++)
-        if (selected(&r, &r.tests[i])) order[nsel++] = i;
-    if (r.nfilters == 0) {
-        for (i = 0; i < r.nxfails; i++)
-            if (r.xfails[i].walked && !r.xfails[i].used)
-                fprintf(stderr, "runner: warning: XFAIL entry '%s' (%s) matches no test\n", r.xfails[i].key,
-                        r.xfails[i].origin);
-    }
-    if (nsel == 0) {
-        fprintf(stderr, "runner: no tests %s\n", r.nfilters ? "match the filter" : "found");
-        return 1;
-    }
-
+    /* The temp dir exists before discovery: --doc writes the blocks there. */
     tmpdir = getenv("TMPDIR");
     if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
     if ((size_t)snprintf(tmpl, sizeof tmpl, "%s%sarnoldc-tests.XXXXXX", tmpdir,
@@ -3172,6 +3435,30 @@ int main(int argc, char **argv) {
         return 2;
     }
     r.tmp_base = tmpl;
+
+    discover(&r, roots, nroots);
+    if (r.doc_mode)
+        printf("runner: --doc: %zu Markdown file%s, %zu arnoldc block%s to test, %zu skipped%s\n", r.doc_files,
+               r.doc_files == 1 ? "" : "s", r.ntests, r.ntests == 1 ? "" : "s", r.doc_skipped,
+               r.doc_errors ? ", MALFORMED MARKDOWN (above)" : "");
+    order = xmalloc((r.ntests ? r.ntests : 1) * sizeof *order);
+    for (i = 0; i < r.ntests; i++)
+        if (selected(&r, &r.tests[i])) order[nsel++] = i;
+    if (r.nfilters == 0) {
+        for (i = 0; i < r.nxfails; i++)
+            if (r.xfails[i].walked && !r.xfails[i].used)
+                fprintf(stderr, "runner: warning: XFAIL entry '%s' (%s) matches no test\n", r.xfails[i].key,
+                        r.xfails[i].origin);
+    }
+    if (nsel == 0) {
+        remove_tree(r.tmp_base);
+        if (r.doc_mode && !r.nfilters) { /* M8: Markdown without arnoldc blocks is fine */
+            puts(r.doc_errors ? "runner: FAILED" : "runner: OK (no arnoldc blocks)");
+            return r.doc_errors ? 1 : 0;
+        }
+        fprintf(stderr, "runner: no tests %s\n", r.nfilters ? "match the filter" : "found");
+        return 1;
+    }
 
     /* SIGINT/SIGTERM/SIGHUP stay blocked in the runner and its workers and
      * are polled with sigpending(), so no handler or global flag is needed;
@@ -3197,11 +3484,12 @@ int main(int argc, char **argv) {
         show = r.verbose || t->status == ST_FAIL || t->status == ST_CRASH || t->status == ST_XPASS;
         if (!show) continue;
         if (t->dialect && t->mode)
-            printf("%-5s %s [%s] [%s] (%.2fs)\n", status_names[t->status], t->path, t->dialect, t->mode, t->secs);
+            printf("%-5s %s [%s] [%s] (%.2fs)\n", status_names[t->status], t->label ? t->label : t->path, t->dialect,
+                   t->mode, t->secs);
         else if (t->dialect || t->mode)
-            printf("%-5s %s [%s] (%.2fs)\n", status_names[t->status], t->path, t->dialect ? t->dialect : t->mode,
-                   t->secs);
-        else printf("%-5s %s (%.2fs)\n", status_names[t->status], t->path, t->secs);
+            printf("%-5s %s [%s] (%.2fs)\n", status_names[t->status], t->label ? t->label : t->path,
+                   t->dialect ? t->dialect : t->mode, t->secs);
+        else printf("%-5s %s (%.2fs)\n", status_names[t->status], t->label ? t->label : t->path, t->secs);
         if (t->msg && *t->msg && (t->status != ST_PASS)) {
             Buf ind = {0};
             buf_add_lines(&ind, "      ", t->msg, strlen(t->msg), r.verbose ? 200 : 60);
@@ -3212,7 +3500,7 @@ int main(int argc, char **argv) {
     if (!r.keep) remove_tree(r.tmp_base);
     else printf("runner: kept temp files in %s\n", r.tmp_base);
 
-    any_bad = counts[ST_FAIL] || counts[ST_CRASH];
+    any_bad = counts[ST_FAIL] || counts[ST_CRASH] || r.doc_errors;
     {
         size_t ran = 0;
         for (i = 0; i < ST_COUNT; i++) ran += counts[i];
@@ -3233,7 +3521,8 @@ int main(int argc, char **argv) {
                    nretried, nretried == 1 ? "" : "s", nretried == 1 ? "was" : "were", r.timeout_secs, passed);
             for (i = 0; i < nsel; i++) {
                 const Test *t = &r.tests[order[i]];
-                if (t->retried && t->status == ST_PASS) printf("runner:       passed on retry: %s\n", t->path);
+                if (t->retried && t->status == ST_PASS)
+                    printf("runner:       passed on retry: %s\n", t->label ? t->label : t->path);
             }
         }
         if (r.interrupted) return 130;

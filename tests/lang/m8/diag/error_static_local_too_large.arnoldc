@@ -1,0 +1,14 @@
+// M8: a STAY HERE static local lives in static storage like a global, so
+// it counts toward E0341's 1 GiB (it used to slip through; found while
+// writing docs/diagnostics/E0341.md).
+LISTEN TO ME VERY CAREFULLY counter() GIVE THESE PEOPLE AIR i32
+    STAY HERE HEY CHRISTMAS TREE seen: [600000000]u8
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+HEY CHRISTMAS TREE table: [600000000]u8
+
+IT'S SHOWTIME
+TALK TO THE HAND counter()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0341 @5:40 "static local too large"

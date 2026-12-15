@@ -109,6 +109,18 @@ bool diag_will_report(DiagEngine *e, DiagCode code) {
     return true;
 }
 
+/* M8: is the span in a std module? An opt-in lint warning (off by default:
+ * -Wsymbols, ...) located there is not the user's to fix and is never
+ * reported, even with -Wall -Werror (C compilers treat system headers the
+ * same way). Default-on warnings still are: the std is kept free of them
+ * (tests/lang/m8/std_wall_clean.arnoldc). */
+static bool in_std_module(const DiagEngine *e, Span span) {
+    const SourceFile *f;
+    if (span_is_none(span) || !e->sources) return false;
+    f = source_get(e->sources, span.file);
+    return f && f->is_std;
+}
+
 Diagnostic *diag_vreport(DiagEngine *e, DiagCode code, Span span, const char *fmt, va_list ap) {
     const DiagInfo *info = diag_info(code);
     DiagSeverity sev;
@@ -117,6 +129,7 @@ Diagnostic *diag_vreport(DiagEngine *e, DiagCode code, Span span, const char *fm
     sev = info->severity;
     if (sev == SEV_WARNING) {
         if (!e->enabled[code]) return NULL;
+        if (!info->default_on && in_std_module(e, span)) return NULL;
         if (e->werror) sev = SEV_ERROR;
     }
     if (sev == SEV_ERROR) {

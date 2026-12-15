@@ -48,29 +48,29 @@ I'M A CYBERNETIC ORGANISM Value
 LIVING TISSUE OVER A METAL ENDOSKELETON
 
 IT'S SHOWTIME
-SHUT UP (7 - -3) * (2 + 4) + -5
-HEY CHRISTMAS TREE e: *Expr YOU SET US UP bin(Kind.ADD, bin(Kind.MUL, bin(Kind.SUB, num(7), neg(num(3))), bin(Kind.ADD, num(2), num(4))), neg(num(5)))
-WHISPER TO THE HAND "expr: "
-DO IT NOW show(e)
-TALK TO THE HAND ""
-TALK TO THE HAND "value: ", eval(e), ", nodes: ", count(e), ", root kind: ", e.kind, ", lhs kind: ", e.pair.lhs.kind
-TALK TO THE HAND "PUMPING IRON: Expr ", PUMPING IRON(Expr), ", Pair ", PUMPING IRON(Pair), ", Kind ", PUMPING IRON(Kind), ", Payload ", PUMPING IRON(Payload), ", Value ", PUMPING IRON(Value)
-TALK TO THE HAND "freed ", destroy(e), " nodes"
+    SHUT UP (7 - -3) * (2 + 4) + -5
+    HEY CHRISTMAS TREE e: *Expr YOU SET US UP bin(Kind.ADD, bin(Kind.MUL, bin(Kind.SUB, num(7), neg(num(3))), bin(Kind.ADD, num(2), num(4))), neg(num(5)))
+    WHISPER TO THE HAND "expr: "
+    DO IT NOW show(e)
+    TALK TO THE HAND ""
+    TALK TO THE HAND "value: ", eval(e), ", nodes: ", count(e), ", root kind: ", e.kind, ", lhs kind: ", e.pair.lhs.kind
+    TALK TO THE HAND "PUMPING IRON: Expr ", PUMPING IRON(Expr), ", Pair ", PUMPING IRON(Pair), ", Kind ", PUMPING IRON(Kind), ", Payload ", PUMPING IRON(Payload), ", Value ", PUMPING IRON(Value)
+    TALK TO THE HAND "freed ", destroy(e), " nodes"
 
-HEY CHRISTMAS TREE values: [4]Value YOU SET US UP {
-    {Tag.INT, {i: 42}},
-    Value{tag: Tag.FLOAT, data: Payload{f: 2.5}},
-    {tag: Tag.TEXT, data: {s: "hasta la vista"}},
-    {Tag.INT},
-}
-TWO WEEKS i FROM 0 UNTIL values.len
-    DO IT NOW describe(values[i])
-CHILL
-HEY CHRISTMAS TREE copy: Value YOU SET US UP values[2]
-GET TO THE CHOPPER values[2].data.s HERE IS MY INVITATION "baby"
-DO IT NOW describe(copy)
-DO IT NOW describe(values[2])
-TALK TO THE HAND "bits of 1.0: ", Payload{f: 1.0}.i, ", of -2.0: ", Payload{f: -2.0}.i
+    HEY CHRISTMAS TREE values: [4]Value YOU SET US UP {
+        {Tag.INT, {i: 42}},
+        Value{tag: Tag.FLOAT, data: Payload{f: 2.5}},
+        {tag: Tag.TEXT, data: {s: "hasta la vista"}},
+        {Tag.INT},
+    }
+    TWO WEEKS i FROM 0 UNTIL values.len
+        DO IT NOW describe(values[i])
+    CHILL
+    HEY CHRISTMAS TREE copy: Value YOU SET US UP values[2]
+    GET TO THE CHOPPER values[2].data.s HERE IS MY INVITATION "baby"
+    DO IT NOW describe(copy)
+    DO IT NOW describe(values[2])
+    TALK TO THE HAND "bits of 1.0: ", Payload{f: 1.0}.i, ", of -2.0: ", Payload{f: -2.0}.i
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY num(v: i64) GIVE THESE PEOPLE AIR *Expr
@@ -94,32 +94,32 @@ HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY eval(e: *const Expr) GIVE THESE PEOPLE AIR i64
     WHO IS YOUR DADDY AND WHAT DOES HE DO e.kind
-    MY DADDY IS Kind.NUM
-        I'LL BE BACK e.num
-    MY DADDY IS Kind.NEG
-        I'LL BE BACK -eval(e.operand)
-    MY DADDY IS Kind.ADD
-        I'LL BE BACK eval(e.pair.lhs) + eval(e.pair.rhs)
-    MY DADDY IS Kind.SUB
-        I'LL BE BACK eval(e.pair.lhs) - eval(e.pair.rhs)
-    YOU LACK DISCIPLINE
-        I'LL BE BACK eval(e.pair.lhs) * eval(e.pair.rhs)
+        MY DADDY IS Kind.NUM
+            I'LL BE BACK e.num
+        MY DADDY IS Kind.NEG
+            I'LL BE BACK -eval(e.operand)
+        MY DADDY IS Kind.ADD
+            I'LL BE BACK eval(e.pair.lhs) + eval(e.pair.rhs)
+        MY DADDY IS Kind.SUB
+            I'LL BE BACK eval(e.pair.lhs) - eval(e.pair.rhs)
+        YOU LACK DISCIPLINE
+            I'LL BE BACK eval(e.pair.lhs) * eval(e.pair.rhs)
     STOP WHINING
 HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY show(e: *const Expr)
     WHO IS YOUR DADDY AND WHAT DOES HE DO e.kind
-    MY DADDY IS Kind.NUM
-        WHISPER TO THE HAND e.num
-    MY DADDY IS Kind.NEG
-        WHISPER TO THE HAND "-"
-        DO IT NOW show(e.operand)
-    YOU LACK DISCIPLINE
-        WHISPER TO THE HAND "("
-        DO IT NOW show(e.pair.lhs)
-        WHISPER TO THE HAND " ", SYMBOLS[I'M A COP YOU IDIOT(usize, e.kind)], " "
-        DO IT NOW show(e.pair.rhs)
-        WHISPER TO THE HAND ")"
+        MY DADDY IS Kind.NUM
+            WHISPER TO THE HAND e.num
+        MY DADDY IS Kind.NEG
+            WHISPER TO THE HAND "-"
+            DO IT NOW show(e.operand)
+        YOU LACK DISCIPLINE
+            WHISPER TO THE HAND "("
+            DO IT NOW show(e.pair.lhs)
+            WHISPER TO THE HAND " ", SYMBOLS[I'M A COP YOU IDIOT(usize, e.kind)], " "
+            DO IT NOW show(e.pair.rhs)
+            WHISPER TO THE HAND ")"
     STOP WHINING
 HASTA LA VISTA, BABY
 
@@ -135,11 +135,11 @@ HASTA LA VISTA, BABY
 LISTEN TO ME VERY CAREFULLY destroy(e: *Expr) GIVE THESE PEOPLE AIR i32
     HEY CHRISTMAS TREE n: i32 YOU SET US UP 1
     WHO IS YOUR DADDY AND WHAT DOES HE DO e.kind
-    MY DADDY IS Kind.NUM
-    MY DADDY IS Kind.NEG
-        GET TO THE CHOPPER n GET UP destroy(e.operand)
-    YOU LACK DISCIPLINE
-        GET TO THE CHOPPER n GET UP destroy(e.pair.lhs) + destroy(e.pair.rhs)
+        MY DADDY IS Kind.NUM
+        MY DADDY IS Kind.NEG
+            GET TO THE CHOPPER n GET UP destroy(e.operand)
+        YOU LACK DISCIPLINE
+            GET TO THE CHOPPER n GET UP destroy(e.pair.lhs) + destroy(e.pair.rhs)
     STOP WHINING
     YOU'VE JUST BEEN ERASED e
     I'LL BE BACK n
@@ -147,12 +147,12 @@ HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY describe(v: Value)
     WHO IS YOUR DADDY AND WHAT DOES HE DO v.tag
-    MY DADDY IS Tag.INT
-        TALK TO THE HAND "tag ", v.tag, " int ", v.data.i
-    MY DADDY IS Tag.FLOAT
-        TALK TO THE HAND "tag ", v.tag, " float ", v.data.f
-    MY DADDY IS Tag.TEXT
-        TALK TO THE HAND "tag ", v.tag, " text \"", v.data.s, "\" (", v.data.s.len, " bytes)"
+        MY DADDY IS Tag.INT
+            TALK TO THE HAND "tag ", v.tag, " int ", v.data.i
+        MY DADDY IS Tag.FLOAT
+            TALK TO THE HAND "tag ", v.tag, " float ", v.data.f
+        MY DADDY IS Tag.TEXT
+            TALK TO THE HAND "tag ", v.tag, " text \"", v.data.s, "\" (", v.data.s.len, " bytes)"
     STOP WHINING
 HASTA LA VISTA, BABY
 // EXPECT-NO-OTHER-WARNINGS

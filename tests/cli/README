@@ -1,0 +1,53 @@
+tests/cli - command-line tests of the arnoldc driver (M8, decision (f))
+=========================================================================
+
+`make test-cli` (part of `make test`) runs every tests/cli/*.sh through
+the driver tests/cli/run.sh:
+
+    sh tests/cli/run.sh ARNOLDC [CC] [tests/cli/NAME.sh...]
+
+Each script runs alone, in a fresh empty scratch directory (its working
+directory), with POSIX sh and the environment described at the top of
+lib/common.sh (ARNOLDC, CLI_CC/CC, CLI_SRC, a shared XDG_CACHE_HOME, a
+private TMPDIR; ARNOLDC_* variables unset). Exit 0 passes, 77 skips (the
+script prints `SKIP: reason` first), anything else fails and the driver
+shows the script's output. Tests must be deterministic and must not touch
+anything outside their scratch directory.
+
+These tests cover the diagnostics that no single source file can trigger:
+driver and environment failures. A script declares the codes it really
+asserts on a line of its own:
+
+    # COVERS: E0634 ...
+
+and tools/check_codes.sh (`make check-codes`) counts that line as a test
+of the code only when the same script asserts it with
+`expect_diag error|warning CODE ...` (or `grep -F '"CODE"'` on JSON
+diagnostics); a COVERS line without such an assertion fails the check.
+Only list a code the script checks (exit status and the code on stderr).
+
+Fault injection (no special build needed; documented for users in
+docs/DEBUGGING.md "Test hooks"):
+
+    E0630  a missing input file / a directory as input
+    E0631  -o in a missing directory, -o naming a directory
+    E0633  --cc=/nonexistent/cc, CC=/nonexistent/cc, a --cc that is no
+           C compiler
+    E0634  TMPDIR naming a missing directory or a regular file
+    E0635  a cold runtime cache (private XDG_CACHE_HOME) and a fake C
+           compiler that rejects runtime/arnold_rt.c; an `ar` next to the
+           C compiler that fails
+    E0636  a fake C compiler that removes the execute bit of the linked
+           program before `arnoldc run` starts it
+    W0638  XDG_CACHE_HOME naming a regular file (-Wruntime-cache)
+    E0639  a fake C compiler that kills itself (SIGKILL) or reports gcc's
+           "internal compiler error" on the program's C file
+    E0699  ARNOLDC_INTERNAL_TEST=ice (an ICE right after lowering, in every
+           build); a fake C compiler that rejects the program's C file
+    W0628  (macOS) a fake `dsymutil` next to the C compiler that fails;
+           skipped elsewhere
+    E0640  `arnoldc explain` with unknown codes (explain.sh)
+
+The fake C compilers are shell wrappers around the real one (fake_cc in
+lib/common.sh): they fail only for the step under test, so everything
+else still builds for real.

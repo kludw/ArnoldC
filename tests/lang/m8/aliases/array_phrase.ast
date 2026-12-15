@@ -1,0 +1,12 @@
+(module "array_phrase.arnoldc"
+  (const @10:1 N (type usize) (int 2))
+  (global @11:1 a (array PHASED_PLASMA_RIFLE_IN_THE (int 4) (type i64 BIG_MISTAKE)))
+  (global @12:1 b (array (int 4) (type i64)))
+  (global @13:1 c (array PHASED_PLASMA_RIFLE_IN_THE (binary add (name N) (int 1)) (array PHASED_PLASMA_RIFLE_IN_THE (int 2) (type bool TRUE_LIES))))
+  (global @14:1 d (ptr POINT_BLANK (array PHASED_PLASMA_RIFLE_IN_THE (int 2) (ptr POINT_BLANK (qual const EVERYTHING_FREEZES (type i8 MILK_IS_FOR_BABIES))))))
+  (global @15:1 e (slice (array PHASED_PLASMA_RIFLE_IN_THE (int 3) (type f64 THE_ICE_AGE))))
+  (global @16:1 f (fn ((array PHASED_PLASMA_RIFLE_IN_THE (int 2) (type i32 YOURE_ONE_UGLY_MOTHERFUCKER))) (type void)))
+  (main @18:1
+    (print @19:1 (sizeof (array PHASED_PLASMA_RIFLE_IN_THE (paren (name N)) (type i8))) (string " ") (index (index (name c) (int 2)) (int 1)))
+    (decl @20:1 p (ptr (type void)) (cast (ptr POINT_BLANK (array PHASED_PLASMA_RIFLE_IN_THE (int 4) (type i64 BIG_MISTAKE))) (unary addr (name a))))
+    (print @21:1 (binary eq (name p) (cast (ptr (type void)) (unary addr (name a)))) (string " ") (member (name a) len) (member (name b) len) (member (name e) len))))

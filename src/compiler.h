@@ -25,7 +25,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m7"
+#define ARNOLDC_VERSION "2.0.0-m8"
 
 struct Trie;
 struct TypeTable;
@@ -34,8 +34,10 @@ typedef enum Command {
     CMD_BUILD,          /* arnoldc [build] file.arnoldc [-o out] */
     CMD_RUN,            /* arnoldc run file.arnoldc [-- args] ; legacy -run */
     CMD_CHECK,          /* arnoldc check file.arnoldc (front end only) */
-    CMD_FMT,            /* M8: E0199 in M0 */
-    CMD_EXPLAIN,        /* M8: E0199 in M0 (explain_code holds the code) */
+    CMD_FMT,            /* M8: arnoldc fmt [--migrate] [--arnold] [--check | --stdout]
+                           [--std=t1|t2] [FILE... | -] (src/tools/fmt.h) */
+    CMD_EXPLAIN,        /* M8: arnoldc explain CODE | --list (explain_code holds
+                           the code as typed; src/tools/explain.h) */
     CMD_DECLAIM,        /* M1: E0199 in M0 ; legacy -declaim */
     CMD_LIST_KEYWORDS,  /* --list-keywords */
     CMD_PRINT_RUNTIME,  /* --print-runtime (M6) */
@@ -96,7 +98,20 @@ typedef struct Options {
     size_t nwflags;
     const char *const *run_args;/* `run`: program arguments after `--` */
     size_t nrun_args;
-    const char *explain_code;   /* `explain E0302` */
+    const char *explain_code;   /* `explain E0302` (as typed: any case; NULL with --list) */
+    /* ---- M8 (main.c parses; the flag x mode table rows are in main.c) ----
+     * fmt reads every positional argument as a file (`-`: standard input;
+     * none: standard input too). input_path is inputs[0] (NULL if none). */
+    const char *const *inputs;  /* fmt: the files in command-line order */
+    size_t ninputs;
+    bool fmt_migrate;           /* fmt --migrate: legacy 1.x forms -> modern ArnoldC 2 */
+    bool fmt_arnold;            /* fmt --arnold: symbol operators -> Arnold phrases */
+    bool fmt_check;             /* fmt --check: rewrite nothing, list files that would
+                                   change, exit 1 if any (E0637 with --stdout) */
+    bool fmt_stdout;            /* fmt --stdout: print the result instead of rewriting */
+    bool explain_list;          /* explain --list: every code, severity and short text */
+    bool ast_no_spans;          /* --emit=ast --no-spans: no "@line:col" tags and no
+                                   module file name (fmt's AST-equivalence checks) */
     bool legacy_cli;            /* invoked as `-run` / `-declaim` (jar syntax) */
     /* ---- M6 (§4.10, §2 CLI; main.c parses, P3) ----
      * Every list keeps command-line order. A flag value may be glued or

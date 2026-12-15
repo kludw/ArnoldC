@@ -1,0 +1,7 @@
+// E0003: a non-ASCII byte outside a string literal or comment is an
+// error (names and keywords are ASCII); inside a string it is fine.
+IT'S SHOWTIME
+TALK TO THE HAND "café is fine here"
+HEY CHRISTMAS TREE café YOU SET US UP 1
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0003 @5:23 "U+00E9"

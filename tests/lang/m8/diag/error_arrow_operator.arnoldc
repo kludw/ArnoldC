@@ -1,0 +1,11 @@
+// M8 review fix: C's `p->x` is one E0403 naming `->` (with a fix-it to
+// `.`), not "`>` is an infix operator; it cannot start an operand".
+I'M A CYBERNETIC ORGANISM P
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+IT'S SHOWTIME
+HEY CHRISTMAS TREE v: P
+HEY CHRISTMAS TREE p: *P YOU SET US UP &v
+TALK TO THE HAND p->x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0403 @9:19 "`->` is not an ArnoldC operator"

@@ -46,6 +46,29 @@ SourceFile *source_add(SourceMap *sm, const char *path, const char *bytes, size_
     for (i = 0; i < w; i++)
         if (text[i] == '\n') vec_push(a, f->line_starts, (uint32_t)(i + 1));
     f->line_count = (uint32_t)vec_len(f->line_starts);
+    {
+        /* column checkpoints of long lines (SourceFile.col_marks): each
+         * line is decoded once, exactly as utf8_count_columns does */
+        uint32_t ln;
+        for (ln = 0; ln < f->line_count; ln++) {
+            uint32_t pos = f->line_starts[ln], col = 0;
+            uint32_t end = ln + 1 < f->line_count ? f->line_starts[ln + 1] : f->len;
+            uint32_t next = pos + SOURCE_COL_MARK;
+            if (end - pos <= SOURCE_COL_MARK) continue;
+            while (pos < end) {
+                uint32_t cp;
+                size_t adv = 1;
+                if (pos >= next) {
+                    vec_push(a, f->col_marks, pos);
+                    vec_push(a, f->col_marks, col);
+                    next = pos + SOURCE_COL_MARK;
+                }
+                if ((unsigned char)text[pos] >= 0x80) utf8_decode(text + pos, end - pos, &cp, &adv);
+                pos += (uint32_t)adv;
+                col++;
+            }
+        }
+    }
     vec_push(a, sm->files, f);
     f->id = (uint32_t)vec_len(sm->files);
     return f;
@@ -139,6 +162,20 @@ LineCol source_line_col(const SourceFile *f, uint32_t offset) {
     if (offset > f->len) offset = f->len;
     lc.line = source_line_of(f, offset);
     start = f->line_starts[lc.line - 1];
+    if (f->col_marks && offset - start > SOURCE_COL_MARK) {
+        /* the last checkpoint at or before offset, if it is on this line */
+        size_t lo = 0, hi = vec_len(f->col_marks) / 2;
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            if (f->col_marks[2 * mid] <= offset) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo > 0 && f->col_marks[2 * (lo - 1)] >= start) {
+            uint32_t mark = f->col_marks[2 * (lo - 1)];
+            lc.col = f->col_marks[2 * (lo - 1) + 1] + utf8_column(f->text + mark, offset - mark);
+            return lc;
+        }
+    }
     lc.col = utf8_column(f->text + start, offset - start);
     return lc;
 }

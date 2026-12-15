@@ -1,0 +1,11 @@
+// NOT-A-TEST: fmt input (golden: migrate_module.migrate.expected) - a
+// module (no IT'S SHOWTIME, so W0504 points at its first method): every
+// header is migrated, the first one too
+LISTEN TO ME VERY CAREFULLY twice(n: i32) GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER n HERE IS MY INVITATION n YOU'RE FIRED 2
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY thrice(n: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK n YOU'RE FIRED 3
+HASTA LA VISTA, BABY

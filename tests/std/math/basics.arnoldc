@@ -1,7 +1,9 @@
 // std/math: the constants, inf / nan and their predicates, the libm
-// functions (exact values where libm guarantees them, a tolerance
-// elsewhere), round half away from zero, min_f / max_f with NaN operands,
-// clamp_f, and the i64 helpers including abs(@min(i64)) wrapping.
+// functions (exact values only where IEEE 754 / C11 Annex F guarantee
+// them: sqrt, floor, ceil, trunc, round, fmod, fabs, pow(x, 0), log(1),
+// hypot(inf, nan); a tolerance elsewhere, since libms differ by an ulp),
+// round half away from zero, min_f / max_f with NaN operands, clamp_f,
+// and the i64 helpers including abs(@min(i64)) wrapping.
 COME WITH ME IF YOU WANT TO LIVE "std/math"
 
 LISTEN TO ME VERY CAREFULLY near(a: f64, b: f64) GIVE THESE PEOPLE AIR bool
@@ -18,14 +20,14 @@ TRUST ME math.nan() != math.nan(), "NaN is not equal to itself"
 TALK TO THE HAND math.inf(), " ", GET DOWN math.inf(), " ", math.nan()
 
 TRUST ME math.sqrt(16.0) == 4.0 KNOCK KNOCK math.is_nan(math.sqrt(-1.0))
-TRUST ME math.pow(2.0, 10.0) == 1024.0 KNOCK KNOCK math.pow(5.0, 0.0) == 1.0
+TRUST ME near(math.pow(2.0, 10.0), 1024.0) KNOCK KNOCK math.pow(5.0, 0.0) == 1.0
 TRUST ME near(math.sin(math.PI / 2.0), 1.0) KNOCK KNOCK near(math.cos(0.0), 1.0) KNOCK KNOCK near(math.tan(math.PI / 4.0), 1.0)
 TRUST ME near(math.atan2(1.0, 1.0), math.PI / 4.0) KNOCK KNOCK near(math.atan2(0.0, -1.0), math.PI)
 TRUST ME near(math.exp(1.0), math.E) KNOCK KNOCK math.log(1.0) == 0.0 KNOCK KNOCK near(math.log(math.E), 1.0)
 TRUST ME math.floor(-1.5) == -2.0 KNOCK KNOCK math.ceil(-1.5) == -1.0 KNOCK KNOCK math.trunc(-1.5) == -1.0
 TRUST ME math.round(2.5) == 3.0 KNOCK KNOCK math.round(-2.5) == -3.0 KNOCK KNOCK math.round(0.49999999999999994) == 0.0, "half away from zero"
 TRUST ME math.fmod(7.5, 2.0) == 1.5 KNOCK KNOCK math.fmod(-7.5, 2.0) == -1.5
-TRUST ME math.hypot(3.0, 4.0) == 5.0 KNOCK KNOCK math.is_inf(math.hypot(math.inf(), math.nan()))
+TRUST ME near(math.hypot(3.0, 4.0), 5.0) KNOCK KNOCK math.is_inf(math.hypot(math.inf(), math.nan()))
 TRUST ME math.fabs(-3.5) == 3.5 KNOCK KNOCK math.abs_f(-3.5) == 3.5 KNOCK KNOCK math.abs_f(3.5) == 3.5
 
 TRUST ME math.min_f(1.0, 2.0) == 1.0 KNOCK KNOCK math.max_f(1.0, 2.0) == 2.0

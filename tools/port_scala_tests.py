@@ -18,6 +18,16 @@ Usage:
     python3 tools/port_scala_tests.py            # (re)write tests/legacy/
     python3 tools/port_scala_tests.py --check    # verify committed files match
 
+Compile-error sidecars: the port first wrote every .diag with the
+placeholder DIAG_TEXT ("some error, no codes"). At M1 the 8 sidecars were
+refined by hand to the exact diagnostics ArnoldC 2 reports (code, position
+and message; tests/runner.c checks them in both dialects), which is a
+deliberate, reviewed strengthening of the 1.x `intercept[ParsingException]`
+expectation, not a change of it. REFINED_DIAGS below records those 8
+expectations, so --check (CI) reproduces the committed files byte for byte
+and still catches any accidental edit to them; a case missing from the table
+falls back to DIAG_TEXT.
+
 Only the standard library is used. The expected counts from §9 item 1 are
 asserted: 89 cases (Arithmetic 29, Logical 25, Method 21, BranchStatement 9,
 Feature 4, Input 1), 8 of them compile-error cases (2 Arithmetic, 1 Logical,
@@ -50,6 +60,58 @@ DIAG_TEXT = (
     "# failure (exit status 1, no crash) that reports at least one error and no\n"
     "# E0199 (\"not supported yet in this milestone\"), so this file never changes.\n"
 )
+
+# The refined compile-error expectations (M1; see the module docstring).
+# "suite/slug" -> (note appended to the 1.x description, expectation lines
+# [, the test name as the M1 sidecar spells it, when it differs from Scala's]).
+# Each expectation line is `CODE @LINE:COL ["message text"]`, optionally
+# preceded by `# comment` lines; never change these to make a test pass.
+REFINED_DIAGS = {
+    "arithmetic/detect_duplicate_variable_declarations": ("", [
+        'E0201 @4:20 "DUPLICATE VARIABLE: VAR"',
+    ]),
+    "arithmetic/detect_faulty_variable_names": ("; 1.x: parse error", [
+        'E0012 @2:20 "1VAR"',
+    ]),
+    "logical/detect_faulty_logical_operations": ("; 1.x: parse error at line 2", [
+        "# `RIGHT? WRONG! VAR` is not a statement (the lexer stops at `?`):",
+        "E0006 @2:6",
+        "# and the chain lacks HERE IS MY INVITATION:",
+        'E0101 @5:1 "HERE IS MY INVITATION"',
+    ]),
+    "method/detect_calls_to_methods_that_are_not_declared": ("", [
+        'E0206 @2:11 "METHOD: noSuchMethod NOT DECLARED!"',
+    ]),
+    "method/detect_unclosed_main_method": ("; 1.x: parse error", [
+        "# main is never closed (the method header comes before YOU HAVE BEEN TERMINATED):",
+        'E0103 @1:1 "IT\'S SHOWTIME"',
+        "# and the method itself is never closed either:",
+        'E0103 @2:1 "HASTA LA VISTA, BABY"',
+    ]),
+    "method/detect_unclosed_methods": ("; 1.x: parse error", [
+        'E0103 @3:1 "HASTA LA VISTA, BABY"',
+    ]),
+    "method/detect_if_a_non_void_method_tries_to_return_a_without_a_parameter": ("", [
+        'E0503 @7:1 "NON VOID METHOD: method MUST RETURN AN ARGUMENT"',
+    ], "detect if a non void method tries to return a without a parameter"),
+    "method/detect_if_void_method_tries_to_return_a_parameter": ("", [
+        'E0503 @5:1 "VOID METHOD: method CANNOT RETURN AN ARGUMENT"',
+    ]),
+}
+
+
+def diag_text(base, scala, name):
+    """The .diag sidecar of one compile-error case ("suite/slug")."""
+    if base not in REFINED_DIAGS:
+        return DIAG_TEXT
+    note, lines = REFINED_DIAGS[base][:2]
+    if len(REFINED_DIAGS[base]) > 2:
+        name = REFINED_DIAGS[base][2]
+    head = ("# expected: compile error (legacy intercept[ParsingException], %s: %s%s).\n"
+            "# Each line: CODE @LINE:COL \"message text\" (tests/runner.c). Both dialects.\n"
+            % (scala[:-len(".scala")], name, note))
+    return head + "".join(line + "\n" for line in lines)
+
 
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "'": "'", "b": "\b", "f": "\f"}
 
@@ -210,7 +272,7 @@ def build_files():
             base = "%s/%s" % (suite, slug)
             files[base + ".arnoldc"] = c["program"].encode("utf-8")
             if c["error"]:
-                files[base + ".diag"] = DIAG_TEXT.encode("utf-8")
+                files[base + ".diag"] = diag_text(base, scala, c["name"]).encode("utf-8")
             else:
                 files[base + ".out"] = c["expected"].encode("utf-8")
             if c["stdin"] is not None:
@@ -220,6 +282,9 @@ def build_files():
     if total != EXPECTED_TOTAL or errors != EXPECTED_ERRORS:
         problems.append("total: found %d cases (%d errors), plan says %d (%d errors)"
                         % (total, errors, EXPECTED_TOTAL, EXPECTED_ERRORS))
+    stale = sorted(set(REFINED_DIAGS) - {r[0] + "/" + r[1] for r in rows if r[3] == "error"})
+    if stale:
+        problems.append("REFINED_DIAGS names no compile-error case: " + ", ".join(stale))
     if problems:
         raise PortError("count mismatch against REWRITE_PLAN.md §9 item 1:\n  " + "\n  ".join(problems))
 

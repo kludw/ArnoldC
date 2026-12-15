@@ -3,21 +3,21 @@
 // pointer swap, a fixed array converted to a slice, and a heap slice of
 // 1000 pseudo-random values (a 32-bit LCG) sorted and checked.
 IT'S SHOWTIME
-HEY CHRISTMAS TREE data: [12]i32 YOU SET US UP {38, 27, 43, 3, 9, 82, 10, -5, 27, 0, 64, 1}
-DO IT NOW show("before", data)
-DO IT NOW quicksort(data)
-DO IT NOW show("after ", data)
-HEY CHRISTMAS TREE many: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, 1000)
-HEY CHRISTMAS TREE seed: u32 YOU SET US UP 2029
-HEY CHRISTMAS TREE total: i64
-TWO WEEKS i FROM 0 UNTIL many.len
-    GET TO THE CHOPPER seed HERE IS MY INVITATION seed YOU'RE FIRED 1103515245 GET UP 12345
-    GET TO THE CHOPPER many[i] HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, (seed EVERYBODY CHILL 16) I LET HIM GO 1000)
-    GET TO THE CHOPPER total GET UP many[i]
-CHILL
-DO IT NOW quicksort(many)
-TALK TO THE HAND "1000 values sorted: ", is_sorted(many), ", min ", many[0], ", median ", many[500], ", max ", many[many.len - 1], ", sum ", total
-YOU'VE JUST BEEN ERASED many
+    HEY CHRISTMAS TREE data: [12]i32 YOU SET US UP {38, 27, 43, 3, 9, 82, 10, -5, 27, 0, 64, 1}
+    DO IT NOW show("before", data)
+    DO IT NOW quicksort(data)
+    DO IT NOW show("after ", data)
+    HEY CHRISTMAS TREE many: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, 1000)
+    HEY CHRISTMAS TREE seed: u32 YOU SET US UP 2029
+    HEY CHRISTMAS TREE total: i64
+    TWO WEEKS i FROM 0 UNTIL many.len
+        GET TO THE CHOPPER seed HERE IS MY INVITATION seed YOU'RE FIRED 1103515245 GET UP 12345
+        GET TO THE CHOPPER many[i] HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, (seed EVERYBODY CHILL 16) I LET HIM GO 1000)
+        GET TO THE CHOPPER total GET UP many[i]
+    CHILL
+    DO IT NOW quicksort(many)
+    TALK TO THE HAND "1000 values sorted: ", is_sorted(many), ", min ", many[0], ", median ", many[500], ", max ", many[many.len - 1], ", sum ", total
+    YOU'VE JUST BEEN ERASED many
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY quicksort(s: []i32)
