@@ -125,7 +125,7 @@ if [ "$(./prog)" != "141" ]; then
 fi
 pass "arnoldc -g builds the program"
 
-# ---- (a) gdb -----------------------------------------------------------------------
+# ---- (a) gdb (gdb prints the source's absolute path, lldb its basename) -----------------------------------------------------------------------
 check_bt() { # check_bt NAME LOG STOPPATTERN
     if ! grep -q "$3" "$2"; then
         fail "$1: stops at prog.arnoldc:3" "$2"
@@ -150,7 +150,7 @@ if command -v gdb >/dev/null 2>&1; then
     elif ! grep -q '^Breakpoint 1, ' gdb.log; then
         fail "gdb: stops at prog.arnoldc:3 (the breakpoint was never hit)" gdb.log
     else
-        check_bt gdb gdb.log 'Breakpoint 1, .*5inner.* at prog\.arnoldc:3'
+        check_bt gdb gdb.log 'Breakpoint 1, .*5inner.* at [^ ]*prog\.arnoldc:3'
         if grep -q 'v_doubled = 40' gdb.log && grep -q '^\$1 = 40' gdb.log && grep -q '^\$2 = 20' gdb.log; then
             pass "gdb: info locals / print show doubled = 40 (v_doubled) and n = 20 (v_n)"
         else
@@ -244,7 +244,7 @@ if command -v gdb >/dev/null 2>&1; then
     run_limited gdb-main.log gdb -nx -batch -iex 'set debuginfod enabled off' -ex 'break prog.arnoldc:12' ./prog
     if grep -q 'locations)' gdb-main.log; then
         fail "gdb: break prog.arnoldc:12 has one location (C main claims the line too)" gdb-main.log
-    elif grep -q 'file prog\.arnoldc, line 12\.' gdb-main.log; then
+    elif grep -q 'file [^ ,]*prog\.arnoldc, line 12\.' gdb-main.log; then
         pass "gdb: break prog.arnoldc:12 has one location"
     else
         fail "gdb: break prog.arnoldc:12 has one location (unexpected output)" gdb-main.log
