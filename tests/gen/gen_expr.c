@@ -115,9 +115,9 @@
  * §4.2 "evaluation is strictly left to right, including function
  * arguments"). Every program also declares, at top level and in random
  * order around IT'S SHOWTIME (top-level names are order-independent):
- *   ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31    a constant
+ *   IT CAN'T BE BARGAINED WITH TRACE_MUL: u64 YOU SET US UP 31    a constant
  *   HEY CHRISTMAS TREE trace: u64                     zero-initialised global
- *   ICE TO SEE YOU GC_BASE ... / HEY CHRISTMAS TREE gc: i64 YOU SET US UP
+ *   IT CAN'T BE BARGAINED WITH GC_BASE ... / HEY CHRISTMAS TREE gc: i64 YOU SET US UP
  *     <constant expression over GC_BASE>              a global counter
  * and typed helper functions for every type T (compact one-line headers or
  * legacy multi-line headers with typed I NEED ... lines; some before and
@@ -3230,9 +3230,9 @@ static void ra_fn(Gen *g, Buf *b, const Fn *f) {
  * main; each item's side was drawn once (order independence, §4.3). */
 static void ra_top_level(Gen *g, Buf *b, bool after, const bool side[4]) {
     int i;
-    if (side[0] == after) bputs(b, "ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31\n");
+    if (side[0] == after) bputs(b, "IT CAN'T BE BARGAINED WITH TRACE_MUL: u64 YOU SET US UP 31\n");
     if (side[1] == after) bputs(b, "HEY CHRISTMAS TREE trace: u64\n");
-    if (side[2] == after) bprintf(b, "ICE TO SEE YOU GC_BASE YOU SET US UP %" PRId64 "\n", g->gc_base);
+    if (side[2] == after) bprintf(b, "IT CAN'T BE BARGAINED WITH GC_BASE YOU SET US UP %" PRId64 "\n", g->gc_base);
     if (side[3] == after) bprintf(b, "HEY CHRISTMAS TREE gc: i64 YOU SET US UP GC_BASE YOU'RE FIRED %" PRId64 "\n", g->gc_mul);
     for (i = 0; i < g->nfns; i++)
         if (g->fns[i].after_main == after) ra_fn(g, b, &g->fns[i]);
@@ -5393,7 +5393,7 @@ static void ra_assign_program(AG *g, Buf *b, unsigned index) {
     } while (0)
     LINE("// gen_expr --assign program %u (seed %" PRIu64 "): assignment evaluation order, see tests/gen/gen_expr.c", index,
          g->o->seed);
-    LINE("ICE TO SEE YOU TRACE_MUL: u64 YOU SET US UP 31");
+    LINE("IT CAN'T BE BARGAINED WITH TRACE_MUL: u64 YOU SET US UP 31");
     LINE("HEY CHRISTMAS TREE trace: u64");
     LINE("HEY CHRISTMAS TREE cnt: i64");
     LINE("HEY CHRISTMAS TREE gi: i64 YOU SET US UP %" PRId64, g->init.gi);

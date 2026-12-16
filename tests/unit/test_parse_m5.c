@@ -375,7 +375,7 @@ static void test_record_decls(TestState *ts) {
                         "\n"
                         "// a comment between the attributes\n"
                         "@align(2 GET UP 6)\n"
-                        "I'M CYBERNETIC ORGANISM S\n"
+                        "I'M A CYBERNETIC ORGANISM S\n"
                         "    SHUT UP a comment line in a body\n"
                         "    HEY CHRISTMAS TREE a: [4]u8 // and one after a member\n"
                         "\n"
@@ -387,12 +387,12 @@ static void test_record_decls(TestState *ts) {
                         "            HEY CHRISTMAS TREE CHILL: u8\n"
                         "            HEY CHRISTMAS TREE len: usize\n"
                         "        LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-                        "    SEPARATED AT BIRTH\n"
+                        "    WE'RE BASICALLY THE SAME\n"
                         "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                         "WE'RE TWINS U\n"
                         "    HEY CHRISTMAS TREE i: i64\n"
                         "    HEY CHRISTMAS TREE cb: fn(*S) []str\n"
-                        "SEPARATED AT BIRTH\n"
+                        "WE'RE BASICALLY THE SAME\n"
                         "IT'S SHOWTIME\n"
                         "YOU HAVE BEEN TERMINATED\n"),
               "(module \"m5.arnoldc\"\n"
@@ -411,10 +411,10 @@ static void test_record_decls(TestState *ts) {
     CHECK(ts, vec_len(fx.m->types) == 2 && vec_len(fx.m->decls) == 1 && vec_len(fx.m->globals) == 0);
     if (vec_len(fx.m->types) == 2) {
         const RecordDecl *s = &fx.m->types[0]->record, *u = &fx.m->types[1]->record;
-        CHECK(ts, !s->is_union && s->opener == TK_IM_CYBERNETIC_ORGANISM && !s->opaque && s->depth == 0);
+        CHECK(ts, !s->is_union && s->opener == TK_IM_A_CYBERNETIC_ORGANISM && !s->opaque && s->depth == 0);
         CHECK(ts, s->attrs.packed && s->attrs.align && span_at(&fx, s->attrs.packed_span, 1, 1, 7));
         CHECK(ts, span_at(&fx, s->attrs.align_span, 4, 1, 18));
-        CHECK(ts, span_at(&fx, fx.m->types[0]->span, 5, 1, 25) && span_at(&fx, s->open_span, 5, 1, 23));
+        CHECK(ts, span_at(&fx, fx.m->types[0]->span, 5, 1, 27) && span_at(&fx, s->open_span, 5, 1, 25));
         CHECK(ts, span_at(&fx, s->close_span, 18, 1, 39) && span_is_none(s->extern_span));
         CHECK(ts, vec_len(s->fields) == 3);
         if (vec_len(s->fields) == 3) {
@@ -424,7 +424,7 @@ static void test_record_decls(TestState *ts) {
             CHECK(ts, an->anon && !an->type && !an->name.name && span_at(&fx, an->span, 11, 5, 11));
             if (an->anon) {
                 CHECK(ts, an->anon->is_union && an->anon->depth == 1 && !an->anon->name.name);
-                CHECK(ts, span_at(&fx, an->anon->close_span, 17, 5, 18));
+                CHECK(ts, span_at(&fx, an->anon->close_span, 17, 5, 24));
                 CHECK(ts, vec_len(an->anon->fields) == 2 && an->anon->fields[1].anon &&
                               an->anon->fields[1].anon->depth == 2 && !an->anon->fields[1].anon->is_union);
             }
@@ -444,7 +444,7 @@ static void test_record_decls(TestState *ts) {
                         "I'M A CYBERNETIC ORGANISM Pair\n"
                         "    HEY CHRISTMAS TREE a: Num\n"
                         "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-                        "ICE TO SEE YOU K: Num YOU SET US UP 2\n"
+                        "IT CAN'T BE BARGAINED WITH K: Num YOU SET US UP 2\n"
                         "IT'S SHOWTIME\n"
                         "YOU HAVE BEEN TERMINATED\n"),
               "(module \"m5.arnoldc\"\n"
@@ -549,14 +549,14 @@ static void test_decl_errors(TestState *ts) {
                   "    HEY CHRISTMAS TREE w: u8\n"                    /* 12 */
                   "    WE'RE TWINS Inner\n"                           /* 13: E0126 */
                   "        HEY CHRISTMAS TREE v: u8\n"                /* 14 */
-                  "    SEPARATED AT BIRTH\n"                          /* 15 */
+                  "    WE'RE BASICALLY THE SAME\n"                          /* 15 */
                   "    @align(4)\n"                                   /* 16: E0127 anonymous */
                   "    I'M A CYBERNETIC ORGANISM\n"                   /* 17 */
                   "        HEY CHRISTMAS TREE u: u8\n"                /* 18 */
                   "    LIVING TISSUE OVER A METAL ENDOSKELETON\n"     /* 19 */
-                  "    ICE TO SEE YOU K YOU SET US UP 1\n"            /* 20: E0124 */
+                  "    IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"            /* 20: E0124 */
                   "    @align(8)\n"                                   /* 21: E0127 */
-                  "SEPARATED AT BIRTH\n"                             /* 22: E0104 */
+                  "WE'RE BASICALLY THE SAME\n"                             /* 22: E0104 */
                   "IT'S SHOWTIME\n"
                   "YOU HAVE BEEN TERMINATED\n");
     {
@@ -601,7 +601,7 @@ static void test_decl_errors(TestState *ts) {
         if (ndiags(&fx) == 4) {
             CHECK(ts, diag_mentions(&fx, 0, "LIVING TISSUE OVER A METAL ENDOSKELETON"));
             CHECK(ts, has_fixit(&fx, 1, "HEAR THE LAMENTATION OF THEIR WOMEN"));
-            CHECK(ts, diag_mentions(&fx, 2, "SEPARATED AT BIRTH"));
+            CHECK(ts, diag_mentions(&fx, 2, "WE'RE BASICALLY THE SAME"));
             CHECK(ts, diag_mentions(&fx, 3, "end of file"));
         }
     }
@@ -660,7 +660,7 @@ static void test_decl_errors(TestState *ts) {
                   "@align(2)\n"                                               /* 19: E0127 twice */
                   "WE'RE TWINS R\n"
                   "    HEY CHRISTMAS TREE r: u8\n"
-                  "SEPARATED AT BIRTH\n"
+                  "WE'RE BASICALLY THE SAME\n"
                   "@align(4)\n"                                               /* 23: E0127 at EOF */
                   "\n");
     {
@@ -691,7 +691,7 @@ static void test_decl_errors(TestState *ts) {
                   "    HEY CHRISTMAS TREE x: i32\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                   "WE'RE TWINS GET UP\n"                 /* 4: E0107 */
-                  "SEPARATED AT BIRTH\n"
+                  "WE'RE BASICALLY THE SAME\n"
                   "IF I'M NOT ME THEN WHO THE HELL AM I 5: i32\n" /* 6: E0107 */
                   "IT'S SHOWTIME\n"
                   "YOU HAVE BEEN TERMINATED\n");
@@ -712,7 +712,7 @@ static void test_local_type_decls(TestState *ts) {
                   "    HEY CHRISTMAS TREE x: i32\n"
                   "    WE'RE TWINS\n"
                   "        HEY CHRISTMAS TREE y: i32\n"
-                  "    SEPARATED AT BIRTH\n"
+                  "    WE'RE BASICALLY THE SAME\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                   "TALK TO THE HAND 1\n"
                   "CRUSH YOUR ENEMIES E\n"                        /* 9: E0126 */
@@ -723,7 +723,7 @@ static void test_local_type_decls(TestState *ts) {
                   "IF I'M NOT ME THEN WHO THE HELL AM I T: i32\n" /* 14: E0126 */
                   "I'M A FRIEND OF SARAH CONNOR WE'RE TWINS U\n"  /* 15: E0126 */
                   "WE'RE TWINS\n"                                 /* 16: E0126 nameless */
-                  "SEPARATED AT BIRTH\n"
+                  "WE'RE BASICALLY THE SAME\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"     /* 18: E0104 */
                   "TALK TO THE HAND 3\n"
                   "YOU HAVE BEEN TERMINATED\n");
@@ -1090,7 +1090,7 @@ static void test_intrinsics(TestState *ts) {
                       "TALK TO THE HAND @align_of R\n"        /* 7: E0101 */
                       "TALK TO THE HAND @packed\n"            /* 8: E0127 */
                       "TALK TO THE HAND 1 GET UP @align(4)\n" /* 9: E0127 */
-                      "TALK TO THE HAND @inline(i32)\n"       /* 10: E0199 after M8 */
+                      "TALK TO THE HAND @inline(i32)\n"       /* 10: E0133 (M9: an attribute; E0199 before) */
                       "TALK TO THE HAND @export\n"            /* 11: E0618 (M6: an attribute) */
                       "TALK TO THE HAND @sizeof(i32)\n"       /* 12: E0009 */
                       "TALK TO THE HAND 1\n"
@@ -1098,12 +1098,12 @@ static void test_intrinsics(TestState *ts) {
         {
             static const WantDiag want[] = {{DIAG_E0101, 2, 30},  {DIAG_E0107, 3, 32},  {DIAG_E0107, 4, 34},
                                             {DIAG_E0113, 5, 34},  {DIAG_E0113, 6, 29},  {DIAG_E0101, 7, 28},
-                                            {DIAG_E0127, 8, 18},  {DIAG_E0127, 9, 27},  {DIAG_E0199, 10, 18},
+                                            {DIAG_E0127, 8, 18},  {DIAG_E0127, 9, 27},  {DIAG_E0133, 10, 18},
                                             {DIAG_E0618, 11, 18}, {DIAG_E0009, 12, 18}};
             expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "intrinsic errors");
             if (ndiags(&fx) == sizeof want / sizeof want[0]) {
                 CHECK(ts, diag_mentions(&fx, 6, "attribute"));
-                CHECK(ts, diag_mentions(&fx, 8, "planned for M9"));
+                CHECK(ts, diag_mentions(&fx, 8, "attribute"));
                 CHECK(ts, diag_mentions(&fx, 9, "attribute"));
             }
         }
@@ -1222,7 +1222,7 @@ static void test_t1(TestState *ts) {
                   "HEY CHRISTMAS TREE x: i32\n"
                   "WE'RE TWINS\n"
                   "HEY CHRISTMAS TREE y: i32\n"
-                  "SEPARATED AT BIRTH\n"
+                  "WE'RE BASICALLY THE SAME\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                   "CRUSH YOUR ENEMIES E\n"                           /* 8: E0109 */
                   "CHILL\n"
@@ -1230,7 +1230,7 @@ static void test_t1(TestState *ts) {
                   "IF I'M NOT ME THEN WHO THE HELL AM I T: i32\n"    /* 11: E0109 */
                   "I'M A FRIEND OF SARAH CONNOR WE'RE TWINS U\n"     /* 12: E0109 */
                   "IT'S SHOWTIME\n"
-                  "I'M CYBERNETIC ORGANISM Q\n"                      /* 14: E0109 */
+                  "I'M A CYBERNETIC ORGANISM Q\n"                      /* 14: E0109 */
                   "HEY CHRISTMAS TREE q: i32\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                   "@align(4)\n"                                     /* 17: E0109 */
@@ -1374,7 +1374,7 @@ static void test_depth(TestState *ts) {
             for (k = 0; k < depth; k++) strbuf_puts(&sb, k % 2 ? "I'M A CYBERNETIC ORGANISM\n" : "WE'RE TWINS\n");
             strbuf_puts(&sb, "HEY CHRISTMAS TREE x: i32\n");
             for (k = depth; k-- > 0;)
-                strbuf_puts(&sb, k % 2 ? "LIVING TISSUE OVER A METAL ENDOSKELETON\n" : "SEPARATED AT BIRTH\n");
+                strbuf_puts(&sb, k % 2 ? "LIVING TISSUE OVER A METAL ENDOSKELETON\n" : "WE'RE BASICALLY THE SAME\n");
             strbuf_puts(&sb, "LIVING TISSUE OVER A METAL ENDOSKELETON\nIT'S SHOWTIME\nTALK TO THE HAND 1\n"
                              "YOU HAVE BEEN TERMINATED\n");
             parse_t2(&fx, strbuf_cstr(&sb));
@@ -1400,7 +1400,7 @@ static void test_declaim_m5(TestState *ts) {
                   "    HEY CHRISTMAS TREE x: i32\n"
                   "    WE'RE TWINS\n"
                   "        HEY CHRISTMAS TREE cb: fn(i32) void\n"
-                  "    SEPARATED AT BIRTH\n"
+                  "    WE'RE BASICALLY THE SAME\n"
                   "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
                   "I'M A FRIEND OF SARAH CONNOR WE'RE TWINS H\n"
                   "CRUSH YOUR ENEMIES Mood: u8\n"
@@ -1415,7 +1415,7 @@ static void test_declaim_m5(TestState *ts) {
     declaim_text(&fx.c, fx.m, &sb);
     out = strbuf_cstr(&sb);
     CHECK(ts, strstr(out, "I'M A CYBERNETIC ORGANISM P!\nHEY CHRISTMAS TREE x!\ni32!\nWE'RE TWINS!\n") != NULL);
-    CHECK(ts, strstr(out, "FUNCTION TAKING!\ni32!\nGIVING!\nvoid!\nSEPARATED AT BIRTH!\n"
+    CHECK(ts, strstr(out, "FUNCTION TAKING!\ni32!\nGIVING!\nvoid!\nWE'RE BASICALLY THE SAME!\n"
                           "LIVING TISSUE OVER A METAL ENDOSKELETON!\n") != NULL);
     CHECK(ts, strstr(out, "I'M A FRIEND OF SARAH CONNOR!\nWE'RE TWINS H!\n") != NULL);
     CHECK(ts, strstr(out, "CRUSH YOUR ENEMIES Mood!\nu8!\nCALM!\nYOU SET US UP!\n2!\n"

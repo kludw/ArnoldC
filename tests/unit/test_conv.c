@@ -1463,7 +1463,7 @@ static void test_ref_sizes(TestState *ts) {
         const Type *t = type_from_spelling(&c, want[i].type);
         Run r;
         CHECKF(ts, t && t->size == want[i].size && t->align == want[i].align, "size of %s", want[i].type);
-        snprintf(buf, sizeof buf, "ICE TO SEE YOU K YOU SET US UP PUMPING IRON(%s)\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+        snprintf(buf, sizeof buf, "IT CAN'T BE BARGAINED WITH K YOU SET US UP PUMPING IRON(%s)\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
                  want[i].type);
         run_prog(&r, buf);
         CHECKF(ts, r.ok && r.c.diag.error_count == 0, "PUMPING IRON(%s): %s", want[i].type, r.codes);

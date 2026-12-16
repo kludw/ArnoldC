@@ -23,7 +23,7 @@ awk -v n="$N" -v out="$OUT" 'BEGIN {
         f = out "/m" i ".arnoldc"
         nx = (i + 1) % n
         printf "COME WITH ME IF YOU WANT TO LIVE \"m%d\"\n", nx > f
-        printf "ICE TO SEE YOU K: i32 YOU SET US UP %d\n", (i == n - 1 ? 1 : 0) > f
+        printf "IT CAN\047T BE BARGAINED WITH K: i32 YOU SET US UP %d\n", (i == n - 1 ? 1 : 0) > f
         printf "I'\''M A CYBERNETIC ORGANISM Node\n    HEY CHRISTMAS TREE next: *m%d.Node\n    HEY CHRISTMAS TREE depth: i32\nLIVING TISSUE OVER A METAL ENDOSKELETON\n", nx > f
         printf "LISTEN TO ME VERY CAREFULLY walk(steps: i32) GIVE THESE PEOPLE AIR i32\n" > f
         printf "    BECAUSE I'\''M GOING TO SAY PLEASE steps == 0\n        I'\''LL BE BACK K\n    YOU HAVE NO RESPECT FOR LOGIC\n" > f

@@ -23,7 +23,9 @@
 //                             name contains a NUL byte (*out unchanged).
 //                             The view lives until the environment changes
 //   exit(code: i32)           flush stdout and end the process with code;
-//                             pending defers do NOT run (I WON'T BE BACK)
+//                             pending defers do NOT run (I WON'T BE BACK).
+//                             `@noreturn` (M9): a call statement to it ends
+//                             flow (W0507 for what follows it)
 //   now_ns() i64              CLOCK_MONOTONIC in nanoseconds (only
 //                             differences mean anything)
 //   time_s() i64              CLOCK_REALTIME seconds since the Unix epoch
@@ -78,6 +80,7 @@ LISTEN TO ME VERY CAREFULLY env(name: str, out: *str) GIVE THESE PEOPLE AIR bool
     I'LL BE BACK @NO PROBLEMO
 HASTA LA VISTA, BABY
 
+@noreturn
 LISTEN TO ME VERY CAREFULLY exit(code: i32)
     I WON'T BE BACK code
 HASTA LA VISTA, BABY

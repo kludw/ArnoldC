@@ -6,7 +6,7 @@
 // integers, bools and other pointer types do not convert implicitly to or
 // from a pointer (E0302).
 // FLAGS: --error-limit=0
-ICE TO SEE YOU LIMIT YOU SET US UP 3
+IT CAN'T BE BARGAINED WITH LIMIT YOU SET US UP 3
 IT'S SHOWTIME
 HEY CHRISTMAS TREE x: i32 YOU SET US UP 1
 HEY CHRISTMAS TREE p: *i32 YOU SET US UP &x

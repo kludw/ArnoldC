@@ -361,7 +361,7 @@ static void test_type_contexts(TestState *ts) {
      * parameters (both headers), return types, casts, @min, PUMPING IRON,
      * REMEMBER IT FOR YOU WHOLESALE, TWO WEEKS, main's args */
     parse_t2(&fx, "HEY CHRISTMAS TREE g: [4]u8\n"
-                  "ICE TO SEE YOU K: usize YOU SET US UP PUMPING IRON([2]*u8)\n"
+                  "IT CAN'T BE BARGAINED WITH K: usize YOU SET US UP PUMPING IRON([2]*u8)\n"
                   "LISTEN TO ME VERY CAREFULLY f(p: *i32, s: []str) GIVE THESE PEOPLE AIR *const u8\n"
                   "I'LL BE BACK I'M A COP YOU IDIOT(*const u8, p)\n"
                   "HASTA LA VISTA, BABY\n"

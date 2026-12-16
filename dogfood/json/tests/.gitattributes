@@ -1,0 +1,3 @@
+# The JSON cases hold exact bytes (CRLF line ends, invalid UTF-8, NUL
+# bytes, a BOM): never let git convert line endings in them.
+*.json -text

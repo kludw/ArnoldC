@@ -37,7 +37,7 @@
  *                      nested by-value records (`f2.f0`); the size and
  *                      alignment of enums, arrays, fn types, slices, str
  *                      and aliases; and constants built from them in const
- *                      contexts (ICE TO SEE YOU, global and local array
+ *                      contexts (IT CAN'T BE BARGAINED WITH, global and local array
  *                      lengths);
  *   lNNNNNN.oracle.c   the C ORACLE, written from the shapes directly (NOT
  *                      from arnoldc's output): every type a C typedef, every
@@ -278,7 +278,7 @@ typedef struct Field {
 
 typedef struct Rec {
     unsigned idx;             /* R<idx> (top level); anonymous: unused */
-    bool is_union, packed, anon, film_opener;
+    bool is_union, packed, anon;
     unsigned align_attr;
     Field *f;
     unsigned nf;
@@ -622,7 +622,6 @@ static void gen_fields(Gen *g, Rec *r, unsigned *counter, unsigned anon_depth, b
             Rec *a = xcalloc(1, sizeof *a);
             a->anon = true;
             a->is_union = pct(&g->rng, 50);
-            a->film_opener = pct(&g->rng, 20);
             if (g->nanon == g->canon) {
                 g->canon = g->canon ? g->canon * 2 : 16;
                 g->anons = xrealloc(g->anons, g->canon * sizeof *g->anons);
@@ -648,7 +647,6 @@ static void gen_record(Gen *g, unsigned idx) {
     r->idx = idx;
     r->is_union = g->rec_union[idx];
     r->packed = pct(&g->rng, 15);
-    r->film_opener = pct(&g->rng, 15);
     gen_fields(g, r, &counter, 0, r->packed);
     r->align_attr = 0;
     layout(r, r->packed);
@@ -765,10 +763,9 @@ static void arn_fields(Gen *g, Buf *b, const Rec *r, unsigned indent) {
         const Field *f = &r->f[i];
         if (f->anon) {
             const Rec *a = f->anon;
-            bprintf(b, "%*s%s\n", (int)indent, "",
-                    a->is_union ? "WE'RE TWINS" : a->film_opener ? "I'M CYBERNETIC ORGANISM" : "I'M A CYBERNETIC ORGANISM");
+            bprintf(b, "%*s%s\n", (int)indent, "", a->is_union ? "WE'RE TWINS" : "I'M A CYBERNETIC ORGANISM");
             arn_fields(g, b, a, indent + 4);
-            bprintf(b, "%*s%s\n", (int)indent, "", a->is_union ? "SEPARATED AT BIRTH" : "LIVING TISSUE OVER A METAL ENDOSKELETON");
+            bprintf(b, "%*s%s\n", (int)indent, "", a->is_union ? "WE'RE BASICALLY THE SAME" : "LIVING TISSUE OVER A METAL ENDOSKELETON");
             continue;
         }
         if (f->align_attr) bprintf(b, "%*s@align(%u)\n", (int)indent, "", f->align_attr);
@@ -891,7 +888,7 @@ static void generate(Program *p, uint64_t seed, unsigned index, unsigned per_pro
         }
     }
 
-    /* ---- const contexts: ICE TO SEE YOU, global and local array lengths ---- */
+    /* ---- const contexts: IT CAN'T BE BARGAINED WITH, global and local array lengths ---- */
     nconst = 2;
     for (i = 0; i < nconst; i++) {
         unsigned r = below(&g->rng, g->nrec);
@@ -906,7 +903,7 @@ static void generate(Program *p, uint64_t seed, unsigned index, unsigned per_pro
                 break;
             }
         v = rec->size + rec->align + (f ? f->off : 0);
-        bprintf(&constb, "ICE TO SEE YOU K%u: usize YOU SET US UP PUMPING IRON(R%u) + @align_of(R%u)", i, r, r);
+        bprintf(&constb, "IT CAN'T BE BARGAINED WITH K%u: usize YOU SET US UP PUMPING IRON(R%u) + @align_of(R%u)", i, r, r);
         if (f) bprintf(&constb, " + @offset_of(R%u, %s)", r, f->name);
         bputs(&constb, "\n");
         bprintf(&constb, "HEY CHRISTMAS TREE g%u: [K%u + 1]u8\n", i, i);
@@ -961,10 +958,9 @@ static void generate(Program *p, uint64_t seed, unsigned index, unsigned per_pro
             if (r->packed && packed_first) bputs(&p->arn, "@packed\n");
             if (r->align_attr) bprintf(&p->arn, "@align(%u)\n", r->align_attr);
             if (r->packed && !packed_first) bputs(&p->arn, "@packed\n");
-            bprintf(&p->arn, "%s R%u\n",
-                    r->is_union ? "WE'RE TWINS" : r->film_opener ? "I'M CYBERNETIC ORGANISM" : "I'M A CYBERNETIC ORGANISM", k);
+            bprintf(&p->arn, "%s R%u\n", r->is_union ? "WE'RE TWINS" : "I'M A CYBERNETIC ORGANISM", k);
             arn_fields(g, &p->arn, r, 4);
-            bputs(&p->arn, r->is_union ? "SEPARATED AT BIRTH\n" : "LIVING TISSUE OVER A METAL ENDOSKELETON\n");
+            bputs(&p->arn, r->is_union ? "WE'RE BASICALLY THE SAME\n" : "LIVING TISSUE OVER A METAL ENDOSKELETON\n");
             break;
         }
         case D_ENUM: {
@@ -1233,9 +1229,9 @@ static bool compare(Buf *rep, const char *what, const Buf *want, const Buf *got,
         }
         if (rec[0] == 'R') {
             snprintf(needle, sizeof needle, "ORGANISM %s\n", rec);
-            if (!add_decl(rep, "ArnoldC declaration", arn, needle, "LIVING TISSUE", "SEPARATED AT BIRTH")) {
+            if (!add_decl(rep, "ArnoldC declaration", arn, needle, "LIVING TISSUE", "WE'RE BASICALLY THE SAME")) {
                 snprintf(needle, sizeof needle, "TWINS %s\n", rec);
-                add_decl(rep, "ArnoldC declaration", arn, needle, "LIVING TISSUE", "SEPARATED AT BIRTH");
+                add_decl(rep, "ArnoldC declaration", arn, needle, "LIVING TISSUE", "WE'RE BASICALLY THE SAME");
             }
             snprintf(cneedle, sizeof cneedle, " %s {\n", rec);
             add_decl(rep, "C oracle declaration", oracle, cneedle, "};", "};");

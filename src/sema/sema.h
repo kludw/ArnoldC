@@ -255,7 +255,7 @@
  *      resolved into a FuncSig (Symbol.sig, FuncDecl.sig): untyped params
  *      i32, bare GIVE THESE PEOPLE AIR i32, none (or `void`) TY_VOID,
  *      `void` as a parameter type E0307, main's type E0309 unless i32.
- *   1b. constants: every ICE TO SEE YOU initialiser (top level first, in
+ *   1b. constants: every IT CAN'T BE BARGAINED WITH initialiser (top level first, in
  *      dependency order) is checked and folded; a reference cycle is E0213
  *      (naming the constants on the cycle). The dependency walk and the
  *      ordering must be ITERATIVE (explicit stacks): a chain of 10^5
@@ -304,7 +304,7 @@
  *     a float code is E0302.
  *   - Globals: HEY CHRISTMAS TREE g[: T] [YOU SET US UP const-expr] at top
  *     level; inference as for locals (untyped int -> int, untyped float ->
- *     f64); zero-initialised without an initialiser. ICE TO SEE YOU K[: T]
+ *     f64); zero-initialised without an initialiser. IT CAN'T BE BARGAINED WITH K[: T]
  *     YOU SET US UP const-expr at top level or in a body: same inference;
  *     assigning to (or ++/--, compound, MARS into) a constant is E0210.
  *     A local named like a global or constant shadows it silently.
@@ -402,10 +402,10 @@
  *     a literal needs it), wrapping there, then converted once - but its
  *     constant parts are still checked (E0316 / E0310) in any operand order.
  *   - Constants are typed (scope.h: never untyped), so an untyped
- *     initialiser infers int / f64 like a local: `ICE TO SEE YOU TWO YOU
+ *     initialiser infers int / f64 like a local: `IT CAN'T BE BARGAINED WITH TWO YOU
  *     SET US UP 2` is an i32 and `x * TWO` with x: f64 is E0312 (write
- *     `ICE TO SEE YOU TWO: f64 ...`).
- *   - Const contexts (ICE TO SEE YOU and global initialisers, case labels)
+ *     `IT CAN'T BE BARGAINED WITH TWO: f64 ...`).
+ *   - Const contexts (IT CAN'T BE BARGAINED WITH and global initialisers, case labels)
  *     fold untyped integer trees exactly in 128 bits and range-check only the
  *     result (`2147483647 GET UP 1 GET DOWN 1` is a valid i32 constant;
  *     beyond 128 bits is E0310); a typed operation that would wrap is E0310
@@ -546,15 +546,15 @@
  *     type of a local, global or parameter (`HEY CHRISTMAS TREE x: const
  *     i32`, `f(p: volatile *u32)`) and directly on a pointee (`*const T`,
  *     at any pointer depth). Anywhere else - array / slice elements, return
- *     types, casts, PUMPING IRON, REMEMBER IT FOR YOU WHOLESALE, ICE TO SEE
- *     YOU, loop variables - E0340. A `const T` object is read-only after
+ *     types, casts, PUMPING IRON, REMEMBER IT FOR YOU WHOLESALE, IT CAN'T BE
+ *     BARGAINED WITH, loop variables - E0340. A `const T` object is read-only after
  *     its initialisation (E0325 for assignment, compound, ++/--, MARS, free,
  *     and for converting &x to a non-const pointer, which E0302 reports
  *     with a note); a `volatile T` object is accessed with every read and
  *     write kept (the emitted C object is volatile).
- *   - ICE TO SEE YOU constants stay scalar (bool, integers, floats): a
+ *   - IT CAN'T BE BARGAINED WITH constants stay scalar (bool, integers, floats): a
  *     constant of pointer, array, slice or str type, declared or inferred
- *     (`ICE TO SEE YOU S YOU SET US UP "s"`), is E0199 (M4 has no
+ *     (`IT CAN'T BE BARGAINED WITH S YOU SET US UP "s"`), is E0199 (M4 has no
  *     aggregate constants; use a global).
  *   - Inference: `HEY CHRISTMAS TREE p YOU SET US UP &x` is *T; a string
  *     literal infers str; an array value infers its array type (a copy); a
@@ -579,7 +579,7 @@
  *
  * M4 DECISIONS (P2; beyond the brief's (a)-(o), documented for
  * docs/MIGRATION.md)
- *   - Assigning an ICE TO SEE YOU constant stays E0210 (M3) in every form;
+ *   - Assigning an IT CAN'T BE BARGAINED WITH constant stays E0210 (M3) in every form;
  *     E0324 is for its address (`&K`) and for other non-places (calls,
  *     operator results, literals, slices).
  *   - A ternary choosing between string literals (or a literal and a str)
@@ -609,7 +609,7 @@
  *     E0340).
  *   - Top-level declarations are ordered over two nodes per global (its
  *     written type, then its initialiser); a cycle through types (`g1:
- *     [g2.len]i32`, `g2: [g1.len]i32`, `ICE TO SEE YOU M ... g.len` with
+ *     [g2.len]i32`, `g2: [g1.len]i32`, `IT CAN'T BE BARGAINED WITH M ... g.len` with
  *     `g: [M]i32`, an untyped `g YOU SET US UP &g`) is E0213
  *     ("declarations defined in terms of each other").
  *   - Function signatures are resolved after the top-level declarations
@@ -660,7 +660,7 @@
  *       array gives PL_NONE: readable, not assignable or addressable).
  *   S31 constants: every EXPR_SIZEOF has cv.known (usize: the Type.size of
  *       its type, types.h LP64 layout) and is allowed in const contexts
- *       (array sizes, ICE TO SEE YOU, globals, case labels); so is .len of
+ *       (array sizes, IT CAN'T BE BARGAINED WITH, globals, case labels); so is .len of
  *       an array (directly or through a pointer: EXPR_MEMBER with cv.known
  *       N, its base never evaluated) - unless the base contains a call or
  *       an allocation (Go's rule for len): then cv is unknown and lowering
@@ -815,7 +815,7 @@
  *       type there (so `B YOU SET US UP A GET UP 1` works); `Mood.A`
  *       qualified is the enum value as everywhere else.
  *   1e. constants, globals and function signatures as M4 (they may now use
- *       record, enum and fn types: an enum constant `ICE TO SEE YOU K: Mood
+ *       record, enum and fn types: an enum constant `IT CAN'T BE BARGAINED WITH K: Mood
  *       YOU SET US UP Mood.ANGRY` is a scalar constant; a record or fn
  *       constant stays E0199 as aggregates did in M4 - use a global);
  *       FuncSig.fn_type = type_fn(unqualified params, ret) for every
@@ -1387,6 +1387,29 @@
  *     well inside.
  *   - --std=t1 never sees an M7 statement (the parser's E0109).
  *
+ * M9 FLOW (flow.c; decision (b): the function attributes)
+ *   - Decl.ffi.noreturn (parser: only on DECL_FUNC / DECL_EXTERN_FUNC,
+ *     never on main, E0134). A call STATEMENT (STMT_CALL, MARS target or
+ *     not) whose EXPR_CALL is direct (!indirect) and whose callee is an
+ *     EXPR_NAME of a SYM_FUNC whose owner has ffi.noreturn is a terminator
+ *     (sema_is_noreturn_call) in every rule of M3 / M7 FLOW: it never
+ *     completes, W0507 reports the next statement ("unreachable code after
+ *     the call to `f`, a `@noreturn` function"), and the legacy rule (W0502
+ *     / implicit_return) counts it like I'LL BE BACK. Calls through fn
+ *     values and calls inside expressions are ordinary. The defers pending
+ *     around such a call never run (the callee leaves the process).
+ *   - The body of a @noreturn DECL_FUNC: E0518 at every STMT_RETURN (in
+ *     source order; a note at the attribute), E0517 at the closer when the
+ *     end is reachable by the M7 (non-legacy) rules, whatever the header's
+ *     shape. Neither E0501 nor W0502 is reported for it, and
+ *     implicit_return stays false.
+ *   - @inline changes nothing in sema (Decl.ffi.inline_ is for emit_c).
+ *
+ * M9 GUARANTEES TO LOWERING (when sema_check_program returns true):
+ *   S75 a @noreturn DECL_FUNC contains no STMT_RETURN and its body's end is
+ *       unreachable (lowering ends it with a panic instead of the
+ *       fall-off return: C `_Noreturn` forbids `return`).
+ *
  * M7 GUARANTEES TO LOWERING (in addition to G1-G8, S1-S65; when
  * sema_check_program returns true):
  *   S66 defers: every STMT_DEFER has defer.body of a permitted kind (ast.h),
@@ -1463,7 +1486,7 @@
  *     their gotos). An unresolved goto (E0511 - E0514) is no W0507
  *     terminator (one cause, one diagnostic), but still never completes
  *     for E0501. E0512 has two notes: the label, and the opener of the
- *     outermost block the jump would enter (the `MY DADDY IS` line of a
+ *     outermost block the jump would enter (the `MY DAD IS` line of a
  *     case, the arm of an else-if, the first line of a loop or if). E0513 /
  *     E0514 note the skipped declaration / defer and the label. E0511's
  *     did-you-mean is a fix-it replacing the label word.

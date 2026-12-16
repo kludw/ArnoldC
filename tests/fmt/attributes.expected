@@ -1,0 +1,25 @@
+// NOT-A-TEST: fmt input (golden: attributes.expected) - M9 attribute lines
+@noreturn
+I'M A FRIEND OF SARAH CONNOR abort()
+@export("arnold_twice")
+@inline
+LISTEN TO ME VERY CAREFULLY twice(n: c_int) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK n * 2
+HASTA LA VISTA, BABY
+@noreturn
+
+// a comment between attribute lines
+@inline
+LISTEN TO ME VERY CAREFULLY die(code: i32)
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+BECAUSE I'M GOING TO SAY PLEASE @debug
+    @noreturn
+    LISTEN TO ME VERY CAREFULLY stop()
+        I WON'T BE BACK 1
+    HASTA LA VISTA, BABY
+YOU HAVE NO RESPECT FOR LOGIC
+IT'S SHOWTIME
+    TALK TO THE HAND twice(21)
+    DO IT NOW die(3)
+YOU HAVE BEEN TERMINATED

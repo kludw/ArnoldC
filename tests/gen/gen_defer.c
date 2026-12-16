@@ -940,7 +940,7 @@ static void emit_stmt(Emit *e, Stmt *s, int depth) {
             int v;
             for (v = 0; v < 3; v++)
                 if (s->masks[i] & (1 << v)) snprintf(vals + strlen(vals), sizeof vals - strlen(vals), "%s%d", vals[0] ? ", " : "", v);
-            eline(e, depth, "MY DADDY IS %s", vals);
+            eline(e, depth, "MY DAD IS %s", vals);
             emit_block(e, s->cases[i], depth + 1);
         }
         if (s->deflt) {

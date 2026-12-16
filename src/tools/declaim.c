@@ -25,7 +25,7 @@
  * M3: a float literal as written by its value ("%.17g", minus sign folded),
  * a call in an expression like a statement call (DO IT NOW name, then its
  * arguments), globals and constants before the functions (HEY CHRISTMAS TREE
- * / ICE TO SEE YOU, in source order), typed parameters and return types
+ * / IT CAN'T BE BARGAINED WITH, in source order), typed parameters and return types
  * after their names, and the new statements by their phrases: TWO WEEKS with
  * FROM / UNTIL / BY spoken as words, STICK AROUND ... ONE MORE REP, COME ON
  * DO IT ... DO IT AGAIN, LET'S PARTY before a labelled loop, GET OUT,
@@ -49,7 +49,8 @@
  * (BECAUSE I'M GOING TO SAY PLEASE / the condition / the declarations of
  * each arm / BULLSHIT ... / YOU HAVE NO RESPECT FOR LOGIC), then the
  * functions (EXPORT and the C name before an @export one, AND THE REST for
- * a variadic one); a qualified type as its qualifier and its name; the M6
+ * a variadic one; M9: INLINE / NO RETURN before an @inline / @noreturn
+ * function, NO RETURN before a @noreturn extern after its LINKs); a qualified type as its qualifier and its name; the M6
  * intrinsics as VA ARG (with the type), VA REST, OS, ARCH, DEBUG, FLAG /
  * HAS FLAG (with the name).
  *
@@ -313,7 +314,7 @@ static void say_expr(StrBuf *out, const Expr *e) {
 static void say_block(StrBuf *out, const Block *b);
 
 static void say_var(StrBuf *out, const VarDecl *v) {
-    say2(out, phrase(v->is_const ? TK_ICE_TO_SEE_YOU : TK_HEY_CHRISTMAS_TREE), v->name.name ? v->name.name : "");
+    say2(out, phrase(v->is_const ? TK_IT_CANT_BE_BARGAINED_WITH : TK_HEY_CHRISTMAS_TREE), v->name.name ? v->name.name : "");
     say_type(out, v->type);
     if (v->init) {
         say(out, phrase(TK_YOU_SET_US_UP));
@@ -449,7 +450,7 @@ static void say_stmt(StrBuf *out, const Stmt *s) {
             if (sc->is_default) {
                 say(out, phrase(TK_YOU_LACK_DISCIPLINE));
             } else {
-                say(out, phrase(TK_MY_DADDY_IS));
+                say(out, phrase(TK_MY_DAD_IS));
                 for (k = 0; k < vec_len(sc->values); k++) say_expr(out, sc->values[k]);
             }
             say_block(out, &sc->body);
@@ -522,7 +523,7 @@ static void say_record_body(StrBuf *out, const RecordDecl *r) {
         if (f->anon) {
             say(out, phrase(f->anon->opener));
             say_record_body(out, f->anon);
-            say(out, phrase(f->anon->is_union ? TK_SEPARATED_AT_BIRTH : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
+            say(out, phrase(f->anon->is_union ? TK_WERE_BASICALLY_THE_SAME : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
             continue;
         }
         say2(out, phrase(TK_HEY_CHRISTMAS_TREE), f->name.name ? f->name.name : "");
@@ -538,7 +539,7 @@ static void say_type_decl(StrBuf *out, const Decl *d) {
         say2(out, phrase(d->record.opener), d->record.name.name ? d->record.name.name : "");
         if (d->record.opaque) break;
         say_record_body(out, &d->record);
-        say(out, phrase(d->record.is_union ? TK_SEPARATED_AT_BIRTH : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
+        say(out, phrase(d->record.is_union ? TK_WERE_BASICALLY_THE_SAME : TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON));
         break;
     case DECL_ENUM:
         say2(out, phrase(TK_CRUSH_YOUR_ENEMIES), d->enum_.name.name ? d->enum_.name.name : "");
@@ -581,6 +582,8 @@ static void say_func(StrBuf *out, const Decl *d) {
         say(out, "EXPORT");
         if (d->ffi.export_name) say(out, d->ffi.export_name);
     }
+    if (d->ffi.inline_) say(out, "INLINE");      /* M9 */
+    if (d->ffi.noreturn) say(out, "NO RETURN"); /* M9 */
     say2(out, phrase(TK_LISTEN_TO_ME_VERY_CAREFULLY), f->name.name ? f->name.name : "");
     for (k = 0; k < vec_len(f->params); k++) {
         say2(out, phrase(TK_I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE), f->params[k].name.name);
@@ -607,6 +610,7 @@ static void say_m6_decl(StrBuf *out, const Decl *d) {
     case DECL_EXTERN_FUNC:
     case DECL_EXTERN_VAR:
         for (k = 0; k < vec_len(d->ffi.links); k++) say2(out, "LINK", d->ffi.links[k]);
+        if (d->ffi.noreturn) say(out, "NO RETURN"); /* M9 */
         if (d->kind == DECL_EXTERN_VAR) {
             say2(out, phrase(TK_IM_A_FRIEND_OF_SARAH_CONNOR), d->var.name.name ? d->var.name.name : "");
             say_type(out, d->var.type);

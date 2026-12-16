@@ -1,0 +1,14 @@
+(main entry slots 2
+  (decl limit#0 4464)
+  (decl r#1 0)
+  (while limit#0
+    (call r#1 <- half/2 limit#0 1)
+    (assign limit#0 r#1 (|| 0))
+    (if r#1
+      (print r#1)
+     else
+      (print "done")))
+  (read r#1))
+(method half (params n#0 verbose#1) returns slots 2
+  (assign n#0 n#0 (/ 2))
+  (return n#0))

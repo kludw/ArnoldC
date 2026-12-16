@@ -1,0 +1,25 @@
+# pydiff.skip - accept cases that `python3 -m json.tool` prints differently
+# from json BY DESIGN, so run.sh leaves them out of the byte-for-byte
+# differential check (it still checks that Python reads json's output of
+# every case back as the same value as the input). json keeps every number
+# exactly as written and every member of an object; Python converts numbers
+# to int / float and back (1e10 -> 10000000000.0, -0 -> 0, 1.500 -> 1.5,
+# 1E400 -> Infinity) and keeps one member per key (the last value, at the
+# first key's position).
+#
+# CASE                            WHY
+y_arr_heterogeneous.json          -5.5e1 becomes -55.0
+y_num_exp_capital_minus.json      1E-5 becomes 1e-05
+y_num_exp_leading_zeros.json      1e007 becomes 10000000.0
+y_num_exp_lower.json              1e10 becomes 10000000000.0
+y_num_exp_neg.json                2.5e-3 becomes 0.0025
+y_num_exp_upper_plus.json         1E+2 becomes 100.0
+y_num_frac_trailing_zeros.json    1.500 becomes 1.5
+y_num_huge_exp.json               1E400 becomes Infinity, 0e+1 becomes 0.0
+y_num_long_frac.json              a 55-digit fraction is rounded to a double
+y_num_neg_zero.json               -0 becomes 0
+y_num_tiny.json                   0.000001 becomes 1e-06
+y_num_zero_exp.json               0e0 becomes 0.0
+y_obj_duplicate_keys.json         duplicate keys merged
+y_obj_duplicate_keys_stable.json  duplicate keys merged
+y_obj_reverse_many_dups.json      duplicate keys merged

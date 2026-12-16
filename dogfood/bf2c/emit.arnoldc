@@ -1,0 +1,238 @@
+// emit - Brainfuck ops to C11 (dogfood/bf2c).
+//
+// emit appends to a str.Builder one C11 translation unit that behaves like
+// the interpreter, byte for byte, error messages included: a static tape of
+// TAPE unsigned char cells, the pointer in a local `long p`, stdio for `.`
+// and `,`, one `while (t[p])` block per remaining loop, and a check before
+// every move that reports a move off the tape with the program's own
+// FILE:LINE:COL and exits with status 1. The C is clean under -std=c11
+// -Wall -Wextra -Wpedantic -Werror with clang and gcc (dogfood/bf2c/tests
+// compiles every test program that way).
+
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+
+I'M A CYBERNETIC ORGANISM Out
+    HEY CHRISTMAS TREE b: *str.Builder
+    HEY CHRISTMAS TREE depth: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY _text(o: *Out, s: str)
+    DO IT NOW str.append(o.b, s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _int(o: *Out, v: i64)
+    DO IT NOW str.append_int(o.b, v)
+HASTA LA VISTA, BABY
+
+// the indentation of a new line inside main
+LISTEN TO ME VERY CAREFULLY _indent(o: *Out)
+    TWO WEEKS k FROM 0 UNTIL o.depth GET UP 1
+        DO IT NOW _text(o, "    ")
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _line(o: *Out, s: str)
+    DO IT NOW _indent(o)
+    DO IT NOW _text(o, s)
+    DO IT NOW _text(o, "\n")
+HASTA LA VISTA, BABY
+
+// s as the body of a C string literal: printable ASCII as is, except " \
+// and ? (no trigraphs under -std=c11), everything else as three-digit octal
+LISTEN TO ME VERY CAREFULLY _c_string(o: *Out, s: str)
+    TWO WEEKS c IN s
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '"' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\\' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '?'
+            DO IT NOW str.append_byte(o.b, '\\')
+            DO IT NOW str.append_byte(o.b, c)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE ' ' KNOCK KNOCK c I'M AN OBSOLETE DESIGN '~'
+            DO IT NOW str.append_byte(o.b, c)
+        BULLSHIT
+            DO IT NOW str.append_byte(o.b, '\\')
+            DO IT NOW str.append_byte(o.b, '0' GET UP (c EVERYBODY CHILL 6))
+            DO IT NOW str.append_byte(o.b, '0' GET UP ((c EVERYBODY CHILL 3) THEY WERE ALL BAD 7))
+            DO IT NOW str.append_byte(o.b, '0' GET UP (c THEY WERE ALL BAD 7))
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY
+
+// path without its directories (the part after the last `/`)
+LISTEN TO ME VERY CAREFULLY _base_name(path: str) GIVE THESE PEOPLE AIR str
+    HEY CHRISTMAS TREE start: usize YOU SET US UP 0
+    TWO WEEKS i FROM 0 UNTIL path.len
+        BECAUSE I'M GOING TO SAY PLEASE path[i] YOU ARE NOT YOU YOU ARE ME '/'
+            GET TO THE CHOPPER start HERE IS MY INVITATION i GET UP 1
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK path[start:]
+HASTA LA VISTA, BABY
+
+// `p + off` (or `p - k`, or `p`)
+LISTEN TO ME VERY CAREFULLY _cell(o: *Out, off: i32)
+    DO IT NOW _text(o, "p")
+    BECAUSE I'M GOING TO SAY PLEASE off LET OFF SOME STEAM BENNET 0
+        DO IT NOW _text(o, " + ")
+        DO IT NOW _int(o, off)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE off YOU HIT LIKE A VEGETARIAN 0
+        DO IT NOW _text(o, " - ")
+        DO IT NOW _int(o, GET DOWN off)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// if (p + off is off the tape) bf_off_tape(line, col, p + off);
+LISTEN TO ME VERY CAREFULLY _check(o: *Out, off: i32, pos: ir.Pos)
+    DO IT NOW _indent(o)
+    DO IT NOW _text(o, "if (")
+    DO IT NOW _cell(o, off)
+    BECAUSE I'M GOING TO SAY PLEASE off LET OFF SOME STEAM BENNET 0
+        DO IT NOW _text(o, " >= TAPE")
+    BULLSHIT
+        DO IT NOW _text(o, " < 0")
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _text(o, ") bf_off_tape(")
+    DO IT NOW _int(o, pos.line)
+    DO IT NOW _text(o, ", ")
+    DO IT NOW _int(o, pos.col)
+    DO IT NOW _text(o, ", ")
+    DO IT NOW _cell(o, off)
+    DO IT NOW _text(o, ");\n")
+HASTA LA VISTA, BABY
+
+// a checked move by n
+LISTEN TO ME VERY CAREFULLY _move(o: *Out, n: i32, pos: ir.Pos)
+    DO IT NOW _check(o, n, pos)
+    DO IT NOW _indent(o)
+    BECAUSE I'M GOING TO SAY PLEASE n LET OFF SOME STEAM BENNET 0
+        DO IT NOW _text(o, "p += ")
+        DO IT NOW _int(o, n)
+    BULLSHIT
+        DO IT NOW _text(o, "p -= ")
+        DO IT NOW _int(o, GET DOWN n)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _text(o, ";\n")
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _open(o: *Out, s: str)
+    DO IT NOW _line(o, s)
+    IT'S TURBO TIME o.depth
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _close(o: *Out)
+    HE'LL LIVE o.depth
+    DO IT NOW _line(o, "}")
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _scan(o: *Out, op: *const ir.Op)
+    BECAUSE I'M GOING TO SAY PLEASE op.n YOU ARE NOT YOU YOU ARE ME 1
+        // forward by one: the first zero cell at or after p, by memchr
+        DO IT NOW _open(o, "if (t[p]) {")
+        DO IT NOW _line(o, "unsigned char *z = memchr(t + p, 0, (size_t)(TAPE - p));")
+        DO IT NOW _indent(o)
+        DO IT NOW _text(o, "if (!z) bf_off_tape(")
+        DO IT NOW _int(o, op.at.line)
+        DO IT NOW _text(o, ", ")
+        DO IT NOW _int(o, op.at.col)
+        DO IT NOW _text(o, ", TAPE);\n")
+        DO IT NOW _line(o, "p = z - t;")
+        DO IT NOW _close(o)
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _open(o, "while (t[p]) {")
+    DO IT NOW _move(o, op.n, op.at)
+    DO IT NOW _close(o)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _mult(o: *Out, p: *const ir.Program, op: *const ir.Op)
+    HEY CHRISTMAS TREE checks: []ir.Check YOU SET US UP ir.checks(p)
+    HEY CHRISTMAS TREE terms: []ir.Term YOU SET US UP ir.terms(p)
+    HEY CHRISTMAS TREE first: usize YOU SET US UP I'M A COP YOU IDIOT(usize, op.mult.first_check)
+    DO IT NOW _open(o, "if (t[p]) {")
+    TWO WEEKS c IN checks[first:first GET UP I'M A COP YOU IDIOT(usize, op.mult.checks)]
+        DO IT NOW _check(o, c.off, c.at)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE op.mult.terms LET OFF SOME STEAM BENNET 0
+        BECAUSE I'M GOING TO SAY PLEASE op.mult.step YOU HIT LIKE A VEGETARIAN 0
+            DO IT NOW _line(o, "unsigned n = t[p];")
+        BULLSHIT
+            DO IT NOW _line(o, "unsigned n = 256u - t[p];")
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER first HERE IS MY INVITATION I'M A COP YOU IDIOT(usize, op.mult.first_term)
+    TWO WEEKS t IN terms[first:first GET UP I'M A COP YOU IDIOT(usize, op.mult.terms)]
+        DO IT NOW _indent(o)
+        DO IT NOW _text(o, "t[")
+        DO IT NOW _cell(o, t.off)
+        DO IT NOW _text(o, "] += ")
+        BECAUSE I'M GOING TO SAY PLEASE t.factor IT'S NOT A TUMOR 1
+            DO IT NOW _int(o, t.factor)
+            DO IT NOW _text(o, "u * ")
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _text(o, "n;\n")
+    CHILL
+    DO IT NOW _line(o, "t[p] = 0;")
+    DO IT NOW _close(o)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _op(o: *Out, p: *const ir.Program, op: *const ir.Op)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO op.kind
+        MY DAD IS ir.Kind.ADD
+            DO IT NOW _indent(o)
+            BECAUSE I'M GOING TO SAY PLEASE op.n YOU HIT LIKE A VEGETARIAN 128
+                DO IT NOW _text(o, "t[p] += ")
+                DO IT NOW _int(o, op.n)
+            BULLSHIT
+                DO IT NOW _text(o, "t[p] -= ")
+                DO IT NOW _int(o, 256 GET DOWN op.n)
+            YOU HAVE NO RESPECT FOR LOGIC
+            DO IT NOW _text(o, ";\n")
+        MY DAD IS ir.Kind.MOVE
+            DO IT NOW _move(o, op.n, op.at)
+        MY DAD IS ir.Kind.OUTPUT
+            DO IT NOW _line(o, "putchar(t[p]);")
+        MY DAD IS ir.Kind.INPUT
+            DO IT NOW _open(o, "{")
+            DO IT NOW _line(o, "int c = getchar();")
+            DO IT NOW _line(o, "if (c != EOF) t[p] = (unsigned char)c;")
+            DO IT NOW _close(o)
+        MY DAD IS ir.Kind.OPEN
+            DO IT NOW _open(o, "while (t[p]) {")
+        MY DAD IS ir.Kind.CLOSE
+            DO IT NOW _close(o)
+        MY DAD IS ir.Kind.CLEAR
+            DO IT NOW _line(o, "t[p] = 0;")
+        MY DAD IS ir.Kind.SCAN
+            DO IT NOW _scan(o, op)
+        MY DAD IS ir.Kind.MULT
+            DO IT NOW _mult(o, p, op)
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+// the whole C program for p
+LISTEN TO ME VERY CAREFULLY emit(b: *str.Builder, p: *const ir.Program)
+    HEY CHRISTMAS TREE o: Out YOU SET US UP Out{b, 0}
+    // the file name without its directories: a path may hold `*/` or
+    // `/*`, which would end or nest the comment (the full name is in the
+    // string literal below, where escaping works)
+    DO IT NOW _text(SARAH CONNOR o, "/* Generated by bf2c (the ArnoldC 2 dogfood Brainfuck compiler) from \"")
+    DO IT NOW _c_string(SARAH CONNOR o, _base_name(p.name))
+    DO IT NOW _text(SARAH CONNOR o, "\"; do not edit. */\n")
+    DO IT NOW _text(SARAH CONNOR o, "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n")
+    DO IT NOW _text(SARAH CONNOR o, "#define TAPE ")
+    DO IT NOW _int(SARAH CONNOR o, ir.TAPE)
+    DO IT NOW _text(SARAH CONNOR o, "\n\nstatic unsigned char t[TAPE];\n\n")
+    DO IT NOW _text(SARAH CONNOR o, "static void bf_off_tape(int line, int col, long cell)\n{\n")
+    DO IT NOW _text(SARAH CONNOR o, "    fflush(stdout);\n")
+    DO IT NOW _text(SARAH CONNOR o, "    fprintf(stderr, \"%s:%d:%d: error: tape pointer out of range (cell %ld, tape is 0..%d)\\n\",\n")
+    DO IT NOW _text(SARAH CONNOR o, "            \"")
+    DO IT NOW _c_string(SARAH CONNOR o, p.name)
+    DO IT NOW _text(SARAH CONNOR o, "\", line, col, cell, TAPE - 1);\n")
+    DO IT NOW _text(SARAH CONNOR o, "    exit(1);\n}\n\n")
+    DO IT NOW _text(SARAH CONNOR o, "int main(void)\n{\n    long p = 0;\n\n")
+    // used by every program, also by one without loops, moves or I/O
+    DO IT NOW _text(SARAH CONNOR o, "    (void)p;\n    (void)t;\n    (void)bf_off_tape;\n")
+    HEY CHRISTMAS TREE code: []ir.Op YOU SET US UP ir.ops(p)
+    TWO WEEKS i FROM 0 UNTIL code.len
+        DO IT NOW _op(SARAH CONNOR o, p, SARAH CONNOR code[i])
+    CHILL
+    DO IT NOW _text(SARAH CONNOR o, "    return 0;\n}\n")
+HASTA LA VISTA, BABY

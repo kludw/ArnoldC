@@ -1,0 +1,127 @@
+// utf8 - UTF-8 validation and encoding for dogfood/json.
+//
+// RFC 8259 §8.1: JSON text exchanged between systems MUST be UTF-8. The
+// parser accepts exactly the well-formed sequences of the Unicode standard
+// (table 3-7): no overlong forms (C0, C1, E0 80..9F, F0 80..8F), no
+// surrogates (ED A0..BF) and nothing above U+10FFFF (F4 90.., F5..FF).
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+// What the lead byte b0 promises: the sequence length n (0: b0 cannot
+// start one) and the range lo..hi of the second byte (the later ones are
+// always 80..BF).
+LISTEN TO ME VERY CAREFULLY _lead(b0: u8, n: *usize, lo: *u8, hi: *u8)
+    GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 0
+    GET TO THE CHOPPER OPEN YOUR MIND lo HERE IS MY INVITATION 0x80
+    GET TO THE CHOPPER OPEN YOUR MIND hi HERE IS MY INVITATION 0xBF
+    BECAUSE I'M GOING TO SAY PLEASE b0 I'M OLD NOT OBSOLETE 0xC2 KNOCK KNOCK b0 I'M AN OBSOLETE DESIGN 0xDF
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 2
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 YOU ARE NOT YOU YOU ARE ME 0xE0
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 3
+        GET TO THE CHOPPER OPEN YOUR MIND lo HERE IS MY INVITATION 0xA0
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 YOU ARE NOT YOU YOU ARE ME 0xED
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 3
+        GET TO THE CHOPPER OPEN YOUR MIND hi HERE IS MY INVITATION 0x9F
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 I'M OLD NOT OBSOLETE 0xE1 KNOCK KNOCK b0 I'M AN OBSOLETE DESIGN 0xEF
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 3
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 YOU ARE NOT YOU YOU ARE ME 0xF0
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 4
+        GET TO THE CHOPPER OPEN YOUR MIND lo HERE IS MY INVITATION 0x90
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 I'M OLD NOT OBSOLETE 0xF1 KNOCK KNOCK b0 I'M AN OBSOLETE DESIGN 0xF3
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 4
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b0 YOU ARE NOT YOU YOU ARE ME 0xF4
+        GET TO THE CHOPPER OPEN YOUR MIND n HERE IS MY INVITATION 4
+        GET TO THE CHOPPER OPEN YOUR MIND hi HERE IS MY INVITATION 0x8F
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// Where the sequence that starts at s[i] (a byte of 0x80 or more) goes
+// wrong: -1 when it is well formed; otherwise the offset k from i of the
+// first byte that breaks it (0: the lead byte cannot start a sequence;
+// s.len - i: the input ends inside it), with *lo..*hi the bytes that would
+// have been allowed there.
+LISTEN TO ME VERY CAREFULLY bad_byte(s: str, i: usize, lo: *u8, hi: *u8) GIVE THESE PEOPLE AIR isize
+    HEY CHRISTMAS TREE n: usize
+    DO IT NOW _lead(s[i], SARAH CONNOR n, lo, hi)
+    BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS k: usize FROM 1 UNTIL n
+        BECAUSE I'M GOING TO SAY PLEASE k YOU ARE NOT YOU YOU ARE ME 2
+            GET TO THE CHOPPER OPEN YOUR MIND lo HERE IS MY INVITATION 0x80
+            GET TO THE CHOPPER OPEN YOUR MIND hi HERE IS MY INVITATION 0xBF
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE i GET UP k I'M OLD NOT OBSOLETE s.len CONSIDER THAT A DIVORCE s[i GET UP k] YOU HIT LIKE A VEGETARIAN OPEN YOUR MIND lo CONSIDER THAT A DIVORCE s[i GET UP k] LET OFF SOME STEAM BENNET OPEN YOUR MIND hi
+            I'LL BE BACK I'M A COP YOU IDIOT(isize, k)
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+
+// the length of the well-formed UTF-8 sequence that starts at s[i] (a byte
+// of 0x80 or more), or 0 when the bytes there are not one
+LISTEN TO ME VERY CAREFULLY seq_len(s: str, i: usize) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE lo: u8
+    HEY CHRISTMAS TREE hi: u8
+    BECAUSE I'M GOING TO SAY PLEASE bad_byte(s, i, SARAH CONNOR lo, SARAH CONNOR hi) I'M OLD NOT OBSOLETE 0
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _lead(s[i], SARAH CONNOR n, SARAH CONNOR lo, SARAH CONNOR hi)
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// append the UTF-8 encoding of the code point cp (at most U+10FFFF, not a
+// surrogate: the parser combines surrogate pairs before it gets here)
+LISTEN TO ME VERY CAREFULLY encode(b: *str.Builder, cp: u32)
+    BECAUSE I'M GOING TO SAY PLEASE cp YOU HIT LIKE A VEGETARIAN 0x80
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, cp))
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE cp YOU HIT LIKE A VEGETARIAN 0x800
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0xC0 COOL PARTY (cp EVERYBODY CHILL 6)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY (cp THEY WERE ALL BAD 0x3F)))
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE cp YOU HIT LIKE A VEGETARIAN 0x10000
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0xE0 COOL PARTY (cp EVERYBODY CHILL 12)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY ((cp EVERYBODY CHILL 6) THEY WERE ALL BAD 0x3F)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY (cp THEY WERE ALL BAD 0x3F)))
+    BULLSHIT
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0xF0 COOL PARTY (cp EVERYBODY CHILL 18)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY ((cp EVERYBODY CHILL 12) THEY WERE ALL BAD 0x3F)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY ((cp EVERYBODY CHILL 6) THEY WERE ALL BAD 0x3F)))
+        DO IT NOW str.append_byte(b, I'M A COP YOU IDIOT(u8, 0x80 COOL PARTY (cp THEY WERE ALL BAD 0x3F)))
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// the value of a hexadecimal digit (either case), -1 for any other byte
+LISTEN TO ME VERY CAREFULLY hex_digit(c: u8) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE '0' KNOCK KNOCK c I'M AN OBSOLETE DESIGN '9'
+        I'LL BE BACK c GET DOWN '0'
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 'a' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'f'
+        I'LL BE BACK c GET DOWN 'a' GET UP 10
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 'A' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'F'
+        I'LL BE BACK c GET DOWN 'A' GET UP 10
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK -1
+HASTA LA VISTA, BABY
+
+// the value of the four hex digits s[i:i+4], or -1 when s is too short
+// there or one of them is not a hex digit
+LISTEN TO ME VERY CAREFULLY hex4(s: str, i: usize) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE i LET OFF SOME STEAM BENNET s.len CONSIDER THAT A DIVORCE s.len GET DOWN i YOU HIT LIKE A VEGETARIAN 4
+        I'LL BE BACK -1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE v: i32 YOU SET US UP 0
+    TWO WEEKS k: usize FROM 0 UNTIL 4
+        HEY CHRISTMAS TREE d: i32 YOU SET US UP hex_digit(s[i GET UP k])
+        BECAUSE I'M GOING TO SAY PLEASE d YOU HIT LIKE A VEGETARIAN 0
+            I'LL BE BACK -1
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER v HERE IS MY INVITATION v YOU'RE FIRED 16 GET UP d
+    CHILL
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+// append c as two hex digits, uppercase when upper
+LISTEN TO ME VERY CAREFULLY append_hex2(b: *str.Builder, c: u8, upper: bool)
+    HEY CHRISTMAS TREE digits: str YOU SET US UP IF IT BLEEDS upper WE CAN KILL IT "0123456789ABCDEF" BULLSHIT "0123456789abcdef"
+    DO IT NOW str.append_byte(b, digits[c EVERYBODY CHILL 4])
+    DO IT NOW str.append_byte(b, digits[c THEY WERE ALL BAD 0x0F])
+HASTA LA VISTA, BABY

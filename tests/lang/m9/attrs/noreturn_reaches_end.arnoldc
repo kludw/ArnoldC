@@ -1,0 +1,58 @@
+// E0517: a @noreturn function whose end is reachable, by the same flow
+// rules as E0501: an if without an else, a loop that may stop (TWO WEEKS,
+// a non-constant STICK AROUND, STICK AROUND @NO PROBLEMO left by GET OUT),
+// a switch without a default, and an empty body. Calls through a fn value
+// never end flow (the fn type does not say @noreturn).
+@noreturn
+LISTEN TO ME VERY CAREFULLY no_else(c: bool)
+    BECAUSE I'M GOING TO SAY PLEASE c
+        I WON'T BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY counted()
+    TWO WEEKS i FROM 0 UNTIL 3
+        I WON'T BE BACK i
+    CHILL
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY left()
+    STICK AROUND @NO PROBLEMO
+        GET OUT
+    CHILL
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY switched(n: i32)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n
+    MY DAD IS 1
+        I WON'T BE BACK 1
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY empty()
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY die()
+    I WON'T BE BACK 1
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY through_value()
+    HEY CHRISTMAS TREE f: fn() void YOU SET US UP die
+    DO IT NOW f()
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    DO IT NOW die()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0517 @11:1 "`no_else`"
+// EXPECT-ERROR E0517 @18:1 "`counted`"
+// EXPECT-ERROR E0517 @25:1 "`left`"
+// EXPECT-ERROR E0517 @33:1 "`switched`"
+// EXPECT-ERROR E0517 @37:1 "`empty`"
+// EXPECT-ERROR E0517 @48:1 "`through_value`"

@@ -407,7 +407,7 @@ const char *conv_ref_fixture_source(void) {
            "WE'RE TWINS Bits\n"
            "    HEY CHRISTMAS TREE f: f32\n"
            "    HEY CHRISTMAS TREE u: u32\n"
-           "SEPARATED AT BIRTH\n"
+           "WE'RE BASICALLY THE SAME\n"
            "I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Handle\n";
 }
 

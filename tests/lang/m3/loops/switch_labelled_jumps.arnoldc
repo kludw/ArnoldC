@@ -7,19 +7,19 @@ TWO WEEKS i FROM 0 UNTIL 4
     HEY CHRISTMAS TREE j: i32
     STICK AROUND j < 4 ONE MORE REP IT'S TURBO TIME j
         WHO IS YOUR DADDY AND WHAT DOES HE DO j
-        MY DADDY IS 1
+        MY DAD IS 1
             WHO IS YOUR DADDY AND WHAT DOES HE DO i
-            MY DADDY IS 1
+            MY DAD IS 1
                 WHISPER TO THE HAND "[next i] "
                 DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer
-            MY DADDY IS 3
+            MY DAD IS 3
                 WHISPER TO THE HAND "[done] "
                 GET OUT outer
             YOU LACK DISCIPLINE
                 WHISPER TO THE HAND "[next j] "
                 DON'T DISTURB MY FRIEND HE'S DEAD TIRED
             STOP WHINING
-        MY DADDY IS 2
+        MY DAD IS 2
             BECAUSE I'M GOING TO SAY PLEASE i == 2
                 WHISPER TO THE HAND "[inner break] "
                 GET OUT

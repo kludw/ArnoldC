@@ -44,7 +44,7 @@
  *               methods may have silently) is kept legacy, with the
  *               explicit `I'LL BE BACK 1` when it needs one.
  *   declarations HEY CHRISTMAS TREE x / YOU SET US UP v  ->  HEY CHRISTMAS
- *               TREE x YOU SET US UP v (ICE TO SEE YOU too; the same AST).
+ *               TREE x YOU SET US UP v (IT CAN'T BE BARGAINED WITH too; the same AST).
  *   literals    a lone legacy literal outside the 16-bit range (W0005) is
  *               parenthesised: `(40000)` is an ArnoldC 2 literal with the
  *               same value in the default dialect, and no W0005; in the

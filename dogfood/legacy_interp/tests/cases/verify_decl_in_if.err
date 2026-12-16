@@ -1,0 +1,1 @@
+WHAT THE FUCK DID I DO WRONG: ArnoldC 1.x could not run this program: VerifyError: this jump reaches the stack-map frame of line 7, which lists `x` as an int, but `x` holds main's String[] argument here (FILE:3:1)

@@ -718,19 +718,21 @@ static void test_unsupported(TestState *ts) {
          * E0103): in M2 it is an expression missing its operand */
         {"IT'S SHOWTIME\nTALK TO THE HAND (\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 19, 1},
         {"IT'S SHOWTIME\nTALK TO THE HAND (1\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0113, 2, 20, 1},
-        /* intrinsics after M8 (M6 accepts @va_arg, @va_rest, @os, @arch,
-         * @debug, @flag and @has_flag) */
-        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0199, 2, 18,
+        /* the M9 attribute @inline in an expression (E0199 through M8;
+         * M6 accepts @va_arg, @va_rest, @os, @arch, @debug, @flag and
+         * @has_flag) */
+        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0133, 2, 18,
          1},
-        /* M6 accepts variadic function types and the C interop types; the
-         * attribute lines @inline / @noreturn stay later (the line is
-         * dropped, the function after it parsed) */
-        {"@noreturn\nLISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR POINT BLANK fn(i32, ...) c_int\nTALK TO THE "
-         "HAND \"a\"\nHASTA LA VISTA, BABY\n",
-         DIAG_E0199, 1, 1, 1},
+        /* M6 accepts variadic function types and the C interop types; M9
+         * the attribute lines @inline / @noreturn (E0199 through M8), which
+         * apply to functions only: before anything else they are dropped
+         * and the declaration after them is parsed */
+        {"@noreturn\nHEY CHRISTMAS TREE g: POINT BLANK fn(i32, ...) c_int\nLISTEN TO ME VERY CAREFULLY f()\nTALK TO "
+         "THE HAND \"a\"\nHASTA LA VISTA, BABY\n",
+         DIAG_E0134, 1, 1, 1},
         {"IT'S SHOWTIME\n@inline\nHEY CHRISTMAS TREE args: []*c_char\nTALK TO THE HAND \"a\"\n"
          "YOU HAVE BEEN TERMINATED\n",
-         DIAG_E0199, 2, 1, 1},
+         DIAG_E0133, 2, 1, 1},
         /* M7 parses for-in, labels, goto, defer and the panic statement
          * (the former E0199 cases): their syntax errors recover the same way */
         {"IT'S SHOWTIME\nTWO WEEKS x IN\nCHILL\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0112, 2, 15, 1},

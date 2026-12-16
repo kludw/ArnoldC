@@ -19,7 +19,7 @@
  *     GIVE type must be i32 (E0309). `legacy`: a multi-line header with
  *     every parameter untyped and no return type written (main: no GIVE
  *     line).
- *   - every top-level HEY CHRISTMAS TREE / ICE TO SEE YOU gets a SYM_GLOBAL
+ *   - every top-level HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH gets a SYM_GLOBAL
  *     / SYM_CONST in the module scope (E0201 for two with one name, W0205
  *     next to a function of that name), so top-level names are
  *     order-independent.
@@ -509,7 +509,7 @@ static void collect_globals(Sema *s) {
         Symbol *sym, *prev;
         if (g->kind != DECL_VAR) continue;
         if (s->t1_guard)
-            t1_reject_decl(s, g->span, v->is_const ? "`ICE TO SEE YOU`" : "a global variable (top-level `HEY CHRISTMAS TREE`)");
+            t1_reject_decl(s, g->span, v->is_const ? "`IT CAN'T BE BARGAINED WITH`" : "a global variable (top-level `HEY CHRISTMAS TREE`)");
         sym = ARENA_NEW(&s->c->arena, Symbol);
         sym->kind = v->is_const ? SYM_CONST : SYM_GLOBAL;
         sym->name = v->name.name;
@@ -1092,7 +1092,7 @@ static void check_global_decl(Sema *s, Decl *g) {
         /* M4: constants stay scalar */
         Diagnostic *dg = diag_report(&s->c->diag, DIAG_E0199, v->type->span,
                                      "constants of type `%s` are not supported yet", type_name(T));
-        diag_primary_label(&s->c->diag, dg, "`ICE TO SEE YOU` holds a bool, an integer or a float");
+        diag_primary_label(&s->c->diag, dg, "`IT CAN'T BE BARGAINED WITH` holds a bool, an integer or a float");
         diag_help(&s->c->diag, dg, "use a global: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
                   v->name.name ? v->name.name : "x", type_name(T));
         T = s->t_poison;

@@ -564,7 +564,7 @@ static void test_casts_and_types(TestState *ts) {
                   "TALK TO THE HAND @min(5)\n"                      /* 6: E0114 */
                   "TALK TO THE HAND @min(i8\n"                      /* 7: E0113 */
                   "TALK TO THE HAND @frobnicate(i8)\n"              /* 8: E0009 */
-                  "TALK TO THE HAND @noreturn(i8)\n"                /* 9: E0199 (after M8; @va_arg is M6) */
+                  "TALK TO THE HAND @noreturn(i8)\n"                /* 9: E0134 (M9: an attribute; @va_arg is M6) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT(*, y)\n"    /* 10: E0114 (M4: `*i8` is a type) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT([4 i8, y)\n" /* 11: E0122 (M4: `[4]i8` is a type) */
                   "TALK TO THE HAND I'M A COP YOU IDIOT(fn(i8), y)\n" /* 12: E0129 (M5: fn types) */
@@ -573,7 +573,7 @@ static void test_casts_and_types(TestState *ts) {
     {
         static const WantDiag want[] = {{DIAG_E0101, 2, 38}, {DIAG_E0114, 3, 38}, {DIAG_E0101, 4, 42},
                                         {DIAG_E0113, 5, 44}, {DIAG_E0114, 6, 23}, {DIAG_E0113, 7, 25},
-                                        {DIAG_E0009, 8, 18}, {DIAG_E0199, 9, 18}, {DIAG_E0114, 10, 39},
+                                        {DIAG_E0009, 8, 18}, {DIAG_E0134, 9, 18}, {DIAG_E0114, 10, 39},
                                         {DIAG_E0122, 11, 41}, {DIAG_E0129, 12, 44}, {DIAG_E0113, 13, 20}};
         expect_diags(ts, &fx, want, sizeof want / sizeof want[0], "cast errors");
         CHECK(ts, main_len(&fx) == 13 && main_stmt(&fx, 12)->kind == STMT_PRINT);
@@ -839,7 +839,7 @@ static void test_guidance(TestState *ts) {
     parse_t2(&fx, "IT'S SHOWTIME\n"
                   "TALK TO THE HAND a GET UP\n"         /* 2: E0112 after GET UP */
                   "TALK TO THE HAND a GET UP TRUE LIES\n" /* 3: E0112, a type */
-                  "TALK TO THE HAND @inline()\n"        /* 4: E0199 a later intrinsic (M6: @va_rest()) */
+                  "TALK TO THE HAND @inline()\n"        /* 4: E0133 an attribute (M9; E0199 before) */
                   "TALK TO THE HAND a[1\n"              /* 5: E0122 (M4: `a[1]` indexes) */
                   "TALK TO THE HAND s.I'M A COP YOU IDIOT\n" /* 6: E0107 (M5: `s.GET UP` is s.GET, then UP) */
                   "TALK TO THE HAND *\n"                /* 7: E0112 (M4: `*p` dereferences) */
@@ -847,7 +847,7 @@ static void test_guidance(TestState *ts) {
                   "TALK TO THE HAND ()\n"               /* 9: E0112 */
                   "TALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
     {
-        static const WantDiag want[] = {{DIAG_E0112, 2, 26}, {DIAG_E0112, 3, 27}, {DIAG_E0199, 4, 18},
+        static const WantDiag want[] = {{DIAG_E0112, 2, 26}, {DIAG_E0112, 3, 27}, {DIAG_E0133, 4, 18},
                                         {DIAG_E0122, 5, 21}, {DIAG_E0107, 6, 20}, {DIAG_E0112, 7, 19},
                                         {DIAG_E0403, 8, 20}, {DIAG_E0112, 9, 19}};
         expect_diags(ts, &fx, want, 8, "E0112 / E0199");
@@ -1173,25 +1173,28 @@ static void test_t1_rejections(TestState *ts) {
 static void test_later_syntax(TestState *ts) {
     static const struct {
         const char *src;
+        DiagCode code;
         unsigned line, col;
     } cases[] = {
         /* M3 forms (typed headers, main's exit status, calls in
-         * expressions) are tested in test_parse_m3.c; these stay later */
+         * expressions) are tested in test_parse_m3.c */
         /* M6 accepts variadic function types, the C interop types and the
-         * M6 intrinsics; @inline / @noreturn stay later */
-        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18},
+         * M6 intrinsics; M9 the attributes @inline / @noreturn, which were
+         * the last E0199 syntax: in an expression they are E0133 / E0134 */
+        {"IT'S SHOWTIME\nTALK TO THE HAND @inline\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0133, 2,
+         18},
         /* (M7 parses for-in, labels before any statement and the panic
          * statement: test_parse_m7.c) */
-        /* M5 calls any operand (`(f)(1)`, `s.f(1)` as a target); attribute
-         * lines of later milestones are E0199 and dropped */
-        {"IT'S SHOWTIME\n@noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 1},
+        /* M5 calls any operand (`(f)(1)`, `s.f(1)` as a target); an
+         * attribute line before a statement is dropped (M9: E0134) */
+        {"IT'S SHOWTIME\n@noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", DIAG_E0134, 2, 1},
     };
     size_t i;
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         Fixture fx;
         size_t k, nprint = 0;
         parse_t2(&fx, cases[i].src);
-        expect_one(ts, &fx, DIAG_E0199, cases[i].line, cases[i].col, cases[i].src);
+        expect_one(ts, &fx, cases[i].code, cases[i].line, cases[i].col, cases[i].src);
         for (k = 0; k < vec_len(fx.m->decls); k++) {
             const Block *b = &fx.m->decls[k]->func.body;
             size_t j;

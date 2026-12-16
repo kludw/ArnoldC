@@ -1,0 +1,121 @@
+// interp - the reference interpreter of bf2c (dogfood/bf2c).
+//
+// run executes a program directly: the tape is TAPE zeroed u8 cells (values
+// wrap around), the pointer starts at cell 0, `.` writes the cell's byte to
+// stdout, `,` reads one byte from stdin (at end of input the cell keeps its
+// value), and a move that would leave the tape stops the program with
+// `FILE:LINE:COL: error: tape pointer out of range (...)` (status 1).
+// `bf2c --interp` runs the parsed program as it is (the meaning every other
+// mode must reproduce); with -O1 / -O2 it runs the optimised ops instead.
+
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+// stdout is collected and written in blocks of this many bytes
+IT CAN'T BE BARGAINED WITH _BLOCK: usize YOU SET US UP 65536
+
+I'M A CYBERNETIC ORGANISM Machine
+    HEY CHRISTMAS TREE tape: []u8
+    HEY CHRISTMAS TREE ptr: i32
+    HEY CHRISTMAS TREE out: str.Builder
+    HEY CHRISTMAS TREE name: str
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY _flush(m: *Machine)
+    DO IT NOW io.write(str.to_str(SARAH CONNOR m.out))
+    DO IT NOW str.clear(SARAH CONNOR m.out)
+HASTA LA VISTA, BABY
+
+// move the pointer by n, or report the error (false)
+LISTEN TO ME VERY CAREFULLY _move(m: *Machine, n: i32, pos: ir.Pos) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE to: i32 YOU SET US UP m.ptr GET UP n
+    BECAUSE I'M GOING TO SAY PLEASE to YOU HIT LIKE A VEGETARIAN 0 CONSIDER THAT A DIVORCE to I'M OLD NOT OBSOLETE ir.TAPE
+        DO IT NOW _flush(m)
+        DO IT NOW diag.off_tape(m.name, pos, to)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER m.ptr HERE IS MY INVITATION to
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// one multiply loop (the cell is not 0); false after a move error
+LISTEN TO ME VERY CAREFULLY _mult(m: *Machine, p: *const ir.Program, op: *const ir.Op) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE checks: []ir.Check YOU SET US UP ir.checks(p)
+    HEY CHRISTMAS TREE terms: []ir.Term YOU SET US UP ir.terms(p)
+    HEY CHRISTMAS TREE first: usize YOU SET US UP I'M A COP YOU IDIOT(usize, op.mult.first_check)
+    TWO WEEKS c IN checks[first:first GET UP I'M A COP YOU IDIOT(usize, op.mult.checks)]
+        HEY CHRISTMAS TREE to: i32 YOU SET US UP m.ptr GET UP c.off
+        BECAUSE I'M GOING TO SAY PLEASE to YOU HIT LIKE A VEGETARIAN 0 CONSIDER THAT A DIVORCE to I'M OLD NOT OBSOLETE ir.TAPE
+            DO IT NOW _flush(m)
+            DO IT NOW diag.off_tape(m.name, c.at, to)
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE count: u8 YOU SET US UP m.tape[m.ptr]
+    BECAUSE I'M GOING TO SAY PLEASE op.mult.step LET OFF SOME STEAM BENNET 0
+        GET TO THE CHOPPER count HERE IS MY INVITATION 0 GET DOWN count
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER first HERE IS MY INVITATION I'M A COP YOU IDIOT(usize, op.mult.first_term)
+    TWO WEEKS t IN terms[first:first GET UP I'M A COP YOU IDIOT(usize, op.mult.terms)]
+        HEY CHRISTMAS TREE cell: i32 YOU SET US UP m.ptr GET UP t.off
+        GET TO THE CHOPPER m.tape[cell] GET UP I'M A COP YOU IDIOT(u8, t.factor) YOU'RE FIRED count
+    CHILL
+    GET TO THE CHOPPER m.tape[m.ptr] HERE IS MY INVITATION 0
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// run p; the exit status (0, or 1 after a run-time error)
+LISTEN TO ME VERY CAREFULLY run(p: *const ir.Program) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE m: Machine
+    GET TO THE CHOPPER m.tape HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(u8, ir.TAPE)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED m.tape
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR m.out)
+    GET TO THE CHOPPER m.name HERE IS MY INVITATION p.name
+    HEY CHRISTMAS TREE code: []ir.Op YOU SET US UP ir.ops(p)
+    HEY CHRISTMAS TREE pc: usize YOU SET US UP 0
+    STICK AROUND pc YOU HIT LIKE A VEGETARIAN code.len ONE MORE REP IT'S TURBO TIME pc
+        HEY CHRISTMAS TREE op: *ir.Op YOU SET US UP SARAH CONNOR code[pc]
+        WHO IS YOUR DADDY AND WHAT DOES HE DO op.kind
+            MY DAD IS ir.Kind.ADD
+                GET TO THE CHOPPER m.tape[m.ptr] GET UP I'M A COP YOU IDIOT(u8, op.n)
+            MY DAD IS ir.Kind.MOVE
+                BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _move(SARAH CONNOR m, op.n, op.at)
+                    I'LL BE BACK 1
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ir.Kind.OUTPUT
+                DO IT NOW str.append_byte(SARAH CONNOR m.out, m.tape[m.ptr])
+                BECAUSE I'M GOING TO SAY PLEASE str.len(SARAH CONNOR m.out) I'M OLD NOT OBSOLETE _BLOCK
+                    DO IT NOW _flush(SARAH CONNOR m)
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ir.Kind.INPUT
+                HEY CHRISTMAS TREE c: i32 YOU SET US UP io.read_byte()
+                BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 0
+                    GET TO THE CHOPPER m.tape[m.ptr] HERE IS MY INVITATION I'M A COP YOU IDIOT(u8, c)
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ir.Kind.OPEN
+                BECAUSE I'M GOING TO SAY PLEASE m.tape[m.ptr] YOU ARE NOT YOU YOU ARE ME 0
+                    GET TO THE CHOPPER pc HERE IS MY INVITATION I'M A COP YOU IDIOT(usize, op.jump)
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ir.Kind.CLOSE
+                BECAUSE I'M GOING TO SAY PLEASE m.tape[m.ptr] IT'S NOT A TUMOR 0
+                    GET TO THE CHOPPER pc HERE IS MY INVITATION I'M A COP YOU IDIOT(usize, op.jump)
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ir.Kind.CLEAR
+                GET TO THE CHOPPER m.tape[m.ptr] HERE IS MY INVITATION 0
+            MY DAD IS ir.Kind.SCAN
+                STICK AROUND m.tape[m.ptr] IT'S NOT A TUMOR 0
+                    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _move(SARAH CONNOR m, op.n, op.at)
+                        I'LL BE BACK 1
+                    YOU HAVE NO RESPECT FOR LOGIC
+                CHILL
+            MY DAD IS ir.Kind.MULT
+                BECAUSE I'M GOING TO SAY PLEASE m.tape[m.ptr] IT'S NOT A TUMOR 0 KNOCK KNOCK NOT TO BE _mult(SARAH CONNOR m, p, op)
+                    I'LL BE BACK 1
+                YOU HAVE NO RESPECT FOR LOGIC
+        STOP WHINING
+    CHILL
+    DO IT NOW _flush(SARAH CONNOR m)
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY

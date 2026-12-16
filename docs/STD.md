@@ -3,10 +3,14 @@
 > "I'll be back." The standard library is how you come back with something
 > useful.
 
-Status: **M7, as built** (REWRITE_PLAN §4.8, §4.11, §8 M7; decision (h) of
-the M7 section in docs/MIGRATION.md). The names and signatures below are the
-public API: the std modules, their tests (`tests/std/<module>/*.arnoldc`),
-the examples and the README use exactly these. Names starting with `_` are
+Status: **ArnoldC 2.0, frozen** (`arnoldc` 2.0.0; built in M7, REWRITE_PLAN
+§4.8, §4.11, §8 M7, decision (h) of the M7 section in docs/MIGRATION.md; M9
+marked the exit-like functions `@noreturn`). The names and signatures below
+are the public API, and the stability promise of the language covers them
+([LANGUAGE.md](LANGUAGE.md#stability)): within 2.x no documented function
+is removed or changes its meaning, and new ones arrive only additively. The
+std modules, their tests (`tests/std/<module>/*.arnoldc`), the examples and
+the README use exactly these names. Names starting with `_` are
 module-private helpers. Each module's header comment repeats its part of
 this reference next to the code.
 
@@ -24,7 +28,7 @@ this reference next to the code.
 | `std/map` | `map` | `str`-keyed hash map of fixed-size values (`map.Map`) |
 | `std/arena` | `arena` | bump allocator (`arena.Arena`) |
 | `std/libc/stdio` | `stdio` | M6: `<stdio.h>` |
-| `std/libc/stdlib` | `stdlib` | M6: `<stdlib.h>` |
+| `std/libc/stdlib` | `stdlib` | M6: `<stdlib.h>` (M9: `exit` and `abort` are `@noreturn`) |
 | `std/libc/string` | `string` | M6: `<string.h>` |
 | `std/libc/math` | `math` | M6: `<math.h>` (import it `AS cmath` next to `std/math`: E0602) |
 | `std/libc/errno` | `errno` | M6: `errno` |
@@ -186,7 +190,7 @@ Constants (`f64`): `PI`, `E`, `TAU` (2 PI). Functions:
 |---|---|
 | `args() []str` | **view**: the program's arguments, `args()[0]` the program path, exactly main's `args: []str` (the runtime keeps argv, ar_args_ptr / ar_args_len); an empty slice in a `-c` object whose host never ran the generated C main |
 | `env(name: str, out: *str) bool` | the variable's value as a **view** into the environment: true and `*out` set when it is set (possibly to the empty str), false when unset (`*out` unchanged) |
-| `exit(code: i32)` | flush stdout, end the process with `code`; pending defers do NOT run (like `I WON'T BE BACK`) |
+| `exit(code: i32)` | flush stdout, end the process with `code`; pending defers do NOT run (like `I WON'T BE BACK`). `@noreturn` (M9): a call to it ends the flow of control, so a typed function may end with it and a statement after it is unreachable (W0507) |
 | `now_ns() i64` | a monotonic clock in nanoseconds (CLOCK_MONOTONIC; only differences mean anything) |
 | `time_s() i64` | wall-clock seconds since the Unix epoch (CLOCK_REALTIME) |
 | `run(argv: []str) i32` | run the program `argv[0]` (searched in `PATH`, `posix_spawnp`, NO shell) with arguments `argv[1..]`, inheriting stdin / stdout / stderr and the environment, and wait: its exit status 0..255 when it exited; `-1` when it could not be started (empty argv, a NUL byte in an argument, a spawn failure such as a missing program); `-2` when waiting failed (`EINTR` is retried); `-(256 + s)` when it was killed by signal s. stdout and stderr are flushed before the spawn. Some libcs start a missing program successfully and report exit status 127 instead of -1; tests accept both |
@@ -195,6 +199,33 @@ The exit status is decoded in ArnoldC from the `waitpid` status word with
 the layout macOS and glibc share: exited iff `(st & 0x7f) == 0`, exit code
 `(st >> 8) & 0xff`; killed iff `(st & 0x7f) != 0` and `(st & 0x7f) !=
 0x7f`, signal `st & 0x7f`.
+
+Because `os.exit` is `@noreturn`, a function that returns a value may end
+with it (without it, the end of `pick` would be error E0501, "missing
+return"). The same holds for `stdlib.exit` and `stdlib.abort` from
+`std/libc/stdlib`. C's `_Exit` is not bound there (a name starting with `_`
+would be private to the module); declare it yourself when you need it:
+`@noreturn` on the line before `I'M A FRIEND OF SARAH CONNOR _Exit(status:
+c_int)`, as `tests/lang/m9/attrs/noreturn_externs.arnoldc` does.
+
+```arnoldc
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+LISTEN TO ME VERY CAREFULLY pick(n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 1
+        I'LL BE BACK 10
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW os.exit(3)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+TALK TO THE HAND pick(1)
+TALK TO THE HAND pick(2)
+TALK TO THE HAND "never printed"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 10
+// EXPECT-EXIT 3
+```
 
 ## std/fs
 

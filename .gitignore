@@ -19,6 +19,10 @@ project/plugins/project/
 /build/
 /build-asan/
 /build-ubsan/
+# out-of-tree builds of parallel work (make BUILD=build-<name>) and the
+# release tarballs (make dist)
+/build-*/
+/dist/
 /arnoldc
 *.dSYM/
 *.o

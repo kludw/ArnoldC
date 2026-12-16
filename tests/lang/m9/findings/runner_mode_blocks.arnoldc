@@ -1,0 +1,18 @@
+// M9 dogfood finding (calc_compiler): a mode-prefixed EXPECT-STDOUT-BEGIN
+// block. The other mode skips the whole block; its END may be bare or
+// carry the same prefix (tests/runner.c).
+// MODE one: -O0
+// MODE two: -O2
+// [one] EXPECT-STDOUT-BEGIN
+// args 1
+// [one] EXPECT-STDOUT-END
+// [two] EXPECT-STDOUT-BEGIN
+// args 1
+// EXPECT-STDOUT-END
+// [one] EXPECT-STDERR-BEGIN
+// EXPECT-STDOUT: this is not a directive inside the block
+// [one] EXPECT-STDERR-END
+IT'S SHOWTIME
+TALK TO THE HAND "args ", 1
+DILLON! YOU SON OF A BITCH "EXPECT-STDOUT: this is not a directive inside the block"
+YOU HAVE BEEN TERMINATED

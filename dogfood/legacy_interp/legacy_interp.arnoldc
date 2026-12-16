@@ -1,0 +1,141 @@
+// legacy_interp ("I'LL BE BACK") - an interpreter for ArnoldC 1.x, written
+// in ArnoldC 2 (M9 dogfood program, decision (d1); see README.md).
+//
+//   legacy_interp [--check | --ast] FILE.arnoldc      (stdin: the program's input)
+//
+// It runs a 1.x program exactly as `arnoldc --std=t1 FILE && ./FILE` does:
+// the same stdout, the same exit status, the same compile errors (code and
+// position) and the same run-time failures. The pipeline:
+//
+//   lexer    source -> tokens (words, numbers, strings)      lexer.arnoldc
+//   phrase   the 32 phrases of 1.x, longest match            phrase.arnoldc
+//   parser   tokens -> tagged-union tree in an arena         parser.arnoldc, ast.arnoldc
+//   resolve  methods, variable slots, 1.x semantic errors    resolve.arnoldc
+//   jvm      the 1.x class-load verdict (W0506)              jvm.arnoldc
+//   eval     the tree-walking evaluator                      eval.arnoldc
+//
+// --check stops after the checks (exit 0 when the program would run);
+// --ast prints the resolved tree instead of running it (dump.arnoldc).
+// Exit status: the program's own (0, or 1 after a run-time failure or when
+// 1.x could not have run it), 1 after a compile error or when FILE cannot
+// be read, 2 on a usage error.
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "lexer"
+COME WITH ME IF YOU WANT TO LIVE "phrase"
+COME WITH ME IF YOU WANT TO LIVE "parser"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "resolve"
+COME WITH ME IF YOU WANT TO LIVE "jvm"
+COME WITH ME IF YOU WANT TO LIVE "eval"
+COME WITH ME IF YOU WANT TO LIVE "dump"
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+
+CRUSH YOUR ENEMIES Mode: u8
+    RUN
+    CHECK
+    AST
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+LISTEN TO ME VERY CAREFULLY usage() GIVE THESE PEOPLE AIR i32
+    DO IT NOW io.ewriteln("usage: legacy_interp [--check | --ast] FILE.arnoldc")
+    I'LL BE BACK 2
+HASTA LA VISTA, BABY
+
+// Why the program cannot run on the JVM, if it cannot: the 1.x
+// "Main method not found" (no IT'S SHOWTIME and no void method `main`) or
+// the verifier's verdict.
+LISTEN TO ME VERY CAREFULLY load_verdict(prog: *ast.Program, d: *diag.Diag) GIVE THESE PEOPLE AIR jvm.Verdict
+    HEY CHRISTMAS TREE has_main_method: bool YOU SET US UP @I LIED
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP prog.first
+    STICK AROUND m IT'S NOT A TUMOR @PLAIN ZERO
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE m.is_main KNOCK KNOCK str.eq(m.name.text, "main")
+            GET TO THE CHOPPER has_main_method HERE IS MY INVITATION @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER m HERE IS MY INVITATION m.next
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE prog.entry YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO KNOCK KNOCK NOT TO BE has_main_method
+        HEY CHRISTMAS TREE none: jvm.Verdict
+        GET TO THE CHOPPER none.failed HERE IS MY INVITATION @NO PROBLEMO
+        GET TO THE CHOPPER none.why HERE IS MY INVITATION str.concat("Main method not found (the program has no `IT'S SHOWTIME`)", "")
+        GET TO THE CHOPPER none.at HERE IS MY INVITATION prog.first.open_at
+        I'LL BE BACK none
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE v: jvm.Verdict YOU SET US UP jvm.verify(prog)
+    BECAUSE I'M GOING TO SAY PLEASE v.failed KNOCK KNOCK prog.entry IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW diag.warning(d, "W0506", v.at, "under --std=t1 this program exits with status 1 before running: ArnoldC 1.x could not run it (", v.why, ")")
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK v
+HASTA LA VISTA, BABY
+
+// Checks and runs the program in src; the exit status.
+LISTEN TO ME VERY CAREFULLY interpret(path: str, src: str, mode: Mode) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE d: diag.Diag YOU SET US UP diag.init(path)
+    HEY CHRISTMAS TREE toks: vec.Vec YOU SET US UP vec.init(PUMPING IRON(lexer.Token))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR toks)
+    HEY CHRISTMAS TREE a: arena.Arena YOU SET US UP arena.init(0)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW arena.free(SARAH CONNOR a)
+    HEY CHRISTMAS TREE prog: ast.Program
+    DO IT NOW lexer.lex(src, SARAH CONNOR d, SARAH CONNOR toks)
+    DO IT NOW phrase.check_broken_phrases(SARAH CONNOR toks, SARAH CONNOR d)
+    DO IT NOW phrase.check_apostrophes(SARAH CONNOR toks, SARAH CONNOR d)
+    // a lexical error leaves a BAD token behind: the parser skips it
+    // silently, so every error is reported once
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE parser.parse(SARAH CONNOR toks, SARAH CONNOR a, SARAH CONNOR d, SARAH CONNOR prog) CONSIDER THAT A DIVORCE d.errors LET OFF SOME STEAM BENNET 0
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE resolve.resolve(SARAH CONNOR prog, SARAH CONNOR d)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE verdict: jvm.Verdict YOU SET US UP load_verdict(SARAH CONNOR prog, SARAH CONNOR d)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free_str(verdict.why)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO mode
+        MY DAD IS Mode.CHECK
+            I'LL BE BACK 0
+        MY DAD IS Mode.AST
+            DO IT NOW dump.program(SARAH CONNOR prog)
+            I'LL BE BACK 0
+    STOP WHINING
+    BECAUSE I'M GOING TO SAY PLEASE verdict.failed
+        HEY CHRISTMAS TREE what: str YOU SET US UP str.concat("ArnoldC 1.x could not run this program: ", verdict.why)
+        DO IT NOW diag.panic(SARAH CONNOR d, verdict.at, what)
+        DO IT NOW str.free_str(what)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK eval.run(prog.entry, SARAH CONNOR d)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+    GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE mode: Mode YOU SET US UP Mode.RUN
+    HEY CHRISTMAS TREE path: str
+    HEY CHRISTMAS TREE have_path: bool YOU SET US UP @I LIED
+    TWO WEEKS arg IN args[1:]
+        BECAUSE I'M GOING TO SAY PLEASE str.eq(arg, "--check")
+            GET TO THE CHOPPER mode HERE IS MY INVITATION Mode.CHECK
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.eq(arg, "--ast")
+            GET TO THE CHOPPER mode HERE IS MY INVITATION Mode.AST
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE have_path CONSIDER THAT A DIVORCE (arg.len LET OFF SOME STEAM BENNET 1 KNOCK KNOCK arg[0] YOU ARE NOT YOU YOU ARE ME '-')
+            I'LL BE BACK usage()
+        BULLSHIT
+            GET TO THE CHOPPER path HERE IS MY INVITATION arg
+            GET TO THE CHOPPER have_path HERE IS MY INVITATION @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE have_path
+        I'LL BE BACK usage()
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE data: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.read_all(path, SARAH CONNOR data)
+        DILLON! YOU SON OF A BITCH "legacy_interp: ", path, ": ", str.from_c(string.strerror(errno.get()))
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
+    I'LL BE BACK interpret(path, I'M A COP YOU IDIOT(str, data), mode)
+YOU HAVE BEEN TERMINATED

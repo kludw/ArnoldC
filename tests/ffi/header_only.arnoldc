@@ -2,7 +2,8 @@
 // include guard, the three freestanding headers, every type reachable from
 // the exported signatures with the object's own names - records with their
 // fields in dependency order, opaque records as incomplete types, enums as
-// a typedef of their base plus one macro per member - and the prototypes.
+// a typedef of their base plus one macro per member - and the prototypes
+// (M9 review: a @noreturn export's with the header's noreturn marker).
 // The runner compiles it on its own with -Wall -Wextra -Wpedantic -Werror.
 // A library has no IT'S SHOWTIME, and header-only mode builds no
 // executable: no W0504, so -Werror still writes the header.
@@ -19,6 +20,7 @@
 // EXPECT-HEADER-CONTAINS: robot_count(
 // EXPECT-HEADER-CONTAINS: #define ARNOLDC_H_ASSERT_(e, m) static_assert(e, m)
 // EXPECT-HEADER-CONTAINS: #undef ARNOLDC_H_ASSERT_
+// EXPECT-HEADER-CONTAINS: ARNOLDC_H_NORETURN_ void robot_halt(int32_t);
 I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Core
 
 CRUSH YOUR ENEMIES Model: u16
@@ -46,6 +48,12 @@ HASTA LA VISTA, BABY
 @export("robot_count")
 LISTEN TO ME VERY CAREFULLY count(first: *const Robot, ...) GIVE THESE PEOPLE AIR c_size
     I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+@noreturn
+@export("robot_halt")
+LISTEN TO ME VERY CAREFULLY halt(code: i32)
+    I WON'T BE BACK code
 HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY not_exported() GIVE THESE PEOPLE AIR i32

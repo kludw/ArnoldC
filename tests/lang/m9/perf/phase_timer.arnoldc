@@ -1,0 +1,19 @@
+// ARNOLDC_TIME_PHASES=1 (M9, docs/DEBUGGING.md "Phase timer") only adds the
+// phase report to the compiler's stderr: the program, its modules and its
+// diagnostics are unchanged. The timer's extra lex-only pass uses a scratch
+// compiler, so the lexer's W0002 below is still reported exactly once.
+// ENV: ARNOLDC_TIME_PHASES=1
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+LISTEN TO ME VERY CAREFULLY shout()
+    DILLON YOU SON OF A BITCH "timed"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    DO IT NOW shout()
+    DO IT NOW os.exit(3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDERR: timed
+// EXPECT-EXIT 3
+// EXPECT-WARNING W0002 @9:5
+// EXPECT-NO-OTHER-WARNINGS

@@ -1,0 +1,24 @@
+// The spellings the M9 quote audit replaced are not phrases any more (no
+// compatibility alias before the 2.0 freeze): ICE TO SEE YOU is four
+// identifiers, SEPARATED AT BIRTH is not a member line, I'M CYBERNETIC
+// ORGANISM is an apostrophe-word error (with a fix-it to the struct
+// opener) and MY DADDY IS an unknown phrase (fix-it: MY DAD IS).
+// FLAGS: --error-limit=0
+ICE TO SEE YOU K YOU SET US UP 1
+I'M CYBERNETIC ORGANISM P
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+WE'RE TWINS U
+    HEY CHRISTMAS TREE y: i32
+SEPARATED AT BIRTH
+IT'S SHOWTIME
+WHO IS YOUR DADDY AND WHAT DOES HE DO 1
+MY DADDY IS 1
+TALK TO THE HAND 1
+STOP WHINING
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0101 @7:1 "found identifier `ICE`"
+// EXPECT-ERROR E0006 @8:2
+// EXPECT-ERROR E0124 @13:1 "found identifier `SEPARATED`"
+// EXPECT-ERROR E0103 @11:1
+// EXPECT-ERROR E0110 @16:1 "unknown phrase `MY DADDY IS`"

@@ -108,7 +108,7 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 
 ## Every code
 
-187 codes: 165 errors and 22 warnings.
+191 codes: 169 errors and 22 warnings.
 
 | Code | Severity | Default | Flag | Short text |
 |---|---|---|---|---|
@@ -143,8 +143,8 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 | [E0115](diagnostics/E0115.md) | error | always |  | compound assignment exists only for arithmetic, bitwise and shift operators |
 | [E0116](diagnostics/E0116.md) | error | always |  | incomplete ternary: expected `WE CAN KILL IT` and `BULLSHIT` |
 | [E0117](diagnostics/E0117.md) | error | always |  | a `TWO WEEKS` header word (FROM, UNTIL, BY, IN) where a value is missing in front of it |
-| [E0118](diagnostics/E0118.md) | error | always |  | statement before the first `MY DADDY IS` / `YOU LACK DISCIPLINE` of a switch |
-| [E0119](diagnostics/E0119.md) | error | always |  | `ICE TO SEE YOU` needs an initialiser (`YOU SET US UP`) |
+| [E0118](diagnostics/E0118.md) | error | always |  | statement before the first `MY DAD IS` / `YOU LACK DISCIPLINE` of a switch |
+| [E0119](diagnostics/E0119.md) | error | always |  | `IT CAN'T BE BARGAINED WITH` needs an initialiser (`YOU SET US UP`) |
 | [E0120](diagnostics/E0120.md) | error | always |  | expected an assignable place: `*` / OPEN YOUR MIND prefixes, a name or `(place)`, then `[i]`, `[lo:hi]`, `.name` or a call |
 | [E0122](diagnostics/E0122.md) | error | always |  | unbalanced brackets: expected `]`, `}` or `WATT RANGE` |
 | [E0123](diagnostics/E0123.md) | error | always |  | a record member is `HEY CHRISTMAS TREE name: T` (the type is required; no initialiser) |
@@ -157,6 +157,8 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 | [E0130](diagnostics/E0130.md) | error | always |  | only a record or a union can be opaque (`I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name`), not an enum or a typedef |
 | [E0131](diagnostics/E0131.md) | error | always |  | `REMEMBER WHEN I SAID I'D KILL YOU LAST` needs the statement to defer on the same line |
 | [E0132](diagnostics/E0132.md) | error | always |  | `STAY HERE` declares a static local: it must be followed by `HEY CHRISTMAS TREE` (constants are already static) |
+| [E0133](diagnostics/E0133.md) | error | always |  | `@inline` applies only to a function defined with `LISTEN TO ME VERY CAREFULLY`, not to IT'S SHOWTIME, externs, globals or types |
+| [E0134](diagnostics/E0134.md) | error | always |  | `@noreturn` applies only to a function (`LISTEN TO ME VERY CAREFULLY`) or an extern function, not to IT'S SHOWTIME, globals or types |
 | [E0199](diagnostics/E0199.md) | error | always |  | not supported yet in this milestone |
 | [E0201](diagnostics/E0201.md) | error | always |  | DUPLICATE VARIABLE |
 | [E0202](diagnostics/E0202.md) | error | always |  | VARIABLE NOT DECLARED |
@@ -167,7 +169,7 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 | [E0207](diagnostics/E0207.md) | error | always |  | INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD |
 | [E0208](diagnostics/E0208.md) | error | always |  | a parenthesised call names a variable, not a method |
 | [W0209](diagnostics/W0209.md) | warning | on | `-Wshadow` | a declaration shadows a variable or parameter of an enclosing block |
-| [E0210](diagnostics/E0210.md) | error | always |  | cannot assign to a constant (`ICE TO SEE YOU`) |
+| [E0210](diagnostics/E0210.md) | error | always |  | cannot assign to a constant (`IT CAN'T BE BARGAINED WITH`) |
 | [E0211](diagnostics/E0211.md) | error | always |  | duplicate label (`LET'S PARTY`) in one function |
 | [E0212](diagnostics/E0212.md) | error | always |  | the label does not name an enclosing loop |
 | [E0213](diagnostics/E0213.md) | error | always |  | constant defined in terms of itself (cycle between constants) |
@@ -248,7 +250,7 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 | [W0504](diagnostics/W0504.md) | warning | on | `-Wmissing-main` | program has no IT'S SHOWTIME: the executable does nothing |
 | [W0505](diagnostics/W0505.md) | warning | on | `-Wlegacy-main-method` | program has no IT'S SHOWTIME: method `main` is the entry point, as in 1.x |
 | [W0506](diagnostics/W0506.md) | warning | on | `-Wlegacy-load-failure` | --std=t1: the 1.x JVM could not run this program, so the executable exits 1 before running |
-| [W0507](diagnostics/W0507.md) | warning | on | `-Wunreachable` | unreachable code after a return, exit, break, continue, goto or panic |
+| [W0507](diagnostics/W0507.md) | warning | on | `-Wunreachable` | unreachable code after a return, exit, break, continue, goto, panic or call to a `@noreturn` function |
 | [E0508](diagnostics/E0508.md) | error | always |  | `GET OUT` / `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` outside a loop |
 | [W0509](diagnostics/W0509.md) | warning | on | `-Wreturn-local-address` | returning the address of a local variable or parameter (it dangles after the return) |
 | [E0510](diagnostics/E0510.md) | error | always |  | this statement cannot be deferred: a defer takes one simple statement (a call, an assignment, a print, a free, TRUST ME, a panic or I WON'T BE BACK) |
@@ -258,6 +260,8 @@ An `I'M A CYBORG, NOT PERFECT: internal compiler error` is a bug in
 | [E0514](diagnostics/E0514.md) | error | always |  | a forward `SEE YOU AT THE PARTY` cannot skip a `REMEMBER WHEN I SAID I'D KILL YOU LAST` of the label's block |
 | [E0515](diagnostics/E0515.md) | error | always |  | `STAY HERE` is only valid inside a function (top-level variables are already static) |
 | [E0516](diagnostics/E0516.md) | error | always |  | the defers of this function expand to too many statements (every exit copies the pending defers) |
+| [E0517](diagnostics/E0517.md) | error | always |  | a `@noreturn` function can reach the end of its body (end every path with a panic, an exit, an endless loop or a call to a `@noreturn` function) |
+| [E0518](diagnostics/E0518.md) | error | always |  | a `@noreturn` function contains a return statement (`I'LL BE BACK`) |
 | [E0600](diagnostics/E0600.md) | error | always |  | module not found (the error lists every location searched) |
 | [E0601](diagnostics/E0601.md) | error | always |  | cannot read module (an unreadable file, or not a regular file) |
 | [E0602](diagnostics/E0602.md) | error | always |  | two imports in one file have the same qualifier (add `AS name` to one of them) |

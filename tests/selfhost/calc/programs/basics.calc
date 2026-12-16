@@ -1,0 +1,10 @@
+# basics: precedence, parentheses, unary minus, truncating division
+let answer = 6 * 7;
+print answer;
+let x = (1 + 2) * 3;
+print x;
+print -(x - 2);
+let y = -7 / 4 % 2;   # -7 / 4 is -1 (toward zero), and -1 % 2 is -1
+let z = 7 % -4;       # 3
+print y + 2;
+print y;

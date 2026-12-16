@@ -1,0 +1,1 @@
+WHAT THE FUCK DID I DO WRONG: ArnoldC 1.x could not run this program: VerifyError: method `main` returns a value, but 1.x declared every `main` as `void main(String[])` (FILE:1:29)

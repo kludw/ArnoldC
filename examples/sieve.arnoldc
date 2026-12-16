@@ -1,7 +1,7 @@
 // The sieve of Eratosthenes on a fixed global array (§8 M4 exit): a
 // global [LIMIT]bool, zero (false) at start, crossed off through a pointer
 // to it; the primes below 100 are printed and those below LIMIT counted.
-ICE TO SEE YOU LIMIT: usize YOU SET US UP 10000
+IT CAN'T BE BARGAINED WITH LIMIT: usize YOU SET US UP 10000
 HEY CHRISTMAS TREE composite: [LIMIT]bool
 
 IT'S SHOWTIME

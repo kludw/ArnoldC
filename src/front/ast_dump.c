@@ -72,6 +72,8 @@
  *     c_char)))) ...) (returns (type c_int)))   `...`: variadic
  *   (extern-var @l:c environ (ptr (ptr (type c_char))))
  *   (func @l:c f (export) ...)  (func @l:c f (export "c_name") ...)
+ *   (func @l:c f (inline) (noreturn) ...)  (extern @l:c exit (noreturn) ...)
+ *     (M9: after the export / link items)
  *   (func @l:c f (params (fmt T) ...) ... compact)   a variadic definition
  *   (fn ((type i32) ...) (type c_int))             a variadic fn type
  *   (type q.T)  (brace q.T (named x E))  (name q.f) (the last after sema)
@@ -776,7 +778,8 @@ static void dump_params(Dumper *d, const FuncDecl *f) {
 }
 
 /* M6: the FFI attribute lines before a declaration: " (export)",
- * " (export \"c_name\")", " (link \"m\")" per @link line. */
+ * " (export \"c_name\")", " (link \"m\")" per @link line; M9: " (inline)",
+ * " (noreturn)". */
 static void dump_ffi(Dumper *d, const FfiAttrs *f) {
     size_t i;
     if (f->export_) {
@@ -792,6 +795,8 @@ static void dump_ffi(Dumper *d, const FfiAttrs *f) {
         quoted(d, f->links[i], intern_len(f->links[i]));
         strbuf_push(d->out, ')');
     }
+    if (f->inline_) strbuf_puts(d->out, " (inline)");     /* M9 */
+    if (f->noreturn) strbuf_puts(d->out, " (noreturn)"); /* M9 */
 }
 
 static void dump_returns(Dumper *d, const FuncDecl *f) {
@@ -980,7 +985,7 @@ static void dump_decl(Dumper *d, const Decl *decl, int depth) {
         strbuf_push(d->out, ')');
         return;
     case DECL_VAR: {
-        /* M3: a top-level HEY CHRISTMAS TREE / ICE TO SEE YOU (from
+        /* M3: a top-level HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH (from
          * AstModule.globals, merged into source order by ast_dump) */
         const VarDecl *v = &decl->var;
         strbuf_puts(d->out, v->is_const ? "(const" : "(global");

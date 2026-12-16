@@ -2252,7 +2252,7 @@ static Stmt *s_switch(B *b, unsigned line, Expr *value) {
     return s;
 }
 
-/* MY DADDY IS v... (n values) or, with n == 0, YOU LACK DISCIPLINE */
+/* MY DAD IS v... (n values) or, with n == 0, YOU LACK DISCIPLINE */
 static void s_case(B *b, Stmt *sw, unsigned line, int n, ...) {
     SwitchCase c;
     va_list ap;
@@ -2313,9 +2313,9 @@ static const char CTL_SRC[] =
     "LET'S PARTY outer\n"                                                          /* 12 */
     "TWO WEEKS i FROM 0 UNTIL 10 BY 3\n"                                           /* 13 */
     "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"                                    /* 14 */
-    "MY DADDY IS 3\n"                                                              /* 15 */
+    "MY DAD IS 3\n"                                                              /* 15 */
     "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                                    /* 16 */
-    "MY DADDY IS 9\n"                                                              /* 17 */
+    "MY DAD IS 9\n"                                                              /* 17 */
     "GET OUT outer\n"                                                              /* 18 */
     "YOU LACK DISCIPLINE\n"                                                        /* 19 */
     "TALK TO THE HAND i\n"                                                         /* 20 */
@@ -3275,11 +3275,11 @@ static const SrcRun M3_RUNS[] = {
     {"switch_in_loops",
      "LISTEN TO ME VERY CAREFULLY classify(n: i64) GIVE THESE PEOPLE AIR i32\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO n\n"
-     "MY DADDY IS 0\n"
+     "MY DAD IS 0\n"
      "I'LL BE BACK 0\n"
-     "MY DADDY IS 1, 2, 3\n"
+     "MY DAD IS 1, 2, 3\n"
      "I'LL BE BACK 1\n"
-     "MY DADDY IS -9223372036854775808\n"
+     "MY DAD IS -9223372036854775808\n"
      "I'LL BE BACK -1\n"
      "YOU LACK DISCIPLINE\n"
      "I'LL BE BACK 9\n"
@@ -3296,9 +3296,9 @@ static const SrcRun M3_RUNS[] = {
      "STICK AROUND i < 6\n"
      "IT'S TURBO TIME i\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
-     "MY DADDY IS 2\n"
+     "MY DAD IS 2\n"
      "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
-     "MY DADDY IS 5\n"
+     "MY DAD IS 5\n"
      "GET OUT\n"
      "STOP WHINING\n"
      "WHISPER TO THE HAND \"w\", i, \" \"\n"
@@ -3306,9 +3306,9 @@ static const SrcRun M3_RUNS[] = {
      "TALK TO THE HAND \"\"\n"
      "STICK AROUND i > 0 ONE MORE REP HE'LL LIVE i\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
-     "MY DADDY IS 4\n"
+     "MY DAD IS 4\n"
      "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
-     "MY DADDY IS 1\n"
+     "MY DAD IS 1\n"
      "GET OUT\n"
      "STOP WHINING\n"
      "WHISPER TO THE HAND \"s\", i, \" \"\n"
@@ -3317,9 +3317,9 @@ static const SrcRun M3_RUNS[] = {
      "COME ON DO IT\n"
      "IT'S TURBO TIME i\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
-     "MY DADDY IS 3\n"
+     "MY DAD IS 3\n"
      "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
-     "MY DADDY IS 6\n"
+     "MY DAD IS 6\n"
      "GET OUT\n"
      "STOP WHINING\n"
      "WHISPER TO THE HAND \"d\", i, \" \"\n"
@@ -3329,9 +3329,9 @@ static const SrcRun M3_RUNS[] = {
      "TWO WEEKS r FROM 0 UNTIL 4\n"
      "TWO WEEKS c FROM 0 UNTIL 4\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO c GET UP r\n"
-     "MY DADDY IS 2\n"
+     "MY DAD IS 2\n"
      "DON'T DISTURB MY FRIEND HE'S DEAD TIRED rows\n"
-     "MY DADDY IS 5\n"
+     "MY DAD IS 5\n"
      "GET OUT rows\n"
      "YOU LACK DISCIPLINE\n"
      "WHISPER TO THE HAND r, c, \" \"\n"
@@ -3340,9 +3340,9 @@ static const SrcRun M3_RUNS[] = {
      "CHILL\n"
      "TALK TO THE HAND \"\"\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO i == 6\n"
-     "MY DADDY IS @NO PROBLEMO\n"
+     "MY DAD IS @NO PROBLEMO\n"
      "TALK TO THE HAND \"six\"\n"
-     "MY DADDY IS @I LIED\n"
+     "MY DAD IS @I LIED\n"
      "TALK TO THE HAND \"not six\"\n"
      "STOP WHINING\n"
      "TALK TO THE HAND classify(0), classify(2), classify(-9223372036854775808), classify(77)\n"
@@ -3360,7 +3360,7 @@ static const SrcRun M3_RUNS[] = {
      "CHILL\n"
      "I'LL BE BACK g\n"
      "HASTA LA VISTA, BABY\n"
-     "ICE TO SEE YOU HALF: f32 YOU SET US UP 0.5\n"
+     "IT CAN'T BE BARGAINED WITH HALF: f32 YOU SET US UP 0.5\n"
      "HEY CHRISTMAS TREE big: f64 YOU SET US UP 1e300\n"
      "IT'S SHOWTIME\n"
      "TALK TO THE HAND newton(2.0)\n"
@@ -4909,7 +4909,7 @@ static const M4Run M5_RUNS[] = {
      "HEY CHRISTMAS TREE hi: Point\n"
      "HEY CHRISTMAS TREE tag: str\n"
      "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-     "I'M CYBERNETIC ORGANISM Link\n"
+     "I'M A CYBERNETIC ORGANISM Link\n"
      "HEY CHRISTMAS TREE v: i32\n"
      "HEY CHRISTMAS TREE next: *Link\n"
      "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
@@ -4987,7 +4987,7 @@ static const M4Run M5_RUNS[] = {
      "HEY CHRISTMAS TREE lo: u16\n"
      "HEY CHRISTMAS TREE hi: u16\n"
      "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-     "SEPARATED AT BIRTH\n"
+     "WE'RE BASICALLY THE SAME\n"
      "@align(16)\n"
      "I'M A CYBERNETIC ORGANISM Vec\n"
      "HEY CHRISTMAS TREE x: f32\n"
@@ -5044,9 +5044,9 @@ static const M4Run M5_RUNS[] = {
      "HEAR THE LAMENTATION OF THEIR WOMEN\n"
      "LISTEN TO ME VERY CAREFULLY name(m: Mood) GIVE THESE PEOPLE AIR str\n"
      "WHO IS YOUR DADDY AND WHAT DOES HE DO m\n"
-     "MY DADDY IS Mood.CALM\n"
+     "MY DAD IS Mood.CALM\n"
      "I'LL BE BACK \"calm\"\n"
-     "MY DADDY IS Mood.CHILL, Mood.BULLSHIT\n"
+     "MY DAD IS Mood.CHILL, Mood.BULLSHIT\n"
      "I'LL BE BACK \"meh\"\n"
      "YOU LACK DISCIPLINE\n"
      "I'LL BE BACK \"angry\"\n"
@@ -6447,7 +6447,7 @@ static const char M7_EXITS_SRC[] =
     "    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"t\", k\n"
     "    IT'S TURBO TIME k\n"
     "    WHO IS YOUR DADDY AND WHAT DOES HE DO k\n"
-    "    MY DADDY IS 1\n"
+    "    MY DAD IS 1\n"
     "        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"c\", k\n"
     "        SEE YOU AT THE PARTY top\n"
     "    STOP WHINING\n"

@@ -22,7 +22,7 @@
  *     E0102;
  *   - STAY HERE statics: both declaration forms (the two-line initialiser
  *     is no 1.x slot), @align before them, is_static / static_span; E0132
- *     (before ICE TO SEE YOU: the constant still parsed; before anything
+ *     (before IT CAN'T BE BARGAINED WITH: the constant still parsed; before anything
  *     else; at the end of the line), E0515 at the top level and in a
  *     compile-time if (the global still parsed), a typo after STAY HERE; a
  *     variable named STAY after GET TO THE CHOPPER and ONE MORE REP;
@@ -353,7 +353,7 @@ static void test_defer(TestState *ts) {
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST LET'S PARTY here", 40, "`LET'S PARTY`"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST HEY CHRISTMAS TREE x YOU SET US UP 1", 40, "a variable declaration"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST HEY CHRISTMAS TREE x\nYOU SET US UP 1", 40, "a variable declaration"},
-            {"REMEMBER WHEN I SAID I'D KILL YOU LAST ICE TO SEE YOU K YOU SET US UP 1", 40, "a constant declaration"},
+            {"REMEMBER WHEN I SAID I'D KILL YOU LAST IT CAN'T BE BARGAINED WITH K YOU SET US UP 1", 40, "a constant declaration"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST STAY HERE HEY CHRISTMAS TREE s", 40, "a static local"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST STICK AROUND x\nTALK TO THE HAND \"in\"\nCHILL", 40,
              "`STICK AROUND`"},
@@ -363,7 +363,7 @@ static void test_defer(TestState *ts) {
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST TWO WEEKS x IN xs\nTALK TO THE HAND x\nCHILL", 40, "`TWO WEEKS`"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST COME ON DO IT\nTALK TO THE HAND 1\nDO IT AGAIN x", 40,
              "`COME ON DO IT`"},
-            {"REMEMBER WHEN I SAID I'D KILL YOU LAST WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1\n"
+            {"REMEMBER WHEN I SAID I'D KILL YOU LAST WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DAD IS 1\n"
              "TALK TO THE HAND 1\nSTOP WHINING",
              40, "`WHO IS YOUR DADDY AND WHAT DOES HE DO`"},
             {"REMEMBER WHEN I SAID I'D KILL YOU LAST GET TO THE CHOPPER x\nHERE IS MY INVITATION 1\nGET UP 2\nENOUGH TALK",
@@ -531,7 +531,7 @@ static void test_assert(TestState *ts) {
      * declarations; inside a compile-time if it goes to the arm */
     CHECK_STR(ts,
               module_of(ts, &fx,
-                        "ICE TO SEE YOU N YOU SET US UP 4\n"
+                        "IT CAN'T BE BARGAINED WITH N YOU SET US UP 4\n"
                         "TRUST ME PUMPING IRON(i32) == N, \"size\"\n"
                         "BECAUSE I'M GOING TO SAY PLEASE @os == \"macos\"\n"
                         "    TRUST ME   @arch  ==  \"arm64\"\n"
@@ -637,7 +637,7 @@ static void test_statics(TestState *ts) {
 
     /* E0132 */
     body_parse(&fx,
-               "STAY HERE ICE TO SEE YOU K YOU SET US UP 1\n" /* 2: E0132, the constant parsed */
+               "STAY HERE IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n" /* 2: E0132, the constant parsed */
                "STAY HERE TALK TO THE HAND 1\n"              /* 3: E0132 at TALK */
                "STAY HERE\n"                                 /* 4: E0132 after the phrase */
                "STAY HERE x: i32\n"                          /* 5: E0132 at x */
@@ -661,7 +661,7 @@ static void test_statics(TestState *ts) {
      * is still parsed as the global it is */
     parse_t2(&fx, "STAY HERE HEY CHRISTMAS TREE g: i32 YOU SET US UP 1\n"
                   "BECAUSE I'M GOING TO SAY PLEASE 1\n"
-                  "STAY HERE ICE TO SEE YOU K YOU SET US UP 2\n"
+                  "STAY HERE IT CAN'T BE BARGAINED WITH K YOU SET US UP 2\n"
                   "YOU HAVE NO RESPECT FOR LOGIC\n"
                   "STAY HERE TALK TO THE HAND 1\n"
                   "@align(8)\n"
@@ -847,7 +847,7 @@ static void test_goto_labels(TestState *ts) {
                       "    LET'S PARTY else_end\n"
                       "YOU HAVE NO RESPECT FOR LOGIC\n"
                       "WHO IS YOUR DADDY AND WHAT DOES HE DO x\n"
-                      "MY DADDY IS 1\n"
+                      "MY DAD IS 1\n"
                       "    LET'S PARTY case_end\n"
                       "YOU LACK DISCIPLINE\n"
                       "    LET'S PARTY default_end\n"
@@ -909,7 +909,7 @@ static void test_goto_labels(TestState *ts) {
                "LET'S PARTY\n"                     /* 6: E0107 */
                "WHO IS YOUR DADDY AND WHAT DOES HE DO x\n"
                "LET'S PARTY early\n"               /* 8: E0118 */
-               "MY DADDY IS 1\n"
+               "MY DAD IS 1\n"
                "STOP WHINING\n"
                "TALK TO THE HAND 1",
                STD_T2);

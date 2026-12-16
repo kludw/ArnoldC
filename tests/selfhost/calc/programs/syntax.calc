@@ -1,0 +1,3 @@
+# syntax: a missing semicolon
+let x = 1 + 2
+print x;

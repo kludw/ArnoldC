@@ -340,7 +340,9 @@ test-debug: $(BIN)
 # docs/DIAGNOSTICS.md (from docs/DIAGNOSTICS.md.in), the generated regions
 # of docs/LANGUAGE.md and the VS Code extension under editors/vscode.
 #   make docs           regenerate them in the tree (commit the result)
-#   make check-docs     regenerate into $(BUILD)/docs-check, fail if stale
+#   make check-docs     regenerate into $(BUILD)/docs-check, fail if stale;
+#                       then gen_docs --check-quotes: docs/QUOTES.md's
+#                       verdicts and counts match keywords.def's CONF_*
 #   make test-editors   tests/editors/check_grammar.py (python3 -I; skipped
 #                       with a message when python3 is absent)
 #   make check-ebnf     tools/check_ebnf.py: the LANGUAGE.md grammar is
@@ -365,6 +367,13 @@ check-docs: $(GEN_DOCS)
 	done; \
 	if [ $$stale -eq 0 ]; then echo "check-docs: every generated file is up to date"; fi; \
 	test $$stale -eq 0
+	@$(abspath $(GEN_DOCS)) --check-quotes docs/QUOTES.md
+	@awk '!done && /^\| `/ && sub(/ \| VERIFIED \| /, " | INVENTED | ") { done = 1 } { print }' docs/QUOTES.md \
+	  > $(DOCS_CHECK_DIR)/QUOTES.doctored.md
+	@if cmp -s docs/QUOTES.md $(DOCS_CHECK_DIR)/QUOTES.doctored.md || \
+	  $(abspath $(GEN_DOCS)) --check-quotes $(DOCS_CHECK_DIR)/QUOTES.doctored.md > /dev/null 2>&1; then \
+	  echo "check-quotes: self-test FAILED: a changed verdict was not caught"; exit 1; \
+	else echo "check-quotes: self-test OK (a changed verdict fails)"; fi
 
 test-editors:
 	@if command -v python3 >/dev/null 2>&1; then \

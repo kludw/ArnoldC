@@ -1,0 +1,223 @@
+// resolve - names, methods and the 1.x semantic errors (legacy_interp).
+//
+// Methods live in one table (std/map, name -> *ast.Method), variables in
+// one table per method: 1.x gave every method a single symbol table, so a
+// variable declared in a block belongs to the whole method from its
+// declaration on (--std=t1's "function-wide scoping"). Every variable gets
+// the JVM local slot 1.x gave it: parameters first, then each declaration
+// in source order. IT'S SHOWTIME starts at slot 0 too (1.x stored over
+// main's String[] argument).
+//
+// Errors, with the wording of 1.x inside the compiler's messages:
+//   E0201  DUPLICATE VARIABLE: x           (a parameter counts)
+//   E0202  VARIABLE: x NOT DECLARED!       (also a use before the declaration)
+//   E0203  DUPLICATE METHOD: f             (a method `main` next to IT'S SHOWTIME too)
+//   E0204  MORE THAN ONE IT'S SHOWTIME
+//   E0206  METHOD: f NOT DECLARED!
+//   E0207  INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: f
+//   E0301  CANNOT ASSIGN VALUE TO VARIABLE r, METHOD f IS A TYPE OF VOID
+//   E0503  VOID METHOD: f CANNOT RETURN AN ARGUMENT / NON VOID METHOD: f MUST RETURN AN ARGUMENT
+//   E0109  a read without GET YOUR ASS TO MARS, I'LL BE BACK in IT'S SHOWTIME
+// It also picks the entry point: IT'S SHOWTIME, or else a void method
+// called `main` (W0505), as `java` did.
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+I'M A CYBERNETIC ORGANISM Resolver
+    HEY CHRISTMAS TREE d: *diag.Diag
+    // name -> *ast.Method
+    HEY CHRISTMAS TREE methods: map.Map
+    // the method being resolved and its variables (name -> i32 slot)
+    HEY CHRISTMAS TREE method: *ast.Method
+    HEY CHRISTMAS TREE vars: map.Map
+    HEY CHRISTMAS TREE next_slot: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// The method called name, or null.
+LISTEN TO ME VERY CAREFULLY _lookup(r: *Resolver, name: str) GIVE THESE PEOPLE AIR *ast.Method
+    HEY CHRISTMAS TREE p: **ast.Method YOU SET US UP map.get(SARAH CONNOR r.methods, name)
+    BECAUSE I'M GOING TO SAY PLEASE p YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK OPEN YOUR MIND p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _declare(r: *Resolver, name: *ast.Name)
+    BECAUSE I'M GOING TO SAY PLEASE map.has(SARAH CONNOR r.vars, name.text)
+        DO IT NOW diag.error(r.d, "E0201", name.at, "DUPLICATE VARIABLE: ", name.text, "")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER name.slot HERE IS MY INVITATION r.next_slot
+    DO IT NOW map.put(SARAH CONNOR r.vars, name.text, SARAH CONNOR name.slot)
+    IT'S TURBO TIME r.next_slot
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _use(r: *Resolver, name: *ast.Name)
+    HEY CHRISTMAS TREE slot: *i32 YOU SET US UP map.get(SARAH CONNOR r.vars, name.text)
+    BECAUSE I'M GOING TO SAY PLEASE slot YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        DO IT NOW diag.error(r.d, "E0202", name.at, "VARIABLE: ", name.text, " NOT DECLARED!")
+    BULLSHIT
+        GET TO THE CHOPPER name.slot HERE IS MY INVITATION OPEN YOUR MIND slot
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _use_atom(r: *Resolver, a: *ast.Atom)
+    BECAUSE I'M GOING TO SAY PLEASE a.kind YOU ARE NOT YOU YOU ARE ME ast.AtomKind.VAR
+        DO IT NOW _use(r, SARAH CONNOR a.var)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _call(r: *Resolver, c: *ast.CallStmt)
+    BECAUSE I'M GOING TO SAY PLEASE c.has_target
+        DO IT NOW _use(r, SARAH CONNOR c.target)
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE arg: *ast.Atom YOU SET US UP c.args
+    STICK AROUND arg IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW _use_atom(r, arg)
+        GET TO THE CHOPPER arg HERE IS MY INVITATION arg.next
+    CHILL
+    GET TO THE CHOPPER c.method HERE IS MY INVITATION _lookup(r, c.callee.text)
+    BECAUSE I'M GOING TO SAY PLEASE c.method YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        DO IT NOW diag.error(r.d, "E0206", c.callee.at, "METHOD: ", c.callee.text, " NOT DECLARED!")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE c.nargs IT'S NOT A TUMOR c.method.nparams
+        HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+        DO IT NOW str.append(SARAH CONNOR b, "INVALID NUMBER OF ARGUMENTS WHEN CALLING METHOD: ")
+        DO IT NOW str.append(SARAH CONNOR b, c.callee.text)
+        DO IT NOW str.append(SARAH CONNOR b, " (EXPECTED: ")
+        DO IT NOW str.append_int(SARAH CONNOR b, c.method.nparams)
+        DO IT NOW str.append(SARAH CONNOR b, ", GOT: ")
+        DO IT NOW str.append_int(SARAH CONNOR b, c.nargs)
+        DO IT NOW str.append(SARAH CONNOR b, ")")
+        DO IT NOW diag.error_b(r.d, "E0207", c.callee.at, SARAH CONNOR b)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE c.has_target KNOCK KNOCK NOT TO BE c.method.returns_value
+        HEY CHRISTMAS TREE b2: str.Builder YOU SET US UP str.new()
+        DO IT NOW str.append(SARAH CONNOR b2, "CANNOT ASSIGN VALUE TO VARIABLE ")
+        DO IT NOW str.append(SARAH CONNOR b2, c.target.text)
+        DO IT NOW str.append(SARAH CONNOR b2, ", METHOD ")
+        DO IT NOW str.append(SARAH CONNOR b2, c.callee.text)
+        DO IT NOW str.append(SARAH CONNOR b2, " IS A TYPE OF VOID")
+        DO IT NOW diag.error_b(r.d, "E0301", c.target.at, SARAH CONNOR b2)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _return(r: *Resolver, s: *ast.Stmt)
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP r.method
+    BECAUSE I'M GOING TO SAY PLEASE s.ret.has_value
+        DO IT NOW _use_atom(r, SARAH CONNOR s.ret.value)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE m.is_main
+        DO IT NOW diag.error(r.d, "E0109", s.at, "`I'LL BE BACK` in `IT'S SHOWTIME` is not part of ArnoldC 1.x (--std=t1)", "", "")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE s.ret.has_value KNOCK KNOCK NOT TO BE m.returns_value
+        DO IT NOW diag.error(r.d, "E0503", s.at, "VOID METHOD: ", m.name.text, " CANNOT RETURN AN ARGUMENT")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m.returns_value KNOCK KNOCK NOT TO BE s.ret.has_value
+        DO IT NOW diag.error(r.d, "E0503", s.at, "NON VOID METHOD: ", m.name.text, " MUST RETURN AN ARGUMENT")
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// Resolves a block, in source order (a use before the declaration is an
+// error even inside a loop).
+LISTEN TO ME VERY CAREFULLY _block(r: *Resolver, s: *ast.Stmt)
+    STICK AROUND s IT'S NOT A TUMOR @PLAIN ZERO
+        WHO IS YOUR DADDY AND WHAT DOES HE DO s.kind
+            MY DAD IS ast.Kind.DECL
+                // the initialiser is checked before the name exists
+                DO IT NOW _use_atom(r, SARAH CONNOR s.decl.init)
+                DO IT NOW _declare(r, SARAH CONNOR s.decl.var)
+            MY DAD IS ast.Kind.PRINT
+                BECAUSE I'M GOING TO SAY PLEASE NOT TO BE s.print.is_text
+                    DO IT NOW _use_atom(r, SARAH CONNOR s.print.value)
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ast.Kind.ASSIGN
+                DO IT NOW _use(r, SARAH CONNOR s.assign.target)
+                DO IT NOW _use_atom(r, SARAH CONNOR s.assign.first)
+                HEY CHRISTMAS TREE step: *ast.Step YOU SET US UP s.assign.steps
+                STICK AROUND step IT'S NOT A TUMOR @PLAIN ZERO
+                    DO IT NOW _use_atom(r, SARAH CONNOR step.operand)
+                    GET TO THE CHOPPER step HERE IS MY INVITATION step.next
+                CHILL
+            MY DAD IS ast.Kind.IF
+                DO IT NOW _use_atom(r, SARAH CONNOR s.branch.cond)
+                DO IT NOW _block(r, s.branch.then_body)
+                DO IT NOW _block(r, s.branch.else_body)
+            MY DAD IS ast.Kind.WHILE
+                DO IT NOW _use_atom(r, SARAH CONNOR s.loop.cond)
+                DO IT NOW _block(r, s.loop.body)
+            MY DAD IS ast.Kind.CALL
+                DO IT NOW _call(r, SARAH CONNOR s.call)
+            MY DAD IS ast.Kind.READ
+                BECAUSE I'M GOING TO SAY PLEASE s.read.has_target
+                    DO IT NOW _use(r, SARAH CONNOR s.read.target)
+                BULLSHIT
+                    DO IT NOW diag.error(r.d, "E0109", s.at, "a read without `GET YOUR ASS TO MARS` is not part of ArnoldC 1.x (--std=t1)", "", "")
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ast.Kind.RETURN
+                DO IT NOW _return(r, s)
+        STOP WHINING
+        GET TO THE CHOPPER s HERE IS MY INVITATION s.next
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _method(r: *Resolver, m: *ast.Method)
+    GET TO THE CHOPPER r.method HERE IS MY INVITATION m
+    GET TO THE CHOPPER r.vars HERE IS MY INVITATION map.init(PUMPING IRON(i32))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW map.free(SARAH CONNOR r.vars)
+    GET TO THE CHOPPER r.next_slot HERE IS MY INVITATION 0
+    HEY CHRISTMAS TREE param: *ast.Param YOU SET US UP m.params
+    STICK AROUND param IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW _declare(r, SARAH CONNOR param.name)
+        GET TO THE CHOPPER param HERE IS MY INVITATION param.next
+    CHILL
+    DO IT NOW _block(r, m.body)
+    GET TO THE CHOPPER m.nslots HERE IS MY INVITATION r.next_slot
+HASTA LA VISTA, BABY
+
+// Resolves prog and picks prog.entry (null when the program has none:
+// 1.x's "Main method not found"); false after any error.
+LISTEN TO ME VERY CAREFULLY resolve(prog: *ast.Program, d: *diag.Diag) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE errors: i32 YOU SET US UP d.errors
+    HEY CHRISTMAS TREE r: Resolver YOU SET US UP Resolver{d: d, methods: map.init(PUMPING IRON(*ast.Method))}
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW map.free(SARAH CONNOR r.methods)
+    HEY CHRISTMAS TREE main: *ast.Method
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP prog.first
+    STICK AROUND m IT'S NOT A TUMOR @PLAIN ZERO
+        BECAUSE I'M GOING TO SAY PLEASE m.is_main
+            BECAUSE I'M GOING TO SAY PLEASE main IT'S NOT A TUMOR @PLAIN ZERO
+                DO IT NOW diag.error(d, "E0204", m.open_at, "MORE THAN ONE IT'S SHOWTIME", "", "")
+            BULLSHIT
+                GET TO THE CHOPPER main HERE IS MY INVITATION m
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE map.has(SARAH CONNOR r.methods, m.name.text)
+            DO IT NOW diag.error(d, "E0203", m.name.at, "DUPLICATE METHOD: ", m.name.text, "")
+        BULLSHIT
+            DO IT NOW map.put(SARAH CONNOR r.methods, m.name.text, SARAH CONNOR m)
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER m HERE IS MY INVITATION m.next
+    CHILL
+    // every `main` was the JVM's main(String[]): two of them clash
+    HEY CHRISTMAS TREE method_main: *ast.Method YOU SET US UP _lookup(SARAH CONNOR r, "main")
+    BECAUSE I'M GOING TO SAY PLEASE main IT'S NOT A TUMOR @PLAIN ZERO KNOCK KNOCK method_main IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW diag.error(d, "E0203", method_main.name.at, "DUPLICATE METHOD: main", "", "")
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER m HERE IS MY INVITATION prog.first
+    STICK AROUND m IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW _method(SARAH CONNOR r, m)
+        GET TO THE CHOPPER m HERE IS MY INVITATION m.next
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE d.errors IT'S NOT A TUMOR errors
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE main IT'S NOT A TUMOR @PLAIN ZERO
+        GET TO THE CHOPPER prog.entry HERE IS MY INVITATION main
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE method_main IT'S NOT A TUMOR @PLAIN ZERO KNOCK KNOCK NOT TO BE method_main.returns_value
+        GET TO THE CHOPPER prog.entry HERE IS MY INVITATION method_main
+        DO IT NOW diag.warning(d, "W0505", method_main.name.at, "no `IT'S SHOWTIME`: method `main` is the entry point (ArnoldC 1.x behaviour)", "", "")
+    BULLSHIT
+        DO IT NOW diag.warning(d, "W0504", prog.first.open_at, "no `IT'S SHOWTIME`: the program exits with status 1, as ArnoldC 1.x did", "", "")
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY

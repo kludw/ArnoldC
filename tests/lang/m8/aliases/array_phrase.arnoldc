@@ -7,7 +7,7 @@
 // spelling was used. Nested: an array of arrays, a pointer to an array of
 // const pointers, slices of the phrase, the phrase in a cast, PUMPING IRON
 // and a fn type, and a size that is a constant expression.
-ICE TO SEE YOU N: usize YOU SET US UP 2
+IT CAN'T BE BARGAINED WITH N: usize YOU SET US UP 2
 HEY CHRISTMAS TREE a: PHASED PLASMA RIFLE IN THE 4 WATT RANGE BIG MISTAKE
 HEY CHRISTMAS TREE b: [4]i64
 HEY CHRISTMAS TREE c: PHASED PLASMA RIFLE IN THE N GET UP 1 WATT RANGE PHASED PLASMA RIFLE IN THE 2 WATT RANGE TRUE LIES

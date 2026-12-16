@@ -110,11 +110,11 @@ IT'S SHOWTIME
         YOU HAVE NO RESPECT FOR LOGIC
         TWO WEEKS ch IN flag[1:]
             WHO IS YOUR DADDY AND WHAT DOES HE DO ch
-                MY DADDY IS 'l'
+                MY DAD IS 'l'
                     GET TO THE CHOPPER show.lines HERE IS MY INVITATION @NO PROBLEMO
-                MY DADDY IS 'w'
+                MY DAD IS 'w'
                     GET TO THE CHOPPER show.words HERE IS MY INVITATION @NO PROBLEMO
-                MY DADDY IS 'c'
+                MY DAD IS 'c'
                     GET TO THE CHOPPER show.bytes HERE IS MY INVITATION @NO PROBLEMO
                 YOU LACK DISCIPLINE
                     DO IT NOW io.ewriteln("usage: wc [-lwc] [FILE...]")

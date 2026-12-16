@@ -209,6 +209,7 @@ static void test_errors(TestState *ts) {
     Compiler c;
     AstProgram *p;
     const Diagnostic *d;
+    bool locked_readable;
     put("err/main.arnoldc", "COME WITH ME IF YOU WANT TO LIVE \"missing/mod\"\n"
                             "COME WITH ME IF YOU WANT TO LIVE \"adir\"\n"
                             "COME WITH ME IF YOU WANT TO LIVE \"locked\"\n"
@@ -219,15 +220,22 @@ static void test_errors(TestState *ts) {
     put("err/ok.arnoldc", "LISTEN TO ME VERY CAREFULLY g()\nHASTA LA VISTA, BABY\n");
     {
         char lp[4096];
+        FILE *probe;
         snprintf(lp, sizeof lp, "%s/err/locked.arnoldc", g_dir);
         chmod(lp, 0);
+        /* Whether a mode-0 file is unreadable depends on the environment,
+         * not only on the uid: root can read it, and so can anyone on some
+         * shared file systems (a docker virtiofs bind mount of TMPDIR). Probe
+         * it instead of guessing; E0601 is expected only when it is locked. */
+        probe = fopen(lp, "rb");
+        locked_readable = probe != NULL;
+        if (probe) fclose(probe);
     }
     new_compiler(&c, NULL, 0);
     p = loader_load_program(&c, in_dir(&c.arena, "err/main.arnoldc"));
     CHECK(ts, p != NULL);
-    /* root running as root (containers) can read mode-0 files: then only 2 */
     CHECK(ts, count_code(&c, DIAG_E0600) == 3);
-    CHECK(ts, getuid() == 0 || count_code(&c, DIAG_E0601) == 1);
+    CHECK(ts, count_code(&c, DIAG_E0601) == (locked_readable ? 0 : 1));
     d = first_code(&c, DIAG_E0600);
     CHECK(ts, d && strstr(d->msg, "missing/mod") && note_has(d, "searched, in order") && note_has(d, "missing/mod.arnoldc"));
     CHECK(ts, p && find_module(p, "ok") != NULL); /* loading goes on after errors */

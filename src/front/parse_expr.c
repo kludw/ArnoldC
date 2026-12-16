@@ -48,8 +48,9 @@
 /* The milestone this parser implements; operator rows and intrinsics above
  * it are E0199 (operators.def, keywords.def; M4 implements prefix `&` /
  * SARAH CONNOR and `*` / OPEN YOUR MIND, so no operator row is above it
- * today; M6 the variadic and build-configuration intrinsics). */
-#define PARSER_MILESTONE 7
+ * today; M6 the variadic and build-configuration intrinsics; M9 the last
+ * attributes, @inline and @noreturn, so no intrinsic is above it either). */
+#define PARSER_MILESTONE 9
 
 /* ---- small helpers ----------------------------------------------------------------- */
 
@@ -1222,18 +1223,29 @@ static Expr *intrinsic_expr(Parser *p, unsigned *depth) {
             if (intrinsic_table[i].role == IR_ATTR && intrinsic_table[i].milestone <= PARSER_MILESTONE) {
                 bool layout = strcmp(name, "packed") == 0 || strcmp(name, "align") == 0;
                 bool export_ = strcmp(name, "export") == 0;
-                d = diag_report(de, layout ? DIAG_E0127 : export_ ? DIAG_E0618 : DIAG_E0624, it.span,
-                                "`@%s` is an attribute, not a value", name);
+                bool inline_ = strcmp(name, "inline") == 0;     /* M9 */
+                bool noreturn = strcmp(name, "noreturn") == 0; /* M9 */
+                d = diag_report(de,
+                                layout     ? DIAG_E0127
+                                : export_  ? DIAG_E0618
+                                : inline_  ? DIAG_E0133
+                                : noreturn ? DIAG_E0134
+                                           : DIAG_E0624,
+                                it.span, "`@%s` is an attribute, not a value", name);
                 diag_primary_label(de, d, "an attribute in an expression");
                 diag_help(de, d, "an attribute is written on its own line directly before the declaration it "
                                  "applies to: `@%s` then `%s` on the next line",
                           strcmp(name, "packed") == 0 ? "packed"
                           : layout                    ? "align(16)"
                           : export_                   ? "export"
+                          : inline_                   ? "inline"
+                          : noreturn                  ? "noreturn"
                                                       : "link(\"m\")",
                           strcmp(name, "packed") == 0 ? "I'M A CYBERNETIC ORGANISM Name"
                           : layout                    ? "HEY CHRISTMAS TREE buf: [64]u8"
                           : export_                   ? "LISTEN TO ME VERY CAREFULLY f(x: c_int) GIVE THESE PEOPLE AIR c_int"
+                          : inline_                   ? "LISTEN TO ME VERY CAREFULLY twice(x: i32) GIVE THESE PEOPLE AIR i32"
+                          : noreturn                  ? "LISTEN TO ME VERY CAREFULLY die(msg: str)"
                                                       : "I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64");
                 return error_expr(p, it.span);
             }

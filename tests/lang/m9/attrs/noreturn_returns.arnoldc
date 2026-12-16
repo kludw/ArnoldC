@@ -1,0 +1,26 @@
+// E0518: every I'LL BE BACK in a @noreturn function is an error (each one,
+// in source order), with or without a value, even where the end is not
+// reachable; a @noreturn function may declare a result type, and neither
+// E0501 nor the legacy W0502 is reported for it.
+@noreturn
+LISTEN TO ME VERY CAREFULLY quit(code: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE code == 0
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND code > 1
+        I'LL BE BACK code
+    CHILL
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY stop()
+    I'LL BE BACK
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    DO IT NOW stop()
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0518 @8:9 "`quit` is `@noreturn`"
+// EXPECT-ERROR E0518 @11:9
+// EXPECT-ERROR E0518 @18:5 "`stop`"

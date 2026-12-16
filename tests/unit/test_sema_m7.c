@@ -501,7 +501,7 @@ static void test_defer(TestState *ts) {
          "STICK AROUND n > 0\n"
          "REMEMBER WHEN I SAID I'D KILL YOU LAST HE'LL LIVE n\n"
          "WHO IS YOUR DADDY AND WHAT DOES HE DO n\n"
-         "MY DADDY IS 1\n"
+         "MY DAD IS 1\n"
          "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND n\n"
          "GET OUT\n"
          "STOP WHINING\n"
@@ -904,11 +904,11 @@ static void test_for_in(TestState *ts) {
               "TWO WEEKS i, x IN xs\n"
               "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND i\n"
               "WHO IS YOUR DADDY AND WHAT DOES HE DO x\n"
-              "MY DADDY IS 1\n"
+              "MY DAD IS 1\n"
               "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"
-              "MY DADDY IS 2\n"
+              "MY DAD IS 2\n"
               "GET OUT\n"
-              "MY DADDY IS 3\n"
+              "MY DAD IS 3\n"
               "TWO WEEKS y IN xs\n"
               "DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer\n"
               "CHILL\n"
@@ -943,7 +943,7 @@ static void test_goto_legal(TestState *ts) {
          "LISTEN TO ME VERY CAREFULLY f(n: i32)\n"                            /* 1 */
          "SEE YOU AT THE PARTY fwd\n"                                         /* 2: forward, same block */
          "TALK TO THE HAND \"skipped\"\n"                                    /* 3: W0507 */
-         "ICE TO SEE YOU K: i32 YOU SET US UP 1\n"                           /* 4: constants may be skipped */
+         "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 1\n"                           /* 4: constants may be skipped */
          "STAY HERE HEY CHRISTMAS TREE st: i32\n"                            /* 5: statics too */
          "LET'S PARTY fwd\n"                                                  /* 6 */
          "REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND \"d\"\n"  /* 7 */
@@ -996,7 +996,7 @@ static void test_goto_legal(TestState *ts) {
     EXPECT_CLEAN(ts,
                  "LISTEN TO ME VERY CAREFULLY f(n: i32)\n"
                  "WHO IS YOUR DADDY AND WHAT DOES HE DO n\n"
-                 "MY DADDY IS 1\n"
+                 "MY DAD IS 1\n"
                  "LET'S PARTY again\n"
                  "HE'LL LIVE n\n"
                  "BECAUSE I'M GOING TO SAY PLEASE n > 0\n"
@@ -1032,10 +1032,10 @@ static void test_goto_errors(TestState *ts) {
          "IT'S TURBO TIME n\n"
          "CHILL\n"
          "WHO IS YOUR DADDY AND WHAT DOES HE DO n\n"
-         "MY DADDY IS 1\n"                                   /* 15 */
+         "MY DAD IS 1\n"                                   /* 15 */
          "LET'S PARTY in_case\n"
          "TALK TO THE HAND \"one\"\n"
-         "MY DADDY IS 2\n"
+         "MY DAD IS 2\n"
          "SEE YOU AT THE PARTY in_case\n"                   /* 19 E0512 */
          "STOP WHINING\n"
          "BECAUSE I'M GOING TO SAY PLEASE n > 1\n"
@@ -1062,7 +1062,7 @@ static void test_goto_errors(TestState *ts) {
             const SourceFile *src;
             if (d->code != DIAG_E0512 || vec_len(d->notes) < 2) continue;
             src = source_get(&fx.c.sources, d->notes[1].span.file);
-            if (n == 3) CHECK(ts, source_line_col(src, d->notes[1].span.lo).line == 15); /* MY DADDY IS 1 */
+            if (n == 3) CHECK(ts, source_line_col(src, d->notes[1].span.lo).line == 15); /* MY DAD IS 1 */
             if (n == 4) CHECK(ts, source_line_col(src, d->notes[1].span.lo).line == 23); /* the arm */
             n++;
         }
@@ -1249,7 +1249,7 @@ static void test_static_assert(TestState *ts) {
         "HEY CHRISTMAS TREE kind: u16\n"
         "HEY CHRISTMAS TREE len: u32\n"
         "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-        "ICE TO SEE YOU SLOTS: usize YOU SET US UP 4\n"
+        "IT CAN'T BE BARGAINED WITH SLOTS: usize YOU SET US UP 4\n"
         "TRUST ME PUMPING IRON(Hdr) == 12, \"twelve\"\n"                      /* 8 */
         "TRUST ME @offset_of(Hdr, len) YOU ARE NOT YOU YOU ARE ME 8\n"
         "TRUST ME @align_of(Hdr) == 4 KNOCK KNOCK PUMPING IRON([SLOTS]Hdr) == SLOTS * 12\n"
@@ -1263,7 +1263,7 @@ static void test_static_assert(TestState *ts) {
         "TRUST ME @I LIED, \"untaken arms are not checked\"\n"
         "YOU HAVE NO RESPECT FOR LOGIC\n" MAIN(""),
         "wire.arnoldc",
-        "ICE TO SEE YOU VERSION: i32 YOU SET US UP 3\nTRUST ME VERSION > 0\n",
+        "IT CAN'T BE BARGAINED WITH VERSION: i32 YOU SET US UP 3\nTRUST ME VERSION > 0\n",
     };
     fx_build(ts, &fx, NULL, files, 4, true, true);
     CHECK_STR(ts, codes(&fx), "");
@@ -1310,7 +1310,7 @@ static void test_static_assert(TestState *ts) {
      * them keeps it); a string comparison keeps its operator although it is
      * folded into a bool in place */
     run1(ts, &fx,
-         "ICE TO SEE YOU K: i32 YOU SET US UP 3\n"
+         "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 3\n"
          "TRUST ME NOT TO BE (K == 3)\n"                 /* 2 */
          "TRUST ME NOT TO BE (K < 5)\n"                  /* 3 */
          "TRUST ME NOT TO BE (NOT TO BE (K > 4))\n"      /* 4 */
@@ -1354,7 +1354,7 @@ static void test_static_assert(TestState *ts) {
              "HEY CHRISTMAS TREE kind: u16\n"
              "HEY CHRISTMAS TREE len: u32\n"
              "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-             "ICE TO SEE YOU K: i32 YOU SET US UP 3\n"
+             "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 3\n"
              "TRUST ME PUMPING IRON(Hdr) == 16 KNOCK KNOCK @offset_of(Hdr, len) == 8, \"layout\"\n"); /* 7 */
         CHECK_STR(ts, codes(&fx), "E0418:7");
         CHECK(ts, has_note(&fx, DIAG_E0418, notes1[0]));
@@ -1362,7 +1362,7 @@ static void test_static_assert(TestState *ts) {
         CHECK(ts, first_diag(&fx, DIAG_E0418) && vec_len(first_diag(&fx, DIAG_E0418)->notes) == 1);
         fx_free(&fx);
         run1(ts, &fx,
-             "ICE TO SEE YOU K: i32 YOU SET US UP 3\n"
+             "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 3\n"
              "TRUST ME K == 1 CONSIDER THAT A DIVORCE (K == 2 CONSIDER THAT A DIVORCE K > 7)\n");
         CHECK_STR(ts, codes(&fx), "E0418:2");
         if (first_diag(&fx, DIAG_E0418)) {
@@ -1376,7 +1376,7 @@ static void test_static_assert(TestState *ts) {
         }
         fx_free(&fx);
         run1(ts, &fx,
-             "ICE TO SEE YOU K: i32 YOU SET US UP 3\n"
+             "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 3\n"
              "TRUST ME NOT TO BE (K == 3 KNOCK KNOCK K < 5) KNOCK KNOCK K > 0\n"
              "TRUST ME NOT TO BE (K == 3 CONSIDER THAT A DIVORCE K == 4)\n");
         CHECK_STR(ts, codes(&fx), "E0418:2 E0418:3");
@@ -1391,7 +1391,7 @@ static void test_static_assert(TestState *ts) {
         }
         fx_free(&fx);
         strbuf_init(&big, &ba);
-        strbuf_puts(&big, "ICE TO SEE YOU K: i32 YOU SET US UP 3\nTRUST ME K == 0");
+        strbuf_puts(&big, "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 3\nTRUST ME K == 0");
         for (n = 1; n < 21; n++) strbuf_printf(&big, " KNOCK KNOCK K == %d", n == 3 ? 3 : n);
         strbuf_push(&big, '\n');
         run1(ts, &fx, strbuf_cstr(&big));
@@ -1434,7 +1434,7 @@ static void test_static_assert(TestState *ts) {
             "TRUST ME proto.LIMIT < 10, \"limit too high\"\n" /* 3 */
             "YOU HAVE NO RESPECT FOR LOGIC\n" MAIN(""),
             "proto.arnoldc",
-            "ICE TO SEE YOU LIMIT: i32 YOU SET US UP 64\nTRUST ME LIMIT == 32, \"LIMIT changed\"\n",
+            "IT CAN'T BE BARGAINED WITH LIMIT: i32 YOU SET US UP 64\nTRUST ME LIMIT == 32, \"LIMIT changed\"\n",
         };
         fx_build(ts, &fx, NULL, f2, 4, true, true);
         CHECK_STR(ts, codes(&fx), "E0418:3 E0418:proto.arnoldc:2");
@@ -1517,6 +1517,55 @@ static void test_large(TestState *ts) {
     arena_free(&a);
 }
 
+/* M9 (a dogfood finding): `buf[n]` with buf a `*[N]T` indexes the pointer
+ * and names a whole array; E0302 says so and shows `(OPEN YOUR MIND buf)[n]` */
+static void test_ptr_array_index_help(TestState *ts) {
+    Fixture f2;
+    static const char PROG[] =
+        "LISTEN TO ME VERY CAREFULLY g\n"
+        "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE buf: *[24]u8\n"
+        "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n: i32\n"
+        "HEY CHRISTMAS TREE c: u8 YOU SET US UP 65\n"
+        "GET TO THE CHOPPER buf[n]\nHERE IS MY INVITATION c\nENOUGH TALK\n"   /* 6 */
+        "GET TO THE CHOPPER buf[n] HERE IS MY INVITATION c\n"                  /* 8 */
+        "GET TO THE CHOPPER (OPEN YOUR MIND buf)[n] HERE IS MY INVITATION c\n" /* fine */
+        "HASTA LA VISTA, BABY\n";
+    run1(ts, &f2, PROG);
+    CHECK_STR(ts, codes(&f2), "W0504:1 E0302:6 E0302:8"); /* W0504: no IT'S SHOWTIME */
+    CHECK(ts, has_note(&f2, DIAG_E0302, "`buf` is a pointer to `[24]u8`"));
+    CHECK(ts, has_note(&f2, DIAG_E0302, "`(OPEN YOUR MIND buf)[n]`"));
+    fx_free(&f2);
+    /* M9 review: the help only when the value would fit an ELEMENT, so the
+     * rewrite compiles: a [3]u8 through a *[4]u8, or a constant too big for
+     * a u8, gets the plain E0302 */
+    run1(ts, &f2,
+         "LISTEN TO ME VERY CAREFULLY g\n"
+         "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE p: *[4]u8\n"
+         "HEY CHRISTMAS TREE w: [3]u8\n"
+         "GET TO THE CHOPPER p[0] HERE IS MY INVITATION w\n"   /* 4 */
+         "GET TO THE CHOPPER p[1] HERE IS MY INVITATION 300\n" /* 5 */
+         "HASTA LA VISTA, BABY\n");
+    CHECK_STR(ts, codes(&f2), "W0504:1 E0302:4 E0302:5");
+    CHECK(ts, !has_note(&f2, DIAG_E0302, "indexing a pointer"));
+    CHECK(ts, !has_note(&f2, DIAG_E0302, "OPEN YOUR MIND"));
+    fx_free(&f2);
+    /* ... but a value of the element type (or that converts to it) gets it */
+    run1(ts, &f2,
+         "LISTEN TO ME VERY CAREFULLY g\n"
+         "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE p: *[4]u16\n"
+         "HEY CHRISTMAS TREE b: u8\n"
+         "GET TO THE CHOPPER p[0] HERE IS MY INVITATION b\n" /* u8 widens to u16 */
+         "HASTA LA VISTA, BABY\n");
+    CHECK_STR(ts, codes(&f2), "W0504:1 E0302:4");
+    CHECK(ts, has_note(&f2, DIAG_E0302, "`(OPEN YOUR MIND p)[0]`"));
+    fx_free(&f2);
+    /* a plain array or slice place gets no such help */
+    run1(ts, &f2, MAIN("HEY CHRISTMAS TREE a: [2]i32\nHEY CHRISTMAS TREE s: str YOU SET US UP \"x\"\nGET TO THE CHOPPER a[0] HERE IS MY INVITATION s\n"));
+    CHECK(ts, first_diag(&f2, DIAG_E0302) != NULL);
+    CHECK(ts, !has_note(&f2, DIAG_E0302, "indexing a pointer"));
+    fx_free(&f2);
+}
+
 int main(void) {
     TestState ts = {0, 0};
     test_defer(&ts);
@@ -1530,6 +1579,7 @@ int main(void) {
     test_static_assert(&ts);
     test_w0409(&ts);
     test_large(&ts);
+    test_ptr_array_index_help(&ts);
     printf("test_sema_m7: %d checks, %d failures\n", ts.checks, ts.failures);
     return ts.failures ? 1 : 0;
 }

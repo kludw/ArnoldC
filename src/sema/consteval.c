@@ -3,7 +3,7 @@
  *
  * M2 scope: runtime expressions whose operands are all known (literals,
  * @min/@max, casts and conversions of known values). Const contexts
- * (ICE TO SEE YOU, array sizes, case labels) join in M3/M4 and reuse the
+ * (IT CAN'T BE BARGAINED WITH, array sizes, case labels) join in M3/M4 and reuse the
  * exact arithmetic below. M4: pointer, array, slice and str values are
  * never folded (no ExprConst); PUMPING IRON and the .len of an array are
  * usize constants set by sema_expr (S31).
@@ -1182,7 +1182,7 @@ static void report_e0419(Sema *s, const Expr *e, const char *what) {
                                  "a top-level `TRUST ME` needs a constant condition: `%s` is %s",
                                  sema_span_text(s, e->span), what);
     diag_primary_label(&s->c->diag, dg, "not a compile-time constant");
-    diag_help(&s->c->diag, dg, "only literals, constants (`ICE TO SEE YOU`), PUMPING IRON, @offset_of, @align_of, "
+    diag_help(&s->c->diag, dg, "only literals, constants (`IT CAN'T BE BARGAINED WITH`), PUMPING IRON, @offset_of, @align_of, "
                                "@min / @max and the build intrinsics (@os, @arch, @debug, @flag, @has_flag) can be "
                                "checked at compile time; inside a function `TRUST ME` checks at run time");
 }

@@ -118,10 +118,15 @@ char *arena_vprintf(Arena *a, const char *fmt, va_list ap) {
     va_list ap2;
     int n;
     char *buf;
+    char small[256];
+    /* M9 (perf): short results (names, labels: nearly all) are formatted
+     * once, into a stack buffer, and copied; longer ones are measured
+     * first, as before */
     va_copy(ap2, ap);
-    n = vsnprintf(NULL, 0, fmt, ap2);
+    n = vsnprintf(small, sizeof small, fmt, ap2);
     va_end(ap2);
     if (n < 0) return arena_strdup(a, "");
+    if ((size_t)n < sizeof small) return arena_strndup(a, small, (size_t)n);
     buf = (char *)arena_alloc_aligned(a, (size_t)n + 1, 1);
     vsnprintf(buf, (size_t)n + 1, fmt, ap);
     return buf;

@@ -1,0 +1,28 @@
+// Front-end goldens (.ast, .lir) of the function attributes: the AST keeps
+// (inline) / (noreturn) after the export / link items; the LIR marks the
+// functions, a @noreturn body ends in a panic instead of the fall-off
+// return, and an extern's mark is the OR of its declarations.
+@noreturn
+I'M A FRIEND OF SARAH CONNOR abort()
+
+@export("arnold_twice")
+@inline
+LISTEN TO ME VERY CAREFULLY twice(n: c_int) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK n * 2
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY die(code: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE code == 0
+        DO IT NOW abort()
+    YOU HAVE NO RESPECT FOR LOGIC
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND twice(21)
+    DO IT NOW die(3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 42
+// EXPECT-EXIT 3
+// EXPECT-NO-OTHER-WARNINGS

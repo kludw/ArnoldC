@@ -25,7 +25,7 @@
 #include "util/intern.h"
 #include "util/strbuf.h"
 
-#define ARNOLDC_VERSION "2.0.0-m8"
+#define ARNOLDC_VERSION "2.0.0"
 
 struct Trie;
 struct TypeTable;

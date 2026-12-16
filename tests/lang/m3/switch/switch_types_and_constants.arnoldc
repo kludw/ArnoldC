@@ -1,7 +1,7 @@
 // Case labels are constant expressions converted to the value's type:
-// literals at the ends of u8 and i64, @min / @max, ICE TO SEE YOU constants
+// literals at the ends of u8 and i64, @min / @max, IT CAN'T BE BARGAINED WITH constants
 // (local and global) and operators over them, char literals.
-ICE TO SEE YOU BASE: i64 YOU SET US UP 1000
+IT CAN'T BE BARGAINED WITH BASE: i64 YOU SET US UP 1000
 IT'S SHOWTIME
 HEY CHRISTMAS TREE bytes: u8 YOU SET US UP 0
 DO IT NOW byte(bytes)
@@ -17,15 +17,15 @@ DO IT NOW wide(42)
 YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY byte(b: u8)
-    ICE TO SEE YOU STEP: u8 YOU SET US UP 7
+    IT CAN'T BE BARGAINED WITH STEP: u8 YOU SET US UP 7
     WHO IS YOUR DADDY AND WHAT DOES HE DO b
-    MY DADDY IS 0
+    MY DAD IS 0
         TALK TO THE HAND "zero"
-    MY DADDY IS @max(u8)
+    MY DAD IS @max(u8)
         TALK TO THE HAND "max"
-    MY DADDY IS 'A', 'B'
+    MY DAD IS 'A', 'B'
         TALK TO THE HAND "letter ", b
-    MY DADDY IS STEP, STEP YOU'RE FIRED 2
+    MY DAD IS STEP, STEP YOU'RE FIRED 2
         TALK TO THE HAND "step multiple ", b
     YOU LACK DISCIPLINE
         TALK TO THE HAND "byte ", b
@@ -34,13 +34,13 @@ HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY wide(x: i64)
     WHO IS YOUR DADDY AND WHAT DOES HE DO x
-    MY DADDY IS @min(i64)
+    MY DAD IS @min(i64)
         TALK TO THE HAND "min"
-    MY DADDY IS 9223372036854775807
+    MY DAD IS 9223372036854775807
         TALK TO THE HAND "max"
-    MY DADDY IS BASE GET UP 7
+    MY DAD IS BASE GET UP 7
         TALK TO THE HAND "base+7"
-    MY DADDY IS -BASE, GET DOWN 1
+    MY DAD IS -BASE, GET DOWN 1
         TALK TO THE HAND "negative ", x
     YOU LACK DISCIPLINE
         TALK TO THE HAND "other ", x

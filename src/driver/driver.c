@@ -16,8 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "compiler.h"
@@ -616,7 +618,129 @@ static void internal_test_hook(Compiler *c) {
     diag_help(&c->diag, d, "this is a bug in arnoldc, not in your program; please report it with the source file");
 }
 
+/* ---- M9 (decision (g)): the phase timer, ARNOLDC_TIME_PHASES=1 ---------------------
+ * (docs/DEBUGGING.md "Phase timer"). Wall-clock milliseconds per phase of
+ * one compilation, printed to stderr when it ends (whatever the outcome;
+ * under `arnoldc run`, before the program starts, so the run is not timed):
+ * load (lexing, parsing, imports and compile-time ifs of every module:
+ * the lexer runs on demand inside the parser), sema, lir (lowering), emit
+ * (C emission, and the --emit-header header), and for a build cc (the C
+ * compiler, the link and the runtime cache). Lexing alone is measured by a
+ * SEPARATE lex-only pass over the loaded sources after the compilation (a
+ * scratch Compiler, so its diagnostics are not reported twice); `parse` is
+ * load minus that. Also: lines, tokens, bytes of C and the peak resident
+ * set size. Costs one getenv when off. */
+typedef enum Phase { PH_LOAD, PH_SEMA, PH_LIR, PH_EMIT, PH_CC, PH_COUNT } Phase;
+
+typedef struct PhaseTimer {
+    bool on;
+    double start, mark;
+    double ms[PH_COUNT];
+    bool ran[PH_COUNT];
+    const AstProgram *prog; /* for the lex pass and the line count */
+    size_t c_bytes;         /* bytes of C emitted (0: none) */
+    bool reported;          /* `arnoldc run`: reported before the program ran */
+} PhaseTimer;
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+static void phase_end(PhaseTimer *pt, Phase ph) {
+    double t;
+    if (!pt->on) return;
+    t = now_ms();
+    pt->ms[ph] += t - pt->mark;
+    pt->ran[ph] = true;
+    pt->mark = t;
+}
+
+/* Peak resident set size in bytes (ru_maxrss: bytes on macOS, KiB on
+ * Linux and the BSDs); 0 when unknown. */
+static double peak_rss_bytes(void) {
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+#if defined(__APPLE__)
+    return (double)ru.ru_maxrss;
+#else
+    return (double)ru.ru_maxrss * 1024.0;
+#endif
+}
+
+/* The lex-only pass: every loaded module's source through a fresh lexer of
+ * a scratch Compiler; returns the milliseconds, *ntok the tokens. */
+static double lex_pass_ms(const Compiler *c, const AstProgram *prog, size_t *ntok, size_t *nlines) {
+    Compiler scratch;
+    double t0, total = 0;
+    size_t i, j;
+    *ntok = 0;
+    *nlines = 0;
+    compiler_init(&scratch, &c->opts);
+    for (i = 0; i < vec_len(prog->modules); i++) {
+        const SourceFile *orig = prog->modules[i] ? prog->modules[i]->src : NULL;
+        const SourceFile *src;
+        Lexer lx;
+        if (!orig) continue;
+        for (j = 0; j < orig->len; j++)
+            if (orig->text[j] == '\n') (*nlines)++;
+        if (orig->len && orig->text[orig->len - 1] != '\n') (*nlines)++;
+        src = source_add(&scratch.sources, orig->path, orig->text, orig->len);
+        lexer_init(&lx, &scratch, src);
+        t0 = now_ms();
+        for (;;) {
+            Token t = lexer_next(&lx);
+            (*ntok)++;
+            if (t.kind == TK_EOF) break;
+        }
+        total += now_ms() - t0;
+    }
+    compiler_free(&scratch);
+    return total;
+}
+
+static void phase_report(const Compiler *c, PhaseTimer *pt) {
+    static const char *const names[PH_COUNT] = {"load", "sema", "lir", "emit", "cc"};
+    double total = now_ms() - pt->start, lex = 0;
+    size_t ntok = 0, nlines = 0, nmod = pt->prog ? vec_len(pt->prog->modules) : 0;
+    int k;
+    if (pt->prog) lex = lex_pass_ms(c, pt->prog, &ntok, &nlines);
+    fprintf(stderr, "arnoldc: phase times (ARNOLDC_TIME_PHASES; wall clock, ms):\n");
+    if (pt->prog)
+        fprintf(stderr, "  lex     %9.1f  (a separate lex-only pass: %zu modules, %zu lines, %zu tokens)\n", lex, nmod,
+                nlines, ntok);
+    for (k = 0; k < PH_COUNT; k++) {
+        if (!pt->ran[k]) continue;
+        if (k == PH_LOAD) {
+            fprintf(stderr, "  parse   %9.1f  (load %.1f minus lex: parsing, imports, compile-time ifs)\n",
+                    pt->ms[k] > lex ? pt->ms[k] - lex : 0.0, pt->ms[k]);
+            continue;
+        }
+        fprintf(stderr, "  %-7s %9.1f", names[k], pt->ms[k]);
+        if (k == PH_EMIT && pt->c_bytes) fprintf(stderr, "  (%.1f MB of C)", (double)pt->c_bytes / 1e6);
+        fputc('\n', stderr);
+    }
+    fprintf(stderr, "  total   %9.1f  (the compilation, without the lex-only pass)\n", total);
+    fprintf(stderr, "  peak RSS %8.1f MB  (arena: %.1f MB handed out)\n", peak_rss_bytes() / 1e6,
+            (double)c->arena.total_allocated / 1e6);
+}
+
+static int compile_phases(Compiler *c, bool *keep_temp, PhaseTimer *pt);
+
 static int compile_file(Compiler *c, bool *keep_temp) {
+    PhaseTimer pt;
+    const char *env = getenv("ARNOLDC_TIME_PHASES");
+    int status;
+    memset(&pt, 0, sizeof pt);
+    pt.on = env && *env && strcmp(env, "0") != 0;
+    if (pt.on) pt.start = pt.mark = now_ms();
+    status = compile_phases(c, keep_temp, &pt);
+    if (pt.on && !pt.reported) phase_report(c, &pt);
+    return status;
+}
+
+static int compile_phases(Compiler *c, bool *keep_temp, PhaseTimer *pt) {
     const Options *o = &c->opts;
     const char *input = o->input_path;
     const char *out = NULL;
@@ -673,7 +797,10 @@ static int compile_file(Compiler *c, bool *keep_temp) {
     }
     /* M6: the whole program (loader: parse + comptime per module, imports
      * followed), then sema, lowering and emission of one TU */
+    if (pt->on) pt->mark = now_ms(); /* the output checks above are not a phase */
     prog = loader_load_program(c, input);
+    phase_end(pt, PH_LOAD);
+    pt->prog = prog;
     if (!prog || diag_has_errors(&c->diag)) return 1;
     {
         /* M6: the outputs, against every imported module's source */
@@ -686,8 +813,14 @@ static int compile_file(Compiler *c, bool *keep_temp) {
         outs[n++] = dsym_path(c, out);
         if (!outputs_spare_modules(c, prog, outs, n)) return 1;
     }
-    if (!sema_check_program(c, prog) || diag_has_errors(&c->diag)) return 1;
+    if (pt->on) pt->mark = now_ms();
+    if (!sema_check_program(c, prog) || diag_has_errors(&c->diag)) {
+        phase_end(pt, PH_SEMA);
+        return 1;
+    }
+    phase_end(pt, PH_SEMA);
     p = lower_program_ast(c, prog);
+    phase_end(pt, PH_LIR);
     internal_test_hook(c);
     if (o->emit == EMIT_LIR) {
         lir_dump(p, &sb);
@@ -696,14 +829,20 @@ static int compile_file(Compiler *c, bool *keep_temp) {
     }
     if (diag_has_errors(&c->diag)) return 1;
     if (o->command == CMD_CHECK) return 0;
+    if (pt->on) pt->mark = now_ms();
     if (!emit_c_program(c, p, &sb) || diag_has_errors(&c->diag)) return 1;
     if (!write_header(c, p)) return 1;
+    phase_end(pt, PH_EMIT);
+    pt->c_bytes = sb.len;
     if (o->emit == EMIT_C) return write_dump(c, dump_out, &sb) ? 0 : 1;
     if (header_only) return 0;
 
     if (o->command == CMD_BUILD) {
-        if (o->compile_only) return build_object(c, input, &sb, out, keep, keep_temp) ? 0 : 1;
-        return build_executable(c, input, p, &sb, out, keep, true, keep_temp) ? 0 : 1;
+        bool ok;
+        if (o->compile_only) ok = build_object(c, input, &sb, out, keep, keep_temp);
+        else ok = build_executable(c, input, p, &sb, out, keep, true, keep_temp);
+        phase_end(pt, PH_CC);
+        return ok ? 0 : 1;
     }
 
     /* CMD_RUN: build into the temp dir (or -o), then run. */
@@ -717,6 +856,14 @@ static int compile_file(Compiler *c, bool *keep_temp) {
             exe = path_join(&c->arena, pdir, program_stem(c, input));
         }
         if (!build_executable(c, input, p, &sb, exe, keep, out != NULL, keep_temp)) return 1;
+        phase_end(pt, PH_CC);
+        /* M9 review: the report (and its total) is the compilation's, so it
+         * goes out before the program runs, not after (tests/cli
+         * phase_timer_run.sh) */
+        if (pt->on) {
+            phase_report(c, pt);
+            pt->reported = true;
+        }
         return run_program(c, exe);
     }
 }

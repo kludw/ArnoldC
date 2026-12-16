@@ -1,0 +1,12 @@
+(module "golden_attrs.arnoldc"
+  (extern @6:1 abort (noreturn) (params))
+  (func @10:1 twice (export "arnold_twice") (inline) (params (n (type c_int))) (returns (type c_int)) compact
+    (return @11:5 (binary mul (name n) (int 2))))
+  (func @15:1 die (noreturn) (params (code (type i32))) (returns (type i32)) compact
+    (if @16:5 (binary eq (name code) (int 0))
+      (then
+        (call-stmt @17:9 (call paren (name abort)))))
+    (exit @19:5 (name code)))
+  (main @22:1
+    (print @23:5 (call paren (name twice) (int 21)))
+    (call-stmt @24:5 (call paren (name die) (int 3)))))

@@ -1,0 +1,17 @@
+{
+  "title": "The Terminator",
+  "year": 1984,
+  "director": "James Cameron",
+  "runtime_minutes": 107,
+  "rating": 8.1,
+  "cast": [
+    {"actor": "Arnold Schwarzenegger", "role": "The Terminator", "model": "Cyberdyne Systems Model 101"},
+    {"actor": "Michael Biehn", "role": "Kyle Reese"},
+    {"actor": "Linda Hamilton", "role": "Sarah Connor"}
+  ],
+  "quotes": ["I'll be back.", "Come with me if you want to live."],
+  "sequel": {"title": "Terminator 2: Judgment Day", "year": 1991, "tagline": "It's nothing personal."},
+  "budget_usd": 6400000,
+  "skynet_aware": false,
+  "notes": null
+}

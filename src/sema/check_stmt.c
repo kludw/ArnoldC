@@ -34,7 +34,7 @@
  *                (defensive, Sema.t1_guard).
  *
  * M3 (sema.h "M3 TYPING RULES"):
- *   ICE TO SEE YOU   a local SYM_CONST (block scope, not in locals) whose
+ *   IT CAN'T BE BARGAINED WITH   a local SYM_CONST (block scope, not in locals) whose
  *                    initialiser is a constant expression (sema_const_expr)
  *   TWO WEEKS        bounds and step in the enclosing scope, then a loop
  *                    scope holding the fresh loop variable, then the body's
@@ -338,12 +338,12 @@ static bool t1_check(Sema *s, const Stmt *st) {
 
 /* ---- statements ------------------------------------------------------------------------- */
 
-/* M4: ICE TO SEE YOU constants stay scalar (E0199). */
+/* M4: IT CAN'T BE BARGAINED WITH constants stay scalar (E0199). */
 static bool const_type_ok(Sema *s, const VarDecl *v, const Type *T, Span at) {
     Diagnostic *dg;
     if (!T || type_is_poison(T) || sema_scalar_t(T)) return true; /* M5: enums too */
     dg = diag_report(&s->c->diag, DIAG_E0199, at, "constants of type `%s` are not supported yet", type_name(T));
-    diag_primary_label(&s->c->diag, dg, "`ICE TO SEE YOU` holds a bool, an integer or a float");
+    diag_primary_label(&s->c->diag, dg, "`IT CAN'T BE BARGAINED WITH` holds a bool, an integer or a float");
     diag_help(&s->c->diag, dg, "use a variable: `HEY CHRISTMAS TREE %s: %s YOU SET US UP ...`",
               v->name.name ? v->name.name : "x", type_name(T));
     return false;
@@ -417,7 +417,7 @@ static void check_decl(Sema *s, Stmt *st) {
         if (bad_type) T = NULL;
     }
     if (v->is_const) {
-        /* M3: a local ICE TO SEE YOU (the parser requires an initialiser) */
+        /* M3: a local IT CAN'T BE BARGAINED WITH (the parser requires an initialiser) */
         Target t;
         memset(&t, 0, sizeof t);
         t.kind = TGT_INIT;
@@ -655,7 +655,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
         if ((op == BIN_ADD || op == BIN_SUB) && !type_is_void_ptr(T) &&
             (type_is_integer(vt) || vt->kind == TY_UNTYPED_INT)) {
             if (vt->kind == TY_UNTYPED_INT)
-                sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, s->t_isize, span_none(), NULL, NULL, NULL});
+                sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, s->t_isize, span_none(), NULL, NULL, NULL, NULL});
             return;
         }
         dg = diag_report(&s->c->diag, DIAG_E0303, st->assign.op_span, "`%s` is not defined for `%s` and %s",
@@ -703,7 +703,7 @@ static void check_compound(Sema *s, Stmt *st, const Target *t) {
         return;
     }
     if (k == OPC_SHIFT) {
-        sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, ty.rhs, span_none(), NULL, NULL, NULL});
+        sema_coerce(s, &st->assign.value, &(Target){TGT_ASSIGN, ty.rhs, span_none(), NULL, NULL, NULL, NULL});
         return;
     }
     /* M6: a c_* target mixed with a fixed-width operand of the same width
@@ -751,6 +751,7 @@ static void check_assign(Sema *s, Stmt *st) {
             t.type = target->type ? target->type : s->t_poison;
             t.span = target->span;
             t.sym = sema_place_root(target);
+            t.place = target;
         }
         /* M4 (S28): a writable place (E0324 / E0325); the value is still checked */
         if (!type_is_poison(t.type) && !sema_check_writable(s, target, "assign to")) t.type = s->t_poison;
@@ -1072,7 +1073,7 @@ static void check_jump(Sema *s, Stmt *st) {
         diag_primary_label(&s->c->diag, dg, "no enclosing `STICK AROUND`, `TWO WEEKS` or `COME ON DO IT`");
         if (s->switch_depth)
             diag_help(&s->c->diag, dg,
-                      "a switch has no fallthrough, so nothing needs leaving: its arm ends at the next `MY DADDY IS`");
+                      "a switch has no fallthrough, so nothing needs leaving: its arm ends at the next `MY DAD IS`");
         else if (st->kind == STMT_BREAK)
             diag_help(&s->c->diag, dg, "to leave the function write `I'LL BE BACK`; to end the program `I WON'T BE BACK`");
         return;

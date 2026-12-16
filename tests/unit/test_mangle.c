@@ -483,6 +483,7 @@ static void test_reserved_c23_cxx(TestState *ts) {
     CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ASSERT_") != NULL);
     CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ALIGNOF_") != NULL);
     CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_ANON_") != NULL);
+    CHECK(ts, mangle_export_c_name_reason("ARNOLDC_H_NORETURN_") != NULL); /* M9 review */
     CHECK(ts, mangle_export_c_name_reason("ARNOLDC_DEF_ar_str") != NULL);
     CHECK(ts, mangle_export_c_name_reason("ARNOLDC_LIB_H_0123456789abcdef") != NULL);
     CHECK(ts, strstr(mangle_export_c_name_reason("ARNOLDC_H_ANON_"), "ARNOLDC_") != NULL);

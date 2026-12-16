@@ -16,11 +16,11 @@ HEY CHRISTMAS TREE lo: usize YOU SET US UP 3
 HEY CHRISTMAS TREE hi: usize YOU SET US UP 2
 TALK TO THE HAND "ok ", s[lo:].len, " ", s[:hi].len, " ", s[5:].len, " ", a[0:5].len
 WHO IS YOUR DADDY AND WHAT DOES HE DO args.len
-MY DADDY IS 2
+MY DAD IS 2
     TALK TO THE HAND s[lo:hi].len
-MY DADDY IS 3
+MY DAD IS 3
     TALK TO THE HAND a[1:hi GET UP 7].len
-MY DADDY IS 4
+MY DAD IS 4
     TALK TO THE HAND s[lo GET UP lo:].len
 STOP WHINING
 YOU HAVE BEEN TERMINATED

@@ -47,11 +47,21 @@ void strbuf_repeat(StrBuf *sb, char c, size_t n) {
 void strbuf_vprintf(StrBuf *sb, const char *fmt, va_list ap) {
     va_list ap2;
     int n;
+    size_t room = sb->cap > sb->len ? sb->cap - sb->len : 0;
+    /* M9 (perf): format straight into the free capacity; only when it does
+     * not fit (or there is none yet) grow and format again. Most calls fit,
+     * so most calls format once instead of twice (a measuring pass, then
+     * the real one). */
     va_copy(ap2, ap);
-    n = vsnprintf(NULL, 0, fmt, ap2);
+    n = vsnprintf(room ? sb->data + sb->len : NULL, room, fmt, ap2);
     va_end(ap2);
     if (n <= 0) {
         strbuf_reserve(sb, 0);
+        sb->data[sb->len] = '\0';
+        return;
+    }
+    if ((size_t)n < room) {
+        sb->len += (size_t)n;
         return;
     }
     strbuf_reserve(sb, (size_t)n);

@@ -56,8 +56,8 @@ X(E0115, ERROR,   1, "",                   "compound assignment exists only for 
 X(E0116, ERROR,   1, "",                   "incomplete ternary: expected `WE CAN KILL IT` and `BULLSHIT`")
 /* M3 */
 X(E0117, ERROR,   1, "",                   "a `TWO WEEKS` header word (FROM, UNTIL, BY, IN) where a value is missing in front of it")
-X(E0118, ERROR,   1, "",                   "statement before the first `MY DADDY IS` / `YOU LACK DISCIPLINE` of a switch")
-X(E0119, ERROR,   1, "",                   "`ICE TO SEE YOU` needs an initialiser (`YOU SET US UP`)")
+X(E0118, ERROR,   1, "",                   "statement before the first `MY DAD IS` / `YOU LACK DISCIPLINE` of a switch")
+X(E0119, ERROR,   1, "",                   "`IT CAN'T BE BARGAINED WITH` needs an initialiser (`YOU SET US UP`)")
 /* M4 */
 X(E0120, ERROR,   1, "",                   "expected an assignable place: `*` / OPEN YOUR MIND prefixes, a name or `(place)`, then `[i]`, `[lo:hi]`, `.name` or a call")
 X(E0122, ERROR,   1, "",                   "unbalanced brackets: expected `]`, `}` or `WATT RANGE`")
@@ -73,6 +73,10 @@ X(E0130, ERROR,   1, "",                   "only a record or a union can be opaq
 /* M7 (parser, P1; grammar in parse_expr.h "M7 GRAMMAR") */
 X(E0131, ERROR,   1, "",                   "`REMEMBER WHEN I SAID I'D KILL YOU LAST` needs the statement to defer on the same line")
 X(E0132, ERROR,   1, "",                   "`STAY HERE` declares a static local: it must be followed by `HEY CHRISTMAS TREE` (constants are already static)")
+/* M9 (decision (b)): the function attributes @inline / @noreturn. Parser
+ * (P1): placement, written twice, --std=t1 (E0109). */
+X(E0133, ERROR,   1, "",                   "`@inline` applies only to a function defined with `LISTEN TO ME VERY CAREFULLY`, not to IT'S SHOWTIME, externs, globals or types")
+X(E0134, ERROR,   1, "",                   "`@noreturn` applies only to a function (`LISTEN TO ME VERY CAREFULLY`) or an extern function, not to IT'S SHOWTIME, globals or types")
 X(E0199, ERROR,   1, "",                   "not supported yet in this milestone")
 
 /* ---- 02xx names ---------------------------------------------------------- */
@@ -86,7 +90,7 @@ X(E0207, ERROR,   1, "",                   "INVALID NUMBER OF ARGUMENTS WHEN CAL
 X(E0208, ERROR,   1, "",                   "a parenthesised call names a variable, not a method")
 X(W0209, WARNING, 1, "shadow",             "a declaration shadows a variable or parameter of an enclosing block")
 /* M3 */
-X(E0210, ERROR,   1, "",                   "cannot assign to a constant (`ICE TO SEE YOU`)")
+X(E0210, ERROR,   1, "",                   "cannot assign to a constant (`IT CAN'T BE BARGAINED WITH`)")
 /* M7: every label (goto targets and loop labels share one namespace per function) */
 X(E0211, ERROR,   1, "",                   "duplicate label (`LET'S PARTY`) in one function")
 X(E0212, ERROR,   1, "",                   "the label does not name an enclosing loop")
@@ -198,7 +202,9 @@ X(W0504, WARNING, 1, "missing-main",       "program has no IT'S SHOWTIME: the ex
 X(W0505, WARNING, 1, "legacy-main-method", "program has no IT'S SHOWTIME: method `main` is the entry point, as in 1.x")
 X(W0506, WARNING, 1, "legacy-load-failure","--std=t1: the 1.x JVM could not run this program, so the executable exits 1 before running")
 /* M3 */
-X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break, continue, goto or panic")
+/* M9: short text widened (a call to a @noreturn function ends flow too);
+ * the code and its meaning are unchanged. */
+X(W0507, WARNING, 1, "unreachable",        "unreachable code after a return, exit, break, continue, goto, panic or call to a `@noreturn` function")
 X(E0508, ERROR,   1, "",                   "`GET OUT` / `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` outside a loop")
 /* M4 */
 X(W0509, WARNING, 1, "return-local-address","returning the address of a local variable or parameter (it dangles after the return)")
@@ -210,6 +216,9 @@ X(E0513, ERROR,   1, "",                   "a forward `SEE YOU AT THE PARTY` can
 X(E0514, ERROR,   1, "",                   "a forward `SEE YOU AT THE PARTY` cannot skip a `REMEMBER WHEN I SAID I'D KILL YOU LAST` of the label's block")
 X(E0515, ERROR,   1, "",                   "`STAY HERE` is only valid inside a function (top-level variables are already static)")
 X(E0516, ERROR,   1, "",                   "the defers of this function expand to too many statements (every exit copies the pending defers)")
+/* M9 (decision (b)): sema flow.c (P1), the E0501 / W0507 analysis. */
+X(E0517, ERROR,   1, "",                   "a `@noreturn` function can reach the end of its body (end every path with a panic, an exit, an endless loop or a call to a `@noreturn` function)")
+X(E0518, ERROR,   1, "",                   "a `@noreturn` function contains a return statement (`I'LL BE BACK`)")
 
 /* ---- 06xx modules, FFI, driver ------------------------------------------- */
 /* M6 (§4.9, §4.10, §4.6, §4.5). 0600-0629: modules and FFI; 0630+: driver.

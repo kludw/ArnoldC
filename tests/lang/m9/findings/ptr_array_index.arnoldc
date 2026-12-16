@@ -1,0 +1,15 @@
+// M9 dogfood finding: the fix the E0302 help suggests. `(OPEN YOUR MIND
+// buf)[n]` indexes the array a `*[N]T` points to; `buf[0][n]` is the same
+// element (the pointer's first array).
+// EXPECT-STDOUT: 65 66
+LISTEN TO ME VERY CAREFULLY g
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE buf: *[24]u8
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n: i32
+GET TO THE CHOPPER (OPEN YOUR MIND buf)[n] HERE IS MY INVITATION 65
+GET TO THE CHOPPER buf[0][n GET UP 1] HERE IS MY INVITATION 66
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE a: [24]u8
+DO IT NOW g(&a, 3)
+TALK TO THE HAND a[3], " ", a[4]
+YOU HAVE BEEN TERMINATED

@@ -1,0 +1,47 @@
+// diag - error messages of bf2c (dogfood/bf2c).
+//
+// Errors in the Brainfuck program (unmatched brackets, loops nested too
+// deeply, a move off the tape at run time) are `FILE:LINE:COL: error: TEXT`
+// on stderr; the generated C prints exactly the same line for its own
+// run-time errors (emit.arnoldc). Other failures (a file that cannot be
+// read, a C compiler that fails) are `bf2c: TEXT`.
+
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+
+LISTEN TO ME VERY CAREFULLY at(file: str, pos: ir.Pos, text: str)
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR b)
+    DO IT NOW str.append(SARAH CONNOR b, file)
+    DO IT NOW str.append_byte(SARAH CONNOR b, ':')
+    DO IT NOW str.append_int(SARAH CONNOR b, pos.line)
+    DO IT NOW str.append_byte(SARAH CONNOR b, ':')
+    DO IT NOW str.append_int(SARAH CONNOR b, pos.col)
+    DO IT NOW str.append(SARAH CONNOR b, ": error: ")
+    DO IT NOW str.append(SARAH CONNOR b, text)
+    DO IT NOW io.ewriteln(str.to_str(SARAH CONNOR b))
+HASTA LA VISTA, BABY
+
+// "tape pointer out of range (cell N, tape is 0..29999)"
+LISTEN TO ME VERY CAREFULLY off_tape(file: str, pos: ir.Pos, cell: i64)
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR b)
+    DO IT NOW str.append(SARAH CONNOR b, "tape pointer out of range (cell ")
+    DO IT NOW str.append_int(SARAH CONNOR b, cell)
+    DO IT NOW str.append(SARAH CONNOR b, ", tape is 0..")
+    DO IT NOW str.append_int(SARAH CONNOR b, ir.TAPE GET DOWN 1)
+    DO IT NOW str.append(SARAH CONNOR b, ")")
+    DO IT NOW at(file, pos, str.to_str(SARAH CONNOR b))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fail(text: str)
+    DO IT NOW io.ewrite("bf2c: ")
+    DO IT NOW io.ewriteln(text)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY fail2(text: str, detail: str)
+    DO IT NOW io.ewrite("bf2c: ")
+    DO IT NOW io.ewrite(text)
+    DO IT NOW io.ewriteln(detail)
+HASTA LA VISTA, BABY

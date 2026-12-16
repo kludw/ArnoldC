@@ -1,0 +1,267 @@
+// bf2c - "HASTA LA VISTA, BABY": a Brainfuck compiler and interpreter
+// written in ArnoldC 2 (the M9 dogfood program of decision (d3); README.md
+// next to this file has the details).
+//
+//   bf2c [-O0|-O1|-O2] [-o OUT.c] FILE.bf   compile FILE.bf to C11 (stdout
+//                                           without -o, or with -o -)
+//   bf2c [-O0|-O1|-O2] --run FILE.bf        compile it to a temporary C file,
+//                                           build that with $CC (default cc)
+//                                           and run it
+//   bf2c [-O0|-O1|-O2] --interp FILE.bf     interpret it (the reference)
+//
+// The program's input is bf2c's stdin in --run and --interp modes. -O0
+// keeps every loop, -O1 and -O2 (the default when compiling) replace the
+// clear, scan and multiply loops (opt.arnoldc); with --run the level is
+// also the C compiler's. --interp runs the unoptimised program unless a
+// level is given. Exit status: the Brainfuck program's (0, or 1 after a
+// run-time error) in --run and --interp modes, 0 after compiling; 1 for an
+// unreadable file or an error in the program (`FILE:LINE:COL: error: ...`
+// on stderr) or a failing C compiler; 2 for a usage error.
+//
+// Modules: ir (the ops), parse, opt, interp, emit, diag (messages).
+
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/errno"
+COME WITH ME IF YOU WANT TO LIVE "std/libc/string"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+COME WITH ME IF YOU WANT TO LIVE "parse"
+COME WITH ME IF YOU WANT TO LIVE "opt"
+COME WITH ME IF YOU WANT TO LIVE "interp"
+COME WITH ME IF YOU WANT TO LIVE "emit"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+CRUSH YOUR ENEMIES Mode
+    COMPILE
+    RUN
+    INTERP
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Options
+    HEY CHRISTMAS TREE mode: Mode
+    HEY CHRISTMAS TREE level: i32
+    HEY CHRISTMAS TREE output: str
+    HEY CHRISTMAS TREE file: str
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+HEY CHRISTMAS TREE USAGE: str YOU SET US UP "usage: bf2c [-O0|-O1|-O2] [-o OUT.c] FILE.bf\n       bf2c [-O0|-O1|-O2] --run FILE.bf\n       bf2c [-O0|-O1|-O2] --interp FILE.bf"
+
+LISTEN TO ME VERY CAREFULLY usage(why: str) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE why.len LET OFF SOME STEAM BENNET 0
+        DO IT NOW diag.fail(why)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW io.ewriteln(USAGE)
+    I'LL BE BACK 2
+HASTA LA VISTA, BABY
+
+// read the command line into o; 0 when it is good, else the exit status
+// (usage errors and --help)
+LISTEN TO ME VERY CAREFULLY options(args: []str, o: *Options) GIVE THESE PEOPLE AIR i32
+    GET TO THE CHOPPER o.level HERE IS MY INVITATION -1
+    HEY CHRISTMAS TREE has_output: bool YOU SET US UP @I LIED
+    HEY CHRISTMAS TREE i: usize YOU SET US UP 1
+    STICK AROUND i YOU HIT LIKE A VEGETARIAN args.len ONE MORE REP IT'S TURBO TIME i
+        HEY CHRISTMAS TREE a: str YOU SET US UP args[i]
+        BECAUSE I'M GOING TO SAY PLEASE str.eq(a, "--help") CONSIDER THAT A DIVORCE str.eq(a, "-h")
+            DO IT NOW io.writeln(USAGE)
+            I'LL BE BACK -1
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.eq(a, "--run")
+            GET TO THE CHOPPER o.mode HERE IS MY INVITATION Mode.RUN
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.eq(a, "--interp")
+            GET TO THE CHOPPER o.mode HERE IS MY INVITATION Mode.INTERP
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE a.len YOU ARE NOT YOU YOU ARE ME 3 KNOCK KNOCK str.starts_with(a, "-O") KNOCK KNOCK a[2] I'M OLD NOT OBSOLETE '0' KNOCK KNOCK a[2] I'M AN OBSOLETE DESIGN '2'
+            GET TO THE CHOPPER o.level HERE IS MY INVITATION a[2] GET DOWN '0'
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.eq(a, "-o")
+            BECAUSE I'M GOING TO SAY PLEASE i GET UP 1 I'M OLD NOT OBSOLETE args.len
+                I'LL BE BACK usage("-o needs a file name")
+            YOU HAVE NO RESPECT FOR LOGIC
+            IT'S TURBO TIME i
+            GET TO THE CHOPPER o.output HERE IS MY INVITATION args[i]
+            GET TO THE CHOPPER has_output HERE IS MY INVITATION @NO PROBLEMO
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE a.len LET OFF SOME STEAM BENNET 1 KNOCK KNOCK a[0] YOU ARE NOT YOU YOU ARE ME '-'
+            HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+            REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR b)
+            DO IT NOW str.append(SARAH CONNOR b, "unknown option ")
+            DO IT NOW str.append(SARAH CONNOR b, a)
+            I'LL BE BACK usage(str.to_str(SARAH CONNOR b))
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE o.file.len LET OFF SOME STEAM BENNET 0
+            I'LL BE BACK usage("more than one FILE.bf")
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE a.len YOU ARE NOT YOU YOU ARE ME 0
+            I'LL BE BACK usage("an empty file name")
+        BULLSHIT
+            GET TO THE CHOPPER o.file HERE IS MY INVITATION a
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE o.file.len YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK usage("no FILE.bf")
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE has_output KNOCK KNOCK o.mode IT'S NOT A TUMOR Mode.COMPILE
+        I'LL BE BACK usage("-o only applies when compiling to C")
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE has_output
+        GET TO THE CHOPPER o.output HERE IS MY INVITATION "-"
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE o.level YOU HIT LIKE A VEGETARIAN 0
+        GET TO THE CHOPPER o.level HERE IS MY INVITATION IF IT BLEEDS o.mode YOU ARE NOT YOU YOU ARE ME Mode.INTERP WE CAN KILL IT 0 BULLSHIT 2
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+// "bf2c: TEXT PATH: <strerror(errno)>"
+LISTEN TO ME VERY CAREFULLY os_error(text: str, path: str)
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR b)
+    DO IT NOW str.append(SARAH CONNOR b, path)
+    DO IT NOW str.append(SARAH CONNOR b, ": ")
+    DO IT NOW str.append(SARAH CONNOR b, str.from_c(string.strerror(errno.get())))
+    DO IT NOW diag.fail2(text, str.to_str(SARAH CONNOR b))
+HASTA LA VISTA, BABY
+
+// the C compiler's command words: $CC split on blanks, or cc
+LISTEN TO ME VERY CAREFULLY cc_words(out: *vec.Vec)
+    HEY CHRISTMAS TREE cc: str YOU SET US UP ""
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE os.env("CC", SARAH CONNOR cc)
+        GET TO THE CHOPPER cc HERE IS MY INVITATION ""
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE parts: []str YOU SET US UP str.split(cc, " ")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED parts
+    TWO WEEKS w IN parts
+        HEY CHRISTMAS TREE word: str YOU SET US UP str.trim(w)
+        BECAUSE I'M GOING TO SAY PLEASE word.len LET OFF SOME STEAM BENNET 0
+            DO IT NOW vec.push(out, SARAH CONNOR word)
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE out.len YOU ARE NOT YOU YOU ARE ME 0
+        HEY CHRISTMAS TREE fallback: str YOU SET US UP "cc"
+        DO IT NOW vec.push(out, SARAH CONNOR fallback)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// mkdtemp(3) (POSIX <stdlib.h>; std/libc does not bind it): replaces the
+// trailing XXXXXX of template and creates that directory, mode 0700; null
+// on failure
+I'M A FRIEND OF SARAH CONNOR mkdtemp(template: *c_char) GIVE THESE PEOPLE AIR *c_char
+
+// --run's private directory: $TMPDIR (default /tmp)/bf2c-XXXXXX, created
+// by mkdtemp (mode 0700, a fresh name), so nobody else can plant or swap
+// the C file or the program inside it; *dir = its path (a heap copy)
+LISTEN TO ME VERY CAREFULLY temp_dir(dir: *str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE base: str YOU SET US UP ""
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE os.env("TMPDIR", SARAH CONNOR base) CONSIDER THAT A DIVORCE base.len YOU ARE NOT YOU YOU ARE ME 0
+        GET TO THE CHOPPER base HERE IS MY INVITATION "/tmp"
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND base.len LET OFF SOME STEAM BENNET 1 KNOCK KNOCK base[base.len GET DOWN 1] YOU ARE NOT YOU YOU ARE ME '/'
+        GET TO THE CHOPPER base HERE IS MY INVITATION base[0:base.len GET DOWN 1]
+    CHILL
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR b)
+    DO IT NOW str.append(SARAH CONNOR b, base)
+    DO IT NOW str.append(SARAH CONNOR b, "/bf2c-XXXXXX")
+    HEY CHRISTMAS TREE template: *c_char YOU SET US UP str.to_c(str.to_str(SARAH CONNOR b))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED template
+    BECAUSE I'M GOING TO SAY PLEASE mkdtemp(template) YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        DO IT NOW os_error("cannot create a temporary directory in ", base)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND dir HERE IS MY INVITATION str.concat(str.from_c(template), "")
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// --run: write the C into a private temporary directory, compile it, run
+// it, remove the directory; the program's exit status
+LISTEN TO ME VERY CAREFULLY compile_and_run(c_text: str, level: i32) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE dir: str
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE temp_dir(SARAH CONNOR dir)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free_str(dir)
+    // runs last: the directory, once the files in it are gone
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.remove(dir)
+    HEY CHRISTMAS TREE exe: str YOU SET US UP str.concat(dir, "/bf2c")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free_str(exe)
+    HEY CHRISTMAS TREE src: str YOU SET US UP str.concat(dir, "/bf2c.c")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free_str(src)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.write_str(src, c_text)
+        DO IT NOW os_error("cannot write ", src)
+        DO IT NOW fs.remove(src)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.remove(src)
+
+    HEY CHRISTMAS TREE argv: vec.Vec YOU SET US UP vec.init(PUMPING IRON(str))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR argv)
+    DO IT NOW cc_words(SARAH CONNOR argv)
+    HEY CHRISTMAS TREE levels: [3]str YOU SET US UP {"-O0", "-O1", "-O2"}
+    HEY CHRISTMAS TREE rest: [5]str YOU SET US UP {"-std=c11", levels[level], "-o", exe, src}
+    TWO WEEKS &w IN rest
+        DO IT NOW vec.push(SARAH CONNOR argv, w)
+    CHILL
+    HEY CHRISTMAS TREE words: []str YOU SET US UP I'M A COP YOU IDIOT(*str, argv.data)[0:argv.len]
+    // the program, if the C compiler got as far as writing it
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.remove(exe)
+    HEY CHRISTMAS TREE status: i32 YOU SET US UP os.run(words)
+    BECAUSE I'M GOING TO SAY PLEASE status IT'S NOT A TUMOR 0
+        DO IT NOW diag.fail2("the C compiler failed: ", words[0])
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+
+    HEY CHRISTMAS TREE prog: [1]str YOU SET US UP {exe}
+    GET TO THE CHOPPER status HERE IS MY INVITATION os.run(prog)
+    BECAUSE I'M GOING TO SAY PLEASE status I'M AN OBSOLETE DESIGN -256
+        // killed by a signal: the shells' 128 + signal
+        I'LL BE BACK 128 GET UP (GET DOWN status GET DOWN 256)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE status YOU HIT LIKE A VEGETARIAN 0
+        DO IT NOW diag.fail2("cannot run ", exe)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK status
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+    GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE o: Options
+    HEY CHRISTMAS TREE bad: i32 YOU SET US UP options(args, SARAH CONNOR o)
+    BECAUSE I'M GOING TO SAY PLEASE bad IT'S NOT A TUMOR 0
+        I'LL BE BACK IF IT BLEEDS bad YOU HIT LIKE A VEGETARIAN 0 WE CAN KILL IT 0 BULLSHIT bad
+    YOU HAVE NO RESPECT FOR LOGIC
+
+    HEY CHRISTMAS TREE data: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.read_all(o.file, SARAH CONNOR data)
+        DO IT NOW os_error("cannot read ", o.file)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED data
+
+    HEY CHRISTMAS TREE plain: ir.Program YOU SET US UP ir.new_program(o.file)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW ir.free_program(SARAH CONNOR plain)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE parse.parse(SARAH CONNOR plain, I'M A COP YOU IDIOT(str, data))
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE fast: ir.Program YOU SET US UP ir.new_program(o.file)
+    BECAUSE I'M GOING TO SAY PLEASE o.level LET OFF SOME STEAM BENNET 0
+        GET TO THE CHOPPER fast HERE IS MY INVITATION opt.optimise(SARAH CONNOR plain)
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW ir.free_program(SARAH CONNOR fast)
+    HEY CHRISTMAS TREE prog: *ir.Program YOU SET US UP IF IT BLEEDS o.level LET OFF SOME STEAM BENNET 0 WE CAN KILL IT SARAH CONNOR fast BULLSHIT SARAH CONNOR plain
+
+    BECAUSE I'M GOING TO SAY PLEASE o.mode YOU ARE NOT YOU YOU ARE ME Mode.INTERP
+        I'LL BE BACK interp.run(prog)
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE c: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(SARAH CONNOR c)
+    DO IT NOW emit.emit(SARAH CONNOR c, prog)
+    BECAUSE I'M GOING TO SAY PLEASE o.mode YOU ARE NOT YOU YOU ARE ME Mode.RUN
+        I'LL BE BACK compile_and_run(str.to_str(SARAH CONNOR c), o.level)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE str.eq(o.output, "-")
+        DO IT NOW io.write(str.to_str(SARAH CONNOR c))
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.write_str(o.output, str.to_str(SARAH CONNOR c))
+        DO IT NOW os_error("cannot write ", o.output)
+        I'LL BE BACK 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK 0
+YOU HAVE BEEN TERMINATED

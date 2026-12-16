@@ -43,6 +43,20 @@
  * solved by worklist propagation (iterative, linear). Without labels it
  * gives exactly the M1 / M3 answers. E0516: sema_defer_copies.
  *
+ * M9 (decision (b), sema.h "M9 FLOW"): @noreturn. A CALL STATEMENT
+ * (`DO IT NOW f(...)`, with or without GET YOUR ASS TO MARS) that calls a
+ * `@noreturn` function or extern DIRECTLY by name (`f`, `q.f`; never
+ * through a fn value, whose type does not say so) is a terminator like
+ * I WON'T BE BACK in every rule above: it never completes (no E0501 after
+ * it), W0507 reports the statement after it, and in legacy mode it ends
+ * the method like I'LL BE BACK (no W0502). A call inside an expression
+ * (`TALK TO THE HAND die()`) changes nothing. The pending defers of the
+ * blocks around such a call do not run (the callee leaves the process, as
+ * I WON'T BE BACK does). The body of a `@noreturn` function: every
+ * I'LL BE BACK in it is E0518 (each one, source order), and E0517 when its
+ * end is reachable by the M7 rules (never the legacy ones, whatever the
+ * header's shape); E0501 and W0502 are not reported for it.
+ *
  * Pass 4 (--std=t1 only), below: the 1.x class-load verdict (W0506).
  */
 #include <stdlib.h>
@@ -50,6 +64,21 @@
 
 #include "sema/sema_internal.h"
 #include "util/vec.h"
+
+/* M9: is `st` a call statement whose callee is, by name, a `@noreturn`
+ * function or extern? (sema.h "M9 FLOW") */
+bool sema_is_noreturn_call(const Stmt *st) {
+    const Expr *call, *callee;
+    const Symbol *sym;
+    if (!st || st->kind != STMT_CALL) return false;
+    call = st->call.call;
+    if (!call || call->kind != EXPR_CALL || call->call.indirect) return false;
+    callee = call->call.callee;
+    if (!callee || callee->kind != EXPR_NAME) return false;
+    sym = callee->sym;
+    return sym && sym->kind == SYM_FUNC && sym->owner && sym->owner->ffi.noreturn &&
+           (sym->owner->kind == DECL_FUNC || sym->owner->kind == DECL_EXTERN_FUNC);
+}
 
 /* The else-if arm that is the whole else block of `st`, or NULL. */
 static const Stmt *else_if_arm(const Stmt *st) {
@@ -65,6 +94,8 @@ static bool stmt_terminates(const Stmt *st) {
     case STMT_EXIT: /* M3 (never in a 1.x program) */
     case STMT_PANIC: /* M7 */
         return true;
+    case STMT_CALL: /* M9 */
+        return sema_is_noreturn_call(st);
     case STMT_IF:
         /* an else-if chain terminates when every arm and the final else do;
          * walked iteratively (the arms nest in the AST, not in the source) */
@@ -97,6 +128,8 @@ typedef struct Flow {
     bool legacy_returns; /* I'LL BE BACK does not trigger W0507 */
     bool want_unreach;   /* W0507 is enabled: collect the pairs */
     Stmt **unreach; /* vec: pairs (terminator, first unreachable statement) */
+    bool noreturn;  /* M9: the function is @noreturn: collect its returns */
+    Stmt **returns; /* vec: the I'LL BE BACK statements (E0518) */
 } Flow;
 
 static bool const_true(const Expr *c) { return c && c->cv.known && c->cv.bits != 0 && type_is_bool(c->type); }
@@ -116,6 +149,8 @@ static bool is_jump_terminator(const Flow *fl, const Stmt *st) {
         return st->goto_.target != NULL;
     case STMT_ASSERT: /* M7: TRUST ME @I LIED always panics */
         return const_false(st->assert_.cond);
+    case STMT_CALL: /* M9: a call statement to a @noreturn function */
+        return sema_is_noreturn_call(st);
     default:
         return false;
     }
@@ -158,6 +193,9 @@ static void flow_scan(Flow *fl, const Block *body) {
                 reported = true;
             }
             switch (st->kind) {
+            case STMT_RETURN: /* M9: E0518 in a @noreturn function */
+                if (fl->noreturn) vec_push(a, fl->returns, st);
+                break;
             case STMT_BREAK:
                 if (st->jump.target) map_put(&fl->broken, st->jump.target, st);
                 break;
@@ -198,8 +236,16 @@ static const char *terminator_phrase(const Stmt *st) {
     case STMT_GOTO: return "SEE YOU AT THE PARTY"; /* M7 */
     case STMT_PANIC: return "WHAT THE FUCK DID I DO WRONG";
     case STMT_ASSERT: return "TRUST ME"; /* a constant-false one */
+    case STMT_CALL: return "DO IT NOW"; /* M9: a call to a @noreturn function */
     default: return "DON'T DISTURB MY FRIEND HE'S DEAD TIRED";
     }
+}
+
+/* M9: `name` / `q.name` of the callee of a @noreturn call statement. */
+static const char *noreturn_callee(Sema *s, const Stmt *st) {
+    const Expr *callee = st->call.call->call.callee;
+    if (callee->qualifier.name) return arena_printf(&s->c->arena, "%s.%s", callee->qualifier.name, callee->sym->name);
+    return callee->sym->name;
 }
 
 /* qsort order of (terminator, unreachable statement) pairs: the source
@@ -207,6 +253,13 @@ static const char *terminator_phrase(const Stmt *st) {
 static int cmp_unreach_pair(const void *x, const void *y) {
     const Stmt *const *a = x, *const *b = y;
     uint32_t la = a[1]->span.lo, lb = b[1]->span.lo;
+    return la < lb ? -1 : la > lb;
+}
+
+/* M9: qsort order of statements by source position. */
+static int cmp_stmt_pos(const void *x, const void *y) {
+    const Stmt *const *a = x, *const *b = y;
+    uint32_t la = (*a)->span.lo, lb = (*b)->span.lo;
     return la < lb ? -1 : la > lb;
 }
 
@@ -218,9 +271,18 @@ static void report_unreachable(Flow *fl) {
     if (n > 1) qsort(fl->unreach, n, 2 * sizeof fl->unreach[0], cmp_unreach_pair);
     for (i = 0; i < n; i++) {
         const Stmt *term = fl->unreach[2 * i], *st = fl->unreach[2 * i + 1];
-        Diagnostic *dg = diag_report(de, DIAG_W0507, st->span, "unreachable code after `%s`", terminator_phrase(term));
-        diag_primary_label(de, dg, "unreachable");
-        diag_note(de, dg, term->span, "control never gets past this `%s`", terminator_phrase(term));
+        Diagnostic *dg;
+        if (term->kind == STMT_CALL) { /* M9 */
+            const char *name = noreturn_callee(fl->s, term);
+            dg = diag_report(de, DIAG_W0507, st->span, "unreachable code after the call to `%s`, a `@noreturn` function",
+                             name);
+            diag_primary_label(de, dg, "unreachable");
+            diag_note(de, dg, term->span, "control never gets past this call: `%s` never returns", name);
+        } else {
+            dg = diag_report(de, DIAG_W0507, st->span, "unreachable code after `%s`", terminator_phrase(term));
+            diag_primary_label(de, dg, "unreachable");
+            diag_note(de, dg, term->span, "control never gets past this `%s`", terminator_phrase(term));
+        }
         diag_help(de, dg, "remove the dead statements; -Wno-unreachable silences this");
     }
 }
@@ -328,6 +390,8 @@ static uint32_t r_stmt(Reach *r, const Stmt *st, uint32_t R, RItem **stack) {
     case STMT_EXIT:
     case STMT_PANIC:
         return N_FALSE;
+    case STMT_CALL: /* M9: a call statement to a @noreturn function (both modes) */
+        return sema_is_noreturn_call(st) ? N_FALSE : N_TRUE;
     case STMT_GOTO:
         if (st->goto_.target_info) {
             vec_push(r->a, r->gotos, R);
@@ -620,8 +684,29 @@ void sema_flow_func(Sema *s, Decl *d) {
     map_init(&fl.continued, &s->c->arena);
     fl.legacy_returns = !sig || sig->legacy;
     fl.want_unreach = diag_is_enabled(&s->c->diag, DIAG_W0507);
+    fl.noreturn = d->kind == DECL_FUNC && d->ffi.noreturn; /* M9 (the parser keeps it off main) */
     flow_scan(&fl, &f->body);
-    if (d->kind == DECL_FUNC && sig && !sig->legacy && !type_is_void(sig->ret) && !type_is_poison(sig->ret) &&
+    if (fl.noreturn) { /* M9: E0518 for every return, E0517 for a reachable end */
+        size_t i, n = vec_len(fl.returns);
+        if (n > 1) qsort(fl.returns, n, sizeof fl.returns[0], cmp_stmt_pos);
+        for (i = 0; i < n; i++) {
+            dg = diag_report(&s->c->diag, DIAG_E0518, fl.returns[i]->span,
+                             "`%s` is `@noreturn`, but this `I'LL BE BACK` returns to its caller", sema_func_name(d));
+            diag_primary_label(&s->c->diag, dg, "a return statement in a `@noreturn` function");
+            diag_note(&s->c->diag, dg, d->ffi.noreturn_span, "`%s` is declared `@noreturn` here", sema_func_name(d));
+            diag_help(&s->c->diag, dg, "end the program here instead (`I WON'T BE BACK code`, a panic, or a call to "
+                                       "another `@noreturn` function), or remove `@noreturn`");
+        }
+        if (body_end_reachable(s, &fl, &f->body, false)) {
+            at = span_is_none(f->close_span) ? f->open_span : f->close_span;
+            dg = diag_report(&s->c->diag, DIAG_E0517, at, "the `@noreturn` function `%s` can reach `HASTA LA VISTA, BABY`",
+                             sema_func_name(d));
+            diag_primary_label(&s->c->diag, dg, "the end of `%s` is reachable", sema_func_name(d));
+            diag_note(&s->c->diag, dg, d->ffi.noreturn_span, "`%s` is declared `@noreturn` here", sema_func_name(d));
+            diag_help(&s->c->diag, dg, "end every path with `I WON'T BE BACK code`, a panic (`WHAT THE FUCK DID I DO "
+                                       "WRONG`), an endless loop or a call to another `@noreturn` function");
+        }
+    } else if (d->kind == DECL_FUNC && sig && !sig->legacy && !type_is_void(sig->ret) && !type_is_poison(sig->ret) &&
         body_end_reachable(s, &fl, &f->body, false)) { /* M7: over the goto graph */
         at = span_is_none(f->close_span) ? f->open_span : f->close_span;
         dg = diag_report(&s->c->diag, DIAG_E0501, at,
@@ -656,7 +741,7 @@ void sema_flow_func(Sema *s, Decl *d) {
             diag_help(&s->c->diag, dg, "move the cleanup into a function and defer one call, or merge exits");
         }
     }
-    if (d->kind != DECL_FUNC || !sig || !sig->legacy || type_is_void(sig->ret)) return;
+    if (d->kind != DECL_FUNC || !sig || !sig->legacy || type_is_void(sig->ret) || fl.noreturn) return;
     if (!body_end_reachable(s, &fl, &f->body, true)) return; /* M1: sema_block_terminates (M7: + gotos) */
     f->implicit_return = true;
     at = span_is_none(f->close_span) ? f->open_span : f->close_span;

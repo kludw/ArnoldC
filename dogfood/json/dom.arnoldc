@@ -1,0 +1,87 @@
+// dom - the JSON document model of dogfood/json ("TRUE LIES").
+//
+// A JSON value is a Node: an enum tag (Kind) plus an anonymous union of
+// payloads, the M9 "tagged union via enum + union + record". Every Node, every
+// array and member slice and every unescaped string lives in one std/arena
+// that the caller owns and frees at once; strings without escapes and all
+// number texts are views of the input buffer, which must outlive the DOM.
+//
+//   NULL          no payload
+//   BOOL          flag
+//   NUMBER        text: the number exactly as written (validated RFC 8259
+//                 grammar), so printing it again round-trips byte for byte
+//   STRING        text: the decoded UTF-8 bytes (escapes resolved; may hold
+//                 NUL bytes)
+//   ARRAY         items: the elements in order
+//   OBJECT        members: the key / value pairs in input order, duplicate
+//                 keys kept (RFC 8259 leaves their meaning open; we preserve)
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+
+CRUSH YOUR ENEMIES Kind: u8
+    NULL
+    BOOL
+    NUMBER
+    STRING
+    ARRAY
+    OBJECT
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE kind: Kind
+    WE'RE TWINS
+        HEY CHRISTMAS TREE flag: bool
+        HEY CHRISTMAS TREE text: str
+        HEY CHRISTMAS TREE items: []*Node
+        HEY CHRISTMAS TREE members: []Member
+    WE'RE BASICALLY THE SAME
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Member
+    HEY CHRISTMAS TREE key: str
+    HEY CHRISTMAS TREE value: *Node
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// a fresh node of the given kind (payload zeroed) in the arena
+LISTEN TO ME VERY CAREFULLY new_node(a: *arena.Arena, kind: Kind) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP arena.alloc(a, PUMPING IRON(Node), @align_of(Node))
+    GET TO THE CHOPPER n.kind HERE IS MY INVITATION kind
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY new_bool(a: *arena.Arena, flag: bool) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP new_node(a, Kind.BOOL)
+    GET TO THE CHOPPER n.flag HERE IS MY INVITATION flag
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// a NUMBER or STRING node whose text is t (not copied)
+LISTEN TO ME VERY CAREFULLY new_text(a: *arena.Arena, kind: Kind, t: str) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP new_node(a, kind)
+    GET TO THE CHOPPER n.text HERE IS MY INVITATION t
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// an ARRAY node owning an arena copy of the count element pointers at src
+LISTEN TO ME VERY CAREFULLY new_array(a: *arena.Arena, src: *const *Node, count: usize) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP new_node(a, Kind.ARRAY)
+    BECAUSE I'M GOING TO SAY PLEASE count LET OFF SOME STEAM BENNET 0
+        HEY CHRISTMAS TREE size: usize YOU SET US UP count YOU'RE FIRED PUMPING IRON(*Node)
+        HEY CHRISTMAS TREE p: **Node YOU SET US UP arena.alloc(a, size, @align_of(*Node))
+        DO IT NOW mem.copy(p, src, size)
+        GET TO THE CHOPPER n.items HERE IS MY INVITATION p[0:count]
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// an OBJECT node owning an arena copy of the count members at src
+LISTEN TO ME VERY CAREFULLY new_object(a: *arena.Arena, src: *const Member, count: usize) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE n: *Node YOU SET US UP new_node(a, Kind.OBJECT)
+    BECAUSE I'M GOING TO SAY PLEASE count LET OFF SOME STEAM BENNET 0
+        HEY CHRISTMAS TREE size: usize YOU SET US UP count YOU'RE FIRED PUMPING IRON(Member)
+        HEY CHRISTMAS TREE p: *Member YOU SET US UP arena.alloc(a, size, @align_of(Member))
+        DO IT NOW mem.copy(p, src, size)
+        GET TO THE CHOPPER n.members HERE IS MY INVITATION p[0:count]
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK n
+HASTA LA VISTA, BABY

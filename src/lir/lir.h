@@ -227,7 +227,7 @@
  *   switch     the value is lowered once into a temp (or constant), then
  *              LS_SWITCH value {case bits -> Lcase_i ...} default -> Ldef
  *              (or Lend without YOU LACK DISCIPLINE); each arm: Lcase_i:
- *              body ; jump Lend. A case with several values (MY DADDY IS
+ *              body ; jump Lend. A case with several values (MY DAD IS
  *              1, 2) has one label and several LCase entries. Break /
  *              continue inside an arm are jumps to the enclosing LOOP's
  *              labels (S15), never to Lend.
@@ -1178,7 +1178,7 @@ typedef struct LGlobal {
                          (M4: a constant tree, see "globals" in the M4
                          contract) */
     Span span;        /* the declaration */
-    bool is_const;    /* ICE TO SEE YOU: never referenced by LIR (folded) */
+    bool is_const;    /* IT CAN'T BE BARGAINED WITH: never referenced by LIR (folded) */
     uint32_t align;   /* M5: @align(n) (_Alignas(n)); 0: natural */
     /* M6 */
     const char *module_path; /* mangling path of the declaring module ("") */
@@ -1240,6 +1240,12 @@ struct LFunc {
                          LS_VA_START / LS_VA_END */
     uint32_t nva_copies; /* va_list copy slots a_va0 .. a_va<n-1> */
     StrId *links;     /* LLINK_EXTERN: @link libraries of its declarations */
+    /* M9 (decision (b); lir.h "M9") */
+    bool inline_;     /* @inline: C `inline` (static inline, or an export's
+                         inline external definition) */
+    bool noreturn;    /* @noreturn: C `_Noreturn`; LLINK_EXTERN: some
+                         declaration of the C symbol says so. A body ends in
+                         an LS_PANIC instead of the fall-off LS_RETURN */
 };
 
 typedef struct LProgram {

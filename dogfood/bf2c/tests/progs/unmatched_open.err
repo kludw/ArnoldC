@@ -1,0 +1,3 @@
+dogfood/bf2c/tests/progs/unmatched_open.bf:2:1: error: unmatched ']'
+dogfood/bf2c/tests/progs/unmatched_open.bf:2:4: error: unmatched '['
+dogfood/bf2c/tests/progs/unmatched_open.bf:2:13: error: unmatched '['

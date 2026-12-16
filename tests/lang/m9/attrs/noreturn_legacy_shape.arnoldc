@@ -1,0 +1,51 @@
+// A @noreturn method with a 1.x-shaped header (untyped, GIVE THESE PEOPLE
+// AIR on its own line): its body follows the M7 flow rules (E0517 is not
+// relaxed by the legacy shape) and the 1.x "returns 1 at the end" rule
+// (W0502) does not apply; a 1.x-shaped method that ends in a call to it
+// gets no W0502 either. The attributes also work inside a compile-time if
+// arm.
+@noreturn
+LISTEN TO ME VERY CAREFULLY halt
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE code
+GIVE THESE PEOPLE AIR
+TALK TO THE HAND "halting"
+I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY value
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n
+GIVE THESE PEOPLE AIR
+BECAUSE I'M GOING TO SAY PLEASE n
+I'LL BE BACK n
+YOU HAVE NO RESPECT FOR LOGIC
+DO IT NOW halt 2
+HASTA LA VISTA, BABY
+
+BECAUSE I'M GOING TO SAY PLEASE @debug
+    @inline
+    @noreturn
+    LISTEN TO ME VERY CAREFULLY finish(code: i32)
+        I WON'T BE BACK code
+    HASTA LA VISTA, BABY
+BULLSHIT
+    @noreturn
+    @inline
+    LISTEN TO ME VERY CAREFULLY finish(code: i32)
+        I WON'T BE BACK code
+    HASTA LA VISTA, BABY
+YOU HAVE NO RESPECT FOR LOGIC
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE r
+YOU SET US UP 0
+GET YOUR ASS TO MARS r
+DO IT NOW value 5
+TALK TO THE HAND r
+GET YOUR ASS TO MARS r
+DO IT NOW value 0
+DO IT NOW finish(9)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 5
+// EXPECT-STDOUT: halting
+// EXPECT-EXIT 2
+// EXPECT-NO-OTHER-WARNINGS

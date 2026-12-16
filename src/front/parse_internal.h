@@ -267,8 +267,8 @@ bool p_member_word(Parser *p, Ident *out);
  * budget. Never NULL (EXPR_ERROR after reporting). parse_expr.c. */
 Expr *p_postfix_stmt(Parser *p, Expr *e);
 /* M5: is `t` an attribute intrinsic (TK_INTRINSIC named packed or align;
- * M6: also export, link, and the later inline / noreturn, which an
- * attribute line reports as E0199)? parse.c. */
+ * M6: also export, link; M9: inline, noreturn, the function attributes)?
+ * parse.c. */
 bool p_is_attr_token(const Token *t);
 /* M3: is `t` the IDENT `word` (exact spelling; the contextual words FROM,
  * UNTIL, BY, IN of the TWO WEEKS header)? parse_expr.c. */

@@ -1,0 +1,353 @@
+// eval - the tree-walking evaluator of legacy_interp.
+//
+// 1.x semantics, as the JVM ran them and `arnoldc --std=t1` reproduces:
+//   - every value is a 32-bit int; GET UP / GET DOWN / YOU'RE FIRED wrap
+//     (two's complement), HE HAD TO SPLIT and I LET HIM GO truncate toward
+//     zero with the sign of the dividend, INT_MIN / -1 is INT_MIN and
+//     INT_MIN % -1 is 0, and a zero divisor stops the program (the JVM's
+//     ArithmeticException: exit status 1);
+//   - a chain folds strictly top to bottom; YOU ARE NOT YOU YOU ARE ME,
+//     LET OFF SOME STEAM BENNET, KNOCK KNOCK and CONSIDER THAT A DIVORCE
+//     give 0 or 1; conditions are true when non-zero;
+//   - a method's locals are one frame of slots (parameters first), all 0 at
+//     entry; a method with GIVE THESE PEOPLE AIR that reaches HASTA LA
+//     VISTA, BABY returns 1 (ICONST_1 / IRETURN);
+//   - TALK TO THE HAND prints an int or a string's bytes and a newline;
+//   - the read-int skips ASCII whitespace, then takes an optional sign and
+//     digits up to whitespace or the end of the input; anything else stops
+//     the program with "bad numeric input" (exit status 1);
+//   - unbounded recursion stops with "stack overflow" (the JVM's
+//     StackOverflowError, exit status 1).
+// Run-time failures print the compiled program's panic line on stderr.
+//
+// The evaluator never recurses natively: a call pushes a Frame, a block
+// (a method body, a branch, a loop body) pushes a Cont, and one loop in
+// run() steps the innermost Cont. So the nesting of blocks costs no native
+// stack at any call depth, and the depth limit is MAX_CALL_DEPTH calls
+// whatever the program looks like (sanitizer builds included).
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+
+// Method calls nested deeper than this are a stack overflow. The compiled
+// program stops where its native stack ends: with the default 8 MiB stack
+// that is about 170,000 calls of a small 1.x method at -O0 (fewer for
+// methods with many variables), so this limit lets every program run that
+// the compiled program runs in practice (README.md, "Known differences").
+IT CAN'T BE BARGAINED WITH MAX_CALL_DEPTH: usize YOU SET US UP 100000
+
+CRUSH YOUR ENEMIES Flow: u8
+    // go on with the next statement
+    NEXT
+    // the program failed (reported): stop
+    PANIC
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// A method being run: its slots start at base in Machine.stack; call is
+// the statement that called it (null for the entry point), whose target
+// lives in the frame at caller_base; its blocks are Machine.conts[conts:].
+I'M A CYBERNETIC ORGANISM Frame
+    HEY CHRISTMAS TREE method: *const ast.Method
+    HEY CHRISTMAS TREE base: usize
+    HEY CHRISTMAS TREE call: *const ast.CallStmt
+    HEY CHRISTMAS TREE caller_base: usize
+    HEY CHRISTMAS TREE conts: usize
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// A block being run: the statement to run next (null: the block is done)
+// and, for the body of a while loop, the loop to test again after it.
+I'M A CYBERNETIC ORGANISM Cont
+    HEY CHRISTMAS TREE next: *ast.Stmt
+    HEY CHRISTMAS TREE loop: *ast.Stmt
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Machine
+    HEY CHRISTMAS TREE d: *diag.Diag
+    // every frame's slots, the innermost last
+    HEY CHRISTMAS TREE stack: []i32
+    HEY CHRISTMAS TREE sp: usize
+    // the methods being run (Frame), the innermost last
+    HEY CHRISTMAS TREE frames: vec.Vec
+    // the blocks being run (Cont), the innermost last
+    HEY CHRISTMAS TREE conts: vec.Vec
+    // a byte of stdin read ahead by the read-int (-2: none)
+    HEY CHRISTMAS TREE ahead: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY _value(m: *Machine, a: *const ast.Atom, base: usize) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE a.kind YOU ARE NOT YOU YOU ARE ME ast.AtomKind.NUM
+        I'LL BE BACK a.value
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK m.stack[base GET UP I'M A COP YOU IDIOT(usize, a.var.slot)]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _store(m: *Machine, name: *const ast.Name, base: usize, value: i32)
+    GET TO THE CHOPPER m.stack[base GET UP I'M A COP YOU IDIOT(usize, name.slot)] HERE IS MY INVITATION value
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _bool(b: bool) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK IF IT BLEEDS b WE CAN KILL IT 1 BULLSHIT 0
+HASTA LA VISTA, BABY
+
+// acc <op> v; false (reported) on a zero divisor.
+LISTEN TO ME VERY CAREFULLY _apply(m: *Machine, st: *const ast.Step, acc: *i32, v: i32) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE a: i32 YOU SET US UP OPEN YOUR MIND acc
+    WHO IS YOUR DADDY AND WHAT DOES HE DO st.op
+        MY DAD IS ast.Op.ADD
+            GET TO THE CHOPPER a GET UP v
+        MY DAD IS ast.Op.SUB
+            GET TO THE CHOPPER a GET DOWN v
+        MY DAD IS ast.Op.MUL
+            GET TO THE CHOPPER a YOU'RE FIRED v
+        MY DAD IS ast.Op.DIV, ast.Op.MOD
+            BECAUSE I'M GOING TO SAY PLEASE v YOU ARE NOT YOU YOU ARE ME 0
+                DO IT NOW diag.panic(m.d, st.at, IF IT BLEEDS st.op YOU ARE NOT YOU YOU ARE ME ast.Op.DIV WE CAN KILL IT "HE HAD TO SPLIT BY ZERO" BULLSHIT "I LET HIM GO BY ZERO")
+                I'LL BE BACK @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            // ArnoldC 2 integers behave like the JVM's: INT_MIN / -1 is
+            // INT_MIN, INT_MIN % -1 is 0
+            BECAUSE I'M GOING TO SAY PLEASE st.op YOU ARE NOT YOU YOU ARE ME ast.Op.DIV
+                GET TO THE CHOPPER a HE HAD TO SPLIT v
+            BULLSHIT
+                GET TO THE CHOPPER a I LET HIM GO v
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Op.EQ
+            GET TO THE CHOPPER a HERE IS MY INVITATION _bool(a YOU ARE NOT YOU YOU ARE ME v)
+        MY DAD IS ast.Op.GT
+            GET TO THE CHOPPER a HERE IS MY INVITATION _bool(a LET OFF SOME STEAM BENNET v)
+        MY DAD IS ast.Op.OR
+            GET TO THE CHOPPER a HERE IS MY INVITATION _bool(a IT'S NOT A TUMOR 0 CONSIDER THAT A DIVORCE v IT'S NOT A TUMOR 0)
+        MY DAD IS ast.Op.AND
+            GET TO THE CHOPPER a HERE IS MY INVITATION _bool(a IT'S NOT A TUMOR 0 KNOCK KNOCK v IT'S NOT A TUMOR 0)
+    STOP WHINING
+    GET TO THE CHOPPER OPEN YOUR MIND acc HERE IS MY INVITATION a
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// ---- the read-int ------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY _peek(m: *Machine) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE m.ahead YOU ARE NOT YOU YOU ARE ME -2
+        GET TO THE CHOPPER m.ahead HERE IS MY INVITATION io.read_byte()
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK m.ahead
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _take(m: *Machine)
+    GET TO THE CHOPPER m.ahead HERE IS MY INVITATION -2
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _is_space(c: i32) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK c YOU ARE NOT YOU YOU ARE ME ' ' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\t' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\n' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\v' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\f' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\r'
+HASTA LA VISTA, BABY
+
+// The read-int failed: "bad numeric input[: detail]".
+LISTEN TO ME VERY CAREFULLY _bad_input(m: *Machine, at: diag.Pos, detail: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE detail.len YOU ARE NOT YOU YOU ARE ME 0
+        DO IT NOW diag.panic(m.d, at, "bad numeric input")
+    BULLSHIT
+        HEY CHRISTMAS TREE what: str YOU SET US UP str.concat("bad numeric input: ", detail)
+        DO IT NOW diag.panic(m.d, at, what)
+        DO IT NOW str.free_str(what)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// One int from stdin into *out; false (reported) on bad input. The checks
+// come in the order of the runtime's ar_read_int, so the detail matches.
+LISTEN TO ME VERY CAREFULLY _read_int(m: *Machine, at: diag.Pos, out: *i32) GIVE THESE PEOPLE AIR bool
+    // a prompt printed without a newline shows before we wait for input
+    DO IT NOW io.flush()
+    STICK AROUND _is_space(_peek(m))
+        DO IT NOW _take(m)
+    CHILL
+    HEY CHRISTMAS TREE negative: bool YOU SET US UP @I LIED
+    BECAUSE I'M GOING TO SAY PLEASE _peek(m) YOU ARE NOT YOU YOU ARE ME '+' CONSIDER THAT A DIVORCE _peek(m) YOU ARE NOT YOU YOU ARE ME '-'
+        GET TO THE CHOPPER negative HERE IS MY INVITATION _peek(m) YOU ARE NOT YOU YOU ARE ME '-'
+        DO IT NOW _take(m)
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE v: i64 YOU SET US UP 0
+    HEY CHRISTMAS TREE digits: i32 YOU SET US UP 0
+    STICK AROUND _peek(m) I'M OLD NOT OBSOLETE '0' KNOCK KNOCK _peek(m) I'M AN OBSOLETE DESIGN '9'
+        GET TO THE CHOPPER v HERE IS MY INVITATION v YOU'RE FIRED 10 GET UP I'M A COP YOU IDIOT(i64, _peek(m) GET DOWN '0')
+        BECAUSE I'M GOING TO SAY PLEASE v LET OFF SOME STEAM BENNET 2147483648
+            I'LL BE BACK _bad_input(m, at, "value out of range")
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME digits
+        DO IT NOW _take(m)
+    CHILL
+    HEY CHRISTMAS TREE end: i32 YOU SET US UP _peek(m)
+    BECAUSE I'M GOING TO SAY PLEASE digits YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK _bad_input(m, at, IF IT BLEEDS end YOU ARE NOT YOU YOU ARE ME -1 WE CAN KILL IT "end of input" BULLSHIT "")
+    YOU HAVE NO RESPECT FOR LOGIC
+    // the delimiter is not consumed
+    BECAUSE I'M GOING TO SAY PLEASE end IT'S NOT A TUMOR -1 KNOCK KNOCK NOT TO BE _is_space(end)
+        I'LL BE BACK _bad_input(m, at, "")
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE negative KNOCK KNOCK v LET OFF SOME STEAM BENNET 2147483647
+        I'LL BE BACK _bad_input(m, at, "value out of range")
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, IF IT BLEEDS negative WE CAN KILL IT GET DOWN v BULLSHIT v)
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// ---- statements --------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY _assign(m: *Machine, s: *const ast.AssignStmt, base: usize) GIVE THESE PEOPLE AIR Flow
+    HEY CHRISTMAS TREE acc: i32 YOU SET US UP _value(m, SARAH CONNOR s.first, base)
+    HEY CHRISTMAS TREE st: *ast.Step YOU SET US UP s.steps
+    STICK AROUND st IT'S NOT A TUMOR @PLAIN ZERO
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _apply(m, st, SARAH CONNOR acc, _value(m, SARAH CONNOR st.operand, base))
+            I'LL BE BACK Flow.PANIC
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER st HERE IS MY INVITATION st.next
+    CHILL
+    DO IT NOW _store(m, SARAH CONNOR s.target, base, acc)
+    I'LL BE BACK Flow.NEXT
+HASTA LA VISTA, BABY
+
+// Room for n more slots above m.sp, zeroed.
+LISTEN TO ME VERY CAREFULLY _reserve(m: *Machine, n: usize)
+    HEY CHRISTMAS TREE need: usize YOU SET US UP m.sp GET UP n
+    BECAUSE I'M GOING TO SAY PLEASE need LET OFF SOME STEAM BENNET m.stack.len
+        HEY CHRISTMAS TREE cap: usize YOU SET US UP IF IT BLEEDS m.stack.len YOU ARE NOT YOU YOU ARE ME 0 WE CAN KILL IT 256 BULLSHIT m.stack.len YOU'RE FIRED 2
+        STICK AROUND cap YOU HIT LIKE A VEGETARIAN need
+            GET TO THE CHOPPER cap YOU'RE FIRED 2
+        CHILL
+        HEY CHRISTMAS TREE p: *i32 YOU SET US UP mem.resize(m.stack.ptr, m.stack.len YOU'RE FIRED PUMPING IRON(i32), cap YOU'RE FIRED PUMPING IRON(i32))
+        GET TO THE CHOPPER m.stack HERE IS MY INVITATION p[0:cap]
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS k FROM m.sp UNTIL need
+        GET TO THE CHOPPER m.stack[k] HERE IS MY INVITATION 0
+    CHILL
+HASTA LA VISTA, BABY
+
+// Starts running method in a new frame at base (the caller stored the
+// arguments in its first slots and reserved the rest). false after a
+// stack overflow (reported).
+LISTEN TO ME VERY CAREFULLY _enter(m: *Machine, method: *const ast.Method, base: usize, call: *const ast.CallStmt, caller_base: usize) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE m.frames.len I'M OLD NOT OBSOLETE MAX_CALL_DEPTH
+        DO IT NOW diag.panic_bare("stack overflow")
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER m.sp HERE IS MY INVITATION base GET UP I'M A COP YOU IDIOT(usize, method.nslots)
+    HEY CHRISTMAS TREE f: Frame YOU SET US UP Frame{method, base, call, caller_base, m.conts.len}
+    DO IT NOW vec.push(SARAH CONNOR m.frames, SARAH CONNOR f)
+    HEY CHRISTMAS TREE c: Cont YOU SET US UP Cont{method.body, @PLAIN ZERO}
+    DO IT NOW vec.push(SARAH CONNOR m.conts, SARAH CONNOR c)
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// The innermost method returns value: its frame and blocks go away, and
+// the caller's target (if the call has one) gets the value.
+LISTEN TO ME VERY CAREFULLY _leave(m: *Machine, value: i32)
+    HEY CHRISTMAS TREE f: Frame
+    DO IT NOW vec.pop(SARAH CONNOR m.frames, SARAH CONNOR f)
+    STICK AROUND m.conts.len LET OFF SOME STEAM BENNET f.conts
+        DO IT NOW vec.pop(SARAH CONNOR m.conts, @PLAIN ZERO)
+    CHILL
+    GET TO THE CHOPPER m.sp HERE IS MY INVITATION f.base
+    BECAUSE I'M GOING TO SAY PLEASE f.call IT'S NOT A TUMOR @PLAIN ZERO KNOCK KNOCK f.call.has_target
+        DO IT NOW _store(m, SARAH CONNOR f.call.target, f.caller_base, value)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// A call statement in the frame at base: the callee's frame goes on top.
+LISTEN TO ME VERY CAREFULLY _call(m: *Machine, c: *const ast.CallStmt, base: usize) GIVE THESE PEOPLE AIR Flow
+    HEY CHRISTMAS TREE callee: *ast.Method YOU SET US UP c.method
+    HEY CHRISTMAS TREE frame: usize YOU SET US UP m.sp
+    DO IT NOW _reserve(m, I'M A COP YOU IDIOT(usize, callee.nslots))
+    // the arguments are atoms of the caller's frame, which stays below
+    HEY CHRISTMAS TREE arg: *ast.Atom YOU SET US UP c.args
+    HEY CHRISTMAS TREE k: usize YOU SET US UP frame
+    STICK AROUND arg IT'S NOT A TUMOR @PLAIN ZERO
+        GET TO THE CHOPPER m.stack[k] HERE IS MY INVITATION _value(m, arg, base)
+        IT'S TURBO TIME k
+        GET TO THE CHOPPER arg HERE IS MY INVITATION arg.next
+    CHILL
+    I'LL BE BACK IF IT BLEEDS _enter(m, callee, frame, c, base) WE CAN KILL IT Flow.NEXT BULLSHIT Flow.PANIC
+HASTA LA VISTA, BABY
+
+// Runs statement s of the frame at base (the enclosing block has already
+// moved on to s.next): a branch or a loop body becomes a new Cont, a call
+// a new Frame, I'LL BE BACK leaves the frame.
+LISTEN TO ME VERY CAREFULLY _step(m: *Machine, s: *ast.Stmt, base: usize) GIVE THESE PEOPLE AIR Flow
+    WHO IS YOUR DADDY AND WHAT DOES HE DO s.kind
+        MY DAD IS ast.Kind.DECL
+            DO IT NOW _store(m, SARAH CONNOR s.decl.var, base, _value(m, SARAH CONNOR s.decl.init, base))
+        MY DAD IS ast.Kind.PRINT
+            BECAUSE I'M GOING TO SAY PLEASE s.print.is_text
+                TALK TO THE HAND s.print.text
+            BULLSHIT
+                TALK TO THE HAND _value(m, SARAH CONNOR s.print.value, base)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.ASSIGN
+            I'LL BE BACK _assign(m, SARAH CONNOR s.assign, base)
+        MY DAD IS ast.Kind.IF
+            HEY CHRISTMAS TREE body: *ast.Stmt YOU SET US UP IF IT BLEEDS _value(m, SARAH CONNOR s.branch.cond, base) IT'S NOT A TUMOR 0 WE CAN KILL IT s.branch.then_body BULLSHIT s.branch.else_body
+            BECAUSE I'M GOING TO SAY PLEASE body IT'S NOT A TUMOR @PLAIN ZERO
+                HEY CHRISTMAS TREE c: Cont YOU SET US UP Cont{body, @PLAIN ZERO}
+                DO IT NOW vec.push(SARAH CONNOR m.conts, SARAH CONNOR c)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.WHILE
+            BECAUSE I'M GOING TO SAY PLEASE _value(m, SARAH CONNOR s.loop.cond, base) IT'S NOT A TUMOR 0
+                HEY CHRISTMAS TREE c: Cont YOU SET US UP Cont{s.loop.body, s}
+                DO IT NOW vec.push(SARAH CONNOR m.conts, SARAH CONNOR c)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.CALL
+            I'LL BE BACK _call(m, SARAH CONNOR s.call, base)
+        MY DAD IS ast.Kind.READ
+            HEY CHRISTMAS TREE v: i32
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _read_int(m, s.read.read_at, SARAH CONNOR v)
+                I'LL BE BACK Flow.PANIC
+            YOU HAVE NO RESPECT FOR LOGIC
+            BECAUSE I'M GOING TO SAY PLEASE s.read.has_target
+                DO IT NOW _store(m, SARAH CONNOR s.read.target, base, v)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.RETURN
+            DO IT NOW _leave(m, IF IT BLEEDS s.ret.has_value WE CAN KILL IT _value(m, SARAH CONNOR s.ret.value, base) BULLSHIT 0)
+    STOP WHINING
+    I'LL BE BACK Flow.NEXT
+HASTA LA VISTA, BABY
+
+// Runs the program from its entry point: the exit status (0, or 1 after a
+// run-time failure).
+LISTEN TO ME VERY CAREFULLY run(entry: *const ast.Method, d: *diag.Diag) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE m: Machine YOU SET US UP Machine{d: d, frames: vec.init(PUMPING IRON(Frame)), conts: vec.init(PUMPING IRON(Cont)), ahead: -2}
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR m.frames)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR m.conts)
+    HEY CHRISTMAS TREE status: i32 YOU SET US UP 0
+    DO IT NOW _reserve(SARAH CONNOR m, I'M A COP YOU IDIOT(usize, entry.nslots))
+    DO IT NOW _enter(SARAH CONNOR m, entry, 0, @PLAIN ZERO, 0)
+    STICK AROUND m.frames.len LET OFF SOME STEAM BENNET 0
+        HEY CHRISTMAS TREE f: *Frame YOU SET US UP vec.get(SARAH CONNOR m.frames, m.frames.len GET DOWN 1)
+        HEY CHRISTMAS TREE base: usize YOU SET US UP f.base
+        HEY CHRISTMAS TREE c: *Cont YOU SET US UP vec.get(SARAH CONNOR m.conts, m.conts.len GET DOWN 1)
+        HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP c.next
+        BECAUSE I'M GOING TO SAY PLEASE s YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+            // the block is done: a loop body tests its loop again, a
+            // method body falls off its end (a method with GIVE THESE
+            // PEOPLE AIR returns 1 there, as 1.x did)
+            BECAUSE I'M GOING TO SAY PLEASE c.loop IT'S NOT A TUMOR @PLAIN ZERO KNOCK KNOCK _value(SARAH CONNOR m, SARAH CONNOR c.loop.loop.cond, base) IT'S NOT A TUMOR 0
+                GET TO THE CHOPPER c.next HERE IS MY INVITATION c.loop.loop.body
+            BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m.conts.len GET DOWN 1 YOU ARE NOT YOU YOU ARE ME f.conts
+                DO IT NOW _leave(SARAH CONNOR m, 1)
+            BULLSHIT
+                DO IT NOW vec.pop(SARAH CONNOR m.conts, @PLAIN ZERO)
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT
+            GET TO THE CHOPPER c.next HERE IS MY INVITATION s.next
+            BECAUSE I'M GOING TO SAY PLEASE _step(SARAH CONNOR m, s, base) YOU ARE NOT YOU YOU ARE ME Flow.PANIC
+                GET TO THE CHOPPER status HERE IS MY INVITATION 1
+                GET OUT
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE m.stack.len LET OFF SOME STEAM BENNET 0
+        YOU'VE JUST BEEN ERASED m.stack
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK status
+HASTA LA VISTA, BABY

@@ -9,8 +9,8 @@
 // The f32 variants carry the C names (sqrtf, powf, ...). Domain errors give
 // NaN (and may set errno: see std/libc/errno), as in C.
 
-ICE TO SEE YOU PI: f64 YOU SET US UP 3.141592653589793
-ICE TO SEE YOU E: f64 YOU SET US UP 2.718281828459045
+IT CAN'T BE BARGAINED WITH PI: f64 YOU SET US UP 3.141592653589793
+IT CAN'T BE BARGAINED WITH E: f64 YOU SET US UP 2.718281828459045
 
 @link("m")
 I'M A FRIEND OF SARAH CONNOR sqrt(x: f64) GIVE THESE PEOPLE AIR f64

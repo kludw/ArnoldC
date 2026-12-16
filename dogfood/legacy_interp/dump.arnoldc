@@ -1,0 +1,138 @@
+// dump - `legacy_interp --ast FILE`: the resolved tree as indented
+// S-expressions (legacy_interp). Names show their slot (`x#2`), calls the
+// callee's arity, numbers their value after 1.x's 16-bit truncation, and
+// every method the number of slots of its frame:
+//
+//   (method half (params n#0 verbose#1) returns slots 2
+//     (assign n#0 n#0 (/ 2))
+//     (return n#0))
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+
+LISTEN TO ME VERY CAREFULLY _indent(depth: i32)
+    TWO WEEKS i FROM 0 UNTIL depth
+        WHISPER TO THE HAND "  "
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _name(n: *const ast.Name)
+    WHISPER TO THE HAND n.text, "#", n.slot
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _atom(a: *const ast.Atom)
+    BECAUSE I'M GOING TO SAY PLEASE a.kind YOU ARE NOT YOU YOU ARE ME ast.AtomKind.NUM
+        WHISPER TO THE HAND a.value
+    BULLSHIT
+        DO IT NOW _name(SARAH CONNOR a.var)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+HEY CHRISTMAS TREE _OPS: [9]str YOU SET US UP {"+", "-", "*", "/", "%", "==", ">", "||", "&&"}
+
+LISTEN TO ME VERY CAREFULLY _block(s: *const ast.Stmt, depth: i32)
+    HEY CHRISTMAS TREE p: *const ast.Stmt YOU SET US UP s
+    STICK AROUND p IT'S NOT A TUMOR @PLAIN ZERO
+        TALK TO THE HAND ""
+        DO IT NOW _statement(p, depth)
+        GET TO THE CHOPPER p HERE IS MY INVITATION p.next
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _statement(s: *const ast.Stmt, depth: i32)
+    DO IT NOW _indent(depth)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO s.kind
+        MY DAD IS ast.Kind.DECL
+            WHISPER TO THE HAND "(decl "
+            DO IT NOW _name(SARAH CONNOR s.decl.var)
+            WHISPER TO THE HAND " "
+            DO IT NOW _atom(SARAH CONNOR s.decl.init)
+        MY DAD IS ast.Kind.PRINT
+            WHISPER TO THE HAND "(print "
+            BECAUSE I'M GOING TO SAY PLEASE s.print.is_text
+                WHISPER TO THE HAND "\"", s.print.text, "\""
+            BULLSHIT
+                DO IT NOW _atom(SARAH CONNOR s.print.value)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.ASSIGN
+            WHISPER TO THE HAND "(assign "
+            DO IT NOW _name(SARAH CONNOR s.assign.target)
+            WHISPER TO THE HAND " "
+            DO IT NOW _atom(SARAH CONNOR s.assign.first)
+            HEY CHRISTMAS TREE st: *ast.Step YOU SET US UP s.assign.steps
+            STICK AROUND st IT'S NOT A TUMOR @PLAIN ZERO
+                WHISPER TO THE HAND " (", _OPS[I'M A COP YOU IDIOT(usize, st.op)], " "
+                DO IT NOW _atom(SARAH CONNOR st.operand)
+                WHISPER TO THE HAND ")"
+                GET TO THE CHOPPER st HERE IS MY INVITATION st.next
+            CHILL
+        MY DAD IS ast.Kind.IF
+            WHISPER TO THE HAND "(if "
+            DO IT NOW _atom(SARAH CONNOR s.branch.cond)
+            DO IT NOW _block(s.branch.then_body, depth GET UP 1)
+            BECAUSE I'M GOING TO SAY PLEASE s.branch.has_else
+                TALK TO THE HAND ""
+                DO IT NOW _indent(depth)
+                WHISPER TO THE HAND " else"
+                DO IT NOW _block(s.branch.else_body, depth GET UP 1)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.WHILE
+            WHISPER TO THE HAND "(while "
+            DO IT NOW _atom(SARAH CONNOR s.loop.cond)
+            DO IT NOW _block(s.loop.body, depth GET UP 1)
+        MY DAD IS ast.Kind.CALL
+            WHISPER TO THE HAND "(call "
+            BECAUSE I'M GOING TO SAY PLEASE s.call.has_target
+                DO IT NOW _name(SARAH CONNOR s.call.target)
+                WHISPER TO THE HAND " <- "
+            YOU HAVE NO RESPECT FOR LOGIC
+            WHISPER TO THE HAND s.call.callee.text, "/", s.call.nargs
+            HEY CHRISTMAS TREE arg: *ast.Atom YOU SET US UP s.call.args
+            STICK AROUND arg IT'S NOT A TUMOR @PLAIN ZERO
+                WHISPER TO THE HAND " "
+                DO IT NOW _atom(arg)
+                GET TO THE CHOPPER arg HERE IS MY INVITATION arg.next
+            CHILL
+        MY DAD IS ast.Kind.READ
+            WHISPER TO THE HAND "(read"
+            BECAUSE I'M GOING TO SAY PLEASE s.read.has_target
+                WHISPER TO THE HAND " "
+                DO IT NOW _name(SARAH CONNOR s.read.target)
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS ast.Kind.RETURN
+            WHISPER TO THE HAND "(return"
+            BECAUSE I'M GOING TO SAY PLEASE s.ret.has_value
+                WHISPER TO THE HAND " "
+                DO IT NOW _atom(SARAH CONNOR s.ret.value)
+            YOU HAVE NO RESPECT FOR LOGIC
+    STOP WHINING
+    WHISPER TO THE HAND ")"
+HASTA LA VISTA, BABY
+
+// Prints the whole program, one method after the other.
+LISTEN TO ME VERY CAREFULLY program(prog: *const ast.Program)
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP prog.first
+    STICK AROUND m IT'S NOT A TUMOR @PLAIN ZERO
+        BECAUSE I'M GOING TO SAY PLEASE m.is_main
+            WHISPER TO THE HAND "(main"
+        BULLSHIT
+            WHISPER TO THE HAND "(method ", m.name.text, " (params"
+            HEY CHRISTMAS TREE p: *ast.Param YOU SET US UP m.params
+            STICK AROUND p IT'S NOT A TUMOR @PLAIN ZERO
+                WHISPER TO THE HAND " "
+                DO IT NOW _name(SARAH CONNOR p.name)
+                GET TO THE CHOPPER p HERE IS MY INVITATION p.next
+            CHILL
+            WHISPER TO THE HAND ")"
+            BECAUSE I'M GOING TO SAY PLEASE m.returns_value
+                WHISPER TO THE HAND " returns"
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME prog.entry
+            WHISPER TO THE HAND " entry"
+        YOU HAVE NO RESPECT FOR LOGIC
+        WHISPER TO THE HAND " slots ", m.nslots
+        DO IT NOW _block(m.body, 1)
+        TALK TO THE HAND ")"
+        GET TO THE CHOPPER m HERE IS MY INVITATION m.next
+    CHILL
+HASTA LA VISTA, BABY

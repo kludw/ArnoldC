@@ -1,0 +1,111 @@
+dogfood/json/tests/reject/n_array_colon.json:1:3: error: expected ',' or ']' after an array element, found ':'
+dogfood/json/tests/reject/n_bom.json:1:1: error: a byte order mark (U+FEFF) is not allowed
+dogfood/json/tests/reject/n_close_only.json:1:1: error: expected a JSON value, found ']'
+dogfood/json/tests/reject/n_comment_block.json:1:1: error: expected a JSON value, found '/'
+dogfood/json/tests/reject/n_comment_hash.json:1:1: error: expected a JSON value, found '#'
+dogfood/json/tests/reject/n_comment_line.json:1:5: error: unexpected data after the JSON value: '/'
+dogfood/json/tests/reject/n_deep_arrays_513.json:1:513: error: arrays and objects are nested too deeply (the limit is 512 levels)
+dogfood/json/tests/reject/n_deep_objects_513.json:1:2561: error: arrays and objects are nested too deeply (the limit is 512 levels)
+dogfood/json/tests/reject/n_deep_unclosed_1000.json:1:513: error: arrays and objects are nested too deeply (the limit is 512 levels)
+dogfood/json/tests/reject/n_double_comma.json:1:4: error: expected a JSON value, found ','
+dogfood/json/tests/reject/n_empty.json:1:1: error: unexpected end of input: expected a JSON value
+dogfood/json/tests/reject/n_empty_key_missing.json:1:2: error: expected a string as the object key, found ':'
+dogfood/json/tests/reject/n_escape_apostrophe.json:1:2: error: invalid escape '\'' (JSON has \" \\ \/ \b \f \n \r \t and \uXXXX)
+dogfood/json/tests/reject/n_escape_at_eof.json:1:2: error: unterminated string: end of input in an escape
+dogfood/json/tests/reject/n_escape_capital_u.json:1:2: error: invalid escape '\U' (JSON has \" \\ \/ \b \f \n \r \t and \uXXXX)
+dogfood/json/tests/reject/n_escape_hex.json:1:2: error: invalid escape '\x' (JSON has \" \\ \/ \b \f \n \r \t and \uXXXX)
+dogfood/json/tests/reject/n_escape_invalid.json:1:2: error: invalid escape '\a' (JSON has \" \\ \/ \b \f \n \r \t and \uXXXX)
+dogfood/json/tests/reject/n_escape_raw_control.json:1:3: error: invalid escape: '\' followed by byte 0x01
+dogfood/json/tests/reject/n_escape_u_eof.json:1:2: error: invalid \u escape: expected four hexadecimal digits after \u
+dogfood/json/tests/reject/n_escape_u_nonhex.json:1:2: error: invalid \u escape: expected four hexadecimal digits after \u
+dogfood/json/tests/reject/n_escape_u_short.json:1:2: error: invalid \u escape: expected four hexadecimal digits after \u
+dogfood/json/tests/reject/n_extra_close.json:1:4: error: unexpected data after the JSON value: ']'
+dogfood/json/tests/reject/n_garbage_after.json:1:9: error: unexpected data after the JSON value: 'x'
+dogfood/json/tests/reject/n_leading_comma.json:1:2: error: expected a JSON value, found ','
+dogfood/json/tests/reject/n_lit_bare_word.json:1:2: error: invalid literal 'abc' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_glued.json:1:1: error: invalid literal 'truefalse' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_long_word.json:1:2: error: invalid literal 'undefined_value_from_a_javascrip...' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_null_caps.json:1:1: error: invalid literal 'NULL' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_too_long.json:1:1: error: invalid literal 'nulls' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_true_caps.json:1:1: error: invalid literal 'True' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_lit_truncated.json:1:1: error: invalid literal 'tru' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_mismatched_braces.json:1:2: error: expected a string as the object key, found ']'
+dogfood/json/tests/reject/n_mismatched_brackets.json:1:2: error: expected a JSON value, found '}'
+dogfood/json/tests/reject/n_missing_colon.json:1:6: error: expected ':' after the object key, found '1'
+dogfood/json/tests/reject/n_missing_comma.json:1:4: error: expected ',' or ']' after an array element, found '2'
+dogfood/json/tests/reject/n_missing_comma_objects.json:1:5: error: expected ',' or ']' after an array element, found '{'
+dogfood/json/tests/reject/n_missing_value.json:1:6: error: expected a JSON value, found '}'
+dogfood/json/tests/reject/n_nul_after.json:1:4: error: unexpected data after the JSON value: byte 0x00
+dogfood/json/tests/reject/n_num_dot_dot.json:1:3: error: expected a digit after the decimal point, found '.'
+dogfood/json/tests/reject/n_num_dot_end.json:1:3: error: expected a digit after the decimal point, found end of input
+dogfood/json/tests/reject/n_num_dot_exp.json:1:3: error: expected a digit after the decimal point, found 'e'
+dogfood/json/tests/reject/n_num_dot_start.json:1:1: error: expected a JSON value, found '.'
+dogfood/json/tests/reject/n_num_double_minus.json:1:2: error: expected a digit after '-', found '-'
+dogfood/json/tests/reject/n_num_exp_double.json:1:4: error: unexpected data after the JSON value: 'e'
+dogfood/json/tests/reject/n_num_exp_empty.json:1:3: error: expected a digit in the exponent, found end of input
+dogfood/json/tests/reject/n_num_exp_sign_only.json:1:4: error: expected a digit in the exponent, found end of input
+dogfood/json/tests/reject/n_num_hex.json:1:2: error: unexpected data after the JSON value: 'x'
+dogfood/json/tests/reject/n_num_infinity.json:1:1: error: invalid literal 'Infinity' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_num_leading_zero.json:1:1: error: a number must not have a leading zero
+dogfood/json/tests/reject/n_num_leading_zero_neg.json:1:2: error: a number must not have a leading zero
+dogfood/json/tests/reject/n_num_leading_zeros_in_array.json:1:5: error: a number must not have a leading zero
+dogfood/json/tests/reject/n_num_minus_only.json:1:2: error: expected a digit after '-', found end of input
+dogfood/json/tests/reject/n_num_minus_space.json:1:2: error: expected a digit after '-', found ' '
+dogfood/json/tests/reject/n_num_nan.json:1:1: error: invalid literal 'NaN' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_num_neg_infinity.json:1:2: error: expected a digit after '-', found 'I'
+dogfood/json/tests/reject/n_num_plus.json:1:1: error: expected a JSON value, found '+'
+dogfood/json/tests/reject/n_num_space_inside.json:1:4: error: expected ',' or ']' after an array element, found '0'
+dogfood/json/tests/reject/n_num_trailing_letter.json:1:5: error: expected ',' or ']' after an array element, found 'a'
+dogfood/json/tests/reject/n_number_key.json:1:2: error: expected a string as the object key, found '1'
+dogfood/json/tests/reject/n_object_colon_value_colon.json:1:7: error: expected ',' or '}' after an object member, found ':'
+dogfood/json/tests/reject/n_object_comma_start.json:1:2: error: expected a string as the object key, found ','
+dogfood/json/tests/reject/n_object_double_colon.json:1:6: error: expected a JSON value, found ':'
+dogfood/json/tests/reject/n_object_key_only.json:1:5: error: expected ':' after the object key, found '}'
+dogfood/json/tests/reject/n_pos_crlf.json:3:8: error: invalid literal 'tru' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_pos_late_line.json:5:14: error: expected ',' or ']' after an array element, found '3'
+dogfood/json/tests/reject/n_pos_tabs.json:3:3: error: invalid literal 'nope' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_pos_utf8_bytes.json:1:21: error: invalid literal 'x' (the JSON literals are true, false and null)
+dogfood/json/tests/reject/n_single_quote_key.json:1:2: error: expected a string as the object key, found '''
+dogfood/json/tests/reject/n_single_quote_string.json:1:2: error: expected a JSON value, found '''
+dogfood/json/tests/reject/n_str_raw_newline.json:1:3: error: control character U+000A in a string (write it as an escape such as \u000a)
+dogfood/json/tests/reject/n_str_raw_nul.json:1:3: error: control character U+0000 in a string (write it as an escape such as \u0000)
+dogfood/json/tests/reject/n_str_raw_tab.json:1:3: error: control character U+0009 in a string (write it as an escape such as \u0009)
+dogfood/json/tests/reject/n_str_raw_unit_separator.json:1:10: error: control character U+001F in a string (write it as an escape such as \u001f)
+dogfood/json/tests/reject/n_surrogate_high_then_bad_hex.json:1:2: error: unpaired high surrogate '\ud800' (it must be followed by a \uDC00..\uDFFF escape)
+dogfood/json/tests/reject/n_surrogate_high_then_char.json:1:2: error: unpaired high surrogate '\ud800' (it must be followed by a \uDC00..\uDFFF escape)
+dogfood/json/tests/reject/n_surrogate_high_then_escape.json:1:2: error: unpaired high surrogate '\ud800' (it must be followed by a \uDC00..\uDFFF escape)
+dogfood/json/tests/reject/n_surrogate_high_then_high.json:1:2: error: unpaired high surrogate '\ud800' (it must be followed by a \uDC00..\uDFFF escape)
+dogfood/json/tests/reject/n_surrogate_lone_high.json:1:2: error: unpaired high surrogate '\ud800' (it must be followed by a \uDC00..\uDFFF escape)
+dogfood/json/tests/reject/n_surrogate_lone_low.json:1:2: error: unpaired low surrogate '\udc00' (it must follow a \uD800..\uDBFF escape)
+dogfood/json/tests/reject/n_surrogate_reversed.json:1:2: error: unpaired low surrogate '\udc00' (it must follow a \uD800..\uDBFF escape)
+dogfood/json/tests/reject/n_trailing_comma_array.json:1:4: error: trailing comma before ']'
+dogfood/json/tests/reject/n_trailing_comma_nested.json:2:7: error: trailing comma before ']'
+dogfood/json/tests/reject/n_trailing_comma_object.json:1:8: error: trailing comma before '}'
+dogfood/json/tests/reject/n_two_objects.json:1:3: error: unexpected data after the JSON value: '{'
+dogfood/json/tests/reject/n_two_values.json:1:3: error: unexpected data after the JSON value: '2'
+dogfood/json/tests/reject/n_unclosed_array.json:1:3: error: expected ',' or ']' after an array element, found end of input
+dogfood/json/tests/reject/n_unclosed_array_empty.json:1:2: error: unexpected end of input: expected a JSON value
+dogfood/json/tests/reject/n_unclosed_array_ws.json:1:6: error: unexpected end of input: expected a JSON value
+dogfood/json/tests/reject/n_unclosed_object.json:1:7: error: expected ',' or '}' after an object member, found end of input
+dogfood/json/tests/reject/n_unclosed_object_key.json:1:5: error: expected ':' after the object key, found end of input
+dogfood/json/tests/reject/n_unclosed_string.json:1:1: error: unterminated string
+dogfood/json/tests/reject/n_unclosed_string_in_array.json:1:2: error: unterminated string
+dogfood/json/tests/reject/n_unquoted_key.json:1:2: error: expected a string as the object key, found 'a'
+dogfood/json/tests/reject/n_utf8_above_max.json:1:3: error: invalid UTF-8 in a string: byte 0x90 cannot follow byte 0xf4 (expected 0x80..0x8f)
+dogfood/json/tests/reject/n_utf8_f5.json:1:2: error: invalid UTF-8 in a string: byte 0xf5 does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_ff.json:1:2: error: invalid UTF-8 in a string: byte 0xff does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_in_key.json:1:3: error: invalid UTF-8 in a string: byte 0xfe does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_latin1.json:1:6: error: invalid UTF-8 in a string: byte 0x22 cannot follow byte 0xe9 (expected 0x80..0xbf)
+dogfood/json/tests/reject/n_utf8_lone_continuation.json:1:2: error: invalid UTF-8 in a string: byte 0x80 does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_outside_string.json:1:2: error: expected a JSON value, found byte 0xc3
+dogfood/json/tests/reject/n_utf8_overlong_c1.json:1:2: error: invalid UTF-8 in a string: byte 0xc1 does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_overlong_four.json:1:3: error: invalid UTF-8 in a string: byte 0x80 cannot follow byte 0xf0 (expected 0x90..0xbf)
+dogfood/json/tests/reject/n_utf8_overlong_three.json:1:3: error: invalid UTF-8 in a string: byte 0x80 cannot follow byte 0xe0 (expected 0xa0..0xbf)
+dogfood/json/tests/reject/n_utf8_overlong_two.json:1:2: error: invalid UTF-8 in a string: byte 0xc0 does not start a well-formed sequence
+dogfood/json/tests/reject/n_utf8_surrogate.json:1:3: error: invalid UTF-8 in a string: byte 0xa0 cannot follow byte 0xed (expected 0x80..0x9f)
+dogfood/json/tests/reject/n_utf8_truncated.json:1:4: error: invalid UTF-8 in a string: byte 0x22 cannot follow byte 0x82 (expected 0x80..0xbf)
+dogfood/json/tests/reject/n_utf8_truncated_eof.json:1:4: error: invalid UTF-8 in a string: the input ends inside the sequence that starts with byte 0xe2
+dogfood/json/tests/reject/n_ws_formfeed.json:1:2: error: expected a JSON value, found byte 0x0c
+dogfood/json/tests/reject/n_ws_nbsp.json:1:2: error: expected a JSON value, found byte 0xc2
+dogfood/json/tests/reject/n_ws_only.json:2:1: error: unexpected end of input: expected a JSON value
+dogfood/json/tests/reject/n_ws_vtab.json:1:2: error: expected a JSON value, found byte 0x0b

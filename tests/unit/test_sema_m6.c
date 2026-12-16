@@ -319,7 +319,7 @@ static void test_qualified_basics(TestState *ts) {
         "TALK TO THE HAND f(lib.twice(3)), x, q.y, m, k2, sz, off, arr.len, m2\n" /* 16 */
         "YOU HAVE BEEN TERMINATED\n",
         "lib.arnoldc",
-        "ICE TO SEE YOU K: i32 YOU SET US UP 41\n"
+        "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 41\n"
         "HEY CHRISTMAS TREE counter: i32\n"
         "I'M A CYBERNETIC ORGANISM Point\n"
         "HEY CHRISTMAS TREE x: i32\n"
@@ -481,7 +481,7 @@ static void test_qualifier_errors(TestState *ts) {
             "TALK TO THE HAND goe.N\n"
             "YOU HAVE BEEN TERMINATED\n",
             "geo.arnoldc",
-            "ICE TO SEE YOU N: i32 YOU SET US UP 3\n"
+            "IT CAN'T BE BARGAINED WITH N: i32 YOU SET US UP 3\n"
             "I'M A CYBERNETIC ORGANISM Point\n"
             "    HEY CHRISTMAS TREE x: i32\n"
             "LIVING TISSUE OVER A METAL ENDOSKELETON\n",
@@ -600,7 +600,7 @@ static void test_qualifier_errors(TestState *ts) {
              "COME WITH ME IF YOU WANT TO LIVE \"lib\" AS q6\n"      /* 6 */
              "COME WITH ME IF YOU WANT TO LIVE \"lib\" AS q7\n"      /* 7 */
              "HEY CHRISTMAS TREE lib: i32\n"                          /* 8: E0603 (global) */
-             "ICE TO SEE YOU o YOU SET US UP 3\n"                     /* 9: E0603 (constant) */
+             "IT CAN'T BE BARGAINED WITH o YOU SET US UP 3\n"                     /* 9: E0603 (constant) */
              "IT'S SHOWTIME\n"
              "HEY CHRISTMAS TREE q3: i32\n"                           /* 11: E0603 (local) */
              "TWO WEEKS q6 FROM 0 UNTIL 2\n"                          /* 12: E0603 (loop variable) */
@@ -678,7 +678,7 @@ static void test_cycles(TestState *ts) {
         const char *files[] = {
             "prog.arnoldc",
             "COME WITH ME IF YOU WANT TO LIVE \"b\"\n"
-            "ICE TO SEE YOU A: i32 YOU SET US UP b.B GET UP 1\n"
+            "IT CAN'T BE BARGAINED WITH A: i32 YOU SET US UP b.B GET UP 1\n"
             "HEY CHRISTMAS TREE arr: [b.B]u8\n"
             "IT'S SHOWTIME\n"
             "TALK TO THE HAND A, b.ping(3), arr.len\n"
@@ -688,8 +688,8 @@ static void test_cycles(TestState *ts) {
             "HASTA LA VISTA, BABY\n",
             "b.arnoldc",
             "COME WITH ME IF YOU WANT TO LIVE \"prog\" AS p\n"
-            "ICE TO SEE YOU B: i32 YOU SET US UP 5\n"
-            "ICE TO SEE YOU C: i32 YOU SET US UP p.A YOU'RE FIRED 2\n"
+            "IT CAN'T BE BARGAINED WITH B: i32 YOU SET US UP 5\n"
+            "IT CAN'T BE BARGAINED WITH C: i32 YOU SET US UP p.A YOU'RE FIRED 2\n"
             "LISTEN TO ME VERY CAREFULLY ping(n: i32) GIVE THESE PEOPLE AIR i32\n"
             "I'LL BE BACK p.pong(n) GET UP C\n"
             "HASTA LA VISTA, BABY\n",
@@ -707,10 +707,10 @@ static void test_cycles(TestState *ts) {
         const char *files[] = {
             "prog.arnoldc",
             "COME WITH ME IF YOU WANT TO LIVE \"b\"\n"
-            "ICE TO SEE YOU A: i32 YOU SET US UP b.B\n",
+            "IT CAN'T BE BARGAINED WITH A: i32 YOU SET US UP b.B\n",
             "b.arnoldc",
             "COME WITH ME IF YOU WANT TO LIVE \"prog\" AS p\n"
-            "ICE TO SEE YOU B: i32 YOU SET US UP p.A\n",
+            "IT CAN'T BE BARGAINED WITH B: i32 YOU SET US UP p.A\n",
         };
         fx_build(ts, &fx, NULL, files, 4, true, true);
         CHECK_STR(ts, codes(&fx), "E0213:b.arnoldc:2"); /* at the mention closing the cycle */
@@ -1248,7 +1248,7 @@ static void test_build_constants(TestState *ts) {
     fo.defines[1] = "NAME=arnold";
     fo.defines[2] = "FAST";
     files[0] = "prog.arnoldc";
-    files[1] = "ICE TO SEE YOU K: i32 YOU SET US UP @flag(\"LEVEL\") YOU'RE FIRED 2\n" /* 1 */
+    files[1] = "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP @flag(\"LEVEL\") YOU'RE FIRED 2\n" /* 1 */
                "HEY CHRISTMAS TREE os: str YOU SET US UP @os\n"                        /* 2 */
                "IT'S SHOWTIME\n"
                "TALK TO THE HAND @os, @arch, @debug, @has_flag(\"FAST\"), @flag(\"NAME\"), K\n" /* 4 */
@@ -1292,7 +1292,7 @@ static void test_comptime(TestState *ts) {
             "BECAUSE I'M GOING TO SAY PLEASE @has_flag(\"NOPE\")\n"
             "HEY CHRISTMAS TREE broken: i32 YOU SET US UP undefined_thing\n"
             "BULLSHIT\n"
-            "ICE TO SEE YOU INNER: i32 YOU SET US UP 7\n"
+            "IT CAN'T BE BARGAINED WITH INNER: i32 YOU SET US UP 7\n"
             "YOU HAVE NO RESPECT FOR LOGIC\n"
             "BULLSHIT\n"
             "LISTEN TO ME VERY CAREFULLY pick() GIVE THESE PEOPLE AIR i32\n"
@@ -1320,7 +1320,7 @@ static void test_comptime(TestState *ts) {
         /* E0412 (one per condition: the if takes no arm), E0625, E0306 */
         const char *files[] = {
             "prog.arnoldc",
-            "ICE TO SEE YOU K: i32 YOU SET US UP 1\n"
+            "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 1\n"
             "BECAUSE I'M GOING TO SAY PLEASE K == 1 KNOCK KNOCK f()\n"          /* 2: E0412 at K */
             "LISTEN TO ME VERY CAREFULLY a()\n"
             "HASTA LA VISTA, BABY\n"
@@ -1339,7 +1339,7 @@ static void test_comptime(TestState *ts) {
             "BECAUSE I'M GOING TO SAY PLEASE PUMPING IRON(i32) == 4\n"          /* 17: E0412 */
             "YOU HAVE NO RESPECT FOR LOGIC\n"
             "BECAUSE I'M GOING TO SAY PLEASE (1 << 3) + 2 * 3 == 14 KNOCK KNOCK @arch != \"\"\n"
-            "ICE TO SEE YOU OK: i32 YOU SET US UP 1\n"
+            "IT CAN'T BE BARGAINED WITH OK: i32 YOU SET US UP 1\n"
             "YOU HAVE NO RESPECT FOR LOGIC\n",
         };
         fx_build(ts, &fx, &fo, files, 2, false, false);
@@ -1364,7 +1364,7 @@ static void test_comptime_deep(TestState *ts) {
     arena_init(&a, 0);
     strbuf_init(&sb, &a);
     for (i = 0; i < D; i++) strbuf_puts(&sb, "BECAUSE I'M GOING TO SAY PLEASE 1 + 1 == 2\n");
-    strbuf_puts(&sb, "ICE TO SEE YOU DEEP: i32 YOU SET US UP 1\n");
+    strbuf_puts(&sb, "IT CAN'T BE BARGAINED WITH DEEP: i32 YOU SET US UP 1\n");
     for (i = 0; i < D; i++) strbuf_puts(&sb, "YOU HAVE NO RESPECT FOR LOGIC\n");
     files[0] = "prog.arnoldc";
     files[1] = strbuf_cstr(&sb);
@@ -1455,9 +1455,9 @@ static void test_deep_chain(TestState *ts) {
         char *path = arena_printf(&c.arena, "m%zu.arnoldc", i);
         char *text = i + 1 < N ? arena_printf(&c.arena,
                                               "COME WITH ME IF YOU WANT TO LIVE \"m%zu\" AS nx\n"
-                                              "ICE TO SEE YOU K: i32 YOU SET US UP nx.K GET UP 1\n",
+                                              "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP nx.K GET UP 1\n",
                                               i + 1)
-                               : arena_printf(&c.arena, "ICE TO SEE YOU K: i32 YOU SET US UP 0\n");
+                               : arena_printf(&c.arena, "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 0\n");
         const SourceFile *src = source_add(&c.sources, path, text, strlen(text));
         AstModule *m = parse_module(&c, src);
         m->mangle_path = arena_printf(&c.arena, "m%zu", i);

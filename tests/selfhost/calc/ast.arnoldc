@@ -1,0 +1,127 @@
+// NOT-A-TEST: a module of tests/selfhost/calc_compiler.arnoldc
+// calc/ast - the syntax tree of a calc program: a tagged union (an enum tag
+// plus an anonymous union of payloads), every node allocated in a
+// std/arena that the Program owns and frees in one go.
+
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+// The deepest expression tree a program may have (calc/parser reports
+// "expression nested too deeply" beyond it).
+IT CAN'T BE BARGAINED WITH MAX_HEIGHT: i32 YOU SET US UP 1000
+
+CRUSH YOUR ENEMIES Kind
+    NUM
+    VAR
+    NEG
+    BIN
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// the operator of a BIN node is its character: + - * / %
+I'M A CYBERNETIC ORGANISM Bin
+    HEY CHRISTMAS TREE op: u8
+    HEY CHRISTMAS TREE lhs: *Node
+    HEY CHRISTMAS TREE rhs: *Node
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Node
+    HEY CHRISTMAS TREE kind: Kind
+    HEY CHRISTMAS TREE at: diag.Pos
+    // the height of the tree below (a leaf is 1): the parser keeps it at
+    // most MAX_HEIGHT, so the recursions over the tree stay shallow
+    HEY CHRISTMAS TREE height: i32
+    WE'RE TWINS
+        HEY CHRISTMAS TREE num: i64
+        HEY CHRISTMAS TREE slot: i32
+        HEY CHRISTMAS TREE operand: *Node
+        HEY CHRISTMAS TREE bin: Bin
+    WE'RE BASICALLY THE SAME
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// `let` (is_print false: variable slot = value) or `print value`
+I'M A CYBERNETIC ORGANISM Stmt
+    HEY CHRISTMAS TREE is_print: bool
+    HEY CHRISTMAS TREE slot: i32
+    HEY CHRISTMAS TREE value: *Node
+    HEY CHRISTMAS TREE at: diag.Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Program
+    HEY CHRISTMAS TREE file: str
+    HEY CHRISTMAS TREE nodes: arena.Arena
+    HEY CHRISTMAS TREE stmts: vec.Vec
+    // variable name -> slot (an i32; the map keeps its own copy of a name)
+    HEY CHRISTMAS TREE slots: map.Map
+    HEY CHRISTMAS TREE vars: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY new_program(file: str) GIVE THESE PEOPLE AIR Program
+    I'LL BE BACK Program{file: file, nodes: arena.init(0), stmts: vec.init(PUMPING IRON(Stmt)), slots: map.init(PUMPING IRON(i32))}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free_program(p: *Program)
+    DO IT NOW arena.free(&p.nodes)
+    DO IT NOW vec.free(&p.stmts)
+    DO IT NOW map.free(&p.slots)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _node(p: *Program, n: Node) GIVE THESE PEOPLE AIR *Node
+    HEY CHRISTMAS TREE at: *Node YOU SET US UP arena.alloc(&p.nodes, PUMPING IRON(Node), @align_of(Node))
+    GET TO THE CHOPPER *at HERE IS MY INVITATION n
+    I'LL BE BACK at
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY num(p: *Program, v: i64, at: diag.Pos) GIVE THESE PEOPLE AIR *Node
+    I'LL BE BACK _node(p, Node{kind: Kind.NUM, at: at, height: 1, num: v})
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY var(p: *Program, slot: i32, at: diag.Pos) GIVE THESE PEOPLE AIR *Node
+    I'LL BE BACK _node(p, Node{kind: Kind.VAR, at: at, height: 1, slot: slot})
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY neg(p: *Program, x: *Node, at: diag.Pos) GIVE THESE PEOPLE AIR *Node
+    I'LL BE BACK _node(p, Node{kind: Kind.NEG, at: at, height: x.height + 1, operand: x})
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY bin(p: *Program, op: u8, l: *Node, r: *Node, at: diag.Pos) GIVE THESE PEOPLE AIR *Node
+    I'LL BE BACK _node(p, Node{kind: Kind.BIN, at: at, height: (IF IT BLEEDS l.height > r.height WE CAN KILL IT l.height BULLSHIT r.height) + 1, bin: Bin{op, l, r}})
+HASTA LA VISTA, BABY
+
+// the slot of a variable, -1 when it has none yet
+LISTEN TO ME VERY CAREFULLY lookup(p: *Program, name: str) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE s: *i32 YOU SET US UP map.get(&p.slots, name)
+    I'LL BE BACK IF IT BLEEDS s == @PLAIN ZERO WE CAN KILL IT -1 BULLSHIT *s
+HASTA LA VISTA, BABY
+
+// the slot of a variable, a new one the first time
+LISTEN TO ME VERY CAREFULLY define(p: *Program, name: str) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE s: i32 YOU SET US UP lookup(p, name)
+    BECAUSE I'M GOING TO SAY PLEASE s < 0
+        GET TO THE CHOPPER s HERE IS MY INVITATION p.vars
+        IT'S TURBO TIME p.vars
+        DO IT NOW map.put(&p.slots, name, &s)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY add_stmt(p: *Program, s: Stmt)
+    DO IT NOW vec.push(&p.stmts, &s)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY stmts(p: *const Program) GIVE THESE PEOPLE AIR []Stmt
+    I'LL BE BACK I'M A COP YOU IDIOT(*Stmt, p.stmts.data)[0:p.stmts.len]
+HASTA LA VISTA, BABY
+
+// the number of nodes of a tree (recursion over the AST)
+LISTEN TO ME VERY CAREFULLY size(n: *const Node) GIVE THESE PEOPLE AIR i32
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n.kind
+        MY DAD IS Kind.NEG
+            I'LL BE BACK 1 + size(n.operand)
+        MY DAD IS Kind.BIN
+            I'LL BE BACK 1 + size(n.bin.lhs) + size(n.bin.rhs)
+        YOU LACK DISCIPLINE
+            I'LL BE BACK 1
+    STOP WHINING
+HASTA LA VISTA, BABY

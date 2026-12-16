@@ -1,0 +1,230 @@
+// pretty - the printer of dogfood/json ("TRUE LIES").
+//
+//   DO IT NOW pretty.write(root, pretty.Options{indent: 4, sort_keys: @I LIED})
+//
+// writes the DOM to stdout followed by a newline, in the layout of Python's
+// json.dumps (and so of `python3 -m json.tool --no-ensure-ascii`):
+//
+//   indent >= 0   one element or member per line, each nesting level
+//                 indented by `indent` more spaces (0: no indentation),
+//                 "key": value, empty arrays and objects as [] and {}
+//   indent < 0    compact: no whitespace at all, "key":value
+//
+// Strings are written with the shortest escapes: \" \\ \b \f \n \r \t, other
+// control characters as \u00XX (lowercase hex); everything else, '/', DEL
+// and all non-ASCII UTF-8 included, is written as is. Numbers are written
+// exactly as they were read. sort_keys orders the members of every object
+// by key (by UTF-8 bytes, which is code point order), stably, so duplicate
+// keys keep their input order; it sorts the DOM in place.
+//
+// Output is collected in a std/str Builder and written to stdout in 64 KiB
+// pieces.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/mem"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "dom"
+COME WITH ME IF YOU WANT TO LIVE "utf8"
+
+I'M A CYBERNETIC ORGANISM Options
+    HEY CHRISTMAS TREE indent: i32
+    HEY CHRISTMAS TREE sort_keys: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT CAN'T BE BARGAINED WITH _FLUSH_AT: usize YOU SET US UP 65536
+
+// below this many members a sort is an insertion sort
+IT CAN'T BE BARGAINED WITH _SMALL_SORT: usize YOU SET US UP 12
+
+I'M A CYBERNETIC ORGANISM _Printer
+    HEY CHRISTMAS TREE out: str.Builder
+    HEY CHRISTMAS TREE opt: Options
+    // scratch space for merging, grown on demand
+    HEY CHRISTMAS TREE tmp: []dom.Member
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY write(root: *dom.Node, opt: Options)
+    HEY CHRISTMAS TREE p: _Printer
+    GET TO THE CHOPPER p.opt HERE IS MY INVITATION opt
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW _release(SARAH CONNOR p)
+    DO IT NOW _value(SARAH CONNOR p, root, 0)
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '\n')
+    DO IT NOW io.write(str.to_str(SARAH CONNOR p.out))
+    DO IT NOW io.flush()
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _release(p: *_Printer)
+    DO IT NOW str.free(SARAH CONNOR p.out)
+    BECAUSE I'M GOING TO SAY PLEASE p.tmp.len LET OFF SOME STEAM BENNET 0
+        YOU'VE JUST BEEN ERASED p.tmp
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// hand what has piled up to stdout once it is big enough
+LISTEN TO ME VERY CAREFULLY _maybe_flush(p: *_Printer)
+    BECAUSE I'M GOING TO SAY PLEASE str.len(SARAH CONNOR p.out) I'M OLD NOT OBSOLETE _FLUSH_AT
+        DO IT NOW io.write(str.to_str(SARAH CONNOR p.out))
+        DO IT NOW str.clear(SARAH CONNOR p.out)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// a line break and the indentation of level depth (nothing when compact)
+LISTEN TO ME VERY CAREFULLY _newline(p: *_Printer, depth: i32)
+    BECAUSE I'M GOING TO SAY PLEASE p.opt.indent YOU HIT LIKE A VEGETARIAN 0
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '\n')
+    TWO WEEKS k: i32 FROM 0 UNTIL depth YOU'RE FIRED p.opt.indent
+        DO IT NOW str.append_byte(SARAH CONNOR p.out, ' ')
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _value(p: *_Printer, n: *dom.Node, depth: i32)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n.kind
+        MY DAD IS dom.Kind.NULL
+            DO IT NOW str.append(SARAH CONNOR p.out, "null")
+        MY DAD IS dom.Kind.BOOL
+            DO IT NOW str.append(SARAH CONNOR p.out, IF IT BLEEDS n.flag WE CAN KILL IT "true" BULLSHIT "false")
+        MY DAD IS dom.Kind.NUMBER
+            DO IT NOW str.append(SARAH CONNOR p.out, n.text)
+        MY DAD IS dom.Kind.STRING
+            DO IT NOW _string(p, n.text)
+        MY DAD IS dom.Kind.ARRAY
+            DO IT NOW _array(p, n.items, depth)
+        MY DAD IS dom.Kind.OBJECT
+            DO IT NOW _object(p, n.members, depth)
+    STOP WHINING
+    DO IT NOW _maybe_flush(p)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _array(p: *_Printer, items: []*dom.Node, depth: i32)
+    BECAUSE I'M GOING TO SAY PLEASE items.len YOU ARE NOT YOU YOU ARE ME 0
+        DO IT NOW str.append(SARAH CONNOR p.out, "[]")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '[')
+    TWO WEEKS i, item IN items
+        BECAUSE I'M GOING TO SAY PLEASE i LET OFF SOME STEAM BENNET 0
+            DO IT NOW str.append_byte(SARAH CONNOR p.out, ',')
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _newline(p, depth GET UP 1)
+        DO IT NOW _value(p, item, depth GET UP 1)
+    CHILL
+    DO IT NOW _newline(p, depth)
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, ']')
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _object(p: *_Printer, members: []dom.Member, depth: i32)
+    BECAUSE I'M GOING TO SAY PLEASE members.len YOU ARE NOT YOU YOU ARE ME 0
+        DO IT NOW str.append(SARAH CONNOR p.out, "{}")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.opt.sort_keys
+        DO IT NOW _sort(p, members)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '{')
+    TWO WEEKS i, &m IN members
+        BECAUSE I'M GOING TO SAY PLEASE i LET OFF SOME STEAM BENNET 0
+            DO IT NOW str.append_byte(SARAH CONNOR p.out, ',')
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _newline(p, depth GET UP 1)
+        DO IT NOW _string(p, m.key)
+        DO IT NOW str.append(SARAH CONNOR p.out, IF IT BLEEDS p.opt.indent YOU HIT LIKE A VEGETARIAN 0 WE CAN KILL IT ":" BULLSHIT ": ")
+        DO IT NOW _value(p, m.value, depth GET UP 1)
+    CHILL
+    DO IT NOW _newline(p, depth)
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '}')
+HASTA LA VISTA, BABY
+
+// a string with its quotes and escapes; runs of bytes that need no escape
+// are appended at once
+LISTEN TO ME VERY CAREFULLY _string(p: *_Printer, s: str)
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '"')
+    HEY CHRISTMAS TREE run: usize YOU SET US UP 0
+    TWO WEEKS i, c IN s
+        BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 0x20 KNOCK KNOCK c IT'S NOT A TUMOR '"' KNOCK KNOCK c IT'S NOT A TUMOR '\\'
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW str.append(SARAH CONNOR p.out, s[run:i])
+        GET TO THE CHOPPER run HERE IS MY INVITATION i GET UP 1
+        DO IT NOW str.append_byte(SARAH CONNOR p.out, '\\')
+        WHO IS YOUR DADDY AND WHAT DOES HE DO c
+            MY DAD IS '"', '\\'
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, c)
+            MY DAD IS 0x08
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, 'b')
+            MY DAD IS 0x0C
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, 'f')
+            MY DAD IS '\n'
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, 'n')
+            MY DAD IS '\r'
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, 'r')
+            MY DAD IS '\t'
+                DO IT NOW str.append_byte(SARAH CONNOR p.out, 't')
+            YOU LACK DISCIPLINE
+                DO IT NOW str.append(SARAH CONNOR p.out, "u00")
+                DO IT NOW utf8.append_hex2(SARAH CONNOR p.out, c, @I LIED)
+        STOP WHINING
+    CHILL
+    DO IT NOW str.append(SARAH CONNOR p.out, s[run:])
+    DO IT NOW str.append_byte(SARAH CONNOR p.out, '"')
+HASTA LA VISTA, BABY
+
+// ---- --sort-keys -----------------------------------------------------------
+
+// sort ms by key, stably: a top-down merge sort through p.tmp
+LISTEN TO ME VERY CAREFULLY _sort(p: *_Printer, ms: []dom.Member)
+    BECAUSE I'M GOING TO SAY PLEASE ms.len YOU HIT LIKE A VEGETARIAN 2
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.tmp.len YOU HIT LIKE A VEGETARIAN ms.len
+        BECAUSE I'M GOING TO SAY PLEASE p.tmp.len LET OFF SOME STEAM BENNET 0
+            YOU'VE JUST BEEN ERASED p.tmp
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER p.tmp HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(dom.Member, ms.len)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _merge_sort(ms, p.tmp[0:ms.len])
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _merge_sort(ms: []dom.Member, tmp: []dom.Member)
+    HEY CHRISTMAS TREE n: usize YOU SET US UP ms.len
+    BECAUSE I'M GOING TO SAY PLEASE n I'M AN OBSOLETE DESIGN _SMALL_SORT
+        DO IT NOW _insertion_sort(ms)
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE mid: usize YOU SET US UP n HE HAD TO SPLIT 2
+    DO IT NOW _merge_sort(ms[0:mid], tmp[0:mid])
+    DO IT NOW _merge_sort(ms[mid:], tmp[mid:])
+    BECAUSE I'M GOING TO SAY PLEASE str.cmp(ms[mid GET DOWN 1].key, ms[mid].key) I'M AN OBSOLETE DESIGN 0
+        // already in order
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE i: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE j: usize YOU SET US UP mid
+    HEY CHRISTMAS TREE k: usize YOU SET US UP 0
+    STICK AROUND i YOU HIT LIKE A VEGETARIAN mid KNOCK KNOCK j YOU HIT LIKE A VEGETARIAN n
+        // <= takes the left one first on equal keys: stable
+        BECAUSE I'M GOING TO SAY PLEASE str.cmp(ms[i].key, ms[j].key) I'M AN OBSOLETE DESIGN 0
+            GET TO THE CHOPPER tmp[k] HERE IS MY INVITATION ms[i]
+            IT'S TURBO TIME i
+        BULLSHIT
+            GET TO THE CHOPPER tmp[k] HERE IS MY INVITATION ms[j]
+            IT'S TURBO TIME j
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME k
+    CHILL
+    // the rest of the left half; the rest of the right one is in place
+    DO IT NOW mem.copy(tmp.ptr GET UP k, ms.ptr GET UP i, (mid GET DOWN i) YOU'RE FIRED PUMPING IRON(dom.Member))
+    DO IT NOW mem.copy(ms.ptr, tmp.ptr, (k GET UP mid GET DOWN i) YOU'RE FIRED PUMPING IRON(dom.Member))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _insertion_sort(ms: []dom.Member)
+    TWO WEEKS i: usize FROM 1 UNTIL ms.len
+        HEY CHRISTMAS TREE m: dom.Member YOU SET US UP ms[i]
+        HEY CHRISTMAS TREE j: usize YOU SET US UP i
+        STICK AROUND j LET OFF SOME STEAM BENNET 0 KNOCK KNOCK str.cmp(ms[j GET DOWN 1].key, m.key) LET OFF SOME STEAM BENNET 0
+            GET TO THE CHOPPER ms[j] HERE IS MY INVITATION ms[j GET DOWN 1]
+            HE'LL LIVE j
+        CHILL
+        GET TO THE CHOPPER ms[j] HERE IS MY INVITATION m
+    CHILL
+HASTA LA VISTA, BABY

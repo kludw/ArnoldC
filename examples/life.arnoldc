@@ -2,8 +2,8 @@
 // buffers from REMEMBER IT FOR YOU WHOLESALE, indexed as row * COLS + col
 // on a torus; a glider and a blinker for four generations; the buffers are
 // swapped by value (slices are {ptr, len}) and freed at the end.
-ICE TO SEE YOU ROWS: usize YOU SET US UP 8
-ICE TO SEE YOU COLS: usize YOU SET US UP 10
+IT CAN'T BE BARGAINED WITH ROWS: usize YOU SET US UP 8
+IT CAN'T BE BARGAINED WITH COLS: usize YOU SET US UP 10
 
 IT'S SHOWTIME
     HEY CHRISTMAS TREE grid: []u8 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(u8, ROWS * COLS)

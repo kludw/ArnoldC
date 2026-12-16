@@ -3,8 +3,8 @@
 // to that range like a literal (E0310), in const contexts and in ordinary
 // initialisers alike, never a host-specific wrap (-1 on macOS, 255 on Linux
 // arm64). Inside the range everything works.
-ICE TO SEE YOU K: c_char YOU SET US UP 0 - 1
-ICE TO SEE YOU OK: c_char YOU SET US UP 100 + 27
+IT CAN'T BE BARGAINED WITH K: c_char YOU SET US UP 0 - 1
+IT CAN'T BE BARGAINED WITH OK: c_char YOU SET US UP 100 + 27
 
 IT'S SHOWTIME
 HEY CHRISTMAS TREE a: c_char YOU SET US UP 0 - 1

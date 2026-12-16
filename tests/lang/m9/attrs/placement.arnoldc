@@ -1,0 +1,55 @@
+// E0133 / E0134: @inline only before LISTEN TO ME VERY CAREFULLY;
+// @noreturn there or before an extern FUNCTION. Never before IT'S
+// SHOWTIME, an extern variable (or, for @inline, any extern), a global, a
+// constant, a type, an import or a statement; written twice (the first is
+// kept); as a value. Each rejected attribute is dropped and the
+// declaration after it parsed as usual.
+@inline
+IT'S SHOWTIME
+    @noreturn
+    TALK TO THE HAND @inline
+    TALK TO THE HAND 1 + @noreturn
+YOU HAVE BEEN TERMINATED
+
+@noreturn
+@inline
+I'M A FRIEND OF SARAH CONNOR abort()
+@noreturn
+I'M A FRIEND OF SARAH CONNOR environ: **c_char
+@inline
+HEY CHRISTMAS TREE g: i32
+@noreturn
+IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 1
+@inline
+I'M A CYBERNETIC ORGANISM R
+    @noreturn
+    HEY CHRISTMAS TREE x: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+@noreturn
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+@inline
+@inline
+@noreturn
+@noreturn
+LISTEN TO ME VERY CAREFULLY f()
+    I WON'T BE BACK 1
+HASTA LA VISTA, BABY
+@inline(always)
+LISTEN TO ME VERY CAREFULLY h()
+HASTA LA VISTA, BABY
+@noreturn
+// EXPECT-ERROR E0133 @7:1 "not `IT'S SHOWTIME`"
+// EXPECT-ERROR E0134 @9:5
+// EXPECT-ERROR E0133 @10:22 "attribute, not a value"
+// EXPECT-ERROR E0134 @11:26 "attribute, not a value"
+// EXPECT-ERROR E0133 @15:1 "not `I'M A FRIEND OF SARAH CONNOR`"
+// EXPECT-ERROR E0134 @17:1
+// EXPECT-ERROR E0133 @19:1 "not `HEY CHRISTMAS TREE`"
+// EXPECT-ERROR E0134 @21:1 "not `IT CAN'T BE BARGAINED WITH`"
+// EXPECT-ERROR E0133 @23:1
+// EXPECT-ERROR E0134 @25:5
+// EXPECT-ERROR E0134 @28:1
+// EXPECT-ERROR E0133 @31:1 "written twice"
+// EXPECT-ERROR E0134 @33:1 "written twice"
+// EXPECT-ERROR E0102 @37:8
+// EXPECT-ERROR E0134 @40:1 "end of file"

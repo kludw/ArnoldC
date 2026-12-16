@@ -1,10 +1,10 @@
 // .len of an array is a compile-time usize constant (M4 decision (c), S31):
-// it sizes other arrays, initialises ICE TO SEE YOU constants, works through
+// it sizes other arrays, initialises IT CAN'T BE BARGAINED WITH constants, works through
 // a pointer without evaluating it, and so does PUMPING IRON in an array
 // size.
 HEY CHRISTMAS TREE table: [5]i32 YOU SET US UP {1, 2, 3, 4, 5}
-ICE TO SEE YOU N YOU SET US UP table.len
-ICE TO SEE YOU TWICE: usize YOU SET US UP table.len * 2
+IT CAN'T BE BARGAINED WITH N YOU SET US UP table.len
+IT CAN'T BE BARGAINED WITH TWICE: usize YOU SET US UP table.len * 2
 HEY CHRISTMAS TREE mirror: [table.len]i32
 HEY CHRISTMAS TREE wide: [TWICE]u8
 

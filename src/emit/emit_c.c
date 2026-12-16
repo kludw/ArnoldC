@@ -454,9 +454,23 @@ static const char *file_lit_of(Emitter *E, const SourceFile *sf) {
 
 static void line_directive(Emitter *E, Span s) {
     const SourceFile *sf = span_file(E, s);
+    char num[16];
+    size_t k = sizeof num;
+    unsigned line;
     if (!sf) return;
-    /* the line only (a binary search): no column scan per statement */
-    strbuf_printf(E->out, "#line %u \"%s\"\n", (unsigned)source_line_of(sf, s.lo), file_lit_of(E, sf));
+    /* the line only (a binary search): no column scan per statement. M9
+     * (perf): `#line N "file"` without printf, the most frequent line of
+     * the output */
+    line = (unsigned)source_line_of(sf, s.lo);
+    do {
+        num[--k] = (char)('0' + line % 10);
+        line /= 10;
+    } while (line && k > 0);
+    strbuf_append(E->out, "#line ", 6);
+    strbuf_append(E->out, num + k, sizeof num - k);
+    strbuf_append(E->out, " \"", 2);
+    strbuf_puts(E->out, file_lit_of(E, sf));
+    strbuf_append(E->out, "\"\n", 2);
 }
 
 /* M6: a declaration's mangling module path (LFunc / LGlobal.module_path),
@@ -466,11 +480,29 @@ static const char *mod_path(Emitter *E, const char *own) {
     return E->p->module_path ? E->p->module_path : "";
 }
 
+/* M9 (emit.h "M9"): an @export @inline function that is not variadic is
+ * emitted twice: a `static inline` WORKER under the function's mangled
+ * static name holds the body, and the exported symbol is a non-inline
+ * wrapper that calls it. (C11's own form, `inline` on the definition after
+ * a non-inline prototype, is an external definition that may not use the
+ * runtime's static helpers: clang -Wstatic-in-inline.) A variadic one
+ * cannot forward its `...`: it stays an ordinary exported definition. */
+static bool export_worker(const LFunc *f) { return f->linkage == LLINK_EXPORT && f->inline_ && !f->variadic; }
+
+/* The C name direct calls use. */
 static const char *func_c_name(Emitter *E, const LFunc *f) {
     if (f->is_main) return MANGLE_MAIN_FUNC;
-    /* M6: externs and exports are their unmangled C symbol */
-    if (f->linkage != LLINK_STATIC && f->c_name) return f->c_name;
+    /* M6: externs and exports are their unmangled C symbol (M9: except an
+     * export's inline worker, which calls use) */
+    if (f->linkage != LLINK_STATIC && f->c_name && !export_worker(f)) return f->c_name;
     return mangle_global(&E->c->arena, mod_path(E, f->module_path), f->name ? f->name : "");
+}
+
+/* The C symbol of a function VALUE: an export's own symbol, so a fn value
+ * of it compares equal to the address C code takes (M9: not its worker). */
+static const char *func_value_c_name(Emitter *E, const LFunc *f) {
+    if (f->linkage == LLINK_EXPORT && f->c_name) return f->c_name;
+    return func_c_name(E, f);
 }
 
 static const char *global_c_name(Emitter *E, LGlobalId g) {
@@ -1410,7 +1442,7 @@ static void emit_m5_expr(Emitter *E, const LFunc *f, const LExpr *e) {
             strbuf_puts(E->out, "0");
             return;
         }
-        strbuf_puts(E->out, func_c_name(E, e->func.fn));
+        strbuf_puts(E->out, func_value_c_name(E, e->func.fn));
         return;
     default:
         break;
@@ -2033,12 +2065,21 @@ static void emit_stmt(Emitter *E, const LFunc *f, const LStmt *s) {
     }
 }
 
-static void emit_signature(Emitter *E, const LFunc *f) {
+/* `worker`: the static inline worker of an @export @inline function
+ * (export_worker), else the function itself. M9 (emit.h "M9"): the C11
+ * function specifiers come right after the storage class (gcc's
+ * -Wold-style-declaration): `static inline` for @inline, `_Noreturn` for
+ * @noreturn. */
+static void emit_signature(Emitter *E, const LFunc *f, bool worker) {
     size_t i;
+    const char *nr = f->noreturn ? "_Noreturn " : "";
     /* M6: an @export function has external linkage (AR_EXPORT) under its C
      * name; everything else is static (§2 translation unit model) */
-    if (f->linkage == LLINK_EXPORT) strbuf_printf(E->out, "AR_EXPORT %s %s(", val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
-    else strbuf_printf(E->out, "static AR_UNUSED %s %s(", val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
+    if (f->linkage == LLINK_EXPORT && !worker)
+        strbuf_printf(E->out, "%sAR_EXPORT %s %s(", nr, val_c(E, f->ret, f->ret_sty), f->c_name ? f->c_name : func_c_name(E, f));
+    else
+        strbuf_printf(E->out, "static %s%sAR_UNUSED %s %s(", f->inline_ ? "inline " : "", nr,
+                      val_c(E, f->ret, f->ret_sty), func_c_name(E, f));
     if (f->nparams == 0) {
         strbuf_puts(E->out, "void");
     } else {
@@ -2082,7 +2123,8 @@ static void emit_extern_proto(Emitter *E, const LFunc *f) {
         ice(E, f->span, "extern without its signature");
         return;
     }
-    strbuf_printf(E->out, "%s %s(", proto_type(E, sig->ret), func_c_name(E, f));
+    /* M9: `_Noreturn` when some declaration of the symbol is @noreturn */
+    strbuf_printf(E->out, "%s%s %s(", f->noreturn ? "_Noreturn " : "", proto_type(E, sig->ret), func_c_name(E, f));
     if (sig->nparams == 0) strbuf_puts(E->out, "void");
     for (i = 0; i < sig->nparams; i++) {
         if (i) strbuf_puts(E->out, ", ");
@@ -2246,7 +2288,7 @@ static void emit_func(Emitter *E, const LFunc *f) {
     StrBuf pro;
     StrBuf *out = E->out;
     line_directive(E, f->span);
-    emit_signature(E, f);
+    emit_signature(E, f, export_worker(f));
     strbuf_puts(E->out, " {\n");
     strbuf_init(&pro, &E->c->arena);
     E->out = &pro;
@@ -2307,6 +2349,18 @@ static void emit_func(Emitter *E, const LFunc *f) {
      * down, past the end of the file for the last function (M8 review) */
     if (vec_len(f->body) && !span_is_none(vec_last(f->body)->span)) line_directive(E, vec_last(f->body)->span);
     strbuf_puts(E->out, "}\n\n");
+    if (export_worker(f)) {
+        /* M9: the exported symbol, a wrapper of the inline worker. A
+         * _Noreturn wrapper calls it as a statement whatever its return
+         * type: `return` in a _Noreturn function is -Winvalid-noreturn
+         * (clang, gcc), and the call never comes back anyway. */
+        line_directive(E, f->span);
+        emit_signature(E, f, false);
+        strbuf_printf(E->out, " {\n    %s%s(", f->ret == LT_VOID || f->noreturn ? "" : "return ", func_c_name(E, f));
+        for (i = 0; i < f->nparams && i < vec_len(f->locals); i++)
+            strbuf_printf(E->out, "%s%s", i ? ", " : "", local_c_name(E, f, (LLocalId)i));
+        strbuf_puts(E->out, ");\n}\n\n");
+    }
     E->cur_fn = NULL;
 }
 
@@ -2315,8 +2369,8 @@ static void emit_func(Emitter *E, const LFunc *f) {
 static void emit_static_protos(Emitter *E) {
     size_t i, n = 0;
     for (i = 0; i < vec_len(E->p->funcs); i++) {
-        if (E->p->funcs[i]->linkage != LLINK_STATIC) continue;
-        emit_signature(E, E->p->funcs[i]);
+        if (E->p->funcs[i]->linkage != LLINK_STATIC && !export_worker(E->p->funcs[i])) continue; /* M9: workers */
+        emit_signature(E, E->p->funcs[i], export_worker(E->p->funcs[i]));
         strbuf_puts(E->out, ";\n");
         n++;
     }
@@ -2445,8 +2499,8 @@ bool emit_c_program_with_api(Compiler *c, const LProgram *p, const char *api_tex
             }
         for (i = 0; i < vec_len(p->funcs); i++)
             if (p->funcs[i]->linkage == LLINK_EXPORT) {
-                undef_c_name(&E, func_c_name(&E, p->funcs[i]));
-                emit_signature(&E, p->funcs[i]);
+                undef_c_name(&E, func_value_c_name(&E, p->funcs[i]));
+                emit_signature(&E, p->funcs[i], false);
                 strbuf_puts(out, ";\n");
                 nproto++;
             }

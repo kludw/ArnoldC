@@ -50,7 +50,7 @@
  *     the float-kind rest, when fully constant, is folded operation by
  *     operation at the float type (the root gets cv.known; sema.h S2'),
  *     E0310 when an operation on finite operands overflows it.
- *   - CONST CONTEXTS (ICE TO SEE YOU and global initialisers, case labels):
+ *   - CONST CONTEXTS (IT CAN'T BE BARGAINED WITH and global initialisers, case labels):
  *     sema_const_expr. Sema.const_ctx is set while the expression is
  *     synthesised and converted: a name must be a constant (E0316
  *     otherwise), a call is E0316, and a pending integer tree is folded
@@ -393,7 +393,7 @@ typedef enum TargetKind {
     TGT_RETURN,   /* I'LL BE BACK e: the function's return type (M3: E0319) */
     TGT_RESULT,   /* GET YOUR ASS TO MARS x: the call's result goes into x */
     /* M3 */
-    TGT_CASE,     /* MY DADDY IS v: the switch value's type */
+    TGT_CASE,     /* MY DAD IS v: the switch value's type */
     TGT_BOUND,    /* TWO WEEKS i: T FROM a UNTIL b: the loop variable's type */
     /* M4 */
     TGT_ELEM      /* an element of a brace literal {e1, e2}: the element type
@@ -408,6 +408,9 @@ typedef struct Target {
     const Symbol *sym;      /* "`x` declared here" note (NULL: none) */
     const char *fname;      /* TGT_ARG / TGT_RETURN / TGT_RESULT: the method */
     const Param *param;     /* M3, TGT_ARG: the parameter (note at its name) */
+    const Expr *place;      /* M9, TGT_ASSIGN: the assigned place when it is
+                               not a plain name (NULL otherwise): E0302 adds
+                               a help for `p[i]` with p a pointer to an array */
 } Target;
 
 /* Synthesise e's type (step 1 above); sets and returns e->type. */
@@ -452,7 +455,7 @@ const Type *sema_const_expr(Sema *s, Expr **pe, const Target *t);
 /* M3: is t a value type of the language (bool, an integer, f32 / f64)? */
 static inline bool sema_value_t(const Type *t) { return type_is_bool(t) || type_is_integer(t) || type_is_float(t); }
 /* M5: a SCALAR constant type: sema_value_t or an enum (folded to cv.bits at
- * its base; ICE TO SEE YOU, case labels and enum members accept it). */
+ * its base; IT CAN'T BE BARGAINED WITH, case labels and enum members accept it). */
 static inline bool sema_scalar_t(const Type *t) { return sema_value_t(t) || type_is_enum(t); }
 
 /* ---- M5 (check_decl.c / resolve.c) ------------------------------------------ */
@@ -626,6 +629,9 @@ uint64_t fold_conv(const Type *from, uint64_t bits, const Type *to);
 /* ---- flow.c --------------------------------------------------------------------- */
 bool sema_block_terminates(const Block *b);
 void sema_flow_func(Sema *s, Decl *d);
+/* M9: a call statement to a `@noreturn` function or extern, by name
+ * (sema.h "M9 FLOW"; flow.c, and lowering's terminator test). */
+bool sema_is_noreturn_call(const Stmt *st);
 /* M7: the size budget of one function's defer expansion (sema.h "M7
  * FLOW", E0516): at most SEMA_MAX_DEFER_COPIES deferred-statement copies,
  * and at most SEMA_MAX_DEFER_BYTES copied source bytes (the sum over the

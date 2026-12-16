@@ -1,0 +1,36 @@
+// @export and @inline together (any order): the exported C symbol stays a
+// real (non-inline) function that C code can call, while ArnoldC calls go
+// to the inline body; a fn value of the function is the exported symbol.
+// A variadic @export @inline function is an ordinary exported definition
+// (C cannot forward `...`). @noreturn combines with both.
+@export
+@inline
+LISTEN TO ME VERY CAREFULLY arnold_add(a: c_int, b: c_int) GIVE THESE PEOPLE AIR c_int
+    I'LL BE BACK a + b
+HASTA LA VISTA, BABY
+
+@inline
+@export("arnold_sum")
+LISTEN TO ME VERY CAREFULLY sum(n: c_int, ...) GIVE THESE PEOPLE AIR c_int
+    HEY CHRISTMAS TREE s: c_int YOU SET US UP 0
+    TWO WEEKS i FROM 0 UNTIL n
+        GET TO THE CHOPPER s GET UP @va_arg(c_int)
+    CHILL
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+@noreturn
+@inline
+@export
+LISTEN TO ME VERY CAREFULLY arnold_quit(code: c_int)
+    I WON'T BE BACK I'M A COP YOU IDIOT(i32, code)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE f: fn(c_int, c_int) c_int YOU SET US UP arnold_add
+    TALK TO THE HAND arnold_add(40, 2), " ", f(1, 2), " ", sum(3, 1, 2, 3)
+    DO IT NOW arnold_quit(7)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 42 3 6
+// EXPECT-EXIT 7
+// EXPECT-NO-OTHER-WARNINGS

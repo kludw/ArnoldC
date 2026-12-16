@@ -1,0 +1,70 @@
+// diag - positions and diagnostics for legacy_interp (the "I'LL BE BACK"
+// interpreter of ArnoldC 1.x; see README.md).
+//
+// Every message goes to stderr in the compiler's format,
+//
+//   FILE:LINE:COL: error[E0201]: DUPLICATE VARIABLE: VAR
+//
+// with the code and the position `arnoldc --std=t1` reports for the same
+// program, so the interpreter can be checked against the .diag sidecars of
+// tests/legacy. Run-time failures use the panic format of the compiled
+// program instead (`WHAT THE FUCK DID I DO WRONG: ... (FILE:LINE:COL)`).
+
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+// A 1-based line and byte column.
+I'M A CYBERNETIC ORGANISM Pos
+    HEY CHRISTMAS TREE line: i32
+    HEY CHRISTMAS TREE col: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// The file being interpreted and the number of errors reported so far.
+I'M A CYBERNETIC ORGANISM Diag
+    HEY CHRISTMAS TREE file: str
+    HEY CHRISTMAS TREE errors: i32
+    HEY CHRISTMAS TREE warnings: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY init(file: str) GIVE THESE PEOPLE AIR Diag
+    I'LL BE BACK Diag{file: file}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY pos(line: i32, col: i32) GIVE THESE PEOPLE AIR Pos
+    I'LL BE BACK Pos{line, col}
+HASTA LA VISTA, BABY
+
+// error(d, "E0201", at, a, b, c): the message is a, b and c run together
+// (pass "" for the parts you do not need).
+LISTEN TO ME VERY CAREFULLY error(d: *Diag, code: str, at: Pos, a: str, b: str, c: str)
+    DILLON! YOU SON OF A BITCH d.file, ":", at.line, ":", at.col, ": error[", code, "]: ", a, b, c
+    IT'S TURBO TIME d.errors
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY warning(d: *Diag, code: str, at: Pos, a: str, b: str, c: str)
+    DILLON! YOU SON OF A BITCH d.file, ":", at.line, ":", at.col, ": warning[", code, "]: ", a, b, c
+    IT'S TURBO TIME d.warnings
+HASTA LA VISTA, BABY
+
+// A run-time failure of the interpreted program, as the compiled program
+// reports it (the caller then ends the run with exit status 1).
+LISTEN TO ME VERY CAREFULLY panic(d: *const Diag, at: Pos, what: str)
+    DILLON! YOU SON OF A BITCH "WHAT THE FUCK DID I DO WRONG: ", what, " (", d.file, ":", at.line, ":", at.col, ")"
+HASTA LA VISTA, BABY
+
+// A failure without a position (a stack overflow).
+LISTEN TO ME VERY CAREFULLY panic_bare(what: str)
+    DILLON! YOU SON OF A BITCH "WHAT THE FUCK DID I DO WRONG: ", what
+HASTA LA VISTA, BABY
+
+// "L:C" appended to b, for messages that point at a second place
+LISTEN TO ME VERY CAREFULLY append_pos(b: *str.Builder, at: Pos)
+    DO IT NOW str.append_int(b, at.line)
+    DO IT NOW str.append_byte(b, ':')
+    DO IT NOW str.append_int(b, at.col)
+HASTA LA VISTA, BABY
+
+// error(d, code, at, ...) with the message built in b; frees b
+LISTEN TO ME VERY CAREFULLY error_b(d: *Diag, code: str, at: Pos, b: *str.Builder)
+    DO IT NOW error(d, code, at, str.to_str(b), "", "")
+    DO IT NOW str.free(b)
+HASTA LA VISTA, BABY

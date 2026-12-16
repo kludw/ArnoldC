@@ -19,7 +19,7 @@ DO IT NOW user.bump_twice()
 TALK TO THE HAND "count ", counter.value, " ", c4.value, " loads ", counter.LOADS
 YOU HAVE BEEN TERMINATED
 // MODULE: lib/counter.arnoldc
-// ICE TO SEE YOU LOADS: i32 YOU SET US UP 1
+// IT CAN'T BE BARGAINED WITH LOADS: i32 YOU SET US UP 1
 // HEY CHRISTMAS TREE value: i32
 //
 // LISTEN TO ME VERY CAREFULLY bump()

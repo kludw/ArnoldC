@@ -469,17 +469,17 @@ static void test_headers(TestState *ts) {
 
 static void test_globals(TestState *ts) {
     Fixture fx;
-    parse_t2(&fx, "ICE TO SEE YOU K: u8 YOU SET US UP 200\n"
+    parse_t2(&fx, "IT CAN'T BE BARGAINED WITH K: u8 YOU SET US UP 200\n"
                   "LISTEN TO ME VERY CAREFULLY f\n"
                   "HASTA LA VISTA, BABY\n"
                   "HEY CHRISTMAS TREE g: f64 YOU SET US UP -0.5\n"
                   "HEY CHRISTMAS TREE h\n"
                   "HEY CHRISTMAS TREE two\n"
                   "YOU SET US UP 2\n"
-                  "ICE TO SEE YOU L\n"
+                  "IT CAN'T BE BARGAINED WITH L\n"
                   "YOU SET US UP K GET UP 1\n"
                   "IT'S SHOWTIME\n"
-                  "ICE TO SEE YOU M YOU SET US UP L\n"
+                  "IT CAN'T BE BARGAINED WITH M YOU SET US UP L\n"
                   "TALK TO THE HAND M\n"
                   "YOU HAVE BEEN TERMINATED\n");
     expect_none(ts, &fx, "globals");
@@ -498,7 +498,7 @@ static void test_globals(TestState *ts) {
     if (vec_len(fx.m->globals) == 5) {
         const Decl *d = fx.m->globals[0];
         /* like a STMT_DECL, the declaration's span stops after the type */
-        CHECK(ts, d->kind == DECL_VAR && d->var.is_const && span_at(&fx, d->span, 1, 1, 20));
+        CHECK(ts, d->kind == DECL_VAR && d->var.is_const && span_at(&fx, d->span, 1, 1, 32));
         d = fx.m->globals[3];
         CHECK(ts, !d->var.is_const && d->var.init_next_line && d->var.init->kind == EXPR_INT);
         CHECK(ts, !d->var.init->int_lit.legacy); /* a global's literal is not a 1.x slot */
@@ -511,10 +511,10 @@ static void test_globals(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* a constant needs an initialiser (E0119, with a fix-it); errors recover */
-    parse_t2(&fx, "ICE TO SEE YOU K\n"
-                  "ICE TO SEE YOU X: i32\n"
+    parse_t2(&fx, "IT CAN'T BE BARGAINED WITH K\n"
+                  "IT CAN'T BE BARGAINED WITH X: i32\n"
                   "IT'S SHOWTIME\n"
-                  "ICE TO SEE YOU L\n"
+                  "IT CAN'T BE BARGAINED WITH L\n"
                   "TALK TO THE HAND 1\n"
                   "YOU HAVE BEEN TERMINATED\n"
                   "HEY CHRISTMAS TREE GET UP\n");
@@ -526,8 +526,8 @@ static void test_globals(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* --std=t1: one E0109 each, the initialiser line skipped with it */
-    parse_t1(&fx, "HEY CHRISTMAS TREE g\nYOU SET US UP 1\nICE TO SEE YOU K YOU SET US UP 2\n"
-                  "IT'S SHOWTIME\nICE TO SEE YOU L YOU SET US UP 3\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
+    parse_t1(&fx, "HEY CHRISTMAS TREE g\nYOU SET US UP 1\nIT CAN'T BE BARGAINED WITH K YOU SET US UP 2\n"
+                  "IT'S SHOWTIME\nIT CAN'T BE BARGAINED WITH L YOU SET US UP 3\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
     {
         static const WantDiag want[] = {{DIAG_E0109, 1, 1}, {DIAG_E0109, 3, 1}, {DIAG_E0109, 5, 1}};
         expect_diags(ts, &fx, want, 3, "t1 globals");
@@ -820,11 +820,11 @@ static void test_switch_exit(TestState *ts) {
                        "WHO IS YOUR DADDY AND WHAT DOES HE DO x GET UP 1\n"
                        "YOU LACK DISCIPLINE\n"
                        "TALK TO THE HAND \"default\"\n"
-                       "MY DADDY IS 1, 2, K GET UP 3\n"
-                       "MY DADDY IS 'A'\n"
+                       "MY DAD IS 1, 2, K GET UP 3\n"
+                       "MY DAD IS 'A'\n"
                        "STICK AROUND y\n"
                        "WHO IS YOUR DADDY AND WHAT DOES HE DO y\n"
-                       "MY DADDY IS 0\n"
+                       "MY DAD IS 0\n"
                        "GET OUT\n"
                        "STOP WHINING\n"
                        "CHILL\n"
@@ -852,8 +852,8 @@ static void test_switch_exit(TestState *ts) {
         CHECK(ts, s->switch_.default_index == 0 && vec_len(s->switch_.cases) == 3);
         CHECK(ts, span_at(&fx, s->switch_.end_span, 13, 1, 12));
         CHECK(ts, s->switch_.cases[0].is_default && vec_len(s->switch_.cases[0].values) == 0);
-        CHECK(ts, span_at(&fx, s->switch_.cases[1].span, 5, 1, 28));
-        CHECK(ts, span_at(&fx, s->switch_.cases[1].body.span, 5, 1, 44)); /* through the next arm */
+        CHECK(ts, span_at(&fx, s->switch_.cases[1].span, 5, 1, 26));
+        CHECK(ts, span_at(&fx, s->switch_.cases[1].body.span, 5, 1, 40)); /* through the next arm */
         CHECK(ts, span_ends(&fx, s->switch_.cases[2].body.span, 13, 13)); /* through STOP WHINING */
     }
     s = main_stmt(&fx, 1);
@@ -866,17 +866,17 @@ static void test_switch_exit(TestState *ts) {
              "TALK TO THE HAND 0\n"                       /* 3: E0118 */
              "TALK TO THE HAND 00\n"                      /* 4 (once per switch) */
              "YOU LACK DISCIPLINE\n"                      /* 5 */
-             "MY DADDY IS 1,\n"                           /* 6: E0112 */
+             "MY DAD IS 1,\n"                           /* 6: E0112 */
              "YOU LACK DISCIPLINE\n"                      /* 7: E0416 */
              "STOP WHINING\n"                             /* 8 */
-             "MY DADDY IS 3\n"                            /* 9: E0101 */
+             "MY DAD IS 3\n"                            /* 9: E0101 */
              "YOU LACK DISCIPLINE\n"                      /* 10: E0101 */
              "WHO IS YOUR DADDY AND WHAT DOES HE DO\n"    /* 11: E0112 */
              "STOP WHINING\n"                             /* 12 */
              "I WON'T BE BACK 1 2",                       /* 13: E0102 */
              STD_T2);
     {
-        static const WantDiag want[] = {{DIAG_E0118, 3, 1},  {DIAG_E0112, 6, 15}, {DIAG_E0416, 7, 1},
+        static const WantDiag want[] = {{DIAG_E0118, 3, 1},  {DIAG_E0112, 6, 13}, {DIAG_E0416, 7, 1},
                                         {DIAG_E0101, 9, 1},  {DIAG_E0101, 10, 1}, {DIAG_E0112, 11, 38},
                                         {DIAG_E0102, 13, 19}};
         expect_diags(ts, &fx, want, 7, "switch errors");
@@ -890,7 +890,7 @@ static void test_switch_exit(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* --std=t1 */
-    body_ast(&fx, "WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1\nTALK TO THE HAND 1\nSTOP WHINING\n"
+    body_ast(&fx, "WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DAD IS 1\nTALK TO THE HAND 1\nSTOP WHINING\n"
                   "I WON'T BE BACK 2\nTALK TO THE HAND 3",
              STD_T1);
     {
@@ -922,8 +922,8 @@ static void test_blocks(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* an if inside a case, missing its closer: the next arm unwinds it */
-    parse_t2(&fx, "IT'S SHOWTIME\nWHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1\n"
-                  "BECAUSE I'M GOING TO SAY PLEASE y\nTALK TO THE HAND 1\nMY DADDY IS 2\nSTOP WHINING\n"
+    parse_t2(&fx, "IT'S SHOWTIME\nWHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DAD IS 1\n"
+                  "BECAUSE I'M GOING TO SAY PLEASE y\nTALK TO THE HAND 1\nMY DAD IS 2\nSTOP WHINING\n"
                   "YOU HAVE BEEN TERMINATED\n");
     expect_one(ts, &fx, DIAG_E0103, 4, 1, "if unwound by an arm");
     {
@@ -932,7 +932,7 @@ static void test_blocks(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* a switch never closed: the loop's CHILL unwinds it */
-    parse_t2(&fx, "IT'S SHOWTIME\nSTICK AROUND x\nWHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1\n"
+    parse_t2(&fx, "IT'S SHOWTIME\nSTICK AROUND x\nWHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DAD IS 1\n"
                   "CHILL\nYOU HAVE BEEN TERMINATED\n");
     expect_one(ts, &fx, DIAG_E0103, 3, 1, "switch unwound by CHILL");
     if (ndiags(&fx) == 1) CHECK(ts, strstr(fx.c.diag.diags[0]->msg, "expected `STOP WHINING` before `CHILL`") != NULL);
@@ -967,7 +967,7 @@ static void test_blocks(TestState *ts) {
     }
     compiler_free(&fx.c);
     /* closers outside any block */
-    parse_t2(&fx, "IT'S SHOWTIME\nDO IT AGAIN x\nSTOP WHINING\nYOU HAVE BEEN TERMINATED\nMY DADDY IS 1\n");
+    parse_t2(&fx, "IT'S SHOWTIME\nDO IT AGAIN x\nSTOP WHINING\nYOU HAVE BEEN TERMINATED\nMY DAD IS 1\n");
     {
         static const WantDiag want[] = {{DIAG_E0104, 2, 1}, {DIAG_E0104, 3, 1}, {DIAG_E0104, 5, 1}};
         expect_diags(ts, &fx, want, 3, "stray closers");
@@ -1011,7 +1011,7 @@ static void test_blocks(TestState *ts) {
                   "YOU LACK DISCIPLIN\n"
                   "STOP WHINNING\n"
                   "I WONT BE BACK 1\n"
-                  "ICE TO SEE YU K YOU SET US UP 1\n"
+                  "IT CANT BE BARGAINED WITH K YOU SET US UP 1\n"
                   "YOU HAVE BEEN TERMINATED\n");
     {
         static const WantDiag want[] = {{DIAG_E0110, 2, 1},  {DIAG_E0110, 3, 1},  {DIAG_E0110, 5, 1},

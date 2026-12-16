@@ -1,0 +1,1 @@
+WHAT THE FUCK DID I DO WRONG: ArnoldC 1.x could not run this program: VerifyError: `DO IT NOW main` calls the JVM method main(String[]) without a String[] (FILE:7:11)

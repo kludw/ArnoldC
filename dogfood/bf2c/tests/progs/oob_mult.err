@@ -1,0 +1,1 @@
+dogfood/bf2c/tests/progs/oob_mult.bf:6:7: error: tape pointer out of range (cell -2, tape is 0..29999)

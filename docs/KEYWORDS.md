@@ -2,14 +2,14 @@
      do not edit (make docs; make check-docs fails when this file is stale). -->
 # ArnoldC keywords
 
-Every Arnold phrase the compiler knows: 95 phrases, 33 of them from ArnoldC 1.x (the 32 legacy phrases and the error banner) and 62 new in ArnoldC 2. The single source of truth is `src/front/keywords.def`; operator roles, precedence and the C symbol of each operator phrase come from `src/front/operators.def`. The language itself is described in [LANGUAGE.md](LANGUAGE.md), the plan behind the phrases in [REWRITE_PLAN.md](REWRITE_PLAN.md) §5.
+Every Arnold phrase the compiler knows: 94 phrases, 33 of them from ArnoldC 1.x (the 32 legacy phrases and the error banner) and 61 new in ArnoldC 2. The single source of truth is `src/front/keywords.def`; operator roles, precedence and the C symbol of each operator phrase come from `src/front/operators.def`. The language itself is described in [LANGUAGE.md](LANGUAGE.md), the plan behind the phrases in [REWRITE_PLAN.md](REWRITE_PLAN.md) §5.
 
 How to read the tables:
 
 - **Phrase**: the exact spelling. Phrases are ALL CAPS and matched whole word by whole word, longest match first; blanks between the words may be any run of spaces and tabs. An apostrophe between letters belongs to its word (`I'LL`). The comma of `HASTA LA VISTA, BABY` and the `!` of `DILLON! YOU SON OF A BITCH` belong to their phrases: written without them the phrase is still recognised, with warning W0002 and a fix-it (`arnoldc fmt` puts them back). A run of words that is not a complete phrase is a run of identifiers, so a 1.x variable named `GET` still works.
 - **Kind**: the phrase's syntactic role (block opener, statement, operator, ...).
 - **Since**: `1.x` for the ArnoldC 1.x phrases, which `--std=t1` accepts; `2` for the ArnoldC 2 phrases. Those are recognised in both dialects (so in a 1.x `DO IT NOW f TRUE LIES` they are split back into identifiers, with warning W0001), but `--std=t1` rejects them as keywords (E0109).
-- **Quote**: how faithful the phrase is to the films (REWRITE_PLAN §5): `verified` line, `likely` real, `paraphrase` (or spoken by someone else), `invented` in the spirit of the films. Legacy phrases are kept exactly as 1.x spelled them.
+- **Quote**: how faithful the phrase is to the films, as rated by the quote audit ([QUOTES.md](QUOTES.md), which gives the film, the scene, the speaker and the sources of every phrase): `verified`, the words are spoken in the film in this order (possibly as part of a longer line, and by any character); `close`, a real line with a small change in wording; `paraphrase`, the idea is from the film but nobody says these words (a tagline counts); `invented`, no line in the film matches (titles and puns). Legacy phrases are kept exactly as 1.x spelled them, whatever their rating.
 
 ## Contents
 
@@ -38,7 +38,7 @@ A program is an optional `IT'S SHOWTIME` block (main) plus functions, which are 
 | Phrase | Kind | Since | Quote | Meaning |
 |---|---|---|---|---|
 | `IT'S SHOWTIME` | block opener | 1.x | verified | begin main |
-| `YOU HAVE BEEN TERMINATED` | block closer | 1.x | verified | end main |
+| `YOU HAVE BEEN TERMINATED` | block closer | 1.x | close | end main |
 | `LISTEN TO ME VERY CAREFULLY` | block opener | 1.x | verified | declare method |
 | `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE` | clause | 1.x | verified | method parameter |
 | `GIVE THESE PEOPLE AIR` | clause | 1.x | verified | non-void method (return type follows from 2.0) |
@@ -46,11 +46,11 @@ A program is an optional `IT'S SHOWTIME` block (main) plus functions, which are 
 | `HASTA LA VISTA, BABY` | block closer | 1.x | verified | end method declaration |
 | `DO IT NOW` | statement | 1.x | verified | call method |
 | `GET YOUR ASS TO MARS` | statement | 1.x | verified | assign the result of the following call |
-| `I WON'T BE BACK` | statement | 2 | likely | exit the process: I WON'T BE BACK [code] (stdout flushed) |
+| `I WON'T BE BACK` | statement | 2 | verified | exit the process: I WON'T BE BACK [code] (stdout flushed) |
 
 ## Variables, constants and assignment
 
-Locals and globals are declared with `HEY CHRISTMAS TREE`, constants with `ICE TO SEE YOU`. `GET TO THE CHOPPER` assigns: as a one-liner, as a compound assignment or as the legacy chain that folds top to bottom.
+Locals and globals are declared with `HEY CHRISTMAS TREE`, constants with `IT CAN'T BE BARGAINED WITH`. `GET TO THE CHOPPER` assigns: as a one-liner, as a compound assignment or as the legacy chain that folds top to bottom.
 
 | Phrase | Kind | Since | Quote | Meaning |
 |---|---|---|---|---|
@@ -61,8 +61,8 @@ Locals and globals are declared with `HEY CHRISTMAS TREE`, constants with `ICE T
 | `ENOUGH TALK` | block closer | 1.x | verified | end assignment chain |
 | `IT'S TURBO TIME` | statement | 2 | verified | increment statement (x++) |
 | `HE'LL LIVE` | statement | 2 | verified | decrement statement (x--) |
-| `ICE TO SEE YOU` | statement | 2 | likely | constant: ICE TO SEE YOU K[: T] YOU SET US UP const-expr |
-| `STAY HERE` | statement | 2 | paraphrase | static local: STAY HERE HEY CHRISTMAS TREE name[: T] [YOU SET US UP const-expr] (one object for the whole program run) |
+| `IT CAN'T BE BARGAINED WITH` | statement | 2 | verified | constant: IT CAN'T BE BARGAINED WITH K[: T] YOU SET US UP const-expr |
+| `STAY HERE` | statement | 2 | verified | static local: STAY HERE HEY CHRISTMAS TREE name[: T] [YOU SET US UP const-expr] (one object for the whole program run) |
 
 ## Input and output
 
@@ -71,7 +71,7 @@ Every print statement takes one or more arguments and prints each by its static 
 | Phrase | Kind | Since | Quote | Meaning |
 |---|---|---|---|---|
 | `TALK TO THE HAND` | statement | 1.x | verified | print line |
-| `I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY` | statement | 1.x | verified | read an integer from stdin |
+| `I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY` | statement | 1.x | close | read an integer from stdin |
 | `WHISPER TO THE HAND` | statement | 2 | invented | print without a newline |
 | `DILLON! YOU SON OF A BITCH` | statement | 2 | verified | print a line to stderr |
 
@@ -86,19 +86,19 @@ Every loop is closed by `CHILL`, except the do-while, which `DO IT AGAIN cond` c
 | `YOU HAVE NO RESPECT FOR LOGIC` | block closer | 1.x | verified | end if |
 | `STICK AROUND` | block opener | 1.x | verified | while |
 | `CHILL` | block closer | 1.x | verified | end while (soft keyword) |
-| `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE` | block middle | 2 | verified | else-if (one line; the chain ends at YOU HAVE NO RESPECT FOR LOGIC) |
-| `TWO WEEKS` | block opener | 2 | paraphrase | counting loop: TWO WEEKS i [: T] FROM a UNTIL b [BY s] ... CHILL (FROM UNTIL BY IN are contextual identifiers) |
+| `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE` | block middle | 2 | close | else-if (one line; the chain ends at YOU HAVE NO RESPECT FOR LOGIC) |
+| `TWO WEEKS` | block opener | 2 | verified | counting loop: TWO WEEKS i [: T] FROM a UNTIL b [BY s] ... CHILL (FROM UNTIL BY IN are contextual identifiers) |
 | `ONE MORE REP` | clause | 2 | invented | while step: STICK AROUND cond ONE MORE REP <assignment tail> (also runs on continue) |
-| `COME ON DO IT` | block opener | 2 | paraphrase | do-while: begins the body |
-| `DO IT AGAIN` | block closer | 2 | invented | do-while: DO IT AGAIN cond ends the body and loops while cond holds |
-| `GET OUT` | statement | 2 | paraphrase | break [label] (always leaves a loop, never a switch) |
+| `COME ON DO IT` | block opener | 2 | verified | do-while: begins the body |
+| `DO IT AGAIN` | block closer | 2 | verified | do-while: DO IT AGAIN cond ends the body and loops while cond holds |
+| `GET OUT` | statement | 2 | verified | break [label] (always leaves a loop, never a switch) |
 | `DON'T DISTURB MY FRIEND HE'S DEAD TIRED` | statement | 2 | verified | continue [label] (always a loop, never a switch) |
 | `LET'S PARTY` | statement | 2 | verified | label: LET'S PARTY name, a goto target (M7); on the line before a loop it also names the loop |
 | `WHO IS YOUR DADDY AND WHAT DOES HE DO` | block opener | 2 | verified | switch (no fallthrough) |
-| `MY DADDY IS` | block middle | 2 | paraphrase | case: MY DADDY IS c1, c2 (constants; duplicates rejected) |
-| `YOU LACK DISCIPLINE` | block middle | 2 | likely | default case |
+| `MY DAD IS` | block middle | 2 | verified | case: MY DAD IS c1, c2 (constants; duplicates rejected) |
+| `YOU LACK DISCIPLINE` | block middle | 2 | verified | default case |
 | `STOP WHINING` | block closer | 2 | verified | end switch |
-| `SEE YOU AT THE PARTY` | statement | 2 | paraphrase | goto: SEE YOU AT THE PARTY name jumps to LET'S PARTY name in the same or an enclosing block |
+| `SEE YOU AT THE PARTY` | statement | 2 | verified | goto: SEE YOU AT THE PARTY name jumps to LET'S PARTY name in the same or an enclosing block |
 
 ## Defer, assertions and panics
 
@@ -108,7 +108,7 @@ None of these run on `I WON'T BE BACK` or a panic: when the process is terminate
 |---|---|---|---|---|
 | `WHAT THE FUCK DID I DO WRONG` | banner, statement | 1.x | verified | error banner; panic statement from 2.0 |
 | `TRUST ME` | statement | 2 | verified | assert: TRUST ME cond [, msg] (always evaluated; at the top level a static assertion checked after layout) |
-| `REMEMBER WHEN I SAID I'D KILL YOU LAST` | statement | 2 | verified | defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <one simple statement> runs it at every exit of the block, last registered first |
+| `REMEMBER WHEN I SAID I'D KILL YOU LAST` | statement | 2 | close | defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <one simple statement> runs it at every exit of the block, last registered first |
 
 ## Operators
 
@@ -116,13 +116,13 @@ Every operator phrase has exactly one role (infix or prefix). The symbol column 
 
 | Phrase | Symbol | Kind | Since | Quote | Meaning |
 |---|---|---|---|---|---|
-| `GET UP` | `+` (infix) | operator | 1.x | likely | + |
+| `GET UP` | `+` (infix) | operator | 1.x | verified | + |
 | `GET DOWN` | `-` (infix and prefix) | operator | 1.x | verified | - (also prefix negate from 2.0) |
 | `YOU'RE FIRED` | `*` (infix) | operator | 1.x | verified | * |
 | `HE HAD TO SPLIT` | `/` (infix) | operator | 1.x | verified | / |
 | `I LET HIM GO` | `%` (infix) | operator | 1.x | verified | % (sign of the dividend) |
 | `YOU ARE NOT YOU YOU ARE ME` | `==` (infix) | operator | 1.x | verified | == |
-| `LET OFF SOME STEAM BENNET` | `>` (infix) | operator | 1.x | verified | > |
+| `LET OFF SOME STEAM BENNET` | `>` (infix) | operator | 1.x | close | > |
 | `KNOCK KNOCK` | `&&` (infix) | operator | 1.x | verified | && (short-circuit) |
 | `CONSIDER THAT A DIVORCE` | `\|\|` (infix) | operator | 1.x | verified | \|\| (short-circuit) |
 | `IT'S NOT A TUMOR` | `!=` (infix) | operator | 2 | verified | != |
@@ -133,13 +133,13 @@ Every operator phrase has exactly one role (infix or prefix). The symbol column 
 | `COOL PARTY` | `\|` (infix) | operator | 2 | verified | \| (bitwise or) |
 | `ONLY THEIR MOTHER CAN TELL THEM APART` | `^` (infix) | operator | 2 | paraphrase | ^ (bitwise xor) |
 | `WHAT A HOTHEAD` | `<<` (infix) | operator | 2 | verified | << (count masked to the width) |
-| `EVERYBODY CHILL` | `>>` (infix) | operator | 2 | paraphrase | >> (arithmetic on signed types) |
+| `EVERYBODY CHILL` | `>>` (infix) | operator | 2 | close | >> (arithmetic on signed types) |
 | `NOT TO BE` | `!` (prefix) | prefix operator | 2 | verified | ! (logical not) |
 | `TONIGHT HELL FREEZES OVER` | `~` (prefix) | prefix operator | 2 | verified | ~ (bitwise not) |
 | `IF IT BLEEDS` | none | ternary | 2 | verified | ternary: IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b |
 | `WE CAN KILL IT` | none | ternary | 2 | verified | ternary: then-branch marker |
 | `SARAH CONNOR` | `&` (prefix) | prefix operator | 2 | verified | & (address-of, prefix only) |
-| `OPEN YOUR MIND` | `*` (prefix) | prefix operator | 2 | paraphrase | * (dereference, prefix only; also an lvalue) |
+| `OPEN YOUR MIND` | `*` (prefix) | prefix operator | 2 | verified | * (dereference, prefix only; also an lvalue) |
 
 The ternary's separator is the soft keyword `BULLSHIT` (see below). There is no symbol form of the ternary and no `?:`.
 
@@ -149,7 +149,7 @@ The ternary's separator is the soft keyword `BULLSHIT` (see below). There is no 
 |---|---|---|---|---|
 | `@NO PROBLEMO` | @-literal | 1.x | verified | true (1) |
 | `@I LIED` | @-literal | 1.x | verified | false (0) |
-| `@PLAIN ZERO` | @-literal | 2 | paraphrase | the zero value of the target type: null pointer, empty slice / str, all-zero array |
+| `@PLAIN ZERO` | @-literal | 2 | verified | the zero value of the target type: null pointer, empty slice / str, all-zero array |
 
 ## Casts, sizes and the heap
 
@@ -157,7 +157,7 @@ The ternary's separator is the soft keyword `BULLSHIT` (see below). There is no 
 |---|---|---|---|---|
 | `I'M A COP YOU IDIOT` | expression | 2 | verified | cast: I'M A COP YOU IDIOT(T, expr) |
 | `PUMPING IRON` | expression | 2 | invented | sizeof: PUMPING IRON(T) is a usize constant |
-| `REMEMBER IT FOR YOU WHOLESALE` | expression | 2 | paraphrase | zeroed heap allocation: (T) gives *T, (T, n) gives []T; out of memory panics |
+| `REMEMBER IT FOR YOU WHOLESALE` | expression | 2 | invented | zeroed heap allocation: (T) gives *T, (T, n) gives []T; out of memory panics |
 | `YOU'VE JUST BEEN ERASED` | statement | 2 | verified | free: YOU'VE JUST BEEN ERASED lv frees a pointer or a slice's buffer, then sets lv to @PLAIN ZERO |
 
 ## Types
@@ -197,13 +197,12 @@ Declared at the top level only. Members of a record are `HEY CHRISTMAS TREE name
 | Phrase | Kind | Since | Quote | Meaning |
 |---|---|---|---|---|
 | `I'M A CYBERNETIC ORGANISM` | block opener | 2 | verified | struct: I'M A CYBERNETIC ORGANISM Name ... LIVING TISSUE OVER A METAL ENDOSKELETON (nameless inside a body: anonymous member) |
-| `I'M CYBERNETIC ORGANISM` | block opener | 2 | verified | struct (the film's exact words, without A; same as I'M A CYBERNETIC ORGANISM) |
 | `LIVING TISSUE OVER A METAL ENDOSKELETON` | block closer | 2 | verified | end struct |
-| `WE'RE TWINS` | block opener | 2 | paraphrase | union: WE'RE TWINS Name ... SEPARATED AT BIRTH (nameless inside a body: anonymous member) |
-| `SEPARATED AT BIRTH` | block closer | 2 | invented | end union |
+| `WE'RE TWINS` | block opener | 2 | verified | union: WE'RE TWINS Name ... WE'RE BASICALLY THE SAME (nameless inside a body: anonymous member) |
+| `WE'RE BASICALLY THE SAME` | block closer | 2 | verified | end union |
 | `CRUSH YOUR ENEMIES` | block opener | 2 | verified | enum: CRUSH YOUR ENEMIES Name[: base] / one member per line: NAME [YOU SET US UP const] / HEAR THE LAMENTATION OF THEIR WOMEN |
 | `HEAR THE LAMENTATION OF THEIR WOMEN` | block closer | 2 | verified | end enum |
-| `IF I'M NOT ME THEN WHO THE HELL AM I` | statement | 2 | verified | typedef (transparent alias): IF I'M NOT ME THEN WHO THE HELL AM I Name: T |
+| `IF I'M NOT ME THEN WHO THE HELL AM I` | statement | 2 | close | typedef (transparent alias): IF I'M NOT ME THEN WHO THE HELL AM I Name: T |
 
 ## Modules and C
 
@@ -313,5 +312,5 @@ Punctuation is structure only and has no phrase: `( ) [ ] { } , . : ...` (calls 
 | `@has_flag` | build constant | 2 | @has_flag("NAME"): true iff -D NAME was given (a bool constant) |
 | `@export` | attribute line | 2 | @export / @export("cname"): the next function gets an external C symbol (default: its own name) |
 | `@link` | attribute line | 2 | @link("lib"): link -llib when the next extern's module is part of the program |
-| `@inline` | attribute line | planned (M9) | @inline: inline hint for the next function (not supported yet) |
-| `@noreturn` | attribute line | planned (M9) | @noreturn: the next function never returns (not supported yet) |
+| `@inline` | attribute line | 2 | @inline: the next function (LISTEN TO ME VERY CAREFULLY) is a C `inline` function: a hint only, behaviour unchanged |
+| `@noreturn` | attribute line | 2 | @noreturn: the next function or extern function never returns (its body cannot reach its end; a call statement to it ends flow; C `_Noreturn`) |

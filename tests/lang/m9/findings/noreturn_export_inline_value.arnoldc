@@ -1,0 +1,32 @@
+// M9 review finding: the exported wrapper of an @export @inline @noreturn
+// function with a result type was `return worker(...);`, which a
+// _Noreturn function may not do (clang and gcc -Winvalid-noreturn under
+// the runner's --strict-c). The wrapper now calls the worker as a
+// statement. The fn value below is the exported symbol, so the exit
+// status comes through the wrapper; the plain @export @noreturn function
+// with a result type has no wrapper and must stay clean too.
+@noreturn
+@inline
+@export("arnold_die")
+LISTEN TO ME VERY CAREFULLY die(code: c_int) GIVE THESE PEOPLE AIR c_int
+    I WON'T BE BACK I'M A COP YOU IDIOT(i32, code)
+HASTA LA VISTA, BABY
+
+@noreturn
+@export("arnold_die_plain")
+LISTEN TO ME VERY CAREFULLY die_plain(code: c_int) GIVE THESE PEOPLE AIR c_int
+    I WON'T BE BACK I'M A COP YOU IDIOT(i32, code)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE f: fn(c_int) c_int YOU SET US UP die
+    HEY CHRISTMAS TREE g: fn(c_int) c_int YOU SET US UP die_plain
+    TALK TO THE HAND "wrapped"
+    BECAUSE I'M GOING TO SAY PLEASE f == g
+        DO IT NOW g(5)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW f(4)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: wrapped
+// EXPECT-EXIT 4
+// EXPECT-NO-OTHER-WARNINGS

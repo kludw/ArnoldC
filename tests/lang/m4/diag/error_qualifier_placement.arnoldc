@@ -3,7 +3,7 @@
 // a return type, a cast type, a constant and a counting-loop variable are
 // E0340.
 // FLAGS: --error-limit=0
-ICE TO SEE YOU K: const i32 YOU SET US UP 1
+IT CAN'T BE BARGAINED WITH K: const i32 YOU SET US UP 1
 IT'S SHOWTIME
 HEY CHRISTMAS TREE a: [3]const i32
 HEY CHRISTMAS TREE s: []volatile u8

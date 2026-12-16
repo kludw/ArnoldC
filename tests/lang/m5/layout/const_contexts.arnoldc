@@ -1,5 +1,5 @@
 // PUMPING IRON, @align_of and @offset_of are usize constants usable in
-// every const context (M5 decision (k)): ICE TO SEE YOU, global and local
+// every const context (M5 decision (k)): IT CAN'T BE BARGAINED WITH, global and local
 // array lengths, case labels, global initialisers, enum member values
 // (through a cast) and field array lengths of another record (a by-value
 // dependency on that record's layout, in any declaration order).
@@ -15,8 +15,8 @@ I'M A CYBERNETIC ORGANISM Frame
     HEY CHRISTMAS TREE tail: [@offset_of(Header, body) - @offset_of(Header, flags)]u8
 LIVING TISSUE OVER A METAL ENDOSKELETON
 
-ICE TO SEE YOU HEADER_SIZE: usize YOU SET US UP PUMPING IRON(Header)
-ICE TO SEE YOU BODY_AT: usize YOU SET US UP @offset_of(Header, body)
+IT CAN'T BE BARGAINED WITH HEADER_SIZE: usize YOU SET US UP PUMPING IRON(Header)
+IT CAN'T BE BARGAINED WITH BODY_AT: usize YOU SET US UP @offset_of(Header, body)
 HEY CHRISTMAS TREE scratch: [HEADER_SIZE + @align_of(Header)]u8
 HEY CHRISTMAS TREE table: [2]usize YOU SET US UP {@offset_of(Header, version), @offset_of(Header, flags) * 10}
 
@@ -33,11 +33,11 @@ TALK TO THE HAND "frame ", PUMPING IRON(Frame), " ", @offset_of(Frame, tail), " 
 TALK TO THE HAND "enum ", Field.MAGIC, " ", Field.VERSION, " ", Field.BODY
 TWO WEEKS at: usize FROM 0 UNTIL HEADER_SIZE BY 4
     WHO IS YOUR DADDY AND WHAT DOES HE DO at
-    MY DADDY IS @offset_of(Header, magic)
+    MY DAD IS @offset_of(Header, magic)
         TALK TO THE HAND at, ": magic"
-    MY DADDY IS @offset_of(Header, version)
+    MY DAD IS @offset_of(Header, version)
         TALK TO THE HAND at, ": version and flags"
-    MY DADDY IS BODY_AT, BODY_AT + 8, BODY_AT + PUMPING IRON(u64) * 2
+    MY DAD IS BODY_AT, BODY_AT + 8, BODY_AT + PUMPING IRON(u64) * 2
         TALK TO THE HAND at, ": body"
     STOP WHINING
 CHILL

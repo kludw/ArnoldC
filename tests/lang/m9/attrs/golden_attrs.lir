@@ -1,0 +1,21 @@
+export inline func twice(c_int $n) c_int as "arnold_twice" ; 10:1
+  return (mul i32 $n (i32 2))           ; 11:5
+  return (i32 0)                        ; 12:1
+
+noreturn func die(i32 $code) i32        ; 15:1
+  branch (eq bool $code (i32 0)) L1 L2  ; 16:5
+  L1:                                   ; 16:5
+  call abort()                          ; 17:9
+  L2:                                   ; 18:5
+  exit $code                            ; 19:5
+  panic explicit "a @noreturn function reached its end" ; 20:1
+
+func main() void                        ; 22:1
+  temp %t1 c_int
+  call %t1 = twice((i32 21))            ; 23:5
+  print_int %t1                         ; 23:5
+  print_newline                         ; 23:5
+  call die((i32 3))                     ; 24:5
+  return                                ; 25:1
+
+extern func abort() void noreturn       ; 6:1

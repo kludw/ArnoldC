@@ -123,7 +123,7 @@ typedef struct FmtLine {
     uint16_t depth;    /* block depth: 0 for top-level declarations and their
                           openers/closers, +1 inside each function body, if/else
                           arm, loop body, record/union/enum body, compile-time if
-                          arm, switch (MY DADDY IS lines at switch depth + 1,
+                          arm, switch (MY DAD IS lines at switch depth + 1,
                           case bodies + 2), legacy method parameter lines and
                           chain step lines (+1 under their opener) */
 } FmtLine;

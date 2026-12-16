@@ -12,41 +12,266 @@ Although the one-liners of Arnold Schwarzenegger are fairly well known the true 
 IT'S SHOWTIME
 TALK TO THE HAND "hello world"
 YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: hello world
 ```
 
-## Quick Start
+## ArnoldC 2: Judgment Day
 
-ArnoldC is now compiled by `arnoldc`, a dependency-free C11 compiler that turns your one-liners into C and hands them to the system `cc`. All it needs is a C compiler (clang or gcc) and `make`. No JVM. No excuses.
+He said he'd be back. **ArnoldC 2** is the same language grown into a real C-class systems language: sized integers and floats, pointers, arrays, slices and strings, structs, unions, enums, modules, defer, a standard library, and two-way C interop, with an Arnold phrase for every one of them (and the C symbol too, if you must). Every program written for the original ArnoldC still compiles and prints the same thing.
+
+It is compiled by `arnoldc`, a dependency-free C11 compiler that turns your one-liners into C and hands them to the system C compiler. It needs a C compiler (clang or gcc) and `make`. No JVM. No excuses.
+
+This is **`arnoldc` 2.0.0**, which implements **version 2.0 of the ArnoldC 2 specification**, now frozen: within 2.x no phrase is removed or changes meaning and no working program changes behaviour ([the versions and the promise](docs/LANGUAGE.md#stability), [what changed](CHANGELOG.md)).
+
+## Install
+
+**Homebrew.** Homebrew installs formulae from taps, so put the formula in a tap of your own. Take the formula that is attached to the GitHub release (`arnoldc.rb`, with that release's url and sha256 filled in):
 
 ```sh
-make
+brew tap-new "$USER/arnoldc"
+curl -L -o "$(brew --repository "$USER/arnoldc")/Formula/arnoldc.rb" \
+  https://github.com/kludw/ArnoldC/releases/download/v2.0.0/arnoldc.rb
+brew install "$USER/arnoldc/arnoldc"
+```
+
+The same formula is [packaging/homebrew/arnoldc.rb](packaging/homebrew/arnoldc.rb) on the default branch once the release commit has landed (https://raw.githubusercontent.com/kludw/ArnoldC/master/packaging/homebrew/arnoldc.rb). Do not copy it from a release tarball or from the `v2.0.0` tag. The sha256 in the formula is the checksum of the tarball itself, so it can only be written after the tarball is built: the copy inside the tarball and at the tag still has the all-zero placeholder, and Homebrew refuses to install with it. `tools/release.sh` fills the checksum in for the commit that follows the tag, and the CI release job fills it in for the copy it attaches to the release.
+
+**A release tarball.** Each release on GitHub has `arnoldc-VERSION.tar.gz` and its `.sha256`:
+
+```sh
+curl -LO https://github.com/kludw/ArnoldC/releases/download/v2.0.0/arnoldc-2.0.0.tar.gz
+curl -LO https://github.com/kludw/ArnoldC/releases/download/v2.0.0/arnoldc-2.0.0.tar.gz.sha256
+shasum -a 256 -c arnoldc-2.0.0.tar.gz.sha256     # Linux: sha256sum -c
+tar -xzf arnoldc-2.0.0.tar.gz && cd arnoldc-2.0.0
+make && make test               # make test is optional and takes a few minutes
+sudo make install               # or: make install PREFIX="$HOME/.local"
+```
+
+**From source.** `git clone https://github.com/kludw/ArnoldC && cd ArnoldC && make`, then use `./arnoldc` in place or `make install`.
+
+`make install` puts two files under `PREFIX` (default `/usr/local`; `DESTDIR` works too): `bin/arnoldc`, and `lib/libarnold_rt.a` for C programs that link ArnoldC objects. The standard library and the runtime are built into the compiler, so nothing else is needed. `make uninstall` removes both. ArnoldC 2 is tested on macOS (arm64, Apple clang) and Linux (x86-64 with gcc and clang, arm64 with gcc).
+
+## Quickstart
+
+```sh
 printf "IT'S SHOWTIME\nTALK TO THE HAND \"hello world\"\nYOU HAVE BEEN TERMINATED\n" > hello.arnoldc
-./arnoldc hello.arnoldc
+arnoldc hello.arnoldc                 # writes the native executable ./hello
 ./hello
+arnoldc run hello.arnoldc             # compile and run in one go (-- passes arguments)
+arnoldc check hello.arnoldc           # only look for errors
+arnoldc -O2 -o fast hello.arnoldc     # optimise; -g for the debugger, -c for an object
+arnoldc fmt hello.arnoldc             # put every GET TO THE CHOPPER in its place
+arnoldc explain E0302                 # what went wrong, and how to fix it
 ```
 
-Or compile and run in one go (the jar's `-run` still works too):
+The 1.x command line still works: `arnoldc -run hello.arnoldc`, and `arnoldc -declaim hello.arnoldc`, which speaks your program through `say` on macOS (`hello.aiff`) or `espeak-ng` on Linux (`hello.wav`), or writes the speech to `hello.txt` when neither is around. `arnoldc --help` lists everything.
 
-```sh
-./arnoldc run hello.arnoldc
-./arnoldc -run hello.arnoldc
+## A tour of ArnoldC 2
+
+Every example below is a complete program, and `make test` compiles and runs each one and checks what it prints (the `// EXPECT-...` comments at the end are those checks). [docs/LANGUAGE.md](docs/LANGUAGE.md) has the full story.
+
+**Variables, types and one-liners.** A declaration may give a type (`i8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `str`) or let the value decide. One line is one expression with C precedence, written with Arnold's phrases or with C's symbols. `TALK TO THE HAND` prints any number of values (a `bool` as `1` or `0`, a float in the shortest form that reads back exactly).
+
+```arnoldc
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE ammo: i32 YOU SET US UP 30
+    HEY CHRISTMAS TREE name: str YOU SET US UP "T-800"
+    GET TO THE CHOPPER ammo HERE IS MY INVITATION ammo GET DOWN 2 YOU'RE FIRED 3
+    TALK TO THE HAND name, " has ", ammo, " rounds"
+    HEY CHRISTMAS TREE range YOU SET US UP 2.5 * 4.2
+    TALK TO THE HAND "range: ", range, " km, armed: ", ammo > 0 && range >= 10.0
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: T-800 has 24 rounds
+// EXPECT-STDOUT: range: 10.5 km, armed: 1
 ```
 
-To create some "audible" output you can try the -declaim option. It speaks through `say` on macOS (`hello.aiff`) or `espeak-ng` on Linux (`hello.wav`), and writes the speech as `hello.txt` when neither is around:
+**Functions and control flow.** Typed functions are called anywhere an expression goes. There are while loops, counting loops (`TWO WEEKS`), do-while loops, break (`GET OUT`) and continue, else-if, and a switch that never falls through.
 
-```sh
-./arnoldc -declaim hello.arnoldc
+```arnoldc
+LISTEN TO ME VERY CAREFULLY collatz(n: i64) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE steps: i32 YOU SET US UP 0
+    STICK AROUND n IT'S NOT A TUMOR 1
+        BECAUSE I'M GOING TO SAY PLEASE n I LET HIM GO 2 YOU ARE NOT YOU YOU ARE ME 0
+            GET TO THE CHOPPER n HERE IS MY INVITATION n HE HAD TO SPLIT 2
+        BULLSHIT
+            GET TO THE CHOPPER n HERE IS MY INVITATION 3 YOU'RE FIRED n GET UP 1
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME steps
+    CHILL
+    I'LL BE BACK steps
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TWO WEEKS i FROM 1 UNTIL 8
+        WHO IS YOUR DADDY AND WHAT DOES HE DO collatz(i)
+            MY DAD IS 0
+                TALK TO THE HAND i, ": already home"
+            MY DAD IS 1, 2, 3
+                TALK TO THE HAND i, ": quick"
+            YOU LACK DISCIPLINE
+                TALK TO THE HAND i, ": ", collatz(i), " steps"
+        STOP WHINING
+    CHILL
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT-BEGIN
+// 1: already home
+// 2: quick
+// 3: 7 steps
+// 4: quick
+// 5: 5 steps
+// 6: 8 steps
+// 7: 16 steps
+// EXPECT-STDOUT-END
 ```
 
-`make install` puts `arnoldc` in `/usr/local/bin`; `./arnoldc --help` lists the options. Every program that ran on the old `ArnoldC.jar` compiles unchanged; the handful of places where the JVM did something accidental (16-bit literals, read-int losing input, ...) are listed in [docs/MIGRATION.md](docs/MIGRATION.md), and `--std=t1` brings back the old behaviour where that is possible.
+**Records, enums and unions,** with C layout. A record is a cybernetic organism: living tissue over a metal endoskeleton. An enum crushes your enemies. Composite literals name their fields, and `.` sees through a pointer.
 
-## ArnoldC 2 is in progress
+```arnoldc
+CRUSH YOUR ENEMIES Mood: u8
+    CALM
+    ANGRY
+    CHILL
+HEAR THE LAMENTATION OF THEIR WOMEN
 
-He said he'd be back. The plan for turning ArnoldC into a real C-class systems language - sized integers, floats, pointers, structs, modules, a libc FFI, and an Arnold phrase for every one of them - is in [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md). Milestone M1 ("I'LL BE BACK") covers the whole 1.x language; M2 ("GET TO THE CHOPPER") adds one-line expressions with C precedence over typed integers (`i8` to `u64`, `isize`, `usize`) and `bool`; M3 ("TWO WEEKS") adds typed functions you can call inside expressions, `f32` / `f64`, constants and globals, counting and do-while loops, break and continue, and a switch (try `examples/mandelbrot.arnoldc`); M4 ("POINT BLANK") adds pointers, fixed arrays, slices, `str`, the heap and checked indexing (try `examples/quicksort.arnoldc` and `examples/life.arnoldc`); M5 ("I'M A CYBERNETIC ORGANISM") adds structs, unions, enums, typedefs, opaque records and functions as values, all with C layout (try `examples/bst.arnoldc`, `examples/hashmap.arnoldc` and `examples/dispatch.arnoldc`); M6 ("I'M A FRIEND OF SARAH CONNOR") adds modules, C interop both ways, variadic functions and compile-time `if`, which makes ArnoldC a usable C replacement (try `examples/hitlist.arnoldc`, `examples/qsort_targets.arnoldc`, `examples/modules/` and `examples/ffi/`); M7 ("STANDARD ISSUE") adds defer, assertions, panic, statics, for-in loops, goto and a standard library written in ArnoldC itself (try `examples/defer_showcase.arnoldc`, and `examples/wc.arnoldc`, `cat.arnoldc` and `grep_lite.arnoldc`, which match your system's tools byte for byte: `make test-clones`); M8 ("WHAT THE FUCK DID I DO WRONG") adds the tools that make it pleasant to use and hard to crash: a formatter that also migrates 1.x code, `arnoldc explain` for every diagnostic, an editor grammar, the language reference and fuzzing (see [Tooling](#tooling) below). The old Scala compiler lives in `legacy-jvm/` until the frozen jar goldens are in.
+I'M A CYBERNETIC ORGANISM Target
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE mood: Mood
+    HEY CHRISTMAS TREE distance: f64
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY approach(t: *Target, by: f64)
+    GET TO THE CHOPPER t.distance HERE IS MY INVITATION t.distance GET DOWN by
+    BECAUSE I'M GOING TO SAY PLEASE t.distance YOU HIT LIKE A VEGETARIAN 10.0
+        GET TO THE CHOPPER t.mood HERE IS MY INVITATION Mood.ANGRY
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE sarah YOU SET US UP Target{name: "Sarah Connor", mood: Mood.CHILL, distance: 25.0}
+    DO IT NOW approach(SARAH CONNOR sarah, 19.5)
+    TALK TO THE HAND sarah.name, " at ", sarah.distance, " m, angry: ", sarah.mood YOU ARE NOT YOU YOU ARE ME Mood.ANGRY
+    TALK TO THE HAND "a Target weighs ", PUMPING IRON(Target), " bytes"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: Sarah Connor at 5.5 m, angry: 1
+// EXPECT-STDOUT: a Target weighs 32 bytes
+```
+
+**Memory.** Pointers (`POINT BLANK T`, `SARAH CONNOR x` takes an address, `OPEN YOUR MIND p` follows one), fixed arrays that copy like values, slices, a zeroed heap, and defer: `REMEMBER WHEN I SAID I'D KILL YOU LAST` runs its statement when the block ends, however it ends. Index checks are on at `-O0` and every failure names its line.
+
+```arnoldc
+LISTEN TO ME VERY CAREFULLY total(xs: []i32) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE sum: i64 YOU SET US UP 0
+    TWO WEEKS x IN xs
+        GET TO THE CHOPPER sum GET UP x
+    CHILL
+    I'LL BE BACK sum
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE n: usize YOU SET US UP 5
+    HEY CHRISTMAS TREE kills: []i32 YOU SET US UP REMEMBER IT FOR YOU WHOLESALE(i32, n)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED kills
+    TWO WEEKS i FROM 0 UNTIL n
+        GET TO THE CHOPPER kills[i] HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, i) YOU'RE FIRED 10
+    CHILL
+    HEY CHRISTMAS TREE p: POINT BLANK i32 YOU SET US UP SARAH CONNOR kills[4]
+    GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION 1000
+    TALK TO THE HAND "total: ", total(kills), ", last three: ", total(kills[2:5])
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: total: 1060, last three: 1050
+```
+
+**Modules and the standard library.** `COME WITH ME IF YOU WANT TO LIVE` imports a module; `std/io`, `str`, `mem`, `math`, `os`, `fs`, `vec`, `map` and `arena` are written in ArnoldC and ship inside the compiler ([docs/STD.md](docs/STD.md)). Your own modules sit next to your program.
+
+```arnoldc
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/map"
+
+IT'S SHOWTIME
+    HEY CHRISTMAS TREE seen: map.Map YOU SET US UP map.init(PUMPING IRON(i32))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW map.free(&seen)
+    HEY CHRISTMAS TREE words: []str YOU SET US UP str.split("get down get up get down", " ")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED words
+    HEY CHRISTMAS TREE order: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&order)
+    TWO WEEKS w IN words
+        HEY CHRISTMAS TREE count: POINT BLANK i32 YOU SET US UP I'M A COP YOU IDIOT(*i32, map.get(&seen, w))
+        BECAUSE I'M GOING TO SAY PLEASE count YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+            HEY CHRISTMAS TREE one: i32 YOU SET US UP 1
+            DO IT NOW map.put(&seen, w, &one)
+            DO IT NOW str.append(&order, w)
+            DO IT NOW str.append(&order, " ")
+        BULLSHIT
+            IT'S TURBO TIME OPEN YOUR MIND count
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TALK TO THE HAND map.len(&seen), " different words: ", str.trim(str.to_str(&order))
+    TALK TO THE HAND "down: ", OPEN YOUR MIND I'M A COP YOU IDIOT(*i32, map.get(&seen, "down")), " times"
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 3 different words: get down up
+// EXPECT-STDOUT: down: 2 times
+```
+
+**Talking to C.** An extern line declares a C function, and the bindings in `std/libc/` (`stdio`, `stdlib`, `string`, `math`, `errno`, `posix`) are checked against your system's headers. `@export` goes the other way: `arnoldc -c lib.arnoldc --emit-header=lib.h` builds an object and a header that C (or C++) can call.
+
+```arnoldc
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
+
+I'M A FRIEND OF SARAH CONNOR abs(x: c_int) GIVE THESE PEOPLE AIR c_int
+
+IT'S SHOWTIME
+    DO IT NOW stdio.printf("%s has %d targets, %.1f%% done\n", "T-800", abs(-3), 66.7)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: T-800 has 3 targets, 66.7% done
+```
+
+**Functions that never come back.** `@noreturn` on the line before a function promises it never returns (`std/os.exit` and C's `exit` and `abort` are marked so), which the flow checks use: a function that returns a value may end with such a call, and code after it is unreachable. `@inline` is a hint for the C compiler. `WHAT THE FUCK DID I DO WRONG` with a message panics: it prints the message and the line and exits with status 1.
+
+```arnoldc
+@noreturn
+LISTEN TO ME VERY CAREFULLY self_destruct(why: str)
+    WHAT THE FUCK DID I DO WRONG why
+HASTA LA VISTA, BABY
+
+@inline
+LISTEN TO ME VERY CAREFULLY twice(x: i32) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK x YOU'RE FIRED 2
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY checked_half(x: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE x I LET HIM GO 2 YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK x HE HAD TO SPLIT 2
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW self_destruct("odd number")
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND checked_half(twice(21))
+    TALK TO THE HAND checked_half(7)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 21
+// EXPECT-EXIT 1
+```
+
+**And the old ways still work.** A 1.x program compiles unchanged: chains fold top to bottom, ints are 32 bits and wrap, `@NO PROBLEMO` is 1. `arnoldc fmt --migrate` rewrites it in modern ArnoldC 2 with the same behaviour, and `--std=t1` accepts only 1.x and brings back its accidents, 16-bit literals included ([docs/MIGRATION.md](docs/MIGRATION.md)).
+
+```arnoldc
+IT'S SHOWTIME
+HEY CHRISTMAS TREE result
+YOU SET US UP @NO PROBLEMO
+GET TO THE CHOPPER result
+HERE IS MY INVITATION 2
+GET UP 3
+YOU'RE FIRED 4
+ENOUGH TALK
+TALK TO THE HAND result
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 20
+```
 
 ## Brief overview of the keywords
 
-Check the [wiki](http://github.com/lhartikk/ArnoldC/wiki/ArnoldC) for more details
+The 1.x keywords, each with the scene it comes from:
 
 [False](http://www.youtube.com/watch?v=_wk-jT9rn-8) `I LIED`
 
@@ -114,186 +339,56 @@ PlusOperator `GET UP`
 
 [ParseError](http://www.youtube.com/watch?v=oGcRTJK43OM) `WHAT THE FUCK DID I DO WRONG`
 
-### New in ArnoldC 2
-
-Every operator can be said as an Arnold phrase or written as its C symbol, and one line is one expression with C precedence (the old chain on separate lines still folds top to bottom). See [docs/MIGRATION.md](docs/MIGRATION.md) for the details.
-
-NotEqualTo `IT'S NOT A TUMOR` (`!=`)
-
-LessThan `YOU HIT LIKE A VEGETARIAN` (`<`), LessOrEqual `I'M AN OBSOLETE DESIGN` (`<=`), GreaterOrEqual `I'M OLD NOT OBSOLETE` (`>=`)
-
-BitwiseAnd `THEY WERE ALL BAD` (`&`), BitwiseOr `COOL PARTY` (`|`), BitwiseXor `ONLY THEIR MOTHER CAN TELL THEM APART` (`^`)
-
-ShiftLeft `WHAT A HOTHEAD` (`<<`), ShiftRight `EVERYBODY CHILL` (`>>`)
-
-Not `NOT TO BE` (`!`), BitwiseNot `TONIGHT HELL FREEZES OVER` (`~`), Negate `GET DOWN x`
-
-Ternary `IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b`
-
-Cast `I'M A COP YOU IDIOT(u8, x)`
-
-ElseIf `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE`
-
-Increment `IT'S TURBO TIME x`, Decrement `HE'LL LIVE x`, compound assignment `GET TO THE CHOPPER x GET UP 1`
-
-PrintWithoutNewline `WHISPER TO THE HAND`, PrintToStderr `DILLON! YOU SON OF A BITCH`, Comment `SHUT UP` (or `//`)
-
-Types `MILK IS FOR BABIES` (`i8`), `YOU'RE ONE UGLY MOTHERFUCKER` (`i32`), `BIG MISTAKE` (`i64`), `TRUE LIES` (`bool`): `HEY CHRISTMAS TREE kills: BIG MISTAKE YOU SET US UP 0`
-
-Functions get typed: `LISTEN TO ME VERY CAREFULLY gcd(a: i64, b: i64) GIVE THESE PEOPLE AIR i64`, called like `gcd(a, b)` anywhere an expression goes
-
-ForLoop `TWO WEEKS i FROM 0 UNTIL 10 BY 2` ... `CHILL` (it will be back in two weeks, and never one iteration later)
-
-WhileStep `STICK AROUND i < n ONE MORE REP IT'S TURBO TIME i`, DoWhile `COME ON DO IT` ... `DO IT AGAIN cond`
-
-Break `GET OUT`, Continue `DON'T DISTURB MY FRIEND HE'S DEAD TIRED`, LoopLabel `LET'S PARTY outer`
-
-Switch `WHO IS YOUR DADDY AND WHAT DOES HE DO x`, Case `MY DADDY IS 1, 2`, Default `YOU LACK DISCIPLINE`, EndSwitch `STOP WHINING` (no fallthrough, no crying)
-
-Constant `ICE TO SEE YOU MAX: i32 YOU SET US UP 100`, Exit `I WON'T BE BACK 3`
-
-Floats `f32`, `f64` alias `THE ICE AGE`: `HEY CHRISTMAS TREE temperature: THE ICE AGE YOU SET US UP -273.15`
-
-Pointers `POINT BLANK i32` (`*i32`), AddressOf `SARAH CONNOR x` (`&x`), Dereference `OPEN YOUR MIND p` (`*p`, also as a target: `GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION 1`), Null `@PLAIN ZERO`, ReadOnly `EVERYTHING FREEZES` (`const`): `HEY CHRISTMAS TREE skynet: POINT BLANK EVERYTHING FREEZES u8`
-
-Arrays `PHASED PLASMA RIFLE IN THE 40 WATT RANGE u8` (`[40]u8`, a value: it copies), `{1, 2, 3}`, `a[i]`, `a.len`; slices `[]i32` and `a[lo:hi]`; strings `str`: `HEY CHRISTMAS TREE line: str YOU SET US UP "I'll be back"`
-
-Heap `REMEMBER IT FOR YOU WHOLESALE(i32, n)` (zeroed), Free `YOU'VE JUST BEEN ERASED p` (and it really is null afterwards), SizeOf `PUMPING IRON(T)`
-
-MainArguments `IT'S SHOWTIME` / `I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str` (`./arnoldc run examples/echo_args.arnoldc -- Come with me if you want to live`)
-
-Struct `I'M A CYBERNETIC ORGANISM Target` ... `LIVING TISSUE OVER A METAL ENDOSKELETON` (living tissue over a metal endoskeleton, C layout inside), members `HEY CHRISTMAS TREE name: str`, fields `t.name` (one `.` sees through one pointer), literals `Target{name: "Bennett"}`
-
-Union `WE'RE TWINS Bits` ... `SEPARATED AT BIRTH` (only their mother can tell them apart, and only by reading the other member)
-
-Enum `CRUSH YOUR ENEMIES Mood: u8` ... `HEAR THE LAMENTATION OF THEIR WOMEN`, members `Mood.ANGRY` (yes, a member may be called `CHILL`)
-
-Typedef `IF I'M NOT ME THEN WHO THE HELL AM I Callback: fn(*Target) void`, OpaqueRecord `I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM FILE`
-
-Functions are values: `HEY CHRISTMAS TREE ops: [4]fn(i32, i32) i32 YOU SET US UP {add, sub, mul, div}`, then `ops[i](a, b)`
-
-Layout `@packed`, `@align(16)`, `@align_of(T)`, `@offset_of(T, field)`; `make gen-layout` checks them against C on arm64 and x86-64
-
-An index out of range is `WHAT THE FUCK DID I DO WRONG: index out of bounds: index 3, length 3 (prog.arnoldc:9:50)` at `-O0` (`--checked`); `-O1` / `-O2` turn the checks off (`--unchecked`), except for division by zero, which is always checked
-
-Import `COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"` (then `stdio.printf(...)`; `... "net/proto" AS p` for another name). Modules may import each other in circles - it's not a tumor - and names starting with `_` stay in their module
-
-Extern `I'M A FRIEND OF SARAH CONNOR strlen(s: *const c_char) GIVE THESE PEOPLE AIR c_size` (C functions and variables, `c_int`, `c_long`, `c_char`, `c_size` and friends spelled exactly as C does), `@link("m")` on the line before pulls in a library
-
-Varargs `LISTEN TO ME VERY CAREFULLY log(fmt: *const c_char, ...)`, read with `@va_arg(c_int)`, hand the rest to C with `vprintf(fmt, @va_rest())`
-
-Export `@export("arnold_score")` on the line before a function makes it callable from C; `arnoldc -c score.arnoldc --emit-header=score.h` writes the object and its header
-
-CompileTimeIf a top-level `BECAUSE I'M GOING TO SAY PLEASE @os == "linux"` (also `@arch`, `@debug`, `@flag("NAME")` and `@has_flag("NAME")` from `-D NAME=value`) keeps only the declarations of the branch that is true
-
-Defer `REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW close(f)`: he lied, he kills it LAST - when the block ends, on `I'LL BE BACK` (after the return value is computed), on `GET OUT`, `DON'T DISTURB` and `SEE YOU AT THE PARTY`, last registered first. Not on `I WON'T BE BACK` or a panic: when the process is terminated, nobody cleans up
-
-Assert `TRUST ME n I'M OLD NOT OBSOLETE 0, "negative ammo"` is checked at every `-O` (`WHAT THE FUCK DID I DO WRONG: assertion failed: n I'M OLD NOT OBSOLETE 0: negative ammo (ammo.arnoldc:12:10)`); at the top level it is a static assertion: `TRUST ME PUMPING IRON(Header) YOU ARE NOT YOU YOU ARE ME 16` fails the BUILD, and the compiler tells you what `PUMPING IRON(Header)` really is
-
-Panic `WHAT THE FUCK DID I DO WRONG "Skynet became self-aware"` (the old parse-error banner, now yours to use)
-
-Static `STAY HERE HEY CHRISTMAS TREE calls: i32` inside a function stays here between the calls
-
-ForIn `TWO WEEKS target IN targets`, with an index `TWO WEEKS i, target IN targets`, by pointer `TWO WEEKS &target IN targets` (arrays, slices, `str`)
-
-Goto `SEE YOU AT THE PARTY retry` jumps to `LET'S PARTY retry` in the same or an enclosing block (never into one, never over a variable or a defer)
-
-### The standard library
-
-`std/io`, `str`, `mem`, `math`, `os`, `fs`, `vec`, `map` and `arena` are written in ArnoldC and ship inside the compiler ([docs/STD.md](docs/STD.md) has every function). Heap results belong to you: give them back with `YOU'VE JUST BEEN ERASED` (or `str.free_str`), ideally in a defer on the next line.
-
-```arnoldc
-COME WITH ME IF YOU WANT TO LIVE "std/io"
-COME WITH ME IF YOU WANT TO LIVE "std/str"
-COME WITH ME IF YOU WANT TO LIVE "std/fs"
-
-IT'S SHOWTIME
-HEY CHRISTMAS TREE lines: []str
-BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.lines("hitlist.txt", &lines)
-    WHAT THE FUCK DID I DO WRONG "no hit list, no mission"
-YOU HAVE NO RESPECT FOR LOGIC
-REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fs.free_lines(lines)
-TWO WEEKS line IN lines
-    BECAUSE I'M GOING TO SAY PLEASE str.contains(line, "Connor")
-        DO IT NOW io.writeln(line)
-    YOU HAVE NO RESPECT FOR LOGIC
-CHILL
-YOU HAVE BEEN TERMINATED
-// NO-RUN: it reads your hitlist.txt, so make test-docs only compiles it
-```
-
-`std/os.run` starts programs without a shell, `std/map` keeps its own copies of the keys, `std/vec` grows by doubling, `std/arena` frees everything at once, and every programming error (an index past the end, an element size of 0) panics in every build mode. Every module has its own tests, written in ArnoldC, under `tests/std/`.
-
-### Talking to C
-
-Calling C needs only an extern line, or one of the bindings that ship inside the compiler: `std/libc/stdio`, `stdlib`, `string`, `math`, `errno` and (M7) `posix` (`make test-headers` proves every prototype against your system's headers).
-
-```arnoldc
-COME WITH ME IF YOU WANT TO LIVE "std/libc/stdio"
-IT'S SHOWTIME
-DO IT NOW stdio.printf("%s has %d targets\n", "T-800", 3)
-YOU HAVE BEEN TERMINATED
-```
-
-Calling ArnoldC from C: export the functions, build an object and a header, and link with the runtime archive (`make install` installs it as `/usr/local/lib/libarnold_rt.a`; `arnoldc --print-runtime` prints where the compiler keeps its own copy). Only exported functions are visible outside the object, so any number of ArnoldC objects fit into one program:
-
-```sh
-./arnoldc -c examples/ffi/score.arnoldc -o score.o --emit-header=score.h
-cc -I. examples/ffi/score_host.c score.o "$(./arnoldc --print-runtime)" -lm -o score
-./score
-```
-
-The header is plain C11 that is also valid C23 and C++11 or later (the prototypes sit inside `extern "C"`), so a C++ host includes it unchanged. `--emit-header=FILE` alone writes just the header, also for a library without `IT'S SHOWTIME`. A flag that does not fit the command (`-l` with `-c`, `-o` with `check`, `--print-runtime` with `run`, ...) is an error rather than silently ignored, and so are two outputs of one run that name the same file (also `out.o` and `OUT.O` on macOS's case-insensitive disks); [docs/MIGRATION.md](docs/MIGRATION.md) has the full flag table. With `-g` a debugger stops on `.arnoldc` lines (on macOS arnoldc writes `OUT.dSYM` next to the executable for it).
+ArnoldC 2 adds about sixty phrases, from `IT'S NOT A TUMOR` (`!=`) and `TWO WEEKS` (a counting loop) to `I'M A CYBERNETIC ORGANISM` (a struct) and `REMEMBER WHEN I SAID I'D KILL YOU LAST` (defer). [docs/KEYWORDS.md](docs/KEYWORDS.md) lists every phrase with its meaning and its C symbol, and [docs/QUOTES.md](docs/QUOTES.md) tells where each line comes from, and how faithfully we quote it.
 
 ## Tooling
 
-### `arnoldc fmt`: GET TO THE CHOPPER, in the right place
-
-```sh
-./arnoldc fmt prog.arnoldc                # rewrite in place (atomically)
-./arnoldc fmt --check src/*.arnoldc       # name the files that would change, exit 1 if any
-./arnoldc fmt --stdout prog.arnoldc       # print instead of rewriting; - or no file: stdin to stdout
-./arnoldc fmt --migrate old.arnoldc       # 1.x forms -> modern ArnoldC 2, same behaviour
-./arnoldc fmt --arnold prog.arnoldc       # every C symbol -> its Arnold phrase
-```
-
-`fmt` prints the token stream back with one canonical layout: four spaces per block, one space between tokens (none inside brackets, before commas or around `.`), one blank line at most, LF line endings, one final newline. Every comment stays exactly where it was. It never joins or splits statements and never changes identifiers, literal spellings, phrase-versus-symbol or alias-versus-type choices; it only puts back the comma of `HASTA LA VISTA, BABY` that you forgot (W0002). It is idempotent, its output parses to the same AST, and a file with syntax errors is never touched.
-
-`--migrate` turns the 1.x shapes into ArnoldC 2 while preserving behaviour exactly, 32-bit wrapping, int truthiness and top-to-bottom chains included: a chain becomes one line with exactly the parentheses its meaning needs (`GET TO THE CHOPPER x HERE IS MY INVITATION (a GET UP b) YOU'RE FIRED c`), legacy calls become `DO IT NOW f(a, b)`, legacy methods get typed headers (and an explicit `I'LL BE BACK 1` where the JVM's implicit one used to lurk), and two-line declarations become one. Every one of the 81 runnable ported 1.x tests prints the same bytes after `fmt --migrate`, without a single warning, and the 8 that never compiled are refused with their error codes, untouched. `--arnold` is for purists: `x + 1` becomes `x GET UP 1`, `*p` becomes `OPEN YOUR MIND p` (the parser decides which `*` is which), and afterwards `-Wsymbols` has nothing left to say, except about a symbol inside a `TRUST ME` condition (a failing assertion quotes its condition, and fmt never changes what your program prints) or a symbol whose phrase would run into the identifier next to it (`KNOCK && x` stays: `KNOCK KNOCK KNOCK x` would lex as something else).
-
-### `arnoldc explain`: WHAT THE FUCK DID I DO WRONG?
-
-```sh
-./arnoldc explain E0302        # what is wrong, why ArnoldC says so, an example and its fix
-./arnoldc explain --list       # every code, its severity, its -W flag and its short text
-```
-
-Every error and warning has a page in [docs/diagnostics/](docs/diagnostics/), embedded in the compiler, and every example on those pages is a test: the example really triggers the code and the fix really compiles without it. [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) explains the format, `--plain`, `--diag-format=json`, the `-W` flags, and lists all the codes; `make check-codes` makes sure each of them has a test.
-
-### Editor support
-
-`editors/vscode/` is a minimal VS Code extension generated from the same `keywords.def` the compiler is built from: phrases are matched longest first with apostrophe-aware word boundaries, so `BULLSHIT BECAUSE I'M GOING TO SAY PLEASE` is one keyword and `GETUP` is no keyword at all. Install it by linking it into your extensions folder:
+- **`arnoldc fmt`** prints a program in the one canonical layout (four spaces per block, one space between tokens, comments exactly where they were) and is idempotent. `fmt --check` names the files that would change, `fmt --migrate` turns 1.x forms into modern ArnoldC 2 with the same behaviour, and `fmt --arnold` replaces every C symbol by its Arnold phrase.
+- **`arnoldc explain CODE`** explains any diagnostic, with an example and its fix, and `arnoldc explain --list` lists all of them. Every example is a test. [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) has the format, `--plain`, `--diag-format=json` and the `-W` flags.
+- **`arnoldc check`** runs the front end only; **`arnoldc run`** compiles and runs; plain **`arnoldc FILE`** (or `arnoldc build FILE`) builds a native executable; `--emit=c` shows the C, and `--emit=tokens|ast|lir` the compiler's view of your program.
+- **Debugging.** With `-g` gdb and lldb stop on `.arnoldc` lines; `ARNOLDC_SANITIZE=address,undefined` builds a program with the sanitizers ([docs/DEBUGGING.md](docs/DEBUGGING.md)).
+- **Editors.** `editors/vscode/` is a VS Code extension (a TextMate grammar, usable by any editor that reads those) generated from the compiler's own phrase table. Install it by linking it into your extensions folder:
 
 ```sh
 ln -s "$PWD/editors/vscode" ~/.vscode/extensions/arnoldc.arnoldc-2.0.0
 ```
 
-The grammar (`editors/vscode/syntaxes/arnoldc.tmLanguage.json`) is a plain TextMate grammar, so any editor that reads those can use it. `make docs` regenerates it with `docs/KEYWORDS.md` and the other generated docs, `make check-docs` fails when one is stale, and `make test-editors` checks that every phrase gets the right colour.
-
-### Fuzzing
-
-The lexer, the parser, the checker and the formatter are fuzzed, in process, with a fresh compiler per input: `make fuzz FUZZ_TARGET=fuzz_parse FUZZ_TIME=900` uses libFuzzer where the C compiler has it and a portable mutational fuzzer (seeded from every program in the repository, armed with every phrase and operator, and fond of 10,000-deep nesting) everywhere else, always under ASan and UBSan. A nightly CI job runs every target; every crash it ever found is replayed by `make test`. Nesting too deep is error E0111, never a stack overflow.
-
-### Documentation
+## Documentation
 
 | Document | What is in it |
 |---|---|
-| [docs/LANGUAGE.md](docs/LANGUAGE.md) | the language reference: lexical structure, the complete grammar, types and conversions, every statement, the run-time guarantees |
+| [docs/LANGUAGE.md](docs/LANGUAGE.md) | the specification, version 2.0: lexical structure, the complete grammar, types and conversions, every statement, the run-time guarantees, and the stability promise |
 | [docs/KEYWORDS.md](docs/KEYWORDS.md) | every phrase, its role, its C symbol and how faithful the quote is (generated) |
+| [docs/QUOTES.md](docs/QUOTES.md) | the quote audit: the film and scene behind every phrase |
 | [docs/STD.md](docs/STD.md) | the standard library |
 | [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | every error and warning (generated; `arnoldc explain` prints the details) |
 | [docs/DEBUGGING.md](docs/DEBUGGING.md) | `-g`, `#line`, gdb and lldb, sanitizers, panics and internal compiler errors |
-| [docs/MIGRATION.md](docs/MIGRATION.md) | coming from the 1.x jar, and the decisions of every milestone |
+| [docs/CHECKLIST.md](docs/CHECKLIST.md) | the self-hosting-grade checklist, and the code that proves each item |
+| [docs/MIGRATION.md](docs/MIGRATION.md) | coming from the 1.x jar, and the decisions behind every milestone |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
 | [docs/REWRITE_PLAN.md](docs/REWRITE_PLAN.md) | the plan behind ArnoldC 2 |
 
-Every complete program in these documents is compiled and run by `make test` (`make test-docs`), so the docs cannot drift away from the compiler. YOU HAVE BEEN TERMINATED.
+Every complete program in these documents is compiled and run by `make test`, so the documents cannot drift away from the compiler.
+
+## Dogfood
+
+ArnoldC 2 is written in C, but these programs are written in ArnoldC 2, each over 500 lines, and `make test` builds and tests every one of them:
+
+- [dogfood/legacy_interp](dogfood/legacy_interp/): "I'LL BE BACK", an interpreter for 1.x programs that passes all 89 tests of the original compiler;
+- [dogfood/json](dogfood/json/): "TRUE LIES", a strict JSON parser and pretty-printer;
+- [dogfood/bf2c](dogfood/bf2c/): "HASTA LA VISTA, BABY", an optimising Brainfuck-to-C compiler that can also interpret and run;
+- [tests/selfhost](tests/selfhost/): a small compiler for an arithmetic language that lexes, parses into a tagged-union tree in an arena, evaluates, writes C, runs `cc` and checks the result.
+
+## Compatibility with ArnoldC 1.x
+
+Every program that ran on the old `ArnoldC.jar` compiles unchanged and prints the same bytes with the same exit status. The few places where the JVM did something by accident (16-bit literals, a read-int that lost input, ...) are listed in [docs/MIGRATION.md](docs/MIGRATION.md), each one diagnosed, fixed, or reproduced under `--std=t1`. The 89 tests of the original Scala test suite run in both dialects on every change. The old Scala compiler is kept in `legacy-jvm/` for reference; it is not part of a release.
+
+## Building and testing
+
+`make` builds `./arnoldc`; `make test` runs everything that needs only a C compiler, `make` and a POSIX shell: unit tests, the end-to-end runner over `tests/` and `examples/` in both dialects (with the generated C compiled under `-Wall -Wextra -Wpedantic -Werror`), the documentation tests, the formatter and CLI tests, the fuzzing regressions, the dogfood programs and the keyword freeze check. `make asan`, `make ubsan` and `make test-asan-programs` run it under the sanitizers, `make fuzz` fuzzes the front end, and `make dist` / `make distcheck` build and check a release tarball. The Makefile's header lists every target.
+
+## Credits
+
+ArnoldC was created by [Lauri Hartikka](https://github.com/lhartikk/ArnoldC), who discovered that the semantics of an uttering can be found with the means of computer science; the 1.x keywords, the original test suite and the idea are his. ArnoldC 2 keeps all of it. The quotes belong to the films they come from, and to the man who said them.
+
+Licensed under the Apache License 2.0 ([LICENSE](LICENSE)). YOU HAVE BEEN TERMINATED.

@@ -942,6 +942,29 @@ static const char *spell_distinct(Sema *s, const Type *t, const Type *named) {
     return arena_printf(&s->c->arena, "`%s` (of %s)", type_name(t), f && f->path ? f->path : "?");
 }
 
+/* M9 review: would sema_coerce accept `e` for the type `to`, without
+ * reporting anything? (The pointer-to-array help of report_e0302 is only
+ * offered when its rewrite would type-check.) Mirrors sema_coerce's cases;
+ * an untyped integer constant must also fit `to`. */
+static bool coerce_would_succeed(const Sema *s, const Expr *e, const Type *to) {
+    const Type *from = e ? e->type : NULL;
+    to = type_unqual(to);
+    if (!from || !to || type_is_poison(from) || type_is_poison(to)) return false;
+    if (from == to) return true;
+    if (pending(from)) {
+        if (!conv_implicit(from, to)) return false;
+        return !type_is_integer(to) || untyped_float(from) || leaves_fit(s, e, to);
+    }
+    if (from->kind == TY_UNTYPED_ZERO) return type_is_value(to);
+    if (from->kind == TY_UNTYPED_STR) {
+        ConvCell c = conv_ref_cell(from, to);
+        return c == CONV_LIT_STR || c == CONV_LIT_PTR;
+    }
+    if (to->kind == TY_C_CHAR && e->kind == EXPR_INT && e->int_lit.form == INTLIT_CHAR && from->kind == TY_U8)
+        return e->int_lit.magnitude <= 127; /* M6: an ASCII 'A' as a c_char */
+    return conv_implicit(from, to);
+}
+
 static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     const Type *from = e->type, *to = type_unqual(t->type), *bf = NULL, *bt = NULL;
     Diagnostic *dg;
@@ -990,6 +1013,21 @@ static void report_e0302(Sema *s, const Expr *e, const Target *t) {
     diag_primary_label(E(s), dg, "this is %s", ft);
     if (!span_is_none(t->span)) diag_label(E(s), dg, t->span, "this is %s", tn);
     if (t->sym) diag_note(E(s), dg, t->sym->decl_span, "`%s` declared here", t->sym->name);
+    /* M9 (a dogfood finding): `buf[n]` with buf a `*[N]T` indexes the
+     * POINTER, as in C, and names a whole `[N]T`; say so instead of leaving
+     * "cannot assign `u8` to `[24]u8`" to puzzle over. M9 review: only when
+     * the value would fit an element (`T`), so the rewrite really compiles;
+     * a `[3]u8` assigned through a `*[4]u8` gets no such help */
+    if (t->place && t->place->kind == EXPR_INDEX && t->place->index.base && t->place->index.index &&
+        type_is_ptr(t->place->index.base->type) && type_is_array(type_unqual(t->place->index.base->type->elem)) &&
+        coerce_would_succeed(s, e, type_unqual(t->place->index.base->type->elem)->elem)) {
+        const char *b = sema_span_text(s, t->place->index.base->span);
+        diag_help(E(s), dg,
+                  "`%s` is a pointer to `%s`, and indexing a pointer steps over whole arrays (as in C); "
+                  "to index the array it points to, write `(OPEN YOUR MIND %s)[%s]`",
+                  b, type_name(type_unqual(t->place->index.base->type->elem)), b,
+                  sema_span_text(s, t->place->index.index->span));
+    }
     if (twins) {
         Span fs = type_is_record(bf) ? bf->rec->span : bf->enm->span;
         Span ts = type_is_record(bt) ? bt->rec->span : bt->enm->span;
@@ -1973,7 +2011,7 @@ static void report_not_place(Sema *s, const Expr *e, const char *what) {
     const char *txt = sema_span_text(s, e->span);
     if (e->kind == EXPR_NAME && e->sym && e->sym->kind == SYM_CONST) {
         dg = diag_report(E(s), DIAG_E0324, e->span, "cannot %s constant `%s`", what, e->sym->name);
-        diag_primary_label(E(s), dg, "an `ICE TO SEE YOU` constant is a value, not an object");
+        diag_primary_label(E(s), dg, "an `IT CAN'T BE BARGAINED WITH` constant is a value, not an object");
         diag_note(E(s), dg, e->sym->decl_span, "`%s` declared here", e->sym->name);
         diag_help(E(s), dg, "declare it with `HEY CHRISTMAS TREE` to give it storage");
         return;
@@ -2915,7 +2953,7 @@ static void report_nonconst_name(Sema *s, const Expr *e, const Symbol *sym) {
                                                 : sym->kind == SYM_PARAM  ? " parameter"
                                                                           : " variable");
     diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
-    diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
+    diag_help(E(s), dg, "constant expressions may use literals, `IT CAN'T BE BARGAINED WITH` constants, `@min` / `@max`, "
                         "casts and operators");
 }
 
@@ -3281,7 +3319,7 @@ static void check_result_target(Sema *s, Expr *target, const Symbol *tsym, const
 bool sema_reject_const_target(Sema *s, const Expr *target, const Symbol *sym) {
     Diagnostic *dg;
     if (!sym || sym->kind != SYM_CONST) return false;
-    dg = diag_report(E(s), DIAG_E0210, target->span, "cannot assign to `%s`: it is a constant (`ICE TO SEE YOU`)",
+    dg = diag_report(E(s), DIAG_E0210, target->span, "cannot assign to `%s`: it is a constant (`IT CAN'T BE BARGAINED WITH`)",
                      sym->name);
     diag_primary_label(E(s), dg, "a constant never changes");
     diag_note(E(s), dg, sym->decl_span, "`%s` declared here", sym->name);
@@ -3593,7 +3631,7 @@ static const Type *check_call_expr(Sema *s, Expr *e) {
     if (s->const_ctx) {
         dg = diag_report(E(s), sema_nonconst_code(s), e->span, "a function call is not a compile-time constant");
         diag_primary_label(E(s), dg, "calls run at run time");
-        diag_help(E(s), dg, "constant expressions may use literals, `ICE TO SEE YOU` constants, `@min` / `@max`, "
+        diag_help(E(s), dg, "constant expressions may use literals, `IT CAN'T BE BARGAINED WITH` constants, `@min` / `@max`, "
                             "casts and operators");
         return s->t_poison;
     }

@@ -508,11 +508,13 @@ static void dump_func(LDumper *d, const LFunc *f) {
         if (f->variadic) strbuf_puts(d->out, f->sig && f->sig->nparams ? ", ..." : "...");
         strbuf_printf(d->out, ") %s", f->sig && f->sig->ret ? type_name(f->sig->ret) : "void");
         for (k = 0; k < vec_len(f->links); k++) strbuf_printf(d->out, " link \"%s\"", f->links[k]);
+        if (f->noreturn) strbuf_puts(d->out, " noreturn"); /* M9 */
         comment_pos(d, line_start, f->span);
         strbuf_push(d->out, '\n');
         return;
     }
-    strbuf_printf(d->out, "%sfunc %s(", f->linkage == LLINK_EXPORT ? "export " : "", func_display_name(d, f));
+    strbuf_printf(d->out, "%s%s%sfunc %s(", f->linkage == LLINK_EXPORT ? "export " : "", f->inline_ ? "inline " : "",
+                  f->noreturn ? "noreturn " : "", func_display_name(d, f)); /* M9: inline / noreturn */
     for (i = 0; i < f->nparams && i < vec_len(f->locals); i++) {
         if (i) strbuf_puts(d->out, ", ");
         strbuf_printf(d->out, "%s ", vt_name(f->locals[i].type, f->locals[i].sty));

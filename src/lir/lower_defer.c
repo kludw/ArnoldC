@@ -52,6 +52,8 @@ bool lower_ends_in_terminator(const Lowerer *L) {
     switch (last->kind) {
     case LS_RETURN: case LS_JUMP: case LS_EXIT: case LS_PANIC:
         return true;
+    case LS_CALL: /* M9: a direct call to a @noreturn function never comes back */
+        return last->call.callee && last->call.callee->noreturn;
     default:
         return false;
     }

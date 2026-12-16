@@ -4,6 +4,24 @@
  * Usage (from the repository root; `make docs` / `make check-docs`):
  *     gen_docs [--out DIR]     write every output below DIR (default ".")
  *     gen_docs --list          print the outputs' repo-relative paths
+ *     gen_docs --check-quotes docs/QUOTES.md
+ *                              exit 1 unless the quote audit's verdicts and
+ *                              summary counts match the CONF_* fields (M9
+ *                              review; part of `make check-docs`)
+ * The language freeze (M9, decision (f); `make check-keyword-freeze` /
+ * `make freeze-keywords`, see LOCK below):
+ *     gen_docs --lock                      print the lock text to stdout
+ *     gen_docs --check-lock FILE           exit 1 if anything FILE records
+ *                                          was removed or changed
+ *     gen_docs --freeze-lock FILE [--allow-breaking]
+ *                                          the same check, then rewrite
+ *                                          FILE (additions recorded;
+ *                                          removals and changes only with
+ *                                          --allow-breaking)
+ * Adding a phrase: a statement- or block-level phrase also needs its entry
+ * in GROUP_OF below (the KEYWORDS.md concept group), or every mode fails
+ * with "has no concept group"; operators, types, @-literals and comments
+ * are grouped by their class.
  *
  * Sources: src/front/keywords.def (phrases, the INTRINSIC table),
  * src/front/operators.def (operator roles, precedence and the phrase/symbol
@@ -172,6 +190,19 @@ static const char *const PRIMITIVE_TYPES[] = {
  * on four identifiers by src/front/parse_type.c (not a keywords.def phrase). */
 #define VOID_ALIAS "THERE IS NO BATHROOM"
 
+/* The contextual words (src/front/parse.c, parse_expr.c, parse_type.c compare
+ * these identifier spellings; the "Contextual words" table of KEYWORDS.md
+ * explains them) and the construct that reads each one: recorded in
+ * tools/keywords.lock like the phrases, so a 2.x release cannot drop one. */
+static const struct {
+    const char *word, *where;
+} CONTEXTUAL_WORDS[] = {
+    {"FROM", "TWO WEEKS"}, {"UNTIL", "TWO WEEKS"},  {"BY", "TWO WEEKS"}, {"IN", "TWO WEEKS"},
+    {"AS", "COME WITH ME IF YOU WANT TO LIVE"},     {"const", "type"},   {"volatile", "type"},
+    {"fn", "type"},
+};
+#define NCONTEXTUAL_WORDS (sizeof CONTEXTUAL_WORDS / sizeof CONTEXTUAL_WORDS[0])
+
 /* ---- concept groups (§5) ----------------------------------------------------- */
 
 typedef enum Group {
@@ -210,7 +241,7 @@ static const char *const GROUP_INTRO[G_COUNT] = {
     "which are called with `DO IT NOW` as a statement or as `f(a, b)` inside "
     "any expression.",
     "Locals and globals are declared with `HEY CHRISTMAS TREE`, constants with "
-    "`ICE TO SEE YOU`. `GET TO THE CHOPPER` assigns: as a one-liner, as a compound "
+    "`IT CAN'T BE BARGAINED WITH`. `GET TO THE CHOPPER` assigns: as a one-liner, as a compound "
     "assignment or as the legacy chain that folds top to bottom.",
     "Every print statement takes one or more arguments and prints each by its "
     "static type.",
@@ -249,7 +280,7 @@ static const struct {
     {TK_I_WONT_BE_BACK, G_PROGRAM},
     {TK_HEY_CHRISTMAS_TREE, G_VARS},
     {TK_YOU_SET_US_UP, G_VARS},
-    {TK_ICE_TO_SEE_YOU, G_VARS},
+    {TK_IT_CANT_BE_BARGAINED_WITH, G_VARS},
     {TK_STAY_HERE, G_VARS},
     {TK_GET_TO_THE_CHOPPER, G_VARS},
     {TK_HERE_IS_MY_INVITATION, G_VARS},
@@ -275,7 +306,7 @@ static const struct {
     {TK_LETS_PARTY, G_FLOW},
     {TK_SEE_YOU_AT_THE_PARTY, G_FLOW},
     {TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO, G_FLOW},
-    {TK_MY_DADDY_IS, G_FLOW},
+    {TK_MY_DAD_IS, G_FLOW},
     {TK_YOU_LACK_DISCIPLINE, G_FLOW},
     {TK_STOP_WHINING, G_FLOW},
     {TK_REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, G_SAFETY},
@@ -286,10 +317,9 @@ static const struct {
     {TK_REMEMBER_IT_FOR_YOU_WHOLESALE, G_MEM},
     {TK_YOUVE_JUST_BEEN_ERASED, G_MEM},
     {TK_IM_A_CYBERNETIC_ORGANISM, G_RECORDS},
-    {TK_IM_CYBERNETIC_ORGANISM, G_RECORDS},
     {TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON, G_RECORDS},
     {TK_WERE_TWINS, G_RECORDS},
-    {TK_SEPARATED_AT_BIRTH, G_RECORDS},
+    {TK_WERE_BASICALLY_THE_SAME, G_RECORDS},
     {TK_CRUSH_YOUR_ENEMIES, G_RECORDS},
     {TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN, G_RECORDS},
     {TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I, G_RECORDS},
@@ -546,7 +576,7 @@ static const char *class_name(KeywordClass k) {
 static const char *conf_name(KeywordConfidence c) {
     switch (c) {
     case CONF_V: return "verified";
-    case CONF_L: return "likely";
+    case CONF_L: return "close"; /* QUOTES.md's CLOSE (M9 review: was "likely") */
     case CONF_P: return "paraphrase";
     case CONF_I: return "invented";
     }
@@ -747,9 +777,13 @@ static int gen_keywords(Out *o) {
                 "phrases. Those are recognised in both dialects (so in a 1.x `DO IT NOW f TRUE LIES` they are "
                 "split back into identifiers, with warning W0001), but `--std=t1` rejects them as keywords "
                 "(E0109).\n"
-                "- **Quote**: how faithful the phrase is to the films (REWRITE_PLAN §5): `verified` line, "
-                "`likely` real, `paraphrase` (or spoken by someone else), `invented` in the spirit of the films. "
-                "Legacy phrases are kept exactly as 1.x spelled them.\n\n");
+                "- **Quote**: how faithful the phrase is to the films, as rated by the quote audit "
+                "([QUOTES.md](QUOTES.md), which gives the film, the scene, the speaker and the sources of every "
+                "phrase): `verified`, the words are spoken in the film in this order (possibly as part of a longer "
+                "line, and by any character); `close`, a real line with a small change in wording; `paraphrase`, "
+                "the idea is from the film but nobody says these words (a tagline counts); `invented`, no line in "
+                "the film matches (titles and puns). Legacy phrases are kept exactly as 1.x spelled them, whatever "
+                "their rating.\n\n");
     out_puts(o, "## Contents\n\n");
     for (g = 0; g < G_COUNT; g++) {
         out_printf(o, "- [%s](#", GROUP_TITLE[g]);
@@ -896,7 +930,11 @@ static int gen_keywords(Out *o) {
         const char *kind = strcmp(in->role, "IR_ATTR") == 0       ? "attribute line"
                            : strcmp(in->role, "IR_COMPTIME") == 0 ? "build constant"
                                                                     : "expression";
-        out_printf(o, "| `@%s` | %s | %s | ", in->name, kind, in->milestone <= 8 ? "2" : "planned (M9)");
+        /* every intrinsic of milestone <= 9 (the 2.0.0 release) is in the
+         * language; a later one would be documented as planned (M9 fix:
+         * this said `<= 8`, so @inline / @noreturn read "planned (M9)") */
+        out_printf(o, "| `@%s` | %s | %s | ", in->name, kind,
+                   in->milestone <= 9 ? "2" : "planned");
         out_cell(o, in->doc);
         out_puts(o, " |\n");
     }
@@ -1093,8 +1131,8 @@ static void grammar_named(Out *o, const char *key, const TokenKind *kinds, size_
 static int gen_grammar(Out *o) {
     static const TokenKind func_kinds[] = {TK_LISTEN_TO_ME_VERY_CAREFULLY};
     static const TokenKind extern_kinds[] = {TK_IM_A_FRIEND_OF_SARAH_CONNOR};
-    static const TokenKind type_kinds[] = {TK_IM_A_CYBERNETIC_ORGANISM, TK_IM_CYBERNETIC_ORGANISM, TK_WERE_TWINS,
-                                           TK_CRUSH_YOUR_ENEMIES, TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I};
+    static const TokenKind type_kinds[] = {TK_IM_A_CYBERNETIC_ORGANISM, TK_WERE_TWINS, TK_CRUSH_YOUR_ENEMIES,
+                                           TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I};
     static const char *const escape =
         "\\\\(?:[ntrabfv\\\\\"'?]|[0-7]{1,3}|x[0-9A-Fa-f]+|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})";
     size_t i;
@@ -1324,6 +1362,454 @@ static int gen_vscode_config(Out *o) {
     return 0;
 }
 
+/* ---- the language freeze: tools/keywords.lock (M9, decision (f)) ------------- */
+
+/* LOCK. tools/keywords.lock records, one entry per line, everything a 2.x
+ * release may never remove or change (docs/LANGUAGE.md, "Stability"):
+ *
+ *   phrase<TAB>PHRASE<TAB>CLASS<TAB>SINCE<TAB>MEANING
+ *       every keywords.def phrase: its exact spelling, its KC_* class, its
+ *       SINCE_T1 / SINCE_T2 and its meaning where keywords.def or
+ *       operators.def fixes one: the type a KC_TYPE alias stands for
+ *       ("type:i64"), the symbol a KC_TYPEOP phrase spells ("typeop:*"),
+ *       and every operator role with its symbol alias, precedence level and
+ *       associativity ("infix:-:PREC_ADD:ASSOC_LEFT;prefix:-"); "-" otherwise
+ *       THERE IS NO BATHROOM (matched on identifiers by parse_type.c, not
+ *       a keywords.def phrase) is recorded the same way ("type:void")
+ *   word<TAB>WORD<TAB>contextual:CONSTRUCT
+ *       every contextual word (CONTEXTUAL_WORDS) and the construct that
+ *       reads it
+ *   intrinsic<TAB>@NAME<TAB>ROLE
+ *       every INTRINSIC of keywords.def and its IR_* role
+ *   code<TAB>ID<TAB>SEVERITY<TAB>FLAG
+ *       every codes.def code: its number, error or warning, and its -W
+ *       flag name ("-" for errors). The short text is not locked: it may be
+ *       reworded, the meaning may not (codes.def: never reuse or renumber)
+ *
+ * The first two fields are the key. `--check-lock` fails for an entry of
+ * the lock whose key is gone (a phrase, intrinsic or code removed or
+ * renamed) or whose other fields differ (a changed meaning); an entry of
+ * the sources that the lock does not have yet is an ADDITION, allowed and
+ * listed, and recorded by `--freeze-lock`. Lines starting with '#' and
+ * empty lines are comments. The text is deterministic (sources order). */
+
+static const char *lock_class(KeywordClass k) {
+    switch (k) {
+    case KC_OPEN: return "KC_OPEN";
+    case KC_MID: return "KC_MID";
+    case KC_CLOSE: return "KC_CLOSE";
+    case KC_STMT: return "KC_STMT";
+    case KC_CLAUSE: return "KC_CLAUSE";
+    case KC_BINOP: return "KC_BINOP";
+    case KC_ATLIT: return "KC_ATLIT";
+    case KC_BANNER: return "KC_BANNER";
+    case KC_UNOP: return "KC_UNOP";
+    case KC_TERNARY: return "KC_TERNARY";
+    case KC_EXPR: return "KC_EXPR";
+    case KC_TYPE: return "KC_TYPE";
+    case KC_COMMENT: return "KC_COMMENT";
+    case KC_TYPEOP: return "KC_TYPEOP";
+    }
+    fail("keywords.def uses a KeywordClass the lock does not know");
+}
+
+/* The enumerator names (not the doc titles, which may be reworded). */
+static const char *lock_prec(OpPrec p) {
+    switch (p) {
+    case PREC_PREFIX: return "PREC_PREFIX";
+    case PREC_MUL: return "PREC_MUL";
+    case PREC_ADD: return "PREC_ADD";
+    case PREC_SHIFT: return "PREC_SHIFT";
+    case PREC_REL: return "PREC_REL";
+    case PREC_EQ: return "PREC_EQ";
+    case PREC_BITAND: return "PREC_BITAND";
+    case PREC_BITXOR: return "PREC_BITXOR";
+    case PREC_BITOR: return "PREC_BITOR";
+    case PREC_LAND: return "PREC_LAND";
+    case PREC_LOR: return "PREC_LOR";
+    default: break;
+    }
+    fail("operators.def uses a precedence the lock does not know");
+}
+
+static const char *lock_assoc(OpAssoc a) {
+    switch (a) {
+    case ASSOC_LEFT: return "ASSOC_LEFT";
+    case ASSOC_RIGHT: return "ASSOC_RIGHT";
+    case ASSOC_NONASSOC: return "ASSOC_NONASSOC";
+    }
+    fail("operators.def uses an associativity the lock does not know");
+}
+
+static void lock_meaning(Out *o, const Keyword *k) {
+    size_t i, n = 0;
+    if (k->cls == KC_TYPE) {
+        out_printf(o, "type:%s", k->doc);
+        return;
+    }
+    if (k->cls == KC_TYPEOP) {
+        size_t w = strcspn(k->doc, " ");
+        out_puts(o, "typeop:");
+        out_add(o, k->doc, w);
+        return;
+    }
+    for (i = 0; i < NOPS; i++) {
+        const Op *op = &OPS[i], *sym;
+        if (op->tok != k->kind) continue;
+        sym = symbol_alias(op);
+        if (!sym) fail("operator phrase `%s` has no symbol alias in operators.def", k->phrase);
+        if (n++) out_puts(o, ";");
+        if (op->infix) out_printf(o, "infix:%s:%s:%s", op_spelling(sym), lock_prec(op->prec), lock_assoc(op->assoc));
+        else out_printf(o, "prefix:%s", op_spelling(sym));
+    }
+    if (!n) out_puts(o, "-");
+}
+
+static void gen_lock(Out *o) {
+    size_t i;
+    out_puts(o, "# tools/keywords.lock - the ArnoldC 2 language freeze (specification 2.0).\n"
+                "#\n"
+                "# GENERATED by tools/gen_docs.c (`make freeze-keywords`); do not edit by hand.\n"
+                "# `make check-keyword-freeze` (part of `make test`) fails when\n"
+                "# src/front/keywords.def, operators.def or src/diag/codes.def removes or\n"
+                "# changes anything recorded here. Additions are allowed: record them\n"
+                "# deliberately with `make freeze-keywords`. Format: tools/gen_docs.c, LOCK.\n"
+                "#\n"
+                "# kind\tkey\tvalue...\n");
+    for (i = 0; i < NKEYWORDS; i++) {
+        const Keyword *k = &KEYWORDS[i];
+        if (strchr(k->phrase, '\t') || strchr(k->phrase, '\n')) fail("phrase with a tab or newline: %s", k->phrase);
+        out_printf(o, "phrase\t%s\t%s\t%s\t", k->phrase, lock_class(k->cls), k->since == SINCE_T1 ? "SINCE_T1" : "SINCE_T2");
+        lock_meaning(o, k);
+        out_puts(o, "\n");
+    }
+    out_printf(o, "phrase\t%s\tKC_TYPE\tSINCE_T2\ttype:void\n", VOID_ALIAS);
+    for (i = 0; i < NCONTEXTUAL_WORDS; i++)
+        out_printf(o, "word\t%s\tcontextual:%s\n", CONTEXTUAL_WORDS[i].word, CONTEXTUAL_WORDS[i].where);
+    for (i = 0; i < NINTRINSICS; i++) out_printf(o, "intrinsic\t@%s\t%s\n", INTRINSICS[i].name, INTRINSICS[i].role);
+    for (i = 0; i < NCODES; i++)
+        out_printf(o, "code\t%s\t%s\t%s\n", CODES[i].id, CODES[i].error ? "error" : "warning",
+                   CODES[i].flag[0] ? CODES[i].flag : "-");
+}
+
+/* One lock line split at its second tab: key = "kind\tname", value = rest. */
+typedef struct LockEntry {
+    char *key, *value;
+    int line;
+    bool matched;
+} LockEntry;
+
+typedef struct Lock {
+    LockEntry *v;
+    size_t n, cap;
+    char *text;
+} Lock;
+
+static void lock_parse(Lock *l, char *text, const char *path) {
+    char *s = text;
+    int line = 0;
+    l->text = text;
+    while (*s) {
+        char *nl = strchr(s, '\n'), *t1, *t2;
+        line++;
+        if (nl) *nl = '\0';
+        if (*s && *s != '#') {
+            t1 = strchr(s, '\t');
+            t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+            if (!t2) fail("%s:%d: malformed line (expected kind<TAB>key<TAB>value)", path, line);
+            *t2 = '\0';
+            if (l->n == l->cap) {
+                l->cap = l->cap ? l->cap * 2 : 512;
+                l->v = realloc(l->v, l->cap * sizeof *l->v);
+                if (!l->v) fail("out of memory");
+            }
+            l->v[l->n++] = (LockEntry){s, t2 + 1, line, false};
+        }
+        if (!nl) break;
+        s = nl + 1;
+    }
+}
+
+static LockEntry *lock_find(Lock *l, const char *key) {
+    size_t i;
+    for (i = 0; i < l->n; i++)
+        if (strcmp(l->v[i].key, key) == 0) return &l->v[i];
+    return NULL;
+}
+
+/* A lock value for a message: its tabs printed as spaces. */
+static void lock_print_value(FILE *f, const char *value) {
+    for (; *value; value++) fputc(*value == '\t' ? ' ' : *value, f);
+}
+
+static void lock_print_entry(FILE *f, const char *key, const char *value) {
+    const char *tab = strchr(key, '\t');
+    fprintf(f, "%.*s `%s` (", (int)(tab - key), key, tab + 1);
+    lock_print_value(f, value);
+    fputc(')', f);
+}
+
+/* Compare the lock FILE with the sources. Returns the number of breaking
+ * differences (removed or changed entries) and prints them and the
+ * additions. */
+static int lock_compare(const char *path, int *additions) {
+    size_t len, i;
+    char *text = read_text(path, &len);
+    Lock old = {0}, cur = {0};
+    Out now = {0};
+    int breaking = 0;
+    *additions = 0;
+    if (!text) fail("cannot read %s: %s (create it with `make freeze-keywords`)", path, strerror(errno));
+    lock_parse(&old, text, path);
+    gen_lock(&now);
+    lock_parse(&cur, now.data, "(sources)");
+    for (i = 0; i < old.n; i++) {
+        LockEntry *c = lock_find(&cur, old.v[i].key);
+        if (lock_find(&old, old.v[i].key) != &old.v[i]) fail("%s:%d: duplicate entry", path, old.v[i].line);
+        if (!c) {
+            fprintf(stderr, "check-keyword-freeze: REMOVED: ");
+            lock_print_entry(stderr, old.v[i].key, old.v[i].value);
+            fprintf(stderr, " is in %s:%d but no longer in the sources\n", path, old.v[i].line);
+            breaking++;
+            continue;
+        }
+        c->matched = true;
+        if (strcmp(c->value, old.v[i].value) != 0) {
+            const char *tab = strchr(old.v[i].key, '\t');
+            fprintf(stderr, "check-keyword-freeze: CHANGED: %.*s `%s` was `", (int)(tab - old.v[i].key), old.v[i].key,
+                    tab + 1);
+            lock_print_value(stderr, old.v[i].value);
+            fprintf(stderr, "` (%s:%d), is now `", path, old.v[i].line);
+            lock_print_value(stderr, c->value);
+            fputs("`\n", stderr);
+            breaking++;
+        }
+    }
+    for (i = 0; i < cur.n; i++) {
+        if (cur.v[i].matched) continue;
+        fprintf(stderr, "check-keyword-freeze: added (not in the lock yet): ");
+        lock_print_entry(stderr, cur.v[i].key, cur.v[i].value);
+        fputc('\n', stderr);
+        (*additions)++;
+    }
+    free(old.v);
+    free(cur.v);
+    free(old.text);
+    free(now.data);
+    return breaking;
+}
+
+static int lock_main(int argc, char **argv) {
+    int additions = 0, breaking;
+    if (argc == 2 && strcmp(argv[1], "--lock") == 0) {
+        Out o = {0};
+        gen_lock(&o);
+        fputs(o.data, stdout);
+        free(o.data);
+        return fflush(stdout) == 0 ? 0 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "--check-lock") == 0) {
+        breaking = lock_compare(argv[2], &additions);
+        if (breaking) {
+            fprintf(stderr,
+                    "check-keyword-freeze: FAIL: %d frozen entr%s removed or changed (%s). ArnoldC 2 is frozen: within 2.x\n"
+                    "  no phrase, intrinsic or diagnostic code is removed, renamed or given another meaning\n"
+                    "  (docs/LANGUAGE.md, \"Stability\"). Restore it, or add the new form NEXT TO the old one.\n",
+                    breaking, breaking == 1 ? "y" : "ies", argv[2]);
+            return 1;
+        }
+        if (additions)
+            printf("check-keyword-freeze: OK: nothing frozen was removed or changed; %d addition%s not recorded yet "
+                   "(record %s with `make freeze-keywords`)\n",
+                   additions, additions == 1 ? "" : "s", additions == 1 ? "it" : "them");
+        else
+            printf("check-keyword-freeze: OK: the phrases, intrinsics and codes match %s\n", argv[2]);
+        return 0;
+    }
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "--freeze-lock") == 0) {
+        bool allow = argc == 4 && strcmp(argv[3], "--allow-breaking") == 0;
+        Out o = {0};
+        FILE *f;
+        if (argc == 4 && !allow) return -1;
+        f = fopen(argv[2], "rb");
+        if (f) {
+            fclose(f);
+            breaking = lock_compare(argv[2], &additions);
+        } else {
+            breaking = 0;
+        }
+        if (breaking && !allow) {
+            fprintf(stderr,
+                    "freeze-keywords: REFUSED: %d frozen entr%s would be removed or changed. Within 2.x the freeze\n"
+                    "  is final. Only before the 2.0.0 tag (the quote-audit renames) may the lock be\n"
+                    "  rewritten: make freeze-keywords FREEZE_ALLOW_BREAKING=yes\n",
+                    breaking, breaking == 1 ? "y" : "ies");
+            return 1;
+        }
+        gen_lock(&o);
+        {
+            char tmp[4200];
+            FILE *w;
+            snprintf(tmp, sizeof tmp, "%s.tmp", argv[2]);
+            w = fopen(tmp, "wb");
+            if (!w || fwrite(o.data, 1, o.len, w) != o.len || fclose(w) != 0) fail("cannot write %s: %s", tmp, strerror(errno));
+            if (rename(tmp, argv[2]) != 0) fail("cannot rename %s: %s", tmp, strerror(errno));
+        }
+        printf("freeze-keywords: wrote %s (%zu phrases + %s, %zu contextual words, %zu intrinsics, %zu codes; %d "
+               "addition%s recorded%s)\n",
+               argv[2], NKEYWORDS, VOID_ALIAS, NCONTEXTUAL_WORDS, NINTRINSICS, NCODES, additions, additions == 1 ? "" : "s",
+               breaking ? ", BREAKING CHANGES ACCEPTED" : "");
+        free(o.data);
+        return 0;
+    }
+    return -1;
+}
+
+/* ---- QUOTES.md against keywords.def (M9 review) ---------------------------------
+ * `gen_docs --check-quotes docs/QUOTES.md` (part of `make check-docs`): the
+ * quote audit and the CONF_* fields must agree. Every phrase of
+ * keywords.def has exactly one row in QUOTES.md's per-film tables (the
+ * rows of 8 or more cells whose first cell is the `PHRASE`), its Verdict
+ * cell (the fifth) is the name of its CONF_* (VERIFIED, CLOSE, PARAPHRASE,
+ * INVENTED), every such row names a phrase of keywords.def, and the Summary
+ * table's rows (`| VERDICT | 1.x | 2 | total |`) are the counts by
+ * verdict and SINCE_*. Exit 0 when they agree, 1 otherwise (each mismatch
+ * on stderr). */
+
+static const char *conf_verdict(KeywordConfidence c) {
+    switch (c) {
+    case CONF_V: return "VERIFIED";
+    case CONF_L: return "CLOSE";
+    case CONF_P: return "PARAPHRASE";
+    case CONF_I: return "INVENTED";
+    }
+    return "?";
+}
+
+#define QUOTE_MAX_CELLS 16
+
+/* Split a table row `| a | b \| c | d |` into trimmed cells (an escaped
+ * `\|` is not a separator); the text is modified in place. Returns the
+ * count of cells between the outer bars. */
+static size_t split_row(char *line, char **cells) {
+    size_t n = 0;
+    char *p = line, *start;
+    if (*p != '|') return 0;
+    start = ++p;
+    for (; *p; p++) {
+        if (*p == '\\' && p[1] == '|') {
+            p++;
+            continue;
+        }
+        if (*p != '|') continue;
+        *p = '\0';
+        if (n < QUOTE_MAX_CELLS) {
+            char *b = start, *e = p;
+            while (*b == ' ') b++;
+            while (e > b && e[-1] == ' ') e--;
+            *e = '\0';
+            cells[n++] = b;
+        }
+        start = p + 1;
+    }
+    return n;
+}
+
+static int quotes_main(const char *path) {
+    size_t len, i, k, nrows = 0, cap = 0;
+    char *text = read_text(path, &len), *line, *next;
+    struct QuoteRow {
+        char *phrase, *verdict;
+        bool used;
+    } *rows = NULL;
+    long counts[4][2] = {{0}}, summary[4][3];
+    bool have_summary[4] = {false, false, false, false};
+    int bad = 0;
+    if (!text) {
+        fprintf(stderr, "check-quotes: cannot read %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    for (line = text; line && *line; line = next) {
+        char *cells[QUOTE_MAX_CELLS];
+        size_t n;
+        next = strchr(line, '\n');
+        if (next) *next++ = '\0';
+        if (line[0] != '|') continue;
+        n = split_row(line, cells);
+        if (n == 4) {
+            for (k = 0; k < 4; k++)
+                if (strcmp(cells[0], conf_verdict((KeywordConfidence)k)) == 0) {
+                    have_summary[k] = true;
+                    summary[k][0] = strtol(cells[1], NULL, 10);
+                    summary[k][1] = strtol(cells[2], NULL, 10);
+                    summary[k][2] = strtol(cells[3], NULL, 10);
+                }
+            continue;
+        }
+        if (n < 8 || cells[0][0] != '`') continue;
+        {
+            size_t pl = strlen(cells[0]);
+            if (pl < 3 || cells[0][pl - 1] != '`') continue;
+            cells[0][pl - 1] = '\0';
+        }
+        if (nrows == cap) {
+            cap = cap ? cap * 2 : 128;
+            rows = realloc(rows, cap * sizeof *rows);
+            if (!rows) fail("out of memory");
+        }
+        rows[nrows].phrase = cells[0] + 1;
+        rows[nrows].verdict = cells[4];
+        rows[nrows].used = false;
+        nrows++;
+    }
+    for (i = 0; i < NKEYWORDS; i++) {
+        const Keyword *kw = &KEYWORDS[i];
+        size_t found = 0, at = 0;
+        for (k = 0; k < nrows; k++)
+            if (strcmp(rows[k].phrase, kw->phrase) == 0) {
+                found++;
+                at = k;
+                rows[k].used = true;
+            }
+        if (found != 1) {
+            fprintf(stderr, "check-quotes: `%s` has %zu rows in %s (want 1)\n", kw->phrase, found, path);
+            bad = 1;
+            continue;
+        }
+        if (strcmp(rows[at].verdict, conf_verdict(kw->conf)) != 0) {
+            fprintf(stderr, "check-quotes: `%s` is %s in %s but %s in keywords.def\n", kw->phrase, rows[at].verdict,
+                    path, conf_verdict(kw->conf));
+            bad = 1;
+        }
+        counts[kw->conf][kw->since == SINCE_T1 ? 0 : 1]++;
+    }
+    for (k = 0; k < nrows; k++)
+        if (!rows[k].used) {
+            fprintf(stderr, "check-quotes: %s audits `%s`, which is not a phrase of keywords.def\n", path,
+                    rows[k].phrase);
+            bad = 1;
+        }
+    for (k = 0; k < 4; k++) {
+        long t1 = counts[k][0], t2 = counts[k][1];
+        if (!have_summary[k]) {
+            fprintf(stderr, "check-quotes: %s has no Summary row for %s\n", path, conf_verdict((KeywordConfidence)k));
+            bad = 1;
+        } else if (summary[k][0] != t1 || summary[k][1] != t2 || summary[k][2] != t1 + t2) {
+            fprintf(stderr, "check-quotes: the Summary row %s says %ld | %ld | %ld, keywords.def has %ld | %ld | %ld\n",
+                    conf_verdict((KeywordConfidence)k), summary[k][0], summary[k][1], summary[k][2], t1, t2, t1 + t2);
+            bad = 1;
+        }
+    }
+    if (!bad)
+        printf("check-quotes: %s agrees with keywords.def (%zu phrases: %ld VERIFIED, %ld CLOSE, %ld PARAPHRASE, "
+               "%ld INVENTED)\n",
+               path, (size_t)NKEYWORDS, counts[0][0] + counts[0][1], counts[1][0] + counts[1][1],
+               counts[2][0] + counts[2][1], counts[3][0] + counts[3][1]);
+    free(rows);
+    free(text);
+    return bad;
+}
+
 /* ---- driver -------------------------------------------------------------------- */
 
 typedef struct Output {
@@ -1345,6 +1831,17 @@ int main(int argc, char **argv) {
     const char *dir = ".";
     size_t i;
     int a, status = 0;
+    if (argc > 1 && strncmp(argv[1], "--", 2) == 0 && strstr(argv[1], "lock")) {
+        check_sources();
+        status = lock_main(argc, argv);
+        if (status >= 0) return status;
+        fputs("usage: gen_docs --lock | --check-lock FILE | --freeze-lock FILE [--allow-breaking]\n", stderr);
+        return 2;
+    }
+    if (argc == 3 && strcmp(argv[1], "--check-quotes") == 0) {
+        check_sources();
+        return quotes_main(argv[2]);
+    }
     for (a = 1; a < argc; a++) {
         if (strcmp(argv[a], "--list") == 0) {
             for (i = 0; i < NOUTPUTS; i++) puts(OUTPUTS[i].path);
@@ -1352,7 +1849,9 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[a], "--out") == 0 && a + 1 < argc) {
             dir = argv[++a];
         } else {
-            fputs("usage: gen_docs [--out DIR] | --list\n", stderr);
+            fputs("usage: gen_docs [--out DIR] | --list | --check-quotes QUOTES.md | --lock | --check-lock FILE | "
+                  "--freeze-lock FILE [--allow-breaking]\n",
+                  stderr);
             return 2;
         }
     }

@@ -92,9 +92,9 @@ HASTA LA VISTA, BABY
 
 LISTEN TO ME VERY CAREFULLY describe(op: Op) GIVE THESE PEOPLE AIR str
     WHO IS YOUR DADDY AND WHAT DOES HE DO op
-        MY DADDY IS Op.ADD, Op.MUL
+        MY DAD IS Op.ADD, Op.MUL
             I'LL BE BACK "commutative"
-        MY DADDY IS Op.SUB
+        MY DAD IS Op.SUB
             I'LL BE BACK "subtraction"
         YOU LACK DISCIPLINE
             I'LL BE BACK "division"

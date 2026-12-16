@@ -5,6 +5,10 @@
 // contain: @packed and @align records, an array field, an anonymous union
 // and an anonymous struct member, a union, enums at both ends of i64 / u64,
 // an opaque record, a fn-pointer field, str by pointer, a variadic export.
+// M9 review: two @noreturn exports (one @inline, with a result type, so
+// its exported symbol is the wrapper of the inline worker): their
+// prototypes carry the header's noreturn marker, and c_host.c / the C++
+// host end non-void functions with a call to one under -Wreturn-type.
 I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Opaque
 
 @packed
@@ -23,7 +27,7 @@ I'M A CYBERNETIC ORGANISM Rec
     WE'RE TWINS
         HEY CHRISTMAS TREE i: i32
         HEY CHRISTMAS TREE f: f32
-    SEPARATED AT BIRTH
+    WE'RE BASICALLY THE SAME
     I'M A CYBERNETIC ORGANISM
         HEY CHRISTMAS TREE s: i8
         HEY CHRISTMAS TREE t: i64
@@ -34,7 +38,7 @@ LIVING TISSUE OVER A METAL ENDOSKELETON
 WE'RE TWINS Num
     HEY CHRISTMAS TREE i: i64
     HEY CHRISTMAS TREE d: f64
-SEPARATED AT BIRTH
+WE'RE BASICALLY THE SAME
 
 CRUSH YOUR ENEMIES Big: i64
     LOW YOU SET US UP -9223372036854775808
@@ -63,4 +67,17 @@ HASTA LA VISTA, BABY
 @export("api_pack")
 LISTEN TO ME VERY CAREFULLY pack(x: i64) GIVE THESE PEOPLE AIR Packed
     I'LL BE BACK Packed{a: 1, b: x}
+HASTA LA VISTA, BABY
+
+@noreturn
+@export("api_bail")
+LISTEN TO ME VERY CAREFULLY bail(code: c_int)
+    I WON'T BE BACK I'M A COP YOU IDIOT(i32, code)
+HASTA LA VISTA, BABY
+
+@noreturn
+@inline
+@export("api_die")
+LISTEN TO ME VERY CAREFULLY die(code: c_int) GIVE THESE PEOPLE AIR c_int
+    I WON'T BE BACK I'M A COP YOU IDIOT(i32, code)
 HASTA LA VISTA, BABY

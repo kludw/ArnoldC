@@ -87,6 +87,19 @@ two ArnoldC names map to the same C name):
 | record or enum `T` | `t_` + the same segments | `Point` in `prog.arnoldc` -> `t_4prog__5Point` |
 | `IT'S SHOWTIME` | `a__showtime` | |
 | `@export` and extern functions | their C name, unmangled | `printf` |
+| `@export @inline` function `f` | two symbols: the worker `a_` + segments (as for any function) holds the body; the C name is a wrapper | `@export("add_c") @inline add` in `prog.arnoldc` -> `a_4prog__3add` and `add_c` |
+
+An `@export @inline` function is the exception to the `@export` row. Its
+body is a `static inline` worker under the mangled function name, and its
+exported C name is a small wrapper that calls the worker. Calls from
+ArnoldC go straight to the worker, so a breakpoint on the C name stops only
+for calls from C hosts and calls through a function value (a function value
+is the exported symbol). To stop for every call, break on the worker's
+mangled name, or on a source line of the body. The line works for both
+symbols, and it also works at `-O1` and above, where the worker may be
+inlined into its callers. To list both symbols, use `nm prog | grep add` or
+`arnoldc --emit=c prog.arnoldc`. (MIGRATION.md, M9 (b), describes the
+worker and the wrapper.)
 
 A segment is the length of a name followed by the name. Inside a segment,
 `_` is doubled, and any other byte outside `[A-Za-z0-9]` (or a leading
@@ -296,6 +309,44 @@ they are documented here so that their effect is never a surprise.
 | `ARNOLDC_STD`, `ARNOLDC_PATH` | std modules from a directory instead of the embedded copy; module search path |
 | `ARNOLDC_PANIC=abort` | panics call `abort()` (see above) |
 | `ARNOLDC_SANITIZE=LIST` | sanitizers for generated programs (see above) |
+| `ARNOLDC_TIME_PHASES=1` | the compiler prints the time of each phase on stderr (see "Phase timer" below) |
+
+## Phase timer
+
+`ARNOLDC_TIME_PHASES=1` makes a compilation print, on stderr and after it
+ends (whatever the outcome), how long each phase of the compiler took, in
+milliseconds of wall-clock time, plus the peak resident set size. It is
+for finding out where a slow compile spends its time; `make bench` uses
+it (the performance gate: `arnoldc --emit=c` over a generated
+100,000-line program in at most a second, `BENCH_LIMIT`).
+
+```text
+$ ARNOLDC_TIME_PHASES=1 arnoldc --emit=c bench.arnoldc -o bench.c
+arnoldc: phase times (ARNOLDC_TIME_PHASES; wall clock, ms):
+  lex          37.1  (a separate lex-only pass: 6 modules, 100121 lines, 922225 tokens)
+  parse        36.5  (load 73.5 minus lex: parsing, imports, compile-time ifs)
+  sema         22.8
+  lir          19.1
+  emit         87.5  (29.7 MB of C)
+  total       198.1  (the compilation, without the lex-only pass)
+  peak RSS    409.1 MB  (arena: 356.9 MB handed out)
+```
+
+- `load` is everything up to sema: reading every module, lexing and
+  parsing it (the parser pulls tokens from the lexer as it goes, so the two
+  are interleaved), following imports and evaluating compile-time ifs. To
+  separate them, the timer lexes every loaded module once more, alone,
+  after the compilation (with a scratch compiler, so no diagnostic is
+  reported twice): that is `lex`, and `parse` is `load` minus `lex`.
+- `sema` is name resolution, type checking and flow analysis; `lir` is
+  lowering; `emit` is C emission (and the `--emit-header` header). A build
+  adds `cc`: the C compiler, the link and the runtime cache.
+- `total` runs from the start of the compilation to its end; the
+  difference from the sum of the phases is writing the output. Under
+  `arnoldc run` the report comes out when the executable is built, before
+  the program starts, so neither `total` nor any phase includes the run.
+- Any value but empty and `0` turns it on. It costs one `getenv` when off,
+  and never changes the output.
 
 ## Fuzzing the compiler
 

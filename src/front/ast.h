@@ -41,8 +41,8 @@
  *                                                         typed Param.type / ret_type
  *   IT'S SHOWTIME / GIVE THESE PEOPLE AIR i32 / ...      DECL_MAIN with returns_value, ret_type
  *   HEY CHRISTMAS TREE g[: T] [YOU SET US UP e]  (top level)  DECL_VAR in AstModule.globals
- *   ICE TO SEE YOU K[: T] YOU SET US UP e        (top level)  DECL_VAR, var.is_const
- *   ICE TO SEE YOU K[: T] YOU SET US UP e        (in a body)  STMT_DECL, decl.is_const
+ *   IT CAN'T BE BARGAINED WITH K[: T] YOU SET US UP e        (top level)  DECL_VAR, var.is_const
+ *   IT CAN'T BE BARGAINED WITH K[: T] YOU SET US UP e        (in a body)  STMT_DECL, decl.is_const
  *   STICK AROUND c ONE MORE REP <tail> / ... / CHILL     STMT_WHILE with while_.step
  *   TWO WEEKS i[: T] FROM a UNTIL b [BY s] / ... / CHILL STMT_FOR
  *   COME ON DO IT / ... / DO IT AGAIN c                  STMT_DO_WHILE
@@ -52,7 +52,7 @@
  *   GET OUT [name]                                       STMT_BREAK jump
  *   DON'T DISTURB MY FRIEND HE'S DEAD TIRED [name]       STMT_CONTINUE jump
  *   WHO IS YOUR DADDY AND WHAT DOES HE DO e /
- *     MY DADDY IS 1, 2 / ... / YOU LACK DISCIPLINE / ... /
+ *     MY DAD IS 1, 2 / ... / YOU LACK DISCIPLINE / ... /
  *     STOP WHINING                                       STMT_SWITCH switch_
  *   I WON'T BE BACK [code]                               STMT_EXIT exit_
  *   I'LL BE BACK [expr]                                  STMT_RETURN (any expression)
@@ -106,9 +106,9 @@
  *   I'M A CYBERNETIC ORGANISM Name / members /
  *     LIVING TISSUE OVER A METAL ENDOSKELETON            DECL_RECORD record (is_union
  *                                                         false), in AstModule.types
- *   WE'RE TWINS Name / members / SEPARATED AT BIRTH      DECL_RECORD record.is_union
+ *   WE'RE TWINS Name / members / WE'RE BASICALLY THE SAME      DECL_RECORD record.is_union
  *   HEY CHRISTMAS TREE name: T   (inside a record body)  FieldDecl (name, type)
- *   WE'RE TWINS / ... / SEPARATED AT BIRTH  (nameless,
+ *   WE'RE TWINS / ... / WE'RE BASICALLY THE SAME  (nameless,
  *     inside a record body; or a nameless struct)        FieldDecl with anon = the
  *                                                         nameless RecordDecl
  *   I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC
@@ -150,6 +150,7 @@
  *   LISTEN TO ME VERY CAREFULLY f(a: T, ...) ...         DECL_FUNC, func.variadic
  *   @export / @export("c") / @link("m") lines before a   Decl.ffi (FfiAttrs) of the
  *     declaration                                         declaration that follows
+ *     (M9: also @inline / @noreturn: FfiAttrs.inline_ / noreturn)
  *   BECAUSE I'M GOING TO SAY PLEASE c (TOP LEVEL) /
  *     decls / [BULLSHIT BECAUSE ... c2 / decls]* /
  *     [BULLSHIT / decls] / YOU HAVE NO RESPECT FOR LOGIC  DECL_COMPTIME_IF comptime_if, in
@@ -549,7 +550,7 @@ typedef enum IntrinsicKind {
 /* [sema] compile-time value of an expression. */
 typedef struct ExprConst {
     bool known;     /* the value is known at compile time (every literal, every
-                       @min/@max, every reference to an ICE TO SEE YOU constant
+                       @min/@max, every reference to an IT CAN'T BE BARGAINED WITH constant
                        (M3), and every operator/conversion whose operands
                        are known and which cannot panic); lowering may emit
                        lir_int(type, bits) / lir_float(type, f) instead of
@@ -605,7 +606,7 @@ struct Expr {
                           for operands, assignment and MARS targets; SYM_FUNC for
                           the callee of an EXPR_CALL. M3: also SYM_GLOBAL (a
                           top-level HEY CHRISTMAS TREE: operand or target) and
-                          SYM_CONST (an ICE TO SEE YOU: operand only, always
+                          SYM_CONST (an IT CAN'T BE BARGAINED WITH: operand only, always
                           with cv.known). M5: SYM_FUNC for a function name used
                           as a VALUE (type: its fn type; cv unknown; never a
                           place); SYM_TYPE only for the base of a MEMBER_ENUM
@@ -879,17 +880,17 @@ typedef struct VarDecl {
     Span init_span;     /* the YOU SET US UP phrase (none when init == NULL) */
     bool init_next_line;/* legacy two-line form; false for the same-line form */
     Span colon_span;    /* M2: the `:` before the type (none if untyped) */
-    bool is_const;      /* M3: ICE TO SEE YOU (never assignable: E0210) */
+    bool is_const;      /* M3: IT CAN'T BE BARGAINED WITH (never assignable: E0210) */
     struct Symbol *sym; /* [sema] the SYM_VAR (local), SYM_GLOBAL (top-level
-                           HEY CHRISTMAS TREE) or SYM_CONST (ICE TO SEE YOU, at
+                           HEY CHRISTMAS TREE) or SYM_CONST (IT CAN'T BE BARGAINED WITH, at
                            any level) this declares */
     LayoutAttrs attrs;  /* M5: `@align(n)` on the line before a global or local
                            HEY CHRISTMAS TREE (packed is never set: E0127; on
-                           an ICE TO SEE YOU: E0127) */
+                           an IT CAN'T BE BARGAINED WITH: E0127) */
     /* M7 */
     bool is_static;     /* STAY HERE HEY CHRISTMAS TREE (a STMT_DECL inside a
                            function body only: at the top level E0515, before
-                           ICE TO SEE YOU or anything but HEY CHRISTMAS TREE
+                           IT CAN'T BE BARGAINED WITH or anything but HEY CHRISTMAS TREE
                            E0132, inside a defer E0510 - all from the parser).
                            [sema] init, when present, is a constant
                            expression by the GLOBAL initialiser rules (E0316);
@@ -986,7 +987,7 @@ typedef enum ForInSource {
 
 typedef enum StmtKind {
     STMT_ERROR,       /* placeholder after a reported error */
-    STMT_DECL,        /* decl (M3: also a local ICE TO SEE YOU, decl.is_const) */
+    STMT_DECL,        /* decl (M3: also a local IT CAN'T BE BARGAINED WITH, decl.is_const) */
     STMT_ASSIGN,      /* assign */
     STMT_PRINT,       /* print */
     STMT_IF,          /* if_ */
@@ -1013,12 +1014,12 @@ typedef enum StmtKind {
 
 /* M3: one arm of a switch. */
 typedef struct SwitchCase {
-    Expr **values;      /* vec: MY DADDY IS v1, v2, ... (>= 1, constant
+    Expr **values;      /* vec: MY DAD IS v1, v2, ... (>= 1, constant
                            expressions; [sema] each converted to the switch
                            value's type and folded, cv.known); NULL/empty for
                            YOU LACK DISCIPLINE */
     bool is_default;    /* YOU LACK DISCIPLINE */
-    Span span;          /* the MY DADDY IS / YOU LACK DISCIPLINE line */
+    Span span;          /* the MY DAD IS / YOU LACK DISCIPLINE line */
     Block body;         /* the statements up to the next arm or STOP WHINING
                            (may be empty); its own scope; no fallthrough */
 } SwitchCase;
@@ -1042,7 +1043,7 @@ struct Stmt {
     StmtKind kind;
     Span span;        /* the statement's first line (the keyword phrase through EOL) */
     union {
-        VarDecl decl;           /* HEY CHRISTMAS TREE / ICE TO SEE YOU inside a body
+        VarDecl decl;           /* HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH inside a body
                                    (field names unchanged from M2: decl.name,
                                    decl.type, decl.init, ..., decl.sym) */
         struct {
@@ -1321,12 +1322,11 @@ typedef struct RecordDecl {
     bool is_union;        /* WE'RE TWINS */
     bool opaque;          /* the I'M A FRIEND OF SARAH CONNOR line: no fields,
                              no closer (an incomplete C struct / union) */
-    TokenKind opener;     /* TK_IM_A_CYBERNETIC_ORGANISM, TK_IM_CYBERNETIC_ORGANISM
-                             or TK_WERE_TWINS */
+    TokenKind opener;     /* TK_IM_A_CYBERNETIC_ORGANISM or TK_WERE_TWINS */
     Span open_span;       /* the opener phrase */
     Span extern_span;     /* opaque: the I'M A FRIEND OF SARAH CONNOR phrase */
-    Span close_span;      /* LIVING TISSUE OVER A METAL ENDOSKELETON / SEPARATED AT
-                             BIRTH (none when opaque or never closed: E0103) */
+    Span close_span;      /* LIVING TISSUE OVER A METAL ENDOSKELETON / WE'RE BASICALLY
+                             THE SAME (none when opaque or never closed: E0103) */
     FieldDecl *fields;    /* vec, in source order (empty for opaque; empty for a
                              body with no member: sema E0321) */
     LayoutAttrs attrs;    /* @packed / @align(n) lines before it (none for an
@@ -1434,6 +1434,16 @@ typedef struct FfiAttrs {
     StrId *links;         /* vec: the library of each @link("lib") line before
                              an extern, in line order (duplicates kept) */
     Span *link_spans;     /* vec parallel to links */
+    /* M9 (decision (b)): the function attributes */
+    bool inline_;         /* @inline before a DECL_FUNC (E0133 elsewhere): C
+                             `inline` (a hint; never changes behaviour) */
+    Span inline_span;
+    bool noreturn;        /* @noreturn before a DECL_FUNC or DECL_EXTERN_FUNC
+                             (E0134 elsewhere): the function never returns
+                             (sema flow.c: E0517 / E0518 for its body; a
+                             direct call statement to it ends flow); C
+                             `_Noreturn` */
+    Span noreturn_span;
 } FfiAttrs;
 
 /* A top-level compile-time `if` (DECL_COMPTIME_IF; §4.5). */
@@ -1462,7 +1472,7 @@ typedef enum DeclKind {
     DECL_MAIN,            /* func (IT'S SHOWTIME) */
     DECL_FUNC,            /* func (LISTEN TO ME VERY CAREFULLY) */
     DECL_VAR,             /* var (M3): top-level HEY CHRISTMAS TREE (global) or
-                             ICE TO SEE YOU (constant). Lives in
+                             IT CAN'T BE BARGAINED WITH (constant). Lives in
                              AstModule.globals, NEVER in AstModule.decls. */
     /* M5: live in AstModule.types, NEVER in decls or globals */
     DECL_RECORD,          /* record: struct / union, opaque included */

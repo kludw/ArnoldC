@@ -2,7 +2,7 @@
 // @debug, @flag and @has_flag: a constant, a global, a call, a cast,
 // PUMPING IRON or a float is E0412 at it (comptime.c runs before
 // declarations are collected; skipped operands too).
-ICE TO SEE YOU K: i32 YOU SET US UP 1
+IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 1
 HEY CHRISTMAS TREE g: bool
 
 LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR bool

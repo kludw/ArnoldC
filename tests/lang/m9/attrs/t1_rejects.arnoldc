@@ -1,0 +1,25 @@
+// --std=t1 rejects @inline and @noreturn like every attribute line: E0109,
+// the line skipped, and the 1.x method after it parsed and run as usual.
+// FLAGS: --std=t1
+@inline
+LISTEN TO ME VERY CAREFULLY twice
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n
+GIVE THESE PEOPLE AIR
+GET TO THE CHOPPER n
+HERE IS MY INVITATION n
+YOU'RE FIRED 2
+ENOUGH TALK
+I'LL BE BACK n
+HASTA LA VISTA, BABY
+@noreturn
+LISTEN TO ME VERY CAREFULLY quit
+HASTA LA VISTA, BABY
+IT'S SHOWTIME
+HEY CHRISTMAS TREE x
+YOU SET US UP 0
+GET YOUR ASS TO MARS x
+DO IT NOW twice 21
+TALK TO THE HAND x
+YOU HAVE BEEN TERMINATED
+// EXPECT-ERROR E0109 @4:1 "`@inline`"
+// EXPECT-ERROR E0109 @14:1 "`@noreturn`"

@@ -1,7 +1,7 @@
 // @min / @max of a float type give its finite extremes, -FLT_MAX / FLT_MAX
 // and -DBL_MAX / DBL_MAX (never infinity, never a denormal; M3 brief (b)),
 // as constants usable in constant contexts.
-ICE TO SEE YOU BIGGEST YOU SET US UP @max(f64)
+IT CAN'T BE BARGAINED WITH BIGGEST YOU SET US UP @max(f64)
 IT'S SHOWTIME
 TALK TO THE HAND @min(f32), " ", @max(f32)
 TALK TO THE HAND @min(f64), " ", @max(THE ICE AGE)

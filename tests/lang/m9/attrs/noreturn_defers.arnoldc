@@ -1,0 +1,29 @@
+// The defers pending around a call to a @noreturn function do NOT run:
+// the call leaves the process, exactly like I WON'T BE BACK (whose
+// defers do not run either). A defer of a block the call has already left
+// did run.
+@noreturn
+LISTEN TO ME VERY CAREFULLY bail(code: i32)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "bail's own defer must not run"
+    TALK TO THE HAND "bailing out"
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY work() GIVE THESE PEOPLE AIR i32
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "work's defer must not run"
+    BECAUSE I'M GOING TO SAY PLEASE @NO PROBLEMO
+        REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "inner block's defer ran"
+        TALK TO THE HAND "inner block"
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW bail(5)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    REMEMBER WHEN I SAID I'D KILL YOU LAST TALK TO THE HAND "main's defer must not run"
+    TALK TO THE HAND work()
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: inner block
+// EXPECT-STDOUT: inner block's defer ran
+// EXPECT-STDOUT: bailing out
+// EXPECT-EXIT 5
+// EXPECT-NO-OTHER-WARNINGS

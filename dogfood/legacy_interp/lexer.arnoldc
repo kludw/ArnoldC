@@ -1,0 +1,428 @@
+// lexer - the tokens of an ArnoldC 1.x source file (legacy_interp).
+//
+// The lexer knows nothing about phrases: it cuts the source into WORDs
+// (runs of letters, digits, `_` and `'` that start with a letter or `_`),
+// integers (an optional `-` glued to the digits, as 1.x read them), string
+// literals, `@`, `,`, `(` / `)` and ends of line. The parser assembles the
+// 32 phrases of 1.x from the words (phrase.arnoldc), so a word that does
+// not complete a phrase stays a name, as in 1.x (`DO IT NOW f GET UP`
+// passes the variables GET and UP).
+//
+// Every token keeps the bytes between it and the token before it on its
+// line (Token.gap): the words of a phrase are separated by blanks (spaces
+// and tabs) only, as in the compiler, so `TALK<CR>TO THE HAND` is not the
+// print phrase (phrase.check_broken_phrases reports it). A carriage return
+// directly before a newline is part of the line break (CRLF); a lone CR, VT
+// or FF separates tokens like a blank but never the words of a phrase.
+// Columns count code points, as the compiler's do: an invalid UTF-8 byte
+// in a string literal counts as one column.
+//
+// Lexical errors (each stops the rest of its line; the parser then skips
+// the statement without a second error):
+//   E0003  a byte >= 0x80 outside a string literal
+//   E0006  an unexpected character (`?`, `;`, `#`, a lone `=`, ...)
+//   E0007  a string literal that is never closed
+//   E0012  a malformed name such as `1VAR`
+// An integer literal outside [-2147483648, 2147483647] is an INT token with
+// Token.big set: the parser reports E0008 when it reads it as an operand,
+// as the compiler does (in a name or statement slot the parse error comes
+// instead).
+//   E0109  an ArnoldC 2 form: an operator symbol (`+`, `==`, `!`, ...), a
+//          float, character, hexadecimal, binary or `_` literal, a brace,
+//          a backslash in a string literal (1.x strings could not hold one)
+// `//` starts a comment to the end of the line (the one ArnoldC 2 form that
+// --std=t1 accepts).
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+CRUSH YOUR ENEMIES Tok: u8
+    WORD
+    INT
+    STRING
+    AT
+    COMMA
+    LPAREN
+    RPAREN
+    EOL
+    BAD
+    EOF
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Token
+    HEY CHRISTMAS TREE kind: Tok
+    // WORD: the word; INT: the digits as written; STRING: the bytes between
+    // the quotes (a view into the source)
+    HEY CHRISTMAS TREE text: str
+    HEY CHRISTMAS TREE at: diag.Pos
+    // INT: the value (meaningless when big)
+    HEY CHRISTMAS TREE value: i64
+    // the bytes between the previous token of the line and this one (a
+    // view into the source; meaningless for the first token of a line)
+    HEY CHRISTMAS TREE gap: str
+    // INT: the literal is outside the int range (E0008 where it is read)
+    HEY CHRISTMAS TREE big: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// Is the gap before t a run of blanks (spaces and tabs)? Only such a gap
+// separates the words of a phrase.
+LISTEN TO ME VERY CAREFULLY gap_is_blank(t: *const Token) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE t.gap.len YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS c IN t.gap
+        BECAUSE I'M GOING TO SAY PLEASE c IT'S NOT A TUMOR ' ' KNOCK KNOCK c IT'S NOT A TUMOR '\t'
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// The end of t: the position right after its last byte (t is a WORD, an
+// INT or a one-byte token, all ASCII).
+LISTEN TO ME VERY CAREFULLY end_of(t: *const Token) GIVE THESE PEOPLE AIR diag.Pos
+    I'LL BE BACK diag.pos(t.at.line, t.at.col GET UP I'M A COP YOU IDIOT(i32, t.text.len))
+HASTA LA VISTA, BABY
+
+// The scanner state.
+I'M A CYBERNETIC ORGANISM _Lexer
+    HEY CHRISTMAS TREE src: str
+    HEY CHRISTMAS TREE i: usize
+    HEY CHRISTMAS TREE line: i32
+    HEY CHRISTMAS TREE line_start: usize
+    HEY CHRISTMAS TREE out: *vec.Vec
+    HEY CHRISTMAS TREE d: *diag.Diag
+    // an unterminated string swallowed the rest of the file, line breaks
+    // included
+    HEY CHRISTMAS TREE swallowed: bool
+    // where the gap before the next token starts, and that gap (set just
+    // before a token is scanned)
+    HEY CHRISTMAS TREE gap_from: usize
+    HEY CHRISTMAS TREE gap: str
+    // a column checkpoint on the current line: the byte offset mark_i is
+    // at column mark_col (columns are counted incrementally)
+    HEY CHRISTMAS TREE mark_i: usize
+    HEY CHRISTMAS TREE mark_col: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY is_letter(c: u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK (c I'M OLD NOT OBSOLETE 'A' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'Z') CONSIDER THAT A DIVORCE (c I'M OLD NOT OBSOLETE 'a' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'z') CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '_'
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY is_digit(c: u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK c I'M OLD NOT OBSOLETE '0' KNOCK KNOCK c I'M AN OBSOLETE DESIGN '9'
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _is_word_byte(c: u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK is_letter(c) CONSIDER THAT A DIVORCE is_digit(c) CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\''
+HASTA LA VISTA, BABY
+
+// Is name a 1.x variable or method name? (a letter or `_`, then letters,
+// digits and `_`: no apostrophe)
+LISTEN TO ME VERY CAREFULLY is_name(name: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE name.len YOU ARE NOT YOU YOU ARE ME 0 CONSIDER THAT A DIVORCE NOT TO BE is_letter(name[0])
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS c IN name
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE is_letter(c) KNOCK KNOCK NOT TO BE is_digit(c)
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// The length of the UTF-8 sequence at s[i] that ends before `end`, or 0
+// when the bytes there are not one (src/util/utf8.c utf8_decode: no
+// overlong forms, surrogates or code points above U+10FFFF).
+LISTEN TO ME VERY CAREFULLY _utf8_len(s: str, i: usize, end: usize) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE b: u8 YOU SET US UP s[i]
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE c: u32
+    HEY CHRISTMAS TREE min: u32
+    BECAUSE I'M GOING TO SAY PLEASE b I'M OLD NOT OBSOLETE 0xC2 KNOCK KNOCK b I'M AN OBSOLETE DESIGN 0xDF
+        GET TO THE CHOPPER n HERE IS MY INVITATION 2
+        GET TO THE CHOPPER c HERE IS MY INVITATION b THEY WERE ALL BAD 0x1F
+        GET TO THE CHOPPER min HERE IS MY INVITATION 0x80
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b I'M OLD NOT OBSOLETE 0xE0 KNOCK KNOCK b I'M AN OBSOLETE DESIGN 0xEF
+        GET TO THE CHOPPER n HERE IS MY INVITATION 3
+        GET TO THE CHOPPER c HERE IS MY INVITATION b THEY WERE ALL BAD 0x0F
+        GET TO THE CHOPPER min HERE IS MY INVITATION 0x800
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE b I'M OLD NOT OBSOLETE 0xF0 KNOCK KNOCK b I'M AN OBSOLETE DESIGN 0xF4
+        GET TO THE CHOPPER n HERE IS MY INVITATION 4
+        GET TO THE CHOPPER c HERE IS MY INVITATION b THEY WERE ALL BAD 0x07
+        GET TO THE CHOPPER min HERE IS MY INVITATION 0x10000
+    BULLSHIT
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE end GET DOWN i YOU HIT LIKE A VEGETARIAN n
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS k FROM 1 UNTIL n
+        HEY CHRISTMAS TREE cb: u8 YOU SET US UP s[i GET UP k]
+        BECAUSE I'M GOING TO SAY PLEASE (cb THEY WERE ALL BAD 0xC0) IT'S NOT A TUMOR 0x80
+            I'LL BE BACK 0
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER c HERE IS MY INVITATION c WHAT A HOTHEAD 6 COOL PARTY (cb THEY WERE ALL BAD 0x3F)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE c YOU HIT LIKE A VEGETARIAN min CONSIDER THAT A DIVORCE c LET OFF SOME STEAM BENNET 0x10FFFF CONSIDER THAT A DIVORCE (c I'M OLD NOT OBSOLETE 0xD800 KNOCK KNOCK c I'M AN OBSOLETE DESIGN 0xDFFF)
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// The position of lx.i: its column counts the code points from the start
+// of the line (an invalid byte is one column), from the last checkpoint on.
+LISTEN TO ME VERY CAREFULLY _here(lx: *_Lexer) GIVE THESE PEOPLE AIR diag.Pos
+    BECAUSE I'M GOING TO SAY PLEASE lx.mark_i YOU HIT LIKE A VEGETARIAN lx.line_start CONSIDER THAT A DIVORCE lx.mark_i LET OFF SOME STEAM BENNET lx.i
+        GET TO THE CHOPPER lx.mark_i HERE IS MY INVITATION lx.line_start
+        GET TO THE CHOPPER lx.mark_col HERE IS MY INVITATION 1
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND lx.mark_i YOU HIT LIKE A VEGETARIAN lx.i
+        HEY CHRISTMAS TREE n: usize YOU SET US UP 1
+        BECAUSE I'M GOING TO SAY PLEASE lx.src[lx.mark_i] I'M OLD NOT OBSOLETE 0x80
+            GET TO THE CHOPPER n HERE IS MY INVITATION _utf8_len(lx.src, lx.mark_i, lx.i)
+            BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 0
+                GET TO THE CHOPPER n HERE IS MY INVITATION 1
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER lx.mark_i GET UP n
+        IT'S TURBO TIME lx.mark_col
+    CHILL
+    I'LL BE BACK diag.pos(lx.line, lx.mark_col)
+HASTA LA VISTA, BABY
+
+// Appends a token (with the gap before it) and returns it; the pointer is
+// valid until the next token is appended.
+LISTEN TO ME VERY CAREFULLY _emit(lx: *_Lexer, kind: Tok, text: str, at: diag.Pos, value: i64) GIVE THESE PEOPLE AIR *Token
+    HEY CHRISTMAS TREE t: Token YOU SET US UP Token{kind, text, at, value, lx.gap, @I LIED}
+    DO IT NOW vec.push(lx.out, SARAH CONNOR t)
+    GET TO THE CHOPPER lx.gap HERE IS MY INVITATION ""
+    I'LL BE BACK vec.get(lx.out, lx.out.len GET DOWN 1)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _last_kind(lx: *_Lexer) GIVE THESE PEOPLE AIR Tok
+    BECAUSE I'M GOING TO SAY PLEASE lx.out.len YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK Tok.EOL
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE t: *Token YOU SET US UP vec.get(lx.out, lx.out.len GET DOWN 1)
+    I'LL BE BACK t.kind
+HASTA LA VISTA, BABY
+
+// A newline at lx.i: one EOL token per run of line ends (blank lines mean
+// nothing in 1.x), none before the first token.
+LISTEN TO ME VERY CAREFULLY _newline(lx: *_Lexer)
+    BECAUSE I'M GOING TO SAY PLEASE _last_kind(lx) IT'S NOT A TUMOR Tok.EOL
+        DO IT NOW _emit(lx, Tok.EOL, "", _here(lx), 0)
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME lx.i
+    IT'S TURBO TIME lx.line
+    GET TO THE CHOPPER lx.line_start HERE IS MY INVITATION lx.i
+    GET TO THE CHOPPER lx.gap_from HERE IS MY INVITATION lx.i
+HASTA LA VISTA, BABY
+
+// Reports a lexical error at `at`, leaves a BAD token there and skips the
+// rest of the line.
+LISTEN TO ME VERY CAREFULLY _fail(lx: *_Lexer, at: diag.Pos, code: str, a: str, b: str, c: str)
+    DO IT NOW diag.error(lx.d, code, at, a, b, c)
+    DO IT NOW _emit(lx, Tok.BAD, "", at, 0)
+    STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK lx.src[lx.i] IT'S NOT A TUMOR '\n'
+        IT'S TURBO TIME lx.i
+    CHILL
+HASTA LA VISTA, BABY
+
+// A word, or a malformed name: digits glued to letters (`1VAR`, E0012).
+LISTEN TO ME VERY CAREFULLY _word(lx: *_Lexer)
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _here(lx)
+    HEY CHRISTMAS TREE start: usize YOU SET US UP lx.i
+    STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK _is_word_byte(lx.src[lx.i])
+        IT'S TURBO TIME lx.i
+    CHILL
+    DO IT NOW _emit(lx, Tok.WORD, lx.src[start:lx.i], at, 0)
+HASTA LA VISTA, BABY
+
+// `0x1F`, `0b101`, `1_000`: the ArnoldC 2 literal forms (E0109 here).
+LISTEN TO ME VERY CAREFULLY _modern_literal(t: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE t.len LET OFF SOME STEAM BENNET 2 KNOCK KNOCK t[0] YOU ARE NOT YOU YOU ARE ME '0' KNOCK KNOCK (t[1] YOU ARE NOT YOU YOU ARE ME 'x' CONSIDER THAT A DIVORCE t[1] YOU ARE NOT YOU YOU ARE ME 'X' CONSIDER THAT A DIVORCE t[1] YOU ARE NOT YOU YOU ARE ME 'b' CONSIDER THAT A DIVORCE t[1] YOU ARE NOT YOU YOU ARE ME 'B')
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS c IN t
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE is_digit(c) KNOCK KNOCK c IT'S NOT A TUMOR '_'
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// The ArnoldC 2 operator symbol at lx.i, if there is one: its length
+// (two for `==`, `<<`, `&&`, ...), else 0.
+LISTEN TO ME VERY CAREFULLY _operator_len(lx: *const _Lexer) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE c: u8 YOU SET US UP lx.src[lx.i]
+    HEY CHRISTMAS TREE next: u8 YOU SET US UP IF IT BLEEDS lx.i GET UP 1 YOU HIT LIKE A VEGETARIAN lx.src.len WE CAN KILL IT lx.src[lx.i GET UP 1] BULLSHIT 0
+    WHO IS YOUR DADDY AND WHAT DOES HE DO c
+        MY DAD IS '+', '-', '*', '/', '%', '^', '~'
+            I'LL BE BACK 1
+        MY DAD IS '&', '|', '<', '>'
+            I'LL BE BACK IF IT BLEEDS next YOU ARE NOT YOU YOU ARE ME c CONSIDER THAT A DIVORCE (c IT'S NOT A TUMOR '&' KNOCK KNOCK c IT'S NOT A TUMOR '|' KNOCK KNOCK next YOU ARE NOT YOU YOU ARE ME '=') WE CAN KILL IT 2 BULLSHIT 1
+        MY DAD IS '!'
+            I'LL BE BACK IF IT BLEEDS next YOU ARE NOT YOU YOU ARE ME '=' WE CAN KILL IT 2 BULLSHIT 1
+        MY DAD IS '='
+            I'LL BE BACK IF IT BLEEDS next YOU ARE NOT YOU YOU ARE ME '=' WE CAN KILL IT 2 BULLSHIT 0
+    STOP WHINING
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY
+
+// An integer: digits, or `-` glued to digits. The value must fit in an
+// int; the 16-bit truncation of 1.x happens in the parser (it depends on
+// the minus sign: -2147483648 is never truncated).
+LISTEN TO ME VERY CAREFULLY _number(lx: *_Lexer)
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _here(lx)
+    HEY CHRISTMAS TREE start: usize YOU SET US UP lx.i
+    HEY CHRISTMAS TREE negative: bool YOU SET US UP lx.src[lx.i] YOU ARE NOT YOU YOU ARE ME '-'
+    BECAUSE I'M GOING TO SAY PLEASE negative
+        IT'S TURBO TIME lx.i
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE v: i64 YOU SET US UP 0
+    HEY CHRISTMAS TREE too_big: bool YOU SET US UP @I LIED
+    STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK is_digit(lx.src[lx.i])
+        BECAUSE I'M GOING TO SAY PLEASE v I'M AN OBSOLETE DESIGN 2147483648
+            GET TO THE CHOPPER v HERE IS MY INVITATION v YOU'RE FIRED 10 GET UP I'M A COP YOU IDIOT(i64, lx.src[lx.i] GET DOWN '0')
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME lx.i
+    CHILL
+    // a fraction (`1.5`) or glued letters: `1VAR` is a malformed name,
+    // `0x10`, `0b1` and `1_000` are ArnoldC 2 literal forms
+    BECAUSE I'M GOING TO SAY PLEASE lx.i GET UP 1 YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK lx.src[lx.i] YOU ARE NOT YOU YOU ARE ME '.' KNOCK KNOCK is_digit(lx.src[lx.i GET UP 1])
+        DO IT NOW _fail(lx, at, "E0109", "a floating-point literal is not part of ArnoldC 1.x (--std=t1)", "", "")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK _is_word_byte(lx.src[lx.i])
+        STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK _is_word_byte(lx.src[lx.i])
+            IT'S TURBO TIME lx.i
+        CHILL
+        HEY CHRISTMAS TREE text: str YOU SET US UP lx.src[start:lx.i]
+        BECAUSE I'M GOING TO SAY PLEASE _modern_literal(IF IT BLEEDS negative WE CAN KILL IT text[1:] BULLSHIT text)
+            DO IT NOW _fail(lx, at, "E0109", "this integer literal form (hexadecimal, binary or `_`) is not part of ArnoldC 1.x (--std=t1)", "", "")
+        BULLSHIT
+            DO IT NOW _fail(lx, at, "E0012", "malformed identifier `", text, "`")
+        YOU HAVE NO RESPECT FOR LOGIC
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE negative
+        GET TO THE CHOPPER too_big HERE IS MY INVITATION v LET OFF SOME STEAM BENNET 2147483648
+        GET TO THE CHOPPER v HERE IS MY INVITATION GET DOWN v
+    BULLSHIT
+        GET TO THE CHOPPER too_big HERE IS MY INVITATION v LET OFF SOME STEAM BENNET 2147483647
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE t: *Token YOU SET US UP _emit(lx, Tok.INT, lx.src[start:lx.i], at, v)
+    GET TO THE CHOPPER t.big HERE IS MY INVITATION too_big
+HASTA LA VISTA, BABY
+
+// A string literal: any bytes but `"` and `\`, line breaks included.
+LISTEN TO ME VERY CAREFULLY _string(lx: *_Lexer)
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _here(lx)
+    IT'S TURBO TIME lx.i
+    HEY CHRISTMAS TREE start: usize YOU SET US UP lx.i
+    STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN lx.src.len KNOCK KNOCK lx.src[lx.i] IT'S NOT A TUMOR '"'
+        HEY CHRISTMAS TREE c: u8 YOU SET US UP lx.src[lx.i]
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\\'
+            DO IT NOW _fail(lx, _here(lx), "E0109", "an escape sequence in a string literal is not part of ArnoldC 1.x (--std=t1)", "", "")
+            I'LL BE BACK
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME lx.i
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\n'
+            IT'S TURBO TIME lx.line
+            GET TO THE CHOPPER lx.line_start HERE IS MY INVITATION lx.i
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE lx.i I'M OLD NOT OBSOLETE lx.src.len
+        DO IT NOW diag.error(lx.d, "E0007", at, "unterminated string literal", "", "")
+        DO IT NOW _emit(lx, Tok.BAD, "", at, 0)
+        // the blocks left open are E0103 too, as the compiler reports
+        // them, unless the literal ran over a line break: then the
+        // closers it swallowed are not counted against the program
+        GET TO THE CHOPPER lx.swallowed HERE IS MY INVITATION lx.line IT'S NOT A TUMOR at.line
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _emit(lx, Tok.STRING, lx.src[start:lx.i], at, 0)
+    IT'S TURBO TIME lx.i
+HASTA LA VISTA, BABY
+
+// One token at lx.i, whose first byte c is not a blank, a line break or
+// the start of a comment (next: the byte after it, 0 at the end).
+LISTEN TO ME VERY CAREFULLY _token(lx: *_Lexer, c: u8, next: u8)
+    BECAUSE I'M GOING TO SAY PLEASE is_letter(c)
+        DO IT NOW _word(lx)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE is_digit(c) CONSIDER THAT A DIVORCE (c YOU ARE NOT YOU YOU ARE ME '-' KNOCK KNOCK is_digit(next))
+        DO IT NOW _number(lx)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '"'
+        DO IT NOW _string(lx)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '@' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME ',' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '(' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME ')'
+        HEY CHRISTMAS TREE kind: Tok YOU SET US UP Tok.AT
+        WHO IS YOUR DADDY AND WHAT DOES HE DO c
+            MY DAD IS ','
+                GET TO THE CHOPPER kind HERE IS MY INVITATION Tok.COMMA
+            MY DAD IS '('
+                GET TO THE CHOPPER kind HERE IS MY INVITATION Tok.LPAREN
+            MY DAD IS ')'
+                GET TO THE CHOPPER kind HERE IS MY INVITATION Tok.RPAREN
+        STOP WHINING
+        DO IT NOW _emit(lx, kind, lx.src[lx.i:lx.i GET UP 1], _here(lx), 0)
+        IT'S TURBO TIME lx.i
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE _operator_len(lx) LET OFF SOME STEAM BENNET 0
+        HEY CHRISTMAS TREE n: usize YOU SET US UP _operator_len(lx)
+        DO IT NOW _fail(lx, _here(lx), "E0109", "the operator `", lx.src[lx.i:lx.i GET UP n], "` is not part of ArnoldC 1.x (--std=t1): 1.x has only the GET TO THE CHOPPER chain")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\''
+        DO IT NOW _fail(lx, _here(lx), "E0109", "a character literal is not part of ArnoldC 1.x (--std=t1)", "", "")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '{'
+        DO IT NOW _fail(lx, _here(lx), "E0109", "a brace literal is not part of ArnoldC 1.x (--std=t1)", "", "")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 0x80
+        DO IT NOW _fail(lx, _here(lx), "E0003", "non-ASCII byte outside a string literal or comment", "", "")
+    BULLSHIT
+        DO IT NOW _fail(lx, _here(lx), "E0006", "unexpected character `", lx.src[lx.i:lx.i GET UP 1], "`")
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// Cuts src into tokens, appended to out (a vec of Token). The list always
+// ends with EOF (after an EOL, unless an unterminated string literal ran
+// to the end of the file: then a BAD token comes before it). Errors are reported through d.
+LISTEN TO ME VERY CAREFULLY lex(src: str, d: *diag.Diag, out: *vec.Vec)
+    HEY CHRISTMAS TREE lx: _Lexer YOU SET US UP _Lexer{src: src, line: 1, out: out, d: d, mark_col: 1}
+    // a UTF-8 byte order mark
+    BECAUSE I'M GOING TO SAY PLEASE str.starts_with(src, "\xEF\xBB\xBF")
+        GET TO THE CHOPPER lx.i HERE IS MY INVITATION 3
+        GET TO THE CHOPPER lx.line_start HERE IS MY INVITATION 3
+        GET TO THE CHOPPER lx.gap_from HERE IS MY INVITATION 3
+        GET TO THE CHOPPER lx.mark_i HERE IS MY INVITATION 3
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN src.len
+        HEY CHRISTMAS TREE c: u8 YOU SET US UP src[lx.i]
+        HEY CHRISTMAS TREE next: u8 YOU SET US UP IF IT BLEEDS lx.i GET UP 1 YOU HIT LIKE A VEGETARIAN src.len WE CAN KILL IT src[lx.i GET UP 1] BULLSHIT 0
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME ' ' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\t' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\r' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\v' CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '\f'
+            // between tokens; inside a phrase only blanks count (Token.gap)
+            IT'S TURBO TIME lx.i
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\n'
+            DO IT NOW _newline(SARAH CONNOR lx)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '/' KNOCK KNOCK next YOU ARE NOT YOU YOU ARE ME '/'
+            STICK AROUND lx.i YOU HIT LIKE A VEGETARIAN src.len KNOCK KNOCK src[lx.i] IT'S NOT A TUMOR '\n'
+                IT'S TURBO TIME lx.i
+            CHILL
+            // a comment ends a line, even before the first token
+            BECAUSE I'M GOING TO SAY PLEASE lx.out.len YOU ARE NOT YOU YOU ARE ME 0
+                DO IT NOW _emit(SARAH CONNOR lx, Tok.EOL, "", _here(SARAH CONNOR lx), 0)
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT
+            GET TO THE CHOPPER lx.gap HERE IS MY INVITATION src[lx.gap_from:lx.i]
+            DO IT NOW _token(SARAH CONNOR lx, c, next)
+            GET TO THE CHOPPER lx.gap_from HERE IS MY INVITATION lx.i
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE _last_kind(SARAH CONNOR lx) IT'S NOT A TUMOR Tok.EOL KNOCK KNOCK NOT TO BE lx.swallowed
+        DO IT NOW _emit(SARAH CONNOR lx, Tok.EOL, "", _here(SARAH CONNOR lx), 0)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _emit(SARAH CONNOR lx, Tok.EOF, "", _here(SARAH CONNOR lx), 0)
+HASTA LA VISTA, BABY
+
+// The token at index i of a lex result.
+LISTEN TO ME VERY CAREFULLY token(toks: *vec.Vec, i: usize) GIVE THESE PEOPLE AIR *Token
+    I'LL BE BACK vec.get(toks, i)
+HASTA LA VISTA, BABY

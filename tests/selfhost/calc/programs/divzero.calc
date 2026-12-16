@@ -1,0 +1,5 @@
+# divzero: the first statements run, then a division by zero stops it
+let six = 2 * 3;
+print six;
+print six / (six - 6) + 1 / 0;
+print 99;

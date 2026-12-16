@@ -1,0 +1,112 @@
+// parse - Brainfuck source to bf2c ops (dogfood/bf2c).
+//
+// Every byte other than the eight commands + - > < . , [ ] is a comment.
+// Runs are folded while parsing: consecutive + and - (with comments in
+// between) become one ADD of their sum mod 256, dropped when it is 0;
+// consecutive > (or consecutive <) become one MOVE. A > next to a < is not
+// folded, and neither are two runs of moves with a cancelled + and - run
+// between them (`>+->` is two moves, M9 review), so every MOVE goes in one
+// direction over consecutive characters and a move off the tape is
+// reported at the first character of its run, the same in every mode.
+//
+// Errors, all reported before parse returns false: while reading, in
+// source order, each unmatched ']' (at the ']') and each '[' that nests
+// loops deeper than 200 levels (at that '['); then, at the end, each '['
+// still open (outermost first).
+
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+// adds n to the ADD run before (or starts one); false when that run
+// cancelled out and was dropped
+LISTEN TO ME VERY CAREFULLY _add(p: *ir.Program, n: i32, pos: ir.Pos) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE prev: *ir.Op YOU SET US UP ir.last(p)
+    BECAUSE I'M GOING TO SAY PLEASE prev YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO CONSIDER THAT A DIVORCE prev.kind IT'S NOT A TUMOR ir.Kind.ADD
+        DO IT NOW ir.push(p, ir.Op{kind: ir.Kind.ADD, at: pos, n: n})
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER prev.n HERE IS MY INVITATION (prev.n GET UP n) I LET HIM GO 256
+    BECAUSE I'M GOING TO SAY PLEASE prev.n YOU ARE NOT YOU YOU ARE ME 0
+        DO IT NOW ir.drop_last(p)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// a move of n (+1 or -1), folded into the MOVE before when that goes the
+// same way and fold is set
+LISTEN TO ME VERY CAREFULLY _move(p: *ir.Program, n: i32, pos: ir.Pos, fold: bool)
+    HEY CHRISTMAS TREE prev: *ir.Op YOU SET US UP ir.last(p)
+    BECAUSE I'M GOING TO SAY PLEASE fold KNOCK KNOCK prev IT'S NOT A TUMOR @PLAIN ZERO KNOCK KNOCK prev.kind YOU ARE NOT YOU YOU ARE ME ir.Kind.MOVE KNOCK KNOCK (prev.n LET OFF SOME STEAM BENNET 0) YOU ARE NOT YOU YOU ARE ME (n LET OFF SOME STEAM BENNET 0)
+        GET TO THE CHOPPER prev.n GET UP n
+    BULLSHIT
+        DO IT NOW ir.push(p, ir.Op{kind: ir.Kind.MOVE, at: pos, n: n})
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _simple(p: *ir.Program, k: ir.Kind, pos: ir.Pos)
+    DO IT NOW ir.push(p, ir.Op{kind: k, at: pos})
+HASTA LA VISTA, BABY
+
+// parse src (the program called p.name) into p.ops; false after reporting
+// every error
+LISTEN TO ME VERY CAREFULLY parse(p: *ir.Program, src: str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE open: vec.Vec YOU SET US UP vec.init(PUMPING IRON(i32))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR open)
+    HEY CHRISTMAS TREE errors: i32 YOU SET US UP 0
+    HEY CHRISTMAS TREE line: i32 YOU SET US UP 1
+    HEY CHRISTMAS TREE col: i32 YOU SET US UP 0
+    // a + and - run cancelled out since the last op: no move folding
+    // across it
+    HEY CHRISTMAS TREE cancelled: bool YOU SET US UP @I LIED
+    TWO WEEKS c IN src
+        IT'S TURBO TIME col
+        HEY CHRISTMAS TREE pos: ir.Pos YOU SET US UP ir.Pos{line, col}
+        WHO IS YOUR DADDY AND WHAT DOES HE DO c
+            MY DAD IS '\n'
+                IT'S TURBO TIME line
+                GET TO THE CHOPPER col HERE IS MY INVITATION 0
+            MY DAD IS '+'
+                GET TO THE CHOPPER cancelled HERE IS MY INVITATION NOT TO BE _add(p, 1, pos)
+            MY DAD IS '-'
+                GET TO THE CHOPPER cancelled HERE IS MY INVITATION NOT TO BE _add(p, 255, pos)
+            MY DAD IS '>'
+                DO IT NOW _move(p, 1, pos, NOT TO BE cancelled)
+            MY DAD IS '<'
+                DO IT NOW _move(p, -1, pos, NOT TO BE cancelled)
+            MY DAD IS '.'
+                DO IT NOW _simple(p, ir.Kind.OUTPUT, pos)
+            MY DAD IS ','
+                DO IT NOW _simple(p, ir.Kind.INPUT, pos)
+            MY DAD IS '['
+                HEY CHRISTMAS TREE here: i32 YOU SET US UP ir.push(p, ir.Op{kind: ir.Kind.OPEN, at: pos, jump: -1})
+                DO IT NOW vec.push(SARAH CONNOR open, SARAH CONNOR here)
+                BECAUSE I'M GOING TO SAY PLEASE open.len YOU ARE NOT YOU YOU ARE ME I'M A COP YOU IDIOT(usize, ir.MAX_DEPTH) GET UP 1
+                    DO IT NOW diag.at(p.name, pos, "loops nested deeper than 200 levels")
+                    IT'S TURBO TIME errors
+                YOU HAVE NO RESPECT FOR LOGIC
+            MY DAD IS ']'
+                HEY CHRISTMAS TREE match: i32
+                BECAUSE I'M GOING TO SAY PLEASE NOT TO BE vec.pop(SARAH CONNOR open, SARAH CONNOR match)
+                    DO IT NOW diag.at(p.name, pos, "unmatched ']'")
+                    IT'S TURBO TIME errors
+                BULLSHIT
+                    HEY CHRISTMAS TREE here: i32 YOU SET US UP ir.push(p, ir.Op{kind: ir.Kind.CLOSE, at: pos, jump: match})
+                    GET TO THE CHOPPER ir.at(p, match).jump HERE IS MY INVITATION here
+                YOU HAVE NO RESPECT FOR LOGIC
+        STOP WHINING
+        // every other command pushes an op of its own (comments do not)
+        BECAUSE I'M GOING TO SAY PLEASE str.find_byte("<>.,[]", c) I'M OLD NOT OBSOLETE 0
+            GET TO THE CHOPPER cancelled HERE IS MY INVITATION @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    // the '[' still open, outermost first (they follow every unmatched ']')
+    TWO WEEKS k: usize FROM 0 UNTIL open.len
+        HEY CHRISTMAS TREE idx: *i32 YOU SET US UP vec.get(SARAH CONNOR open, k)
+        DO IT NOW diag.at(p.name, ir.at(p, OPEN YOUR MIND idx).at, "unmatched '['")
+        IT'S TURBO TIME errors
+    CHILL
+    I'LL BE BACK errors YOU ARE NOT YOU YOU ARE ME 0
+HASTA LA VISTA, BABY

@@ -1,6 +1,6 @@
 // Every M5 parse shape in one program that runs (parse_expr.h "M5
 // GRAMMAR"; the AST goldens are in ../golden): attribute lines on a record, a field, a global and a local;
-// both struct openers, a union with nested anonymous members; an enum with
+// a struct, a union with nested anonymous members; an enum with
 // a base type and values; typedefs of a fn type returning a fn type and of
 // an array of fn values; an opaque union; composite literals positional,
 // named, nested and untyped; member chains with calls and indexes; calls
@@ -15,10 +15,10 @@ I'M A CYBERNETIC ORGANISM Rec
     HEY CHRISTMAS TREE b: [2]Inner
     WE'RE TWINS
         HEY CHRISTMAS TREE c: f32
-        I'M CYBERNETIC ORGANISM
+        I'M A CYBERNETIC ORGANISM
             HEY CHRISTMAS TREE d: u16
         LIVING TISSUE OVER A METAL ENDOSKELETON
-    SEPARATED AT BIRTH
+    WE'RE BASICALLY THE SAME
     HEY CHRISTMAS TREE cb: Cb
 LIVING TISSUE OVER A METAL ENDOSKELETON
 

@@ -7,12 +7,12 @@
 //
 // ArnoldC's own heap (REMEMBER IT FOR YOU WHOLESALE / YOU'VE JUST BEEN
 // ERASED) is checked and zeroed; these are the raw C functions, for memory
-// shared with C code. exit() does not flush ArnoldC's pending defers (there
-// are none before M7) but does flush stdio, like I WON'T BE BACK.
+// shared with C code. exit() does not run ArnoldC's pending defers but
+// does flush stdio, like I WON'T BE BACK; abort() flushes nothing.
 
-ICE TO SEE YOU EXIT_SUCCESS: c_int YOU SET US UP 0
-ICE TO SEE YOU EXIT_FAILURE: c_int YOU SET US UP 1
-ICE TO SEE YOU RAND_MAX: c_int YOU SET US UP 2147483647
+IT CAN'T BE BARGAINED WITH EXIT_SUCCESS: c_int YOU SET US UP 0
+IT CAN'T BE BARGAINED WITH EXIT_FAILURE: c_int YOU SET US UP 1
+IT CAN'T BE BARGAINED WITH RAND_MAX: c_int YOU SET US UP 2147483647
 
 // memory
 I'M A FRIEND OF SARAH CONNOR malloc(size: c_size) GIVE THESE PEOPLE AIR *void
@@ -20,8 +20,12 @@ I'M A FRIEND OF SARAH CONNOR calloc(n: c_size, size: c_size) GIVE THESE PEOPLE A
 I'M A FRIEND OF SARAH CONNOR realloc(p: *void, size: c_size) GIVE THESE PEOPLE AIR *void
 I'M A FRIEND OF SARAH CONNOR free(p: *void)
 
-// process
+// process (M9: exit and abort are `@noreturn`: a call statement to them
+// ends flow like I WON'T BE BACK, and C sees `_Noreturn`. C's _Exit is not
+// bound: a name starting with `_` would be private to this module)
+@noreturn
 I'M A FRIEND OF SARAH CONNOR exit(status: c_int)
+@noreturn
 I'M A FRIEND OF SARAH CONNOR abort()
 I'M A FRIEND OF SARAH CONNOR getenv(name: *const c_char) GIVE THESE PEOPLE AIR *c_char
 I'M A FRIEND OF SARAH CONNOR system(command: *const c_char) GIVE THESE PEOPLE AIR c_int

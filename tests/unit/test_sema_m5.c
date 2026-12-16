@@ -469,7 +469,7 @@ static void expect(TestState *ts, const char *text, const char *want) {
     "WE'RE TWINS Bits\n"                          /* 5 */                    \
     "    HEY CHRISTMAS TREE f: f32\n"              /* 6 */                    \
     "    HEY CHRISTMAS TREE u: u32\n"              /* 7 */                    \
-    "SEPARATED AT BIRTH\n"                        /* 8 */                    \
+    "WE'RE BASICALLY THE SAME\n"                        /* 8 */                    \
     "CRUSH YOUR ENEMIES Mood: u8\n"               /* 9 */                    \
     "    CALM\n"                                  /* 10 */                   \
     "    ANGRY YOU SET US UP 10\n"                /* 11 */                   \
@@ -520,7 +520,7 @@ static void test_layout(TestState *ts) {
         "    HEY CHRISTMAS TREE a: u8\n"
         "    HEY CHRISTMAS TREE b: [3]u16\n"
         "    HEY CHRISTMAS TREE c: f64\n"
-        "SEPARATED AT BIRTH\n"
+        "WE'RE BASICALLY THE SAME\n"
         "@packed\n"
         "I'M A CYBERNETIC ORGANISM Pk\n"
         "    HEY CHRISTMAS TREE a: u8\n"
@@ -543,7 +543,7 @@ static void test_layout(TestState *ts) {
         "            HEY CHRISTMAS TREE lo: u16\n"
         "            HEY CHRISTMAS TREE hi: u16\n"
         "        LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-        "    SEPARATED AT BIRTH\n"
+        "    WE'RE BASICALLY THE SAME\n"
         "    HEY CHRISTMAS TREE s: str\n"
         "    HEY CHRISTMAS TREE sl: []i8\n"
         "    HEY CHRISTMAS TREE f: fn() void\n"
@@ -589,7 +589,7 @@ static void test_collect(TestState *ts) {
            "    A\n"
            "HEAR THE LAMENTATION OF THEIR WOMEN\n"
            "HEY CHRISTMAS TREE P: i32\n"             /* 7: global after the type */
-           "ICE TO SEE YOU K YOU SET US UP 1\n"      /* 8 */
+           "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"      /* 8 */
            "IF I'M NOT ME THEN WHO THE HELL AM I K: i32\n" /* 9: type after the constant */
            "LISTEN TO ME VERY CAREFULLY m\n"         /* 10 */
            "HASTA LA VISTA, BABY\n"
@@ -644,7 +644,7 @@ static void test_collect(TestState *ts) {
            MAIN("HEY CHRISTMAS TREE n: Node YOU SET US UP Node{v: K, next: @PLAIN ZERO}\n"
                 "TALK TO THE HAND n.v, g.v, PUMPING IRON(Node)\n")
            "HEY CHRISTMAS TREE g: Node\n"
-           "ICE TO SEE YOU K: usize YOU SET US UP PUMPING IRON(Node)\n"
+           "IT CAN'T BE BARGAINED WITH K: usize YOU SET US UP PUMPING IRON(Node)\n"
            "I'M A CYBERNETIC ORGANISM Node\n"
            "    HEY CHRISTMAS TREE v: usize\n"
            "    HEY CHRISTMAS TREE next: Link\n"
@@ -665,14 +665,14 @@ static void test_records(TestState *ts) {
            "    HEY CHRISTMAS TREE y: i32\n"
            "    WE'RE TWINS\n"
            "        HEY CHRISTMAS TREE y: u8\n"     /* 8 */
-           "    SEPARATED AT BIRTH\n"
+           "    WE'RE BASICALLY THE SAME\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            "I'M A CYBERNETIC ORGANISM E\n"          /* 11 */
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            "I'M A CYBERNETIC ORGANISM F\n"          /* 13 */
            "    HEY CHRISTMAS TREE y: i32\n"
            "    WE'RE TWINS\n"                      /* 15 */
-           "    SEPARATED AT BIRTH\n"
+           "    WE'RE BASICALLY THE SAME\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            MAIN("HEY CHRISTMAS TREE a: A\nHEY CHRISTMAS TREE e: E\nTALK TO THE HAND PUMPING IRON(F)\n"),
            "E0215:3 E0215:8 E0321:11 E0321:15");
@@ -680,7 +680,7 @@ static void test_records(TestState *ts) {
         Fixture fx;
         fx_run(ts, &fx,
                "I'M A CYBERNETIC ORGANISM B\n    HEY CHRISTMAS TREE y: i32\n    WE'RE TWINS\n"
-               "        HEY CHRISTMAS TREE y: u8\n    SEPARATED AT BIRTH\nLIVING TISSUE OVER A METAL ENDOSKELETON\n"
+               "        HEY CHRISTMAS TREE y: u8\n    WE'RE BASICALLY THE SAME\nLIVING TISSUE OVER A METAL ENDOSKELETON\n"
                MAIN(""));
         CHECK_STR(ts, msg_of(&fx, DIAG_E0215), "duplicate field `y` in `B`");
         CHECK(ts, has_note(&fx, DIAG_E0215, "`y` first declared here"));
@@ -740,7 +740,7 @@ static void test_cycles(TestState *ts) {
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            "WE'RE TWINS B\n"                           /* 4 */
            "    HEY CHRISTMAS TREE c: [2]C\n"           /* 5 */
-           "SEPARATED AT BIRTH\n"
+           "WE'RE BASICALLY THE SAME\n"
            "IF I'M NOT ME THEN WHO THE HELL AM I C: A\n" /* 7 */
            MAIN("HEY CHRISTMAS TREE a: A\nTALK TO THE HAND a.b, PUMPING IRON(B)\n"));
     CHECK_STR(ts, codes(&fx), "E0320:1");
@@ -810,7 +810,7 @@ static void test_cycles(TestState *ts) {
     compiler_free(&fx.c);
     /* E0213: a cycle through a constant and a record */
     expect(ts,
-           "ICE TO SEE YOU N: usize YOU SET US UP PUMPING IRON(R)\n"
+           "IT CAN'T BE BARGAINED WITH N: usize YOU SET US UP PUMPING IRON(R)\n"
            "I'M A CYBERNETIC ORGANISM R\n    HEY CHRISTMAS TREE b: [N]u8\nLIVING TISSUE OVER A METAL ENDOSKELETON\n"
            MAIN(""),
            "E0213:3");
@@ -916,15 +916,15 @@ static void test_enums(TestState *ts) {
                  "TALK TO THE HAND I'M A COP YOU IDIOT(Mood, @NO PROBLEMO)\n" /* 37: E0304 */
                  "TALK TO THE HAND z, l\n"),
            "E0303:26 E0313:27 E0302:28 E0302:29 E0310:32 E0306:33 E0303:35 E0304:37");
-    /* constants: switch labels, array sizes, ICE TO SEE YOU, globals */
+    /* constants: switch labels, array sizes, IT CAN'T BE BARGAINED WITH, globals */
     fx_run(ts, &fx,
            DECLS
-           "ICE TO SEE YOU K: Mood YOU SET US UP Mood.ANGRY\n"                      /* 23 */
+           "IT CAN'T BE BARGAINED WITH K: Mood YOU SET US UP Mood.ANGRY\n"                      /* 23 */
            "HEY CHRISTMAS TREE g: [I'M A COP YOU IDIOT(usize, Mood.ANGRY)]i32\n"    /* 24 */
            "HEY CHRISTMAS TREE gm: Mood YOU SET US UP K\n"
            MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO gm\n"
-                "MY DADDY IS Mood.CALM, I'M A COP YOU IDIOT(Mood, 3)\n"
-                "MY DADDY IS K\n"
+                "MY DAD IS Mood.CALM, I'M A COP YOU IDIOT(Mood, 3)\n"
+                "MY DAD IS K\n"
                 "YOU LACK DISCIPLINE\n"
                 "STOP WHINING\n"
                 "TALK TO THE HAND g.len, K\n"));
@@ -933,8 +933,8 @@ static void test_enums(TestState *ts) {
     compiler_free(&fx.c);
     expect(ts,
            DMAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO Mood.CALM\n" /* 24 */
-                 "MY DADDY IS 0\n"                                  /* 25: E0302 */
-                 "MY DADDY IS Mood.CALM, @PLAIN ZERO\n"             /* 26: E0415 */
+                 "MY DAD IS 0\n"                                  /* 25: E0302 */
+                 "MY DAD IS Mood.CALM, @PLAIN ZERO\n"             /* 26: E0415 */
                  "STOP WHINING\n"),
            "E0302:25 E0415:26");
 }
@@ -1006,7 +1006,7 @@ static void test_literals(TestState *ts) {
            "    WE'RE TWINS\n"
            "        HEY CHRISTMAS TREE i: i64\n"
            "        HEY CHRISTMAS TREE in: In\n"
-           "    SEPARATED AT BIRTH\n"
+           "    WE'RE BASICALLY THE SAME\n"
            "    HEY CHRISTMAS TREE ins: [2]In\n"
            "    HEY CHRISTMAS TREE buf: [4]u8\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
@@ -1044,7 +1044,7 @@ static void test_literals(TestState *ts) {
     /* two members of an anonymous union */
     expect(ts,
            "I'M A CYBERNETIC ORGANISM S\n    HEY CHRISTMAS TREE k: i32\n    WE'RE TWINS\n"
-           "        HEY CHRISTMAS TREE a: i32\n        HEY CHRISTMAS TREE b: i64\n    SEPARATED AT BIRTH\n"
+           "        HEY CHRISTMAS TREE a: i32\n        HEY CHRISTMAS TREE b: i64\n    WE'RE BASICALLY THE SAME\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            MAIN("HEY CHRISTMAS TREE s YOU SET US UP S{k: 1, b: 2}\nHEY CHRISTMAS TREE t YOU SET US UP S{a: 1, b: 2}\n"),
            "E0344:10");
@@ -1333,14 +1333,14 @@ static void test_layout_constants(TestState *ts) {
            "I'M A CYBERNETIC ORGANISM In\n    HEY CHRISTMAS TREE a: u8\n    HEY CHRISTMAS TREE b: f64\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            "I'M A CYBERNETIC ORGANISM Out\n    HEY CHRISTMAS TREE k: u16\n    HEY CHRISTMAS TREE in: In\n"
-           "    WE'RE TWINS\n        HEY CHRISTMAS TREE u: u8\n        HEY CHRISTMAS TREE v: u32\n    SEPARATED AT BIRTH\n"
+           "    WE'RE TWINS\n        HEY CHRISTMAS TREE u: u8\n        HEY CHRISTMAS TREE v: u32\n    WE'RE BASICALLY THE SAME\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-           "ICE TO SEE YOU OFF: usize YOU SET US UP @offset_of(Out, in.b)\n"
+           "IT CAN'T BE BARGAINED WITH OFF: usize YOU SET US UP @offset_of(Out, in.b)\n"
            "HEY CHRISTMAS TREE buf: [@align_of(Out) GET UP PUMPING IRON(In)]u8\n"
            MAIN("TALK TO THE HAND OFF, buf.len, @offset_of(Out, v), PUMPING IRON(Out), @align_of(fn() void)\n"
                 "WHO IS YOUR DADDY AND WHAT DOES HE DO PUMPING IRON(In)\n"
-                "MY DADDY IS @offset_of(Out, in)\n"
-                "MY DADDY IS 8\n"
+                "MY DAD IS @offset_of(Out, in)\n"
+                "MY DAD IS 8\n"
                 "STOP WHINING\n"));
     CHECK_STR(ts, codes(&fx), "E0415:19");
     compiler_free(&fx.c);
@@ -1348,9 +1348,9 @@ static void test_layout_constants(TestState *ts) {
            "I'M A CYBERNETIC ORGANISM In\n    HEY CHRISTMAS TREE a: u8\n    HEY CHRISTMAS TREE b: f64\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
            "I'M A CYBERNETIC ORGANISM Out\n    HEY CHRISTMAS TREE k: u16\n    HEY CHRISTMAS TREE in: In\n"
-           "    WE'RE TWINS\n        HEY CHRISTMAS TREE u: u8\n        HEY CHRISTMAS TREE v: u32\n    SEPARATED AT BIRTH\n"
+           "    WE'RE TWINS\n        HEY CHRISTMAS TREE u: u8\n        HEY CHRISTMAS TREE v: u32\n    WE'RE BASICALLY THE SAME\n"
            "LIVING TISSUE OVER A METAL ENDOSKELETON\n"
-           "ICE TO SEE YOU OFF: usize YOU SET US UP @offset_of(Out, in.b)\n"
+           "IT CAN'T BE BARGAINED WITH OFF: usize YOU SET US UP @offset_of(Out, in.b)\n"
            "HEY CHRISTMAS TREE buf: [@align_of(Out) GET UP PUMPING IRON(In)]u8\n"
            MAIN("TALK TO THE HAND OFF, buf.len, @offset_of(Out, v), PUMPING IRON(Out), @align_of(fn() void)\n"));
     CHECK_STR(ts, codes(&fx), "");
@@ -1403,7 +1403,7 @@ static void test_globals(TestState *ts) {
            "HEY CHRISTMAS TREE n: i32 YOU SET US UP 4\n"                                  /* 23 */
            "HEY CHRISTMAS TREE p: Point YOU SET US UP {1, 2}\n"
            "HEY CHRISTMAS TREE q YOU SET US UP Point{y: K}\n"
-           "ICE TO SEE YOU K: i32 YOU SET US UP 9\n"
+           "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 9\n"
            "HEY CHRISTMAS TREE pn: *i32 YOU SET US UP SARAH CONNOR p.y\n"
            "HEY CHRISTMAS TREE arr: [2]Point YOU SET US UP {{1}, Point{2, 3}}\n"
            "HEY CHRISTMAS TREE pa: *i32 YOU SET US UP &arr[1].y\n"
@@ -1420,8 +1420,8 @@ static void test_globals(TestState *ts) {
            "HEY CHRISTMAS TREE q YOU SET US UP o\n"                      /* 25: E0316 */
            "HEY CHRISTMAS TREE r: i32 YOU SET US UP o.x\n"               /* 26: E0316 */
            "HEY CHRISTMAS TREE s: Op YOU SET US UP I'M A COP YOU IDIOT(Op, I'M A COP YOU IDIOT(*void, 0))\n" /* 27 */
-           "ICE TO SEE YOU K: Point YOU SET US UP {1, 2}\n"              /* 28: E0199 */
-           "ICE TO SEE YOU F YOU SET US UP add\n"                        /* 29: E0199 */
+           "IT CAN'T BE BARGAINED WITH K: Point YOU SET US UP {1, 2}\n"              /* 28: E0199 */
+           "IT CAN'T BE BARGAINED WITH F YOU SET US UP add\n"                        /* 29: E0199 */
            "HEY CHRISTMAS TREE o: Point\n"
            MAIN(""),
            "E0316:24 E0316:25 E0316:26 E0316:27 E0199:28 E0199:29");

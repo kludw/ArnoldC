@@ -1,0 +1,10 @@
+# wrap: i64 arithmetic wraps around, MIN / -1 is MIN and MIN % -1 is 0
+let max = 9223372036854775807;
+print max;
+let min = -max - 1;
+print min;
+print max + 1;
+print min % -1;
+print min / -1 + 1;
+let one = min / min;
+print one;

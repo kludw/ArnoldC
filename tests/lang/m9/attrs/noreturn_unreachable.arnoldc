@@ -1,0 +1,41 @@
+// W0507 after a call statement to a @noreturn function (once per block,
+// at the first dead statement), also with a GET YOUR ASS TO MARS target
+// and for a qualified call (std/os.exit is @noreturn since M9). A call
+// inside an expression or through a fn value ends nothing, and neither
+// does a call in a defer.
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY fail() GIVE THESE PEOPLE AIR i32
+    I WON'T BE BACK 4
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY use_target()
+    HEY CHRISTMAS TREE x: i32
+    GET YOUR ASS TO MARS x
+    DO IT NOW fail()
+    TALK TO THE HAND x
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY in_expr()
+    TALK TO THE HAND fail() + 1
+    TALK TO THE HAND "reachable"
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY deferred()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW fail()
+    TALK TO THE HAND "reachable"
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    DO IT NOW in_expr()
+    DO IT NOW deferred()
+    DO IT NOW use_target()
+    DO IT NOW os.exit(1)
+    TALK TO THE HAND "never"
+    TALK TO THE HAND "printed"
+YOU HAVE BEEN TERMINATED
+// EXPECT-WARNING W0507 @17:5 "after the call to `fail`, a `@noreturn` function"
+// EXPECT-WARNING W0507 @35:5 "after the call to `os.exit`"
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-EXIT 4

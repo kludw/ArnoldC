@@ -79,18 +79,24 @@ static const char AR_STR_SLICE_DEF[] = "typedef struct ar_str_slice {\n    ar_st
  * "_Static_assert is a C11 extension"), and an anonymous struct member is
  * not ISO C++ (it is GNU C++, accepted without a warning after
  * `__extension__`): the type section uses these macros instead, defined
- * here and #undef'd at the end of the header. */
+ * here and #undef'd at the end of the header. M9 review: the prototype of a
+ * @noreturn export keeps its promise for the host (-Wreturn-type after a
+ * call to it): ARNOLDC_H_NORETURN_ is C11's `_Noreturn` (still a keyword in
+ * C23) or C++11's `[[noreturn]]`; both go before the declaration. */
 static const char HDR_COMPAT_BEGIN[] =
     "#ifdef __cplusplus\n"
     "#define ARNOLDC_H_ASSERT_(e, m) static_assert(e, m)\n"
     "#define ARNOLDC_H_ALIGNOF_(t) alignof(t)\n"
     "#define ARNOLDC_H_ANON_ __extension__\n"
+    "#define ARNOLDC_H_NORETURN_ [[noreturn]]\n"
     "#else\n"
     "#define ARNOLDC_H_ASSERT_(e, m) _Static_assert(e, m)\n"
     "#define ARNOLDC_H_ALIGNOF_(t) _Alignof(t)\n"
     "#define ARNOLDC_H_ANON_\n"
+    "#define ARNOLDC_H_NORETURN_ _Noreturn\n"
     "#endif\n\n";
-static const char HDR_COMPAT_END[] = "#undef ARNOLDC_H_ASSERT_\n#undef ARNOLDC_H_ALIGNOF_\n#undef ARNOLDC_H_ANON_\n\n";
+static const char HDR_COMPAT_END[] =
+    "#undef ARNOLDC_H_ASSERT_\n#undef ARNOLDC_H_ALIGNOF_\n#undef ARNOLDC_H_ANON_\n#undef ARNOLDC_H_NORETURN_\n\n";
 
 /* The typedef section with the runtime's attribute macros spelled out, and
  * the C11-only spellings replaced by HDR_COMPAT_BEGIN's macros. */
@@ -224,11 +230,13 @@ static void emit_enum_macros(Compiler *c, StrBuf *out, const Type *e) {
     }
 }
 
-/* `R c_name(P...)` with the exact C spellings of the signature. */
+/* `R c_name(P...)` with the exact C spellings of the signature (M9 review:
+ * after ARNOLDC_H_NORETURN_ for a @noreturn export). */
 static void emit_proto(Compiler *c, StrBuf *out, const LFunc *f) {
     const FuncSig *sig = f->sig;
     uint32_t i;
     const Type *r = sig ? type_unqual(sig->ret) : NULL;
+    if (f->noreturn) strbuf_puts(out, "ARNOLDC_H_NORETURN_ ");
     strbuf_printf(out, "%s %s(", !r || r->kind == TY_VOID ? "void" : emit_c_type(c, r),
                   f->c_name ? f->c_name : f->name ? f->name : "?");
     if (!sig || sig->nparams == 0) strbuf_puts(out, "void");

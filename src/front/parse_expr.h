@@ -144,7 +144,7 @@
  *   global   := HEY CHRISTMAS TREE name [':' type]
  *                 ( YOU SET US UP expr EOL | EOL [YOU SET US UP expr EOL] )
  *                                                   -> DECL_VAR in m->globals
- *   const    := ICE TO SEE YOU name [':' type]
+ *   const    := IT CAN'T BE BARGAINED WITH name [':' type]
  *                 ( YOU SET US UP expr EOL | EOL YOU SET US UP expr EOL )
  *               (no initialiser: E0119)             -> DECL_VAR, is_const
  *   main     := IT'S SHOWTIME EOL
@@ -175,7 +175,7 @@
  * phrase token, so one token decides, as in M1/M2; soft BULLSHIT / CHILL as
  * before)
  *   decl     := as M2 (HEY CHRISTMAS TREE ...)
- *   const    := ICE TO SEE YOU name [':' type] YOU SET US UP expr EOL
+ *   const    := IT CAN'T BE BARGAINED WITH name [':' type] YOU SET US UP expr EOL
  *               (two-line form allowed as for decl; none: E0119)
  *                                                   -> STMT_DECL, is_const
  *   while    := [label] STICK AROUND expr [ONE MORE REP step] EOL
@@ -207,11 +207,11 @@
  *               targets are sema's: E0508, E0212)
  *   switch   := WHO IS YOUR DADDY AND WHAT DOES HE DO expr EOL
  *               arm* STOP WHINING EOL
- *               arm := MY DADDY IS expr (',' expr)* EOL stmt*
+ *               arm := MY DAD IS expr (',' expr)* EOL stmt*
  *                    | YOU LACK DISCIPLINE EOL stmt*
- *               An arm's statements run up to the next MY DADDY IS / YOU
+ *               An arm's statements run up to the next MY DAD IS / YOU
  *               LACK DISCIPLINE / STOP WHINING (KC_MID / KC_CLOSE of the
- *               switch's BlockFrame: mid = TK_MY_DADDY_IS). A statement
+ *               switch's BlockFrame: mid = TK_MY_DAD_IS). A statement
  *               before the first arm is E0118; a second YOU LACK DISCIPLINE
  *               is E0416 (label at the second, note at the first; it is
  *               still parsed into cases). A switch with no arm is valid
@@ -323,7 +323,7 @@
  *     unlabelled; two labels in a row: the first is E0199 (not followed by
  *     a loop; M7: a STMT_LABEL), the second names the loop. The loop opener after a label
  *     may be a phrase typo (recovered with E0110).
- *   - Top level under t1: HEY CHRISTMAS TREE / ICE TO SEE YOU are E0109
+ *   - Top level under t1: HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH are E0109
  *     ("a global variable" / "a constant"), not the M2 E0105; the
  *     initialiser line is skipped with them. A top-level statement of any
  *     other kind stays E0105, and the lines of its lost body (a declaration
@@ -512,16 +512,16 @@
  *               a record, a record member line, a global HEY CHRISTMAS TREE
  *               or a local HEY CHRISTMAS TREE (RecordDecl / FieldDecl /
  *               VarDecl attrs). Anything else after them (a function,
- *               main, ICE TO SEE YOU, an enum, a typedef, an opaque record,
+ *               main, IT CAN'T BE BARGAINED WITH, an enum, a typedef, an opaque record,
  *               an anonymous member, a statement, EOF), @packed before a
  *               variable or a member line, or the same attribute twice, is
  *               E0127 (label at the attribute; the declaration itself is
  *               still parsed). `@align` without `(n)` is E0101.
  *   record   := sopen name EOL body LIVING TISSUE OVER A METAL ENDOSKELETON EOL
  *                                                                  (struct)
- *             | WE'RE TWINS name EOL body SEPARATED AT BIRTH EOL   (union)
- *               sopen := I'M A CYBERNETIC ORGANISM | I'M CYBERNETIC ORGANISM
- *               (RecordDecl.opener records which); name: a single-name slot
+ *             | WE'RE TWINS name EOL body WE'RE BASICALLY THE SAME EOL   (union)
+ *               sopen := I'M A CYBERNETIC ORGANISM
+ *               (RecordDecl.opener records the opener); name: a single-name slot
  *               (p_parse_name; a missing name is E0107 and the body is
  *               still parsed, so its closer matches, but nothing is
  *               stored). The record's BlockFrame expects its own closer: a
@@ -546,7 +546,7 @@
  *               name for an anonymous member) and is parsed as an anonymous
  *               member so the closers still match.
  *   fattr    := @align '(' expr ')' EOL     (before a member line only)
- *               Any other line in a body (a statement, ICE TO SEE YOU, a
+ *               Any other line in a body (a statement, IT CAN'T BE BARGAINED WITH, a
  *               function closer) is E0124 once per line; a block opener
  *               there (if, loops, switch) skips its whole block with its
  *               closer (as the M3 switch does), so the body's own closer
@@ -830,8 +830,8 @@
  *                                                    export_name / spans
  *               | @link '(' STRING+ ')' EOL          FfiAttrs.links /
  *                                                    link_spans
- *               | @inline | @noreturn ...            E0199 (M9), the
- *                                                    line dropped
+ *               | @inline | @noreturn ...            E0199 through M8
+ *                                                    (M9 GRAMMAR below)
  *               Collected by parse_attr_lines with the M5 layout lines (only
  *               blank and comment lines between) and checked against the
  *               line that follows (check_ffi, after check_attrs): @export
@@ -948,7 +948,8 @@
  *             | @export / @link in an expression: E0618 / E0624 ("an
  *                 attribute, not a value"; @packed / @align stay E0127);
  *                 @inline / @noreturn anywhere: E0199 "planned for
- *                 M9"; any other name E0009
+ *                 M9" through M8 (M9: E0133 / E0134, M9 GRAMMAR); any
+ *                 other name E0009
  *
  * STATEMENTS
  *   COME WITH ME IF YOU WANT TO LIVE in a function body: E0605 (the line
@@ -1030,7 +1031,7 @@
  *               a note at the next line when it is a statement: it is NOT
  *               deferred, it runs now). Any other statement (I'LL
  *               BE BACK, GET OUT, DON'T DISTURB, SEE YOU AT THE PARTY, a
- *               nested REMEMBER WHEN, HEY CHRISTMAS TREE / ICE TO SEE YOU /
+ *               nested REMEMBER WHEN, HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH /
  *               STAY HERE, LET'S PARTY, any block opener, a legacy chain
  *               `GET TO THE CHOPPER x` whose line ends after the target, a
  *               MARS call): E0510 at that statement's phrase, label "cannot
@@ -1058,7 +1059,7 @@
  *               decl.is_static / static_span; decl is the M2 / M3 HEY
  *               CHRISTMAS TREE form (typed or inferred, same-line or two-
  *               line YOU SET US UP; an @align line may precede STAY HERE).
- *               STAY HERE followed by ICE TO SEE YOU: E0132 at STAY HERE
+ *               STAY HERE followed by IT CAN'T BE BARGAINED WITH: E0132 at STAY HERE
  *               (fix-it deleting it, help "constants are already static",
  *               the constant then parsed as usual); by anything else: E0132
  *               at that token (after the phrase at the end of the line),
@@ -1095,7 +1096,7 @@
  *               before. Two labels in a row before a loop: the first is a
  *               STMT_LABEL, the second names the loop. A label may be the
  *               last statement of a block (before CHILL, YOU HAVE NO
- *               RESPECT FOR LOGIC, BULLSHIT, MY DADDY IS, STOP WHINING, the
+ *               RESPECT FOR LOGIC, BULLSHIT, MY DAD IS, STOP WHINING, the
  *               function's closer); before the first arm of a switch it is
  *               E0118 like any statement.
  *   A STAY HERE / REMEMBER WHEN / SEE YOU AT THE PARTY line, like every
@@ -1112,7 +1113,7 @@
  *   STAY HERE at the top level (also in a compile-time if): E0515 at the
  *               phrase (help "a top-level HEY CHRISTMAS TREE is already
  *               static", fix-it deleting the phrase), then a following HEY
- *               CHRISTMAS TREE / ICE TO SEE YOU is parsed as a global (one
+ *               CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH is parsed as a global (one
  *               error); anything else after it: E0515, the line skipped. In
  *               a record body: E0124 (member lines only).
  *   REMEMBER WHEN ..., SEE YOU AT THE PARTY, the panic statement at the top
@@ -1149,6 +1150,28 @@
  *     CR / LF and `//` comments becomes one space.
  *   - A broken top-level TRUST ME (a syntax error on its line) is reported
  *     once and not added to the module (sema sees no half assertion).
+ * ====================================================================== *
+ * M9 GRAMMAR ("JUDGMENT DAY"; decision (b)): the function attributes.
+ * Supersedes every "@inline / @noreturn: E0199" line above.
+ *   fnattr := @inline EOL | @noreturn EOL       FfiAttrs.inline_ /
+ *                                                noreturn (+ spans)
+ *   Collected by parse_attr_lines with the other attribute lines (mixed
+ *   freely, any order) and checked against the line that follows
+ *   (check_fn_attrs, called from check_ffi): @inline only before LISTEN TO
+ *   ME VERY CAREFULLY, @noreturn there or before an extern FUNCTION line
+ *   (`I'M A FRIEND OF SARAH CONNOR name(`); anything else - IT'S SHOWTIME,
+ *   any other extern (@inline), an extern variable, a global, a constant,
+ *   a type, an import, a ctif, a statement, a member line, EOF - is E0133
+ *   (@inline) / E0134 (@noreturn) at the attribute, with a label at what
+ *   follows (notes for IT'S SHOWTIME and externs), and the attribute is
+ *   dropped (the declaration is parsed and stored without it). Written
+ *   twice before one declaration: E0133 / E0134 "written twice" at the
+ *   second, with a fix-it deleting it (the first is kept). Anything after
+ *   the word on its line (`@inline(always)`) is E0102. In an expression:
+ *   E0133 / E0134 "`@inline` is an attribute, not a value". --std=t1:
+ *   E0109 per line, like every attribute line. No intrinsic or operator
+ *   is above PARSER_MILESTONE (9) any more, so the parser itself reports
+ *   no E0199.
  * ======================================================================
  */
 #ifndef ARNOLDC_FRONT_PARSE_EXPR_H

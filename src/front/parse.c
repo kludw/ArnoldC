@@ -19,7 +19,7 @@
  *   - single-name slots (parse_name) and phrase-typo recovery (E0110);
  *   - M3: typed and compact function headers and main's GIVE THESE PEOPLE
  *     AIR line, top-level globals and constants (parse_global, DECL_VAR in
- *     AstModule.globals), local ICE TO SEE YOU, STICK AROUND ... ONE MORE
+ *     AstModule.globals), local IT CAN'T BE BARGAINED WITH, STICK AROUND ... ONE MORE
  *     REP, TWO WEEKS (with the contextual-word header), COME ON DO IT ...
  *     DO IT AGAIN, GET OUT / DON'T DISTURB ..., LET'S PARTY loop labels, the
  *     switch and I WON'T BE BACK (grammar and decisions: parse_expr.h);
@@ -186,12 +186,12 @@ Stmt *p_error_stmt(Parser *p, Span span) { return ast_new_stmt(&p->c->arena, STM
 Expr *p_error_expr(Parser *p, Span span) { return ast_new_expr(&p->c->arena, EXPR_ERROR, span); }
 
 #define MILESTONE_NOTE                                                                                     \
-    "this milestone (M8, " ARNOLDC_VERSION ") accepts ArnoldC 1.x plus expressions over typed integers, "   \
+    "this milestone (M9, " ARNOLDC_VERSION ") accepts ArnoldC 1.x plus expressions over typed integers, "   \
     "booleans and floats, typed functions, globals and constants, the loop, jump, switch and exit "         \
     "statements, pointers, arrays, slices, strings and the heap, records, unions, enums, typedefs and "     \
     "function types, modules, C interop (externs, c_* types, variadics, @export, @link), compile-time ifs, " \
     "defer, assertions, panics, static locals, for-in loops, goto and the standard library, with the alias " \
-    "types and the `PHASED PLASMA RIFLE` array syntax; @inline and @noreturn arrive in M9"
+    "types, the `PHASED PLASMA RIFLE` array syntax and the function attributes @inline and @noreturn"
 
 void p_unsupported(Parser *p, Span span, const char *what, const char *milestone) {
     Diagnostic *d = diag_report(&p->c->diag, DIAG_E0199, span, "%s are not supported yet in this milestone", what);
@@ -259,8 +259,7 @@ static TokenKind closer_for(TokenKind opener) {
     case TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO: return TK_STOP_WHINING;
     /* M5 (record and enum bodies; never inside a function) */
     case TK_IM_A_CYBERNETIC_ORGANISM: return TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON;
-    case TK_IM_CYBERNETIC_ORGANISM: return TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON;
-    case TK_WERE_TWINS: return TK_SEPARATED_AT_BIRTH;
+    case TK_WERE_TWINS: return TK_WERE_BASICALLY_THE_SAME;
     case TK_CRUSH_YOUR_ENEMIES: return TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN;
     default: return TK_NONE;
     }
@@ -287,7 +286,7 @@ static bool is_block_closer(TokenKind k) {
 }
 
 /* M3: the arm phrases of a switch (KC_MID of WHO IS YOUR DADDY ...). */
-static bool is_arm_token(TokenKind k) { return k == TK_MY_DADDY_IS || k == TK_YOU_LACK_DISCIPLINE; }
+static bool is_arm_token(TokenKind k) { return k == TK_MY_DAD_IS || k == TK_YOU_LACK_DISCIPLINE; }
 
 bool p_starts_construct(TokenKind k) {
     KeywordClass cls;
@@ -316,7 +315,8 @@ void p_recover(Parser *p) {
 static bool starts_own_line(TokenKind k) { return k == TK_IDENT || k == TK_INT || k == TK_ERROR; }
 
 /* The attribute intrinsics (keywords.def role IR_ATTR): the M5 layout
- * attributes, the M6 FFI ones, and the later @inline / @noreturn. */
+ * attributes, the M6 FFI ones, and the M9 function attributes @inline /
+ * @noreturn. */
 static const char *const attr_names[] = {"packed", "align", "export", "link", "inline", "noreturn"};
 
 bool p_is_attr_token(const Token *t) {
@@ -386,7 +386,7 @@ static bool is_mid_token(TokenKind k) { return is_else_token(k) || is_arm_token(
 
 /* Does frame f take `k` as its middle phrase right now? */
 static bool frame_takes_mid(const BlockFrame *f, TokenKind k) {
-    return (f->mid == TK_BULLSHIT && is_else_token(k)) || (f->mid == TK_MY_DADDY_IS && is_arm_token(k));
+    return (f->mid == TK_BULLSHIT && is_else_token(k)) || (f->mid == TK_MY_DAD_IS && is_arm_token(k));
 }
 
 /* ---- M8: the fmt trace (fmt_trace.h) ---------------------------------------------- */
@@ -580,7 +580,7 @@ static void push_frame(Parser *p, TokenKind opener, Span span) {
     f.span = span;
     f.closer = closer_for(opener);
     f.mid = opener == TK_BECAUSE_IM_GOING_TO_SAY_PLEASE                ? TK_BULLSHIT
-            : opener == TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO ? TK_MY_DADDY_IS
+            : opener == TK_WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO ? TK_MY_DAD_IS
                                                                   : TK_NONE;
     f.scan_until = 0;
     f.scan_answer = false;
@@ -636,7 +636,7 @@ static bool soft_closer_typo(Parser *p) {
 
 typedef enum BlockEnd {
     BE_CLOSER, /* the current token closes the block (not consumed) */
-    BE_MID,    /* BULLSHIT for the innermost if, or (M3) MY DADDY IS / YOU
+    BE_MID,    /* BULLSHIT for the innermost if, or (M3) MY DAD IS / YOU
                   LACK DISCIPLINE for the innermost switch (not consumed) */
     BE_UNWIND  /* end of file, a top-level opener or an enclosing block's
                   closer: E0103 reported, nothing consumed */
@@ -658,7 +658,7 @@ static BlockEnd parse_block_stmts(Parser *p, Block *b) {
         k = t->kind;
         if (k == f->closer) return BE_CLOSER;
         /* BULLSHIT, or the one-line else-if phrase, ends an if's then-part;
-         * MY DADDY IS / YOU LACK DISCIPLINE end a switch arm (M3) */
+         * MY DAD IS / YOU LACK DISCIPLINE end a switch arm (M3) */
         if (frame_takes_mid(f, k)) return BE_MID;
         if (k == TK_EOF || is_toplevel_opener(k)) {
             p_report_unclosed(p, f->opener, f->span, f->closer, t);
@@ -675,7 +675,7 @@ static BlockEnd parse_block_stmts(Parser *p, Block *b) {
                 d = diag_report(e, DIAG_E0101, t->span,
                                 "unexpected `%s`: no `WHO IS YOUR DADDY AND WHAT DOES HE DO` is open", p_phrase(k));
                 diag_primary_label(e, d, "case outside a switch");
-                diag_help(e, d, "a switch is written `WHO IS YOUR DADDY AND WHAT DOES HE DO value`, then `MY DADDY IS "
+                diag_help(e, d, "a switch is written `WHO IS YOUR DADDY AND WHAT DOES HE DO value`, then `MY DAD IS "
                                 "1, 2` / `YOU LACK DISCIPLINE` arms, then `STOP WHINING`");
                 p_skip_line(p);
                 continue;
@@ -1032,7 +1032,7 @@ static Expr *operand_or_null(Parser *p, const char *ctx, Span ctx_span, bool leg
     return v->kind == EXPR_ERROR ? NULL : v;
 }
 
-/* (HEY CHRISTMAS TREE | ICE TO SEE YOU) name [':' type]
+/* (HEY CHRISTMAS TREE | IT CAN'T BE BARGAINED WITH) name [':' type]
  *   ( YOU SET US UP expr EOL | EOL [YOU SET US UP init EOL] )
  * The declaration after its keyword `kw` (consumed), into *v; *span gets the
  * statement's first-line span (the error placeholder's span on failure).
@@ -1040,11 +1040,11 @@ static Expr *operand_or_null(Parser *p, const char *ctx, Span ctx_span, bool leg
  * whose two-line initialiser is never a 1.x slot. Returns false when nothing usable was parsed (reported,
  * line recovered); a declaration with a broken initialiser is kept with an
  * EXPR_ERROR init, as in M1/M2. Under --std=t1 the caller has already
- * rejected ICE TO SEE YOU and top-level declarations. */
+ * rejected IT CAN'T BE BARGAINED WITH and top-level declarations. */
 static bool parse_var_decl(Parser *p, const Token *kw, bool top, VarDecl *v, Span *span) {
     const Token *t;
     DiagEngine *e = &p->c->diag;
-    bool is_const = kw->kind == TK_ICE_TO_SEE_YOU;
+    bool is_const = kw->kind == TK_IT_CANT_BE_BARGAINED_WITH;
 
     *span = kw->span;
     v->is_const = is_const;
@@ -1121,9 +1121,9 @@ static bool parse_var_decl(Parser *p, const Token *kw, bool top, VarDecl *v, Spa
         return true;
     }
     if (is_const) {
-        Diagnostic *d = diag_report(e, DIAG_E0119, *span, "`ICE TO SEE YOU %s` needs a value", v->name.name);
+        Diagnostic *d = diag_report(e, DIAG_E0119, *span, "`IT CAN'T BE BARGAINED WITH %s` needs a value", v->name.name);
         diag_primary_label(e, d, "no `YOU SET US UP`");
-        diag_help(e, d, "a constant is written `ICE TO SEE YOU %s YOU SET US UP <constant expression>`", v->name.name);
+        diag_help(e, d, "a constant is written `IT CAN'T BE BARGAINED WITH %s YOU SET US UP <constant expression>`", v->name.name);
         diag_fixit(e, d, p_after(*span), " YOU SET US UP 0");
         return false;
     }
@@ -1141,13 +1141,13 @@ static bool parse_var_decl(Parser *p, const Token *kw, bool top, VarDecl *v, Spa
 }
 
 /* A declaration statement: HEY CHRISTMAS TREE, or (M3) a local constant
- * ICE TO SEE YOU. */
+ * IT CAN'T BE BARGAINED WITH. */
 static Stmt *parse_decl(Parser *p) {
     Token kw = p_advance(p);
     Stmt *s = ast_new_stmt(&p->c->arena, STMT_DECL, kw.span);
     Span span = kw.span;
-    if (kw.kind == TK_ICE_TO_SEE_YOU && !p->dialect.new_syntax) {
-        p_t1_reject(p, kw.span, "the constant declaration `ICE TO SEE YOU`");
+    if (kw.kind == TK_IT_CANT_BE_BARGAINED_WITH && !p->dialect.new_syntax) {
+        p_t1_reject(p, kw.span, "the constant declaration `IT CAN'T BE BARGAINED WITH`");
         p_recover(p);
         return p_error_stmt(p, kw.span);
     }
@@ -2125,7 +2125,7 @@ static Stmt *parse_goto(Parser *p) {
 }
 
 /* WHO IS YOUR DADDY AND WHAT DOES HE DO expr EOL arm* STOP WHINING EOL
- *   arm := MY DADDY IS expr (',' expr)* EOL stmt* | YOU LACK DISCIPLINE EOL stmt*
+ *   arm := MY DAD IS expr (',' expr)* EOL stmt* | YOU LACK DISCIPLINE EOL stmt*
  * A statement before the first arm is E0118 (parsed, then dropped); a
  * second YOU LACK DISCIPLINE is E0416 and still kept in cases. */
 static Stmt *parse_switch(Parser *p) {
@@ -2154,10 +2154,10 @@ static Stmt *parse_switch(Parser *p) {
     end = parse_block_stmts(p, &pre);
     if (vec_len(pre.stmts) > 0) {
         Diagnostic *d = diag_report(e, DIAG_E0118, pre.stmts[0]->span,
-                                    "statement before the first `MY DADDY IS` of the switch");
+                                    "statement before the first `MY DAD IS` of the switch");
         diag_primary_label(e, d, "not inside any case");
         diag_label(e, d, kw.span, "the switch starts here");
-        diag_help(e, d, "start a case with `MY DADDY IS <value>` (or `YOU LACK DISCIPLINE` for the default) "
+        diag_help(e, d, "start a case with `MY DAD IS <value>` (or `YOU LACK DISCIPLINE` for the default) "
                         "before its statements");
     }
     while (end == BE_MID) {
@@ -2165,9 +2165,9 @@ static Stmt *parse_switch(Parser *p) {
         SwitchCase c;
         memset(&c, 0, sizeof c);
         c.span = arm.span;
-        if (arm.kind == TK_MY_DADDY_IS) {
+        if (arm.kind == TK_MY_DAD_IS) {
             for (;;) {
-                Expr *cv = parse_expr(p, vec_len(c.values) == 0 ? "after `MY DADDY IS`" : "after `,`");
+                Expr *cv = parse_expr(p, vec_len(c.values) == 0 ? "after `MY DAD IS`" : "after `,`");
                 if (cv->kind == EXPR_ERROR) {
                     p_skip_line(p);
                     break;
@@ -2368,7 +2368,7 @@ static Stmt *parse_panic(Parser *p) {
     return s;
 }
 
-static bool accept_var_kw(TokenKind k) { return k == TK_HEY_CHRISTMAS_TREE || k == TK_ICE_TO_SEE_YOU; }
+static bool accept_var_kw(TokenKind k) { return k == TK_HEY_CHRISTMAS_TREE || k == TK_IT_CANT_BE_BARGAINED_WITH; }
 
 /* STAY HERE (consumed: `st`) not followed by HEY CHRISTMAS TREE: E0132 at the
  * token that follows (after the phrase at the end of the line). */
@@ -2387,7 +2387,7 @@ static void stay_here_without_decl(Parser *p, const Token *st) {
 /* [@align(n)] STAY HERE HEY CHRISTMAS TREE ... in a function body: a
  * STMT_DECL with decl.is_static (the declaration is the M2/M3 form, its
  * two-line initialiser never a 1.x slot). `attrs`: the attribute lines
- * before it, or NULL. Before ICE TO SEE YOU: E0132, then the constant is
+ * before it, or NULL. Before IT CAN'T BE BARGAINED WITH: E0132, then the constant is
  * parsed as usual; before anything else: E0132, the line skipped. */
 static Stmt *parse_static_local(Parser *p, const LayoutAttrs *attrs) {
     Token st = p_advance(p);
@@ -2403,8 +2403,8 @@ static Stmt *parse_static_local(Parser *p, const LayoutAttrs *attrs) {
     }
     if (p_kind(p) == TK_IDENT) p_phrase_typo_if(p, accept_var_kw); /* `STAY HERE HEY CHRISTMAS TRE x` */
     t = p_peek(p);
-    if (t->kind == TK_ICE_TO_SEE_YOU) {
-        Diagnostic *d = diag_report(e, DIAG_E0132, st.span, "`STAY HERE` before `ICE TO SEE YOU`: constants are already static");
+    if (t->kind == TK_IT_CANT_BE_BARGAINED_WITH) {
+        Diagnostic *d = diag_report(e, DIAG_E0132, st.span, "`STAY HERE` before `IT CAN'T BE BARGAINED WITH`: constants are already static");
         diag_primary_label(e, d, "not needed");
         diag_label(e, d, t->span, "a constant");
         diag_help(e, d, "drop `STAY HERE`: a constant is computed at compile time and never changes");
@@ -2620,10 +2620,10 @@ static void add_top_decl(Parser *p, Decl *d) {
 /* ---- M5: layout attributes and type declarations ----------------------------------- */
 
 static bool is_record_opener(TokenKind k) {
-    return k == TK_IM_A_CYBERNETIC_ORGANISM || k == TK_IM_CYBERNETIC_ORGANISM || k == TK_WERE_TWINS;
+    return k == TK_IM_A_CYBERNETIC_ORGANISM || k == TK_WERE_TWINS;
 }
 static bool is_record_closer(TokenKind k) {
-    return k == TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON || k == TK_SEPARATED_AT_BIRTH;
+    return k == TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON || k == TK_WERE_BASICALLY_THE_SAME;
 }
 /* The first phrase of a top-level type declaration: a record (struct or
  * union), an enum, a typedef or the I'M A FRIEND OF SARAH CONNOR line. */
@@ -2717,9 +2717,11 @@ static void ffi_init(FfiAttrs *f) {
     memset(f, 0, sizeof *f);
     f->export_span = span_none();
     f->export_name_span = span_none();
+    f->inline_span = span_none();
+    f->noreturn_span = span_none();
 }
 
-static bool ffi_any(const FfiAttrs *f) { return f->export_ || vec_len(f->links) > 0; }
+static bool ffi_any(const FfiAttrs *f) { return f->export_ || vec_len(f->links) > 0 || f->inline_ || f->noreturn; }
 
 /* STRING+ at the cursor (adjacent literals concatenated, as everywhere):
  * the interned bytes, their length and the span of all of them. The cursor
@@ -2846,14 +2848,36 @@ static void parse_ffi_attr_line(Parser *p, const Token *at, FfiAttrs *f) {
     }
 }
 
-/* attrs := (attr | ffiattr)+ (parse_expr.h "M5 GRAMMAR", "M6 GRAMMAR"):
- * every attribute line at the cursor, with the blank and comment lines
- * between them, into *a and (M6) *f (both initialised first). Under
- * --std=t1 each line is E0109 and skipped. A duplicate @packed / @align is
- * E0127, a duplicate @export E0618 (the first one is kept); `@align`
- * without `(n)` E0101; @inline / @noreturn E0199 (not supported yet; the
- * line is dropped). After this the cursor is at the line the attributes
- * apply to. */
+/* M9: one @inline / @noreturn line (the attribute `at` consumed) into *f.
+ * Written twice: E0133 / E0134 (the first one is kept, a fix-it deletes
+ * the second), like E0618 for a doubled @export. Takes no arguments: the
+ * rest of the line is E0102 (p_expect_eol). */
+static void parse_fn_attr_line(Parser *p, const Token *at, FfiAttrs *f) {
+    DiagEngine *e = &p->c->diag;
+    bool inl = strcmp(at->v.s, "inline") == 0;
+    bool *flag = inl ? &f->inline_ : &f->noreturn;
+    Span *first = inl ? &f->inline_span : &f->noreturn_span;
+    if (*flag) {
+        Diagnostic *d = diag_report(e, inl ? DIAG_E0133 : DIAG_E0134, at->span,
+                                    "`@%s` written twice before one declaration", at->v.s);
+        diag_primary_label(e, d, "repeated");
+        diag_label(e, d, *first, "first one here");
+        diag_fixit(e, d, at->span, "");
+    } else {
+        *flag = true;
+        *first = at->span;
+    }
+    p_expect_eol(p, arena_printf(&p->c->arena, "`@%s`", at->v.s));
+}
+
+/* attrs := (attr | ffiattr | fnattr)+ (parse_expr.h "M5 GRAMMAR", "M6
+ * GRAMMAR", "M9 GRAMMAR"): every attribute line at the cursor, with the
+ * blank and comment lines between them, into *a and (M6) *f (both
+ * initialised first). Under --std=t1 each line is E0109 and skipped. A
+ * duplicate @packed / @align is E0127, a duplicate @export E0618, a
+ * duplicate @inline E0133, a duplicate @noreturn E0134 (the first one is
+ * kept); `@align` without `(n)` E0101. After this the cursor is at the
+ * line the attributes apply to. */
 static void parse_attr_lines(Parser *p, LayoutAttrs *a, FfiAttrs *f) {
     DiagEngine *e = &p->c->diag;
     attrs_init(a);
@@ -2869,8 +2893,7 @@ static void parse_attr_lines(Parser *p, LayoutAttrs *a, FfiAttrs *f) {
                                  : arena_printf(&p->c->arena, "the attribute `@%s`", at.v.s));
             p_skip_line(p);
         } else if (!layout && (strcmp(at.v.s, "inline") == 0 || strcmp(at.v.s, "noreturn") == 0)) {
-            p_unsupported(p, at.span, arena_printf(&p->c->arena, "attributes like `@%s`", at.v.s), "M9");
-            p_skip_line(p);
+            parse_fn_attr_line(p, &at, f); /* M9 */
         } else if (!layout) {
             parse_ffi_attr_line(p, &at, f);
         } else if (packed) {
@@ -2945,22 +2968,75 @@ static void check_attrs(Parser *p, LayoutAttrs *a, bool packed_ok, bool align_ok
                                     found);
         diag_primary_label(e, d, "applies to nothing here");
         if (!p_kind_at_eol(t->kind)) diag_label(e, d, t->span, "this is what follows");
-        if (t->kind == TK_ICE_TO_SEE_YOU)
+        if (t->kind == TK_IT_CANT_BE_BARGAINED_WITH)
             diag_note(e, d, span_none(), "a constant has no storage of its own to align");
         a->align = NULL;
         a->align_span = span_none();
     }
 }
 
-/* M6: E0618 / E0624 for the FFI attributes in *f that do not apply to the
- * line at the cursor (export_ok: a function header follows; link_ok: an
- * extern function or variable line follows); those are cleared, so the
- * declaration that follows is parsed (and stored) without them. */
-static void check_ffi(Parser *p, FfiAttrs *f, bool export_ok, bool link_ok) {
+/* M9: E0133 / E0134 for @inline / @noreturn in *f that do not apply to
+ * the line at the cursor (inline_ok: a LISTEN TO ME VERY CAREFULLY header
+ * follows; noreturn_ok: that or an extern function line); those are
+ * cleared, like check_ffi's. */
+static void check_fn_attrs(Parser *p, FfiAttrs *f, bool inline_ok, bool noreturn_ok) {
     DiagEngine *e = &p->c->diag;
     const Token *t = p_peek(p);
     const char *found = p_describe(p, t);
+    if (f->inline_ && !inline_ok) {
+        Diagnostic *d = diag_report(e, DIAG_E0133, f->inline_span,
+                                    "`@inline` must be directly before a function (`LISTEN TO ME VERY CAREFULLY`), "
+                                    "not %s",
+                                    found);
+        diag_primary_label(e, d, "not followed by a function");
+        if (!p_kind_at_eol(t->kind)) diag_label(e, d, t->span, "this is what follows");
+        if (t->kind == TK_ITS_SHOWTIME)
+            diag_note(e, d, span_none(), "`IT'S SHOWTIME` is the program's entry point, called once by the C "
+                                         "runtime: there is no call to inline");
+        else if (t->kind == TK_IM_A_FRIEND_OF_SARAH_CONNOR)
+            diag_note(e, d, span_none(), "an extern is defined in C, so its body is not part of this program");
+        diag_help(e, d, "write `@inline` on its own line directly before `LISTEN TO ME VERY CAREFULLY` (it is "
+                        "only a hint: the C compiler inlines small functions at -O1 and -O2 anyway)");
+        f->inline_ = false;
+        f->inline_span = span_none();
+    }
+    if (f->noreturn && !noreturn_ok) {
+        Diagnostic *d = diag_report(e, DIAG_E0134, f->noreturn_span,
+                                    "`@noreturn` must be directly before a function (`LISTEN TO ME VERY "
+                                    "CAREFULLY`) or an extern function, not %s",
+                                    found);
+        diag_primary_label(e, d, "not followed by a function");
+        if (!p_kind_at_eol(t->kind)) diag_label(e, d, t->span, "this is what follows");
+        if (t->kind == TK_ITS_SHOWTIME)
+            diag_note(e, d, span_none(), "`IT'S SHOWTIME` returns the program's exit status; to stop the program "
+                                         "anywhere, use `I WON'T BE BACK code`");
+        else if (t->kind == TK_IM_A_FRIEND_OF_SARAH_CONNOR)
+            diag_note(e, d, span_none(), "only an extern FUNCTION (`I'M A FRIEND OF SARAH CONNOR name(...)`) can "
+                                         "be `@noreturn`");
+        diag_help(e, d, "write `@noreturn` on its own line directly before `LISTEN TO ME VERY CAREFULLY` or "
+                        "`I'M A FRIEND OF SARAH CONNOR name(...)`");
+        f->noreturn = false;
+        f->noreturn_span = span_none();
+    }
+}
+
+/* M6: E0618 / E0624 for the FFI attributes in *f that do not apply to the
+ * line at the cursor (export_ok: a function header follows; link_ok: an
+ * extern function or variable line follows); those are cleared, so the
+ * declaration that follows is parsed (and stored) without them. M9: also
+ * @inline (where @export is allowed) and @noreturn (there, or before an
+ * extern function: link_ok and `name(` after the extern phrase). */
+static void check_ffi(Parser *p, FfiAttrs *f, bool export_ok, bool link_ok) {
+    DiagEngine *e = &p->c->diag;
+    const Token *t;
+    const char *found;
     size_t i;
+    bool extern_fn = link_ok && p_kind(p) == TK_IM_A_FRIEND_OF_SARAH_CONNOR &&
+                     (p_peek_at(p, 1)->kind == TK_IDENT || keyword_is_soft(p_peek_at(p, 1)->kind)) &&
+                     p_peek_at(p, 2)->kind == TK_LPAREN;
+    check_fn_attrs(p, f, export_ok, export_ok || extern_fn);
+    t = p_peek(p);
+    found = p_describe(p, t);
     if (f->export_ && !export_ok) {
         Diagnostic *d = diag_report(e, DIAG_E0618, f->export_span,
                                     "`@export` must be directly before a function (`LISTEN TO ME VERY CAREFULLY`), "
@@ -2974,7 +3050,7 @@ static void check_ffi(Parser *p, FfiAttrs *f, bool export_ok, bool link_ok) {
         else if (t->kind == TK_IM_A_FRIEND_OF_SARAH_CONNOR)
             diag_note(e, d, span_none(), "an extern is defined in C; `@export` makes an ArnoldC function callable "
                                          "from C");
-        else if (t->kind == TK_HEY_CHRISTMAS_TREE || t->kind == TK_ICE_TO_SEE_YOU)
+        else if (t->kind == TK_HEY_CHRISTMAS_TREE || t->kind == TK_IT_CANT_BE_BARGAINED_WITH)
             diag_note(e, d, span_none(), "only functions can be exported in this milestone");
         diag_help(e, d, "%s", EXPORT_USAGE);
         f->export_ = false;
@@ -3201,8 +3277,8 @@ static void not_a_member_line(Parser *p, const RecordDecl *r) {
         Diagnostic *d = diag_report(e, DIAG_E0124, t->span, "expected a member line in the body of `%s`, found %s",
                                     r->name.name ? r->name.name : p_phrase(r->opener), p_describe(p, t));
         diag_primary_label(e, d, "not a member");
-        if (k == TK_ICE_TO_SEE_YOU)
-            diag_note(e, d, span_none(), "records have no constants; declare `ICE TO SEE YOU` at the top level");
+        if (k == TK_IT_CANT_BE_BARGAINED_WITH)
+            diag_note(e, d, span_none(), "records have no constants; declare `IT CAN'T BE BARGAINED WITH` at the top level");
         diag_help(e, d, "a record body holds member lines `HEY CHRISTMAS TREE name: T`, anonymous `WE'RE TWINS` / "
                         "`I'M A CYBERNETIC ORGANISM` members and `@align(n)` lines before members");
     }
@@ -3356,8 +3432,7 @@ static void parse_record_body(Parser *p, RecordDecl *r, const Token *open) {
     (void)vec_pop(p->blocks);
 }
 
-/* record := (I'M A CYBERNETIC ORGANISM | I'M CYBERNETIC ORGANISM | WE'RE
- * TWINS) name EOL body closer EOL at the top level: a DECL_RECORD in
+/* record := (I'M A CYBERNETIC ORGANISM | WE'RE TWINS) name EOL body closer EOL at the top level: a DECL_RECORD in
  * AstModule.types (not stored when the name is missing: E0107, the body is
  * still parsed so its closer matches). */
 static void parse_record_decl(Parser *p, const LayoutAttrs *attrs) {
@@ -3803,7 +3878,7 @@ static Stmt *parse_stmt(Parser *p) {
     case TK_STICK_AROUND:
         return parse_while(p, NULL);
     /* M3 */
-    case TK_ICE_TO_SEE_YOU:
+    case TK_IT_CANT_BE_BARGAINED_WITH:
         return parse_decl(p);
     case TK_TWO_WEEKS:
         return parse_for(p, NULL);
@@ -3850,7 +3925,6 @@ static Stmt *parse_stmt(Parser *p) {
         return parse_free(p);
     /* M5: type declarations are top-level only (E0126; t1: E0109) */
     case TK_IM_A_CYBERNETIC_ORGANISM:
-    case TK_IM_CYBERNETIC_ORGANISM:
     case TK_WERE_TWINS:
     case TK_CRUSH_YOUR_ENEMIES:
     case TK_IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I:
@@ -3862,7 +3936,7 @@ static Stmt *parse_stmt(Parser *p) {
         p_skip_orphans(p);
         return NULL;
     case TK_LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON:
-    case TK_SEPARATED_AT_BIRTH:
+    case TK_WERE_BASICALLY_THE_SAME:
     case TK_HEAR_THE_LAMENTATION_OF_THEIR_WOMEN:
         d = diag_report(e, DIAG_E0104, span, "`%s` does not close any open block", p_phrase(t->kind));
         diag_primary_label(e, d, "no %s is open here",
@@ -4302,7 +4376,7 @@ static bool is_toplevel_opener_kind(TokenKind k) {
     return is_toplevel_opener(k) || is_type_decl_start(k) || k == TK_COME_WITH_ME_IF_YOU_WANT_TO_LIVE;
 }
 
-/* M3: a top-level HEY CHRISTMAS TREE (global) or ICE TO SEE YOU (constant):
+/* M3: a top-level HEY CHRISTMAS TREE (global) or IT CAN'T BE BARGAINED WITH (constant):
  * a DECL_VAR in AstModule.globals. E0109 under --std=t1. M5: `attrs` are
  * the attribute lines before it (checked: only `@align` of a global). */
 static void parse_global(Parser *p, const LayoutAttrs *attrs) {
@@ -4312,7 +4386,7 @@ static void parse_global(Parser *p, const LayoutAttrs *attrs) {
     Decl *d;
     if (!p->dialect.new_syntax) {
         p_t1_reject(p, kw.span,
-                    kw.kind == TK_ICE_TO_SEE_YOU ? "a constant (`ICE TO SEE YOU`)"
+                    kw.kind == TK_IT_CANT_BE_BARGAINED_WITH ? "a constant (`IT CAN'T BE BARGAINED WITH`)"
                                                  : "a global variable (`HEY CHRISTMAS TREE` outside a method)");
         p_recover(p);
         return;
@@ -4348,7 +4422,7 @@ static void parse_static_assert(Parser *p) {
 }
 
 /* M7: STAY HERE at the top level (also inside a compile-time if): E0515 at
- * the phrase, then a following HEY CHRISTMAS TREE / ICE TO SEE YOU is
+ * the phrase, then a following HEY CHRISTMAS TREE / IT CAN'T BE BARGAINED WITH is
  * parsed as the global it already is (one error); anything else after the
  * phrase is skipped with the line. E0109 under --std=t1. */
 static void parse_top_static(Parser *p, const LayoutAttrs *attrs) {
@@ -4738,7 +4812,7 @@ static void parse_top_level(Parser *p, bool *saw_anything) {
             else lost = true;
             continue;
         }
-        if (k == TK_HEY_CHRISTMAS_TREE || k == TK_ICE_TO_SEE_YOU) {
+        if (k == TK_HEY_CHRISTMAS_TREE || k == TK_IT_CANT_BE_BARGAINED_WITH) {
             parse_global(p, &attrs); /* M3; M5 attributes */
             continue;
         }

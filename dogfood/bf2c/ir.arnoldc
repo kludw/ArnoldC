@@ -1,0 +1,170 @@
+// ir - the intermediate representation of bf2c (dogfood/bf2c, ArnoldC 2
+// M9 "HASTA LA VISTA, BABY").
+//
+// A Brainfuck program becomes a flat list of Op records, a tagged union: an
+// enum tag (Kind) plus an anonymous union of payloads. The parser produces
+// the basic ops (ADD, MOVE, OUTPUT, INPUT, OPEN, CLOSE) with runs of + - and
+// of > or < already folded; the optimiser (opt.arnoldc) replaces some
+// innermost loops by CLEAR, SCAN and MULT. Both the interpreter and the C
+// emitter accept every kind.
+//
+//   ADD    cell += n               n in 1..255 (a run of + and -, mod 256)
+//   MOVE   pointer += n            n != 0: a run of > (n > 0) or of < (n < 0)
+//   OUTPUT write the cell to stdout
+//   INPUT  read a byte into the cell (at end of input the cell is unchanged)
+//   OPEN   [  jump: the index of the matching CLOSE
+//   CLOSE  ]  jump: the index of the matching OPEN
+//   CLEAR  [-] or [+] (any odd ADD alone in a loop): cell = 0
+//   SCAN   [>] [<] [>>] ...: move by n until a zero cell; `at` is the
+//          position of the move inside the loop (for its errors)
+//   MULT   a multiply / copy loop such as [->+>++<<]: mult.terms terms
+//          starting at mult.first_term (cell[p + off] += factor * count),
+//          then mult.checks bounds checks starting at mult.first_check (the
+//          moves of the loop body, in order), and the counter changes by
+//          mult.step (+1 or -1) per iteration
+//
+// The tape has TAPE cells of u8; values wrap around; every move is checked,
+// and a move that leaves the tape is a run-time error at the position of
+// the first character of its run.
+
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+
+IT CAN'T BE BARGAINED WITH TAPE: i32 YOU SET US UP 30000
+// deeper loop nesting is a compile error: the generated C nests one block
+// per loop, and C compilers limit the nesting of brackets (clang: 256)
+IT CAN'T BE BARGAINED WITH MAX_DEPTH: i32 YOU SET US UP 200
+
+CRUSH YOUR ENEMIES Kind
+    ADD
+    MOVE
+    OUTPUT
+    INPUT
+    OPEN
+    CLOSE
+    CLEAR
+    SCAN
+    MULT
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// a position in the Brainfuck source, both 1-based (columns count bytes)
+I'M A CYBERNETIC ORGANISM Pos
+    HEY CHRISTMAS TREE line: i32
+    HEY CHRISTMAS TREE col: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Mult
+    HEY CHRISTMAS TREE step: i32
+    HEY CHRISTMAS TREE first_term: i32
+    HEY CHRISTMAS TREE terms: i32
+    HEY CHRISTMAS TREE first_check: i32
+    HEY CHRISTMAS TREE checks: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Op
+    HEY CHRISTMAS TREE kind: Kind
+    HEY CHRISTMAS TREE at: Pos
+    WE'RE TWINS
+        HEY CHRISTMAS TREE n: i32
+        HEY CHRISTMAS TREE jump: i32
+        HEY CHRISTMAS TREE mult: Mult
+    WE'RE BASICALLY THE SAME
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// cell[p + off] += factor * count, in a MULT
+I'M A CYBERNETIC ORGANISM Term
+    HEY CHRISTMAS TREE off: i32
+    HEY CHRISTMAS TREE factor: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// a move inside a MULT body: the pointer is at p + off after it
+I'M A CYBERNETIC ORGANISM Check
+    HEY CHRISTMAS TREE off: i32
+    HEY CHRISTMAS TREE at: Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Program
+    HEY CHRISTMAS TREE name: str
+    HEY CHRISTMAS TREE ops: vec.Vec
+    HEY CHRISTMAS TREE terms: vec.Vec
+    HEY CHRISTMAS TREE checks: vec.Vec
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY new_program(name: str) GIVE THESE PEOPLE AIR Program
+    HEY CHRISTMAS TREE p: Program
+    GET TO THE CHOPPER p.name HERE IS MY INVITATION name
+    GET TO THE CHOPPER p.ops HERE IS MY INVITATION vec.init(PUMPING IRON(Op))
+    GET TO THE CHOPPER p.terms HERE IS MY INVITATION vec.init(PUMPING IRON(Term))
+    GET TO THE CHOPPER p.checks HERE IS MY INVITATION vec.init(PUMPING IRON(Check))
+    I'LL BE BACK p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY free_program(p: *Program)
+    DO IT NOW vec.free(SARAH CONNOR p.ops)
+    DO IT NOW vec.free(SARAH CONNOR p.terms)
+    DO IT NOW vec.free(SARAH CONNOR p.checks)
+HASTA LA VISTA, BABY
+
+// append an op; its index
+LISTEN TO ME VERY CAREFULLY push(p: *Program, op: Op) GIVE THESE PEOPLE AIR i32
+    DO IT NOW vec.push(SARAH CONNOR p.ops, SARAH CONNOR op)
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, p.ops.len) GET DOWN 1
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY push_term(p: *Program, t: Term)
+    DO IT NOW vec.push(SARAH CONNOR p.terms, SARAH CONNOR t)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY push_check(p: *Program, c: Check)
+    DO IT NOW vec.push(SARAH CONNOR p.checks, SARAH CONNOR c)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY count(p: *const Program) GIVE THESE PEOPLE AIR i32
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, p.ops.len)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY at(p: *Program, i: i32) GIVE THESE PEOPLE AIR *Op
+    I'LL BE BACK vec.get(SARAH CONNOR p.ops, I'M A COP YOU IDIOT(usize, i))
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY last(p: *Program) GIVE THESE PEOPLE AIR *Op
+    BECAUSE I'M GOING TO SAY PLEASE p.ops.len YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK vec.get(SARAH CONNOR p.ops, p.ops.len GET DOWN 1)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY drop_last(p: *Program)
+    DO IT NOW vec.pop(SARAH CONNOR p.ops, @PLAIN ZERO)
+HASTA LA VISTA, BABY
+
+// views of the three lists, valid until the next push
+LISTEN TO ME VERY CAREFULLY ops(p: *const Program) GIVE THESE PEOPLE AIR []Op
+    I'LL BE BACK I'M A COP YOU IDIOT(*Op, p.ops.data)[0:p.ops.len]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY terms(p: *const Program) GIVE THESE PEOPLE AIR []Term
+    I'LL BE BACK I'M A COP YOU IDIOT(*Term, p.terms.data)[0:p.terms.len]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY checks(p: *const Program) GIVE THESE PEOPLE AIR []Check
+    I'LL BE BACK I'M A COP YOU IDIOT(*Check, p.checks.data)[0:p.checks.len]
+HASTA LA VISTA, BABY
+
+// recompute the jumps of every OPEN / CLOSE pair (after the optimiser has
+// moved the ops); the brackets are known to balance
+LISTEN TO ME VERY CAREFULLY link(p: *Program)
+    HEY CHRISTMAS TREE stack: vec.Vec YOU SET US UP vec.init(PUMPING IRON(i32))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR stack)
+    HEY CHRISTMAS TREE all: []Op YOU SET US UP ops(p)
+    TWO WEEKS i, op IN all
+        HEY CHRISTMAS TREE here: i32 YOU SET US UP I'M A COP YOU IDIOT(i32, i)
+        BECAUSE I'M GOING TO SAY PLEASE op.kind YOU ARE NOT YOU YOU ARE ME Kind.OPEN
+            DO IT NOW vec.push(SARAH CONNOR stack, SARAH CONNOR here)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE op.kind YOU ARE NOT YOU YOU ARE ME Kind.CLOSE
+            HEY CHRISTMAS TREE open: i32
+            DO IT NOW vec.pop(SARAH CONNOR stack, SARAH CONNOR open)
+            GET TO THE CHOPPER all[i].jump HERE IS MY INVITATION open
+            GET TO THE CHOPPER all[I'M A COP YOU IDIOT(usize, open)].jump HERE IS MY INVITATION here
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY

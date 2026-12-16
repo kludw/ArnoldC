@@ -2798,7 +2798,7 @@ static void test_m3_functions(TestState *ts) {
     /* MARS: the result converts implicitly; legacy E0301 wording kept; a
      * constant target is E0210 */
     expect(ts, DEF,
-           "ICE TO SEE YOU K YOU SET US UP 1\n"
+           "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"
            "IT'S SHOWTIME\n"
            "HEY CHRISTMAS TREE w: i64\n"
            "HEY CHRISTMAS TREE n: i32\n"
@@ -2885,13 +2885,13 @@ static void test_m3_flow(TestState *ts) {
            FN("f() GIVE THESE PEOPLE AIR i32", "TWO WEEKS i FROM 0 UNTIL 10\nI'LL BE BACK i\nCHILL\n"), "E0501:7");
     expect(ts, DEF,
            FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
-              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nSTOP WHINING\n"),
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DAD IS 1\nI'LL BE BACK 1\nSTOP WHINING\n"),
            "E0501:8");
     expect(ts, DEF,
            FN("f() GIVE THESE PEOPLE AIR i32", "STICK AROUND @NO PROBLEMO\nGET OUT\nCHILL\n"), "E0501:7");
     expect(ts, DEF,
            FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
-              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DAD IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
               "TALK TO THE HAND 2\nSTOP WHINING\n"),
            "E0501:10");
     /* a typed legacy header (typed parameter or written result) is not legacy */
@@ -2930,7 +2930,7 @@ static void test_m3_flow(TestState *ts) {
     expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "COME ON DO IT\nI'LL BE BACK 1\nDO IT AGAIN @I LIED\n"), "");
     expect(ts, DEF,
            FN("f(a: i32) GIVE THESE PEOPLE AIR i32",
-              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DADDY IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
+              "WHO IS YOUR DADDY AND WHAT DOES HE DO a\nMY DAD IS 1\nI'LL BE BACK 1\nYOU LACK DISCIPLINE\n"
               "I WON'T BE BACK 1\nSTOP WHINING\n"),
            "");
     expect(ts, DEF, FN("f() GIVE THESE PEOPLE AIR i32", "I WON'T BE BACK 2\n"), "");
@@ -3093,7 +3093,7 @@ static void test_m3_floats(TestState *ts) {
 static void test_m3_globals(TestState *ts) {
     Fixture fx;
     static const char OK[] =
-        "ICE TO SEE YOU B YOU SET US UP A GET UP 1\n"              /* 1: uses A before its declaration */
+        "IT CAN'T BE BARGAINED WITH B YOU SET US UP A GET UP 1\n"              /* 1: uses A before its declaration */
         "IT'S SHOWTIME\n"
         "GET TO THE CHOPPER g HERE IS MY INVITATION g GET UP B\n"
         "TALK TO THE HAND g, B, C, area(2.0)\n"
@@ -3102,15 +3102,15 @@ static void test_m3_globals(TestState *ts) {
         "TALK TO THE HAND g\n"
         "YOU HAVE BEEN TERMINATED\n"
         "HEY CHRISTMAS TREE g: i64 YOU SET US UP B YOU'RE FIRED 2\n"
-        "ICE TO SEE YOU A: i32 YOU SET US UP 40\n"
-        "ICE TO SEE YOU C: i32 YOU SET US UP 2147483647 GET UP 1 GET DOWN 1\n" /* exact */
-        "ICE TO SEE YOU D: u8 YOU SET US UP 300 GET DOWN 100\n"
-        "ICE TO SEE YOU PI: f64 YOU SET US UP 3.14159\n"
-        "ICE TO SEE YOU E YOU SET US UP 1 << 40 >> 39\n"
-        "ICE TO SEE YOU F: i64 YOU SET US UP @max(i64) / 2 GET UP I'M A COP YOU IDIOT(i64, D)\n"
+        "IT CAN'T BE BARGAINED WITH A: i32 YOU SET US UP 40\n"
+        "IT CAN'T BE BARGAINED WITH C: i32 YOU SET US UP 2147483647 GET UP 1 GET DOWN 1\n" /* exact */
+        "IT CAN'T BE BARGAINED WITH D: u8 YOU SET US UP 300 GET DOWN 100\n"
+        "IT CAN'T BE BARGAINED WITH PI: f64 YOU SET US UP 3.14159\n"
+        "IT CAN'T BE BARGAINED WITH E YOU SET US UP 1 << 40 >> 39\n"
+        "IT CAN'T BE BARGAINED WITH F: i64 YOU SET US UP @max(i64) / 2 GET UP I'M A COP YOU IDIOT(i64, D)\n"
         "HEY CHRISTMAS TREE zero: f32\n"
         "LISTEN TO ME VERY CAREFULLY area(r: f64) GIVE THESE PEOPLE AIR f64\n"
-        "ICE TO SEE YOU TWO: f64 YOU SET US UP 2\n" /* constants are typed: `TWO` alone would be i32 */
+        "IT CAN'T BE BARGAINED WITH TWO: f64 YOU SET US UP 2\n" /* constants are typed: `TWO` alone would be i32 */
         "I'LL BE BACK PI * r * r * TWO\n"
         "HASTA LA VISTA, BABY\n";
     fx_run(ts, &fx, DEF, OK);
@@ -3143,22 +3143,22 @@ static void test_m3_globals(TestState *ts) {
     compiler_free(&fx.c);
 
     expect(ts, DEF,
-           "ICE TO SEE YOU K: i32 YOU SET US UP 2147483647 GET UP 1\n"  /* 1 E0310 */
-           "ICE TO SEE YOU L: u8 YOU SET US UP M GET UP 100\n"          /* 2 E0310 (typed u8 wraps) */
-           "ICE TO SEE YOU M: u8 YOU SET US UP 200\n"
+           "IT CAN'T BE BARGAINED WITH K: i32 YOU SET US UP 2147483647 GET UP 1\n"  /* 1 E0310 */
+           "IT CAN'T BE BARGAINED WITH L: u8 YOU SET US UP M GET UP 100\n"          /* 2 E0310 (typed u8 wraps) */
+           "IT CAN'T BE BARGAINED WITH M: u8 YOU SET US UP 200\n"
            "HEY CHRISTMAS TREE v: i32 YOU SET US UP 1\n"
-           "ICE TO SEE YOU N YOU SET US UP v GET UP 1\n"                /* 5 E0316 */
+           "IT CAN'T BE BARGAINED WITH N YOU SET US UP v GET UP 1\n"                /* 5 E0316 */
            "HEY CHRISTMAS TREE w YOU SET US UP v\n"                     /* 6 E0316 */
-           "ICE TO SEE YOU P YOU SET US UP 1 HE HAD TO SPLIT 0\n"      /* 7 E0316 */
-           "ICE TO SEE YOU Q YOU SET US UP f()\n"                       /* 8 E0316 */
-           "ICE TO SEE YOU R: void YOU SET US UP 1\n"                   /* 9 E0307 */
-           "ICE TO SEE YOU S YOU SET US UP \"s\"\n"                     /* 10 E0199 (M4: a str constant; M3: E0302) */
-           "ICE TO SEE YOU T: f32 YOU SET US UP 1e39\n"                 /* 11 E0310 */
-           "ICE TO SEE YOU U YOU SET US UP 1 << 200\n"                  /* 12 E0310 (beyond 128 bits) */
+           "IT CAN'T BE BARGAINED WITH P YOU SET US UP 1 HE HAD TO SPLIT 0\n"      /* 7 E0316 */
+           "IT CAN'T BE BARGAINED WITH Q YOU SET US UP f()\n"                       /* 8 E0316 */
+           "IT CAN'T BE BARGAINED WITH R: void YOU SET US UP 1\n"                   /* 9 E0307 */
+           "IT CAN'T BE BARGAINED WITH S YOU SET US UP \"s\"\n"                     /* 10 E0199 (M4: a str constant; M3: E0302) */
+           "IT CAN'T BE BARGAINED WITH T: f32 YOU SET US UP 1e39\n"                 /* 11 E0310 */
+           "IT CAN'T BE BARGAINED WITH U YOU SET US UP 1 << 200\n"                  /* 12 E0310 (beyond 128 bits) */
            "IT'S SHOWTIME\n"
            "GET TO THE CHOPPER M HERE IS MY INVITATION 1\n"             /* 14 E0210 */
            "IT'S TURBO TIME M\n"                                        /* 15 E0210 */
-           "ICE TO SEE YOU X YOU SET US UP 1\n"
+           "IT CAN'T BE BARGAINED WITH X YOU SET US UP 1\n"
            "GET TO THE CHOPPER X GET UP 1\n"                            /* 17 E0210 */
            "YOU HAVE BEEN TERMINATED\n"
            "LISTEN TO ME VERY CAREFULLY f() GIVE THESE PEOPLE AIR i32\nI'LL BE BACK 1\nHASTA LA VISTA, BABY\n",
@@ -3166,11 +3166,11 @@ static void test_m3_globals(TestState *ts) {
            "E0210:17");
     /* cycles (E0213), duplicates (E0201), W0205 */
     expect(ts, DEF,
-           "ICE TO SEE YOU A YOU SET US UP B GET UP 1\n"  /* 1 */
-           "ICE TO SEE YOU B YOU SET US UP C\n"
-           "ICE TO SEE YOU C YOU SET US UP A\n"           /* 3 E0213 (C -> A closes the cycle) */
-           "ICE TO SEE YOU S YOU SET US UP S\n"           /* 4 E0213 */
-           "ICE TO SEE YOU OK YOU SET US UP A GET UP 1\n" /* silent: A is poison */
+           "IT CAN'T BE BARGAINED WITH A YOU SET US UP B GET UP 1\n"  /* 1 */
+           "IT CAN'T BE BARGAINED WITH B YOU SET US UP C\n"
+           "IT CAN'T BE BARGAINED WITH C YOU SET US UP A\n"           /* 3 E0213 (C -> A closes the cycle) */
+           "IT CAN'T BE BARGAINED WITH S YOU SET US UP S\n"           /* 4 E0213 */
+           "IT CAN'T BE BARGAINED WITH OK YOU SET US UP A GET UP 1\n" /* silent: A is poison */
            "HEY CHRISTMAS TREE d\n"
            "HEY CHRISTMAS TREE d\n"                       /* 7 E0201 */
            "HEY CHRISTMAS TREE f\n"                       /* 8 W0205 */
@@ -3178,7 +3178,7 @@ static void test_m3_globals(TestState *ts) {
            "LISTEN TO ME VERY CAREFULLY f\nHASTA LA VISTA, BABY\n",
            "E0201:7 W0205:8 E0213:3 E0213:4");
     fx_run(ts, &fx, DEF,
-           "ICE TO SEE YOU A YOU SET US UP B\nICE TO SEE YOU B YOU SET US UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+           "IT CAN'T BE BARGAINED WITH A YOU SET US UP B\nIT CAN'T BE BARGAINED WITH B YOU SET US UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
     CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "constants defined in terms of each other: A -> B -> A");
     compiler_free(&fx.c);
     /* a long dependency chain is handled iteratively: K0 = K1 + 1, ..., the
@@ -3190,8 +3190,8 @@ static void test_m3_globals(TestState *ts) {
         int k;
         arena_init(&a, 0);
         strbuf_init(&sb, &a);
-        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "ICE TO SEE YOU K%d: i64 YOU SET US UP K%d GET UP 1\n", k, k + 1);
-        strbuf_printf(&sb, "ICE TO SEE YOU K%d: i64 YOU SET US UP 0\n", N - 1);
+        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "IT CAN'T BE BARGAINED WITH K%d: i64 YOU SET US UP K%d GET UP 1\n", k, k + 1);
+        strbuf_printf(&sb, "IT CAN'T BE BARGAINED WITH K%d: i64 YOU SET US UP 0\n", N - 1);
         strbuf_puts(&sb, "IT'S SHOWTIME\nTALK TO THE HAND K0\nYOU HAVE BEEN TERMINATED\n");
         fx_run(ts, &fx, DEF, strbuf_cstr(&sb));
         CHECK_STR(ts, codes(&fx), "");
@@ -3210,9 +3210,9 @@ static void test_m3_globals(TestState *ts) {
         const char *m;
         arena_init(&a, 0);
         strbuf_init(&sb, &a);
-        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "ICE TO SEE YOU K%d YOU SET US UP K%d GET UP K0\n", k, k + 1);
-        strbuf_printf(&sb, "ICE TO SEE YOU K%d YOU SET US UP 0\n", N - 1);
-        for (k = 0; k < N; k++) strbuf_printf(&sb, "ICE TO SEE YOU L%d YOU SET US UP L%d\n", k, (k + 1) % N);
+        for (k = 0; k < N - 1; k++) strbuf_printf(&sb, "IT CAN'T BE BARGAINED WITH K%d YOU SET US UP K%d GET UP K0\n", k, k + 1);
+        strbuf_printf(&sb, "IT CAN'T BE BARGAINED WITH K%d YOU SET US UP 0\n", N - 1);
+        for (k = 0; k < N; k++) strbuf_printf(&sb, "IT CAN'T BE BARGAINED WITH L%d YOU SET US UP L%d\n", k, (k + 1) % N);
         strbuf_puts(&sb, "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
         fx_run(ts, &fx, DEF, strbuf_cstr(&sb));
         CHECK_STR(ts, codes(&fx), "E0213:1 E0213:100000");
@@ -3328,11 +3328,11 @@ static void test_m3_loops(TestState *ts) {
         "STICK AROUND n < 10 ONE MORE REP IT'S TURBO TIME n\n"           /* 4: loop 1 */
         "TWO WEEKS i FROM 0 UNTIL 5\n"                                   /* 5: loop 2 */
         "WHO IS YOUR DADDY AND WHAT DOES HE DO i\n"
-        "MY DADDY IS 1\n"
+        "MY DAD IS 1\n"
         "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"                      /* 8: -> loop 2 */
-        "MY DADDY IS 2\n"
+        "MY DAD IS 2\n"
         "GET OUT\n"                                                      /* 10: -> loop 2 */
-        "MY DADDY IS 3\n"
+        "MY DAD IS 3\n"
         "DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer\n"                /* 12: -> loop 1 */
         "YOU LACK DISCIPLINE\n"
         "GET OUT outer\n"                                                /* 14: -> loop 1 */
@@ -3366,7 +3366,7 @@ static void test_m3_loops(TestState *ts) {
            "IT'S SHOWTIME\n"
            "GET OUT\n"                                              /* 2 E0508 */
            "WHO IS YOUR DADDY AND WHAT DOES HE DO 1\n"
-           "MY DADDY IS 1\n"
+           "MY DAD IS 1\n"
            "GET OUT\n"                                              /* 5 E0508 */
            "STOP WHINING\n"
            "LET'S PARTY a\n"
@@ -3382,29 +3382,29 @@ static void test_m3_loops(TestState *ts) {
            "DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"              /* 17 E0508 */
            "YOU HAVE BEEN TERMINATED\n",
            "E0508:2 E0508:5 E0212:11 E0212:12 E0211:14 E0508:17 W0507:3 W0507:12");
-    fx_run(ts, &fx, DEF, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 1\nGET OUT\nSTOP WHINING\n"));
+    fx_run(ts, &fx, DEF, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DAD IS 1\nGET OUT\nSTOP WHINING\n"));
     CHECK(ts, has_note(&fx, DIAG_E0508, "a switch has no fallthrough, so nothing needs leaving: its arm ends at the "
-                                        "next `MY DADDY IS`"));
+                                        "next `MY DAD IS`"));
     compiler_free(&fx.c);
 }
 
 static void test_m3_switch(TestState *ts) {
     Fixture fx;
     static const char OK[] =
-        "ICE TO SEE YOU TEN: u8 YOU SET US UP 10\n"
+        "IT CAN'T BE BARGAINED WITH TEN: u8 YOU SET US UP 10\n"
         "IT'S SHOWTIME\n"
         "HEY CHRISTMAS TREE c: u8 YOU SET US UP 'a'\n"
         "WHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
-        "MY DADDY IS 'a', 'b'\n"
+        "MY DAD IS 'a', 'b'\n"
         "HEY CHRISTMAS TREE x YOU SET US UP 1\n"
-        "MY DADDY IS TEN, TEN GET UP 1, @max(u8)\n"
+        "MY DAD IS TEN, TEN GET UP 1, @max(u8)\n"
         "HEY CHRISTMAS TREE x YOU SET US UP 2\n"        /* own scope: no E0201 */
         "YOU LACK DISCIPLINE\n"
         "TALK TO THE HAND 0\n"
         "STOP WHINING\n"
         "WHO IS YOUR DADDY AND WHAT DOES HE DO c == 'a'\n"
-        "MY DADDY IS @NO PROBLEMO\n"
-        "MY DADDY IS @I LIED\n"
+        "MY DAD IS @NO PROBLEMO\n"
+        "MY DAD IS @I LIED\n"
         "STOP WHINING\n"
         "WHO IS YOUR DADDY AND WHAT DOES HE DO 7\n"     /* an untyped value: int */
         "STOP WHINING\n"
@@ -3428,26 +3428,26 @@ static void test_m3_switch(TestState *ts) {
            "HEY CHRISTMAS TREE v YOU SET US UP 2\n"
            "HEY CHRISTMAS TREE f: f64 YOU SET US UP 1.0\n"
            "WHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
-           "MY DADDY IS 1, 2\n"
-           "MY DADDY IS 3, 1\n"                         /* 7 E0415 */
-           "MY DADDY IS 300\n"                          /* 8 E0310 */
-           "MY DADDY IS v\n"                            /* 9 E0316 */
-           "MY DADDY IS 2\n"                            /* 10 E0415 */
-           "MY DADDY IS 1.5\n"                          /* 11 E0302 */
+           "MY DAD IS 1, 2\n"
+           "MY DAD IS 3, 1\n"                         /* 7 E0415 */
+           "MY DAD IS 300\n"                          /* 8 E0310 */
+           "MY DAD IS v\n"                            /* 9 E0316 */
+           "MY DAD IS 2\n"                            /* 10 E0415 */
+           "MY DAD IS 1.5\n"                          /* 11 E0302 */
            "STOP WHINING\n"
            "WHO IS YOUR DADDY AND WHAT DOES HE DO f\n"  /* 13 E0417 */
-           "MY DADDY IS 1\n"
+           "MY DAD IS 1\n"
            "STOP WHINING\n"
            "WHO IS YOUR DADDY AND WHAT DOES HE DO c == 1\n"
-           "MY DADDY IS 1\n"                            /* 17 E0302 (int -> bool) */
+           "MY DAD IS 1\n"                            /* 17 E0302 (int -> bool) */
            "STOP WHINING\n"
            "YOU HAVE BEEN TERMINATED\n",
            "E0415:7 E0310:8 E0316:9 E0415:10 E0302:11 E0417:13 E0302:17");
     fx_run(ts, &fx, DEF,
            MAIN("HEY CHRISTMAS TREE c: u8 YOU SET US UP 1\nWHO IS YOUR DADDY AND WHAT DOES HE DO c\n"
-                "MY DADDY IS 1\nMY DADDY IS 0 GET UP 1\nSTOP WHINING\n"));
+                "MY DAD IS 1\nMY DAD IS 0 GET UP 1\nSTOP WHINING\n"));
     CHECK_STR(ts, msg_of(&fx, DIAG_E0415), "duplicate case value 1 in this switch");
-    CHECK_STR(ts, pos_of(&fx, DIAG_E0415), "5:13");
+    CHECK_STR(ts, pos_of(&fx, DIAG_E0415), "5:11");
     compiler_free(&fx.c);
 }
 
@@ -3509,14 +3509,14 @@ static void test_m3_spans(TestState *ts) {
     expect_pos(ts, MAIN("I WON'T BE BACK 1\n  TALK TO THE HAND 1\n"), DIAG_W0507, "3:3");
     expect_pos(ts, "IT'S SHOWTIME\nGIVE THESE PEOPLE AIR u8\nYOU HAVE BEEN TERMINATED\n", DIAG_E0309, "2:23");
     /* globals and constants */
-    expect_pos(ts, "ICE TO SEE YOU A YOU SET US UP 1 GET UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n", DIAG_E0213, "1:41");
-    expect_pos(ts, "HEY CHRISTMAS TREE v YOU SET US UP 1\nICE TO SEE YOU A YOU SET US UP 2 YOU'RE FIRED v\n"
+    expect_pos(ts, "IT CAN'T BE BARGAINED WITH A YOU SET US UP 1 GET UP A\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n", DIAG_E0213, "1:53");
+    expect_pos(ts, "HEY CHRISTMAS TREE v YOU SET US UP 1\nIT CAN'T BE BARGAINED WITH A YOU SET US UP 2 YOU'RE FIRED v\n"
                    "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
-               DIAG_E0316, "2:47");
-    expect_pos(ts, "ICE TO SEE YOU A YOU SET US UP 1\nIT'S SHOWTIME\nHE'LL LIVE A\nYOU HAVE BEEN TERMINATED\n", DIAG_E0210,
+               DIAG_E0316, "2:59");
+    expect_pos(ts, "IT CAN'T BE BARGAINED WITH A YOU SET US UP 1\nIT'S SHOWTIME\nHE'LL LIVE A\nYOU HAVE BEEN TERMINATED\n", DIAG_E0210,
                "3:12");
-    expect_pos(ts, "ICE TO SEE YOU A: i8 YOU SET US UP 100 GET UP 100 GET DOWN 1\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
-               DIAG_E0310, "1:36");
+    expect_pos(ts, "IT CAN'T BE BARGAINED WITH A: i8 YOU SET US UP 100 GET UP 100 GET DOWN 1\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
+               DIAG_E0310, "1:48");
     /* loops, jumps, switch */
     expect_pos(ts, MAIN("TWO WEEKS i FROM 0 UNTIL 9 BY 2 GET DOWN 2\nCHILL\n"), DIAG_E0410, "2:31");
     expect_pos(ts, MAIN("TWO WEEKS i FROM 0.5 UNTIL 9\nCHILL\n"), DIAG_E0414, "2:18");
@@ -3525,11 +3525,11 @@ static void test_m3_spans(TestState *ts) {
     expect_pos(ts, MAIN("STICK AROUND @I LIED\nGET OUT nope\nCHILL\n"), DIAG_E0212, "3:9");
     expect_pos(ts, MAIN("  DON'T DISTURB MY FRIEND HE'S DEAD TIRED\n"), DIAG_E0508, "2:3");
     expect_pos(ts, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1.5\nSTOP WHINING\n"), DIAG_E0417, "2:39");
-    expect_pos(ts, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 4, 2 GET UP 2\nSTOP WHINING\n"), DIAG_E0415,
-               "3:16");
-    expect_pos(ts, MAIN("HEY CHRISTMAS TREE v YOU SET US UP 1\nWHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DADDY IS 4 GET UP v\n"
+    expect_pos(ts, MAIN("WHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DAD IS 4, 2 GET UP 2\nSTOP WHINING\n"), DIAG_E0415,
+               "3:14");
+    expect_pos(ts, MAIN("HEY CHRISTMAS TREE v YOU SET US UP 1\nWHO IS YOUR DADDY AND WHAT DOES HE DO 1\nMY DAD IS 4 GET UP v\n"
                         "STOP WHINING\n"),
-               DIAG_E0316, "4:22");
+               DIAG_E0316, "4:20");
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: void\n"), DIAG_E0307, "2:23");
 }
 
@@ -3569,13 +3569,13 @@ static void test_m4_types(TestState *ts) {
                                   "HEY CHRISTMAS TREE n: const i32\n"                                  /* 13 */
                                   "HEY CHRISTMAS TREE o: volatile *i32\n"                              /* 14 */
                                   "HEY CHRISTMAS TREE p: const volatile i64\n"                         /* 15 */
-                                  "ICE TO SEE YOU N YOU SET US UP 2\n"                                 /* 16 */
+                                  "IT CAN'T BE BARGAINED WITH N YOU SET US UP 2\n"                                 /* 16 */
                                   "HEY CHRISTMAS TREE q: [N * 2]i32\n"                                 /* 17 */
                                   "HEY CHRISTMAS TREE r: [PUMPING IRON(i64)]u8\n"                      /* 18 */
                                   "HEY CHRISTMAS TREE s: [f.len]u8\n"                                  /* 19 */
                                   "HEY CHRISTMAS TREE t: *[3000000000]u8\n"                            /* 20 */
                                   "HEY CHRISTMAS TREE u: []*[]str\n"                                   /* 21 */
-                                  "ICE TO SEE YOU W: u8 YOU SET US UP 5\n"                             /* 22 */
+                                  "IT CAN'T BE BARGAINED WITH W: u8 YOU SET US UP 5\n"                             /* 22 */
                                   "HEY CHRISTMAS TREE v: [W]i8\n"                                      /* 23 */
                                   "HEY CHRISTMAS TREE w: *[2]const u8\n");                             /* 24: E0340 below */
     static const char *const want[] = {"*i32",        "**const i32",     "*volatile u32",      "*void",
@@ -3614,8 +3614,8 @@ static void test_m4_types(TestState *ts) {
                 "HEY CHRISTMAS TREE j: []void\n"                           /* 12 E0307 */
                 "HEY CHRISTMAS TREE k: const void\n"                       /* 13 E0307 */
                 "HEY CHRISTMAS TREE l: *wat\n"                             /* 14 E0305 */
-                "ICE TO SEE YOU K: const i32 YOU SET US UP 1\n"            /* 15 E0340 */
-                "ICE TO SEE YOU M: i8 YOU SET US UP -2\n"
+                "IT CAN'T BE BARGAINED WITH K: const i32 YOU SET US UP 1\n"            /* 15 E0340 */
+                "IT CAN'T BE BARGAINED WITH M: i8 YOU SET US UP -2\n"
                 "HEY CHRISTMAS TREE m: [M]i32\n"                           /* 17 E0321 */
                 "TALK TO THE HAND PUMPING IRON(const i32)\n"               /* 18 E0340 */
                 "TALK TO THE HAND PUMPING IRON(void)\n"                    /* 19 E0307 */
@@ -3753,8 +3753,8 @@ static void test_m4_values(TestState *ts) {
                 "HEY CHRISTMAS TREE v: []u8 YOU SET US UP \"ab\"\n"                 /* 16 E0302 */
                 "HEY CHRISTMAS TREE w: [3]u8\n"
                 "GET TO THE CHOPPER w HERE IS MY INVITATION \"ab\"\n"               /* 18 E0302 */
-                "ICE TO SEE YOU K: *i32 YOU SET US UP @PLAIN ZERO\n"                /* 19 E0199 */
-                "ICE TO SEE YOU L YOU SET US UP \"x\"\n"                            /* 20 E0199 */
+                "IT CAN'T BE BARGAINED WITH K: *i32 YOU SET US UP @PLAIN ZERO\n"                /* 19 E0199 */
+                "IT CAN'T BE BARGAINED WITH L YOU SET US UP \"x\"\n"                            /* 20 E0199 */
                 "HEY CHRISTMAS TREE e: [2][2]i32 YOU SET US UP {{1, 2, 3}}\n"       /* 21 E0331 */
                 "HEY CHRISTMAS TREE x: i32 YOU SET US UP 0\n"
                 "HEY CHRISTMAS TREE q: *i32 YOU SET US UP 0\n"                      /* 23 E0302 */
@@ -3848,7 +3848,7 @@ static void test_m4_places(TestState *ts) {
                 "HEY CHRISTMAS TREE t: str YOU SET US UP \"hey\"\n"
                 "HEY CHRISTMAS TREE v: *void\n"
                 "HEY CHRISTMAS TREE x: i32\n"
-                "ICE TO SEE YOU K YOU SET US UP 1\n"
+                "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"
                 "TALK TO THE HAND a[4]\n"                              /* 8 E0329 */
                 "TALK TO THE HAND a[-1]\n"                             /* 9 E0329 */
                 "TALK TO THE HAND v[0]\n"                              /* 10 E0328 */
@@ -3998,7 +3998,7 @@ static void test_m4_operators(TestState *ts) {
                 "TALK TO THE HAND TONIGHT HELL FREEZES OVER p\n"                       /* 18 E0303 */
                 "BECAUSE I'M GOING TO SAY PLEASE a\nYOU HAVE NO RESPECT FOR LOGIC\n"   /* 19 E0306 */
                 "BECAUSE I'M GOING TO SAY PLEASE @PLAIN ZERO\nYOU HAVE NO RESPECT FOR LOGIC\n" /* 21 E0332 */
-                "WHO IS YOUR DADDY AND WHAT DOES HE DO p\nMY DADDY IS 1\nSTOP WHINING\n" /* 23 E0417 */
+                "WHO IS YOUR DADDY AND WHAT DOES HE DO p\nMY DAD IS 1\nSTOP WHINING\n" /* 23 E0417 */
                 "TWO WEEKS i FROM p UNTIL p\nCHILL\n"                                  /* 26 E0414 */
                 "GET TO THE CHOPPER p YOU'RE FIRED 2\n"                                /* 28 E0303 */
                 "GET TO THE CHOPPER v GET UP 1\n"                                      /* 29 E0303 */
@@ -4165,7 +4165,7 @@ static void test_m4_functions(TestState *ts) {
         "LISTEN TO ME VERY CAREFULLY sized(m: [N]u8) GIVE THESE PEOPLE AIR usize\n"
         "I'LL BE BACK m.len\n"
         "HASTA LA VISTA, BABY\n"
-        "ICE TO SEE YOU N YOU SET US UP 4\n";
+        "IT CAN'T BE BARGAINED WITH N YOU SET US UP 4\n";
     fx_run(ts, &fx, DEF, OK);
     CHECK_STR(ts, codes(&fx), "");
     if (fx.sema_ok) {
@@ -4307,7 +4307,7 @@ static void test_m4_globals(TestState *ts) {
     Fixture fx;
     static const char OK[] =
         "HEY CHRISTMAS TREE g: [N]i32 YOU SET US UP {1, 2, 3}\n"                               /* 0 */
-        "ICE TO SEE YOU N YOU SET US UP 3\n"                                                    /* 1 */
+        "IT CAN'T BE BARGAINED WITH N YOU SET US UP 3\n"                                                    /* 1 */
         "HEY CHRISTMAS TREE p: *i32 YOU SET US UP &g[1]\n"                                      /* 2 */
         "HEY CHRISTMAS TREE s: []i32 YOU SET US UP g\n"                                         /* 3 */
         "HEY CHRISTMAS TREE t: str YOU SET US UP \"hi\"\n"                                      /* 4 */
@@ -4328,7 +4328,7 @@ static void test_m4_globals(TestState *ts) {
         "HEY CHRISTMAS TREE vptr YOU SET US UP &vol\n"                                          /* 19 */
         "HEY CHRISTMAS TREE ss: [2]str YOU SET US UP {\"a\", \"b\"}\n"                          /* 20 */
         "HEY CHRISTMAS TREE pp: [2]*i32 YOU SET US UP {&g[0], &g[2]}\n"                         /* 21 */
-        "ICE TO SEE YOU SZ YOU SET US UP PUMPING IRON(*i32) * g.len\n"                          /* 22 */
+        "IT CAN'T BE BARGAINED WITH SZ YOU SET US UP PUMPING IRON(*i32) * g.len\n"                          /* 22 */
         "IT'S SHOWTIME\n"
         "TALK TO THE HAND g[0], *p, s.len, t, n, SZ\n"
         "GET TO THE CHOPPER *vptr HERE IS MY INVITATION 1\n"
@@ -4373,7 +4373,7 @@ static void test_m4_globals(TestState *ts) {
            "HEY CHRISTMAS TREE g1: [g2.len]i32\n"
            "HEY CHRISTMAS TREE g2: [g1.len]i32\n"                                     /* 2 E0213 */
            "HEY CHRISTMAS TREE ug YOU SET US UP &ug\n"                                /* 3 E0213 */
-           "ICE TO SEE YOU M YOU SET US UP g3.len\n"
+           "IT CAN'T BE BARGAINED WITH M YOU SET US UP g3.len\n"
            "HEY CHRISTMAS TREE g3: [M]i32\n"                                          /* 5 E0213 */
            "IT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n",
            "E0213:2 E0213:3 E0213:5");
@@ -4381,7 +4381,7 @@ static void test_m4_globals(TestState *ts) {
     CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "`ug` is defined in terms of itself");
     compiler_free(&fx.c);
     fx_run(ts, &fx, DEF,
-           "ICE TO SEE YOU M YOU SET US UP g3.len\nHEY CHRISTMAS TREE g3: [M]i32\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
+           "IT CAN'T BE BARGAINED WITH M YOU SET US UP g3.len\nHEY CHRISTMAS TREE g3: [M]i32\nIT'S SHOWTIME\nYOU HAVE BEEN TERMINATED\n");
     CHECK_STR(ts, msg_of(&fx, DIAG_E0213), "declarations defined in terms of each other: M -> g3 -> M");
     compiler_free(&fx.c);
 }
@@ -4449,7 +4449,7 @@ static void test_m4_t1(TestState *ts) {
 
 static void test_m4_spans(TestState *ts) {
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE a: [4]i32\nTALK TO THE HAND a[2 GET UP 2]\n"), DIAG_E0329, "3:20");
-    expect_pos(ts, MAIN("ICE TO SEE YOU K YOU SET US UP 1\nHEY CHRISTMAS TREE p YOU SET US UP &K\n"), DIAG_E0324, "3:37");
+    expect_pos(ts, MAIN("IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\nHEY CHRISTMAS TREE p YOU SET US UP &K\n"), DIAG_E0324, "3:37");
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE t: str\nGET TO THE CHOPPER t[0] HERE IS MY INVITATION 1\n"), DIAG_E0325, "3:20");
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: i32\nTALK TO THE HAND OPEN YOUR MIND x\n"), DIAG_E0327, "3:33");
     expect_pos(ts, MAIN("HEY CHRISTMAS TREE x: i32\nTALK TO THE HAND x[0]\n"), DIAG_E0328, "3:19");

@@ -1,10 +1,15 @@
-# The ArnoldC 2 language reference
+# The ArnoldC 2 Language Specification, version 2.0
 
 > IT'S SHOWTIME
 
-This is the reference for ArnoldC 2 as `arnoldc` 2.0.0-m8 implements it:
-the lexical structure, the complete grammar, the types and conversions, the
-meaning of every expression and statement, and the run-time guarantees. It
+**Status: frozen.** This is version 2.0 of the specification of ArnoldC 2,
+implemented by `arnoldc` 2.0.0. Within 2.x the language only grows; see
+[Stability](#stability) for the exact promise and
+[CHANGELOG.md](../CHANGELOG.md) for what each release changed.
+
+This specification covers the lexical structure, the complete grammar, the
+types and conversions, the meaning of every expression and statement, and
+the run-time guarantees. It
 is written from the compiler's actual parser (`src/front/parse*.c` and the
 grammar comments in `src/front/parse.h` and `src/front/parse_expr.h`);
 where [REWRITE_PLAN.md](REWRITE_PLAN.md) says something else, the parser
@@ -21,6 +26,72 @@ debug the programs.
 Every complete example in this file is a test: `make test-docs` compiles
 and runs each `arnoldc` block (the `// EXPECT-...` comments at the end of
 a block are the expected results, see `tests/runner.c`).
+
+## Stability
+
+**Versions.** Four version numbers are involved, and they are kept apart:
+
+| Name | What it is |
+|---|---|
+| ArnoldC 1.x | the original language and its JVM compiler (`ArnoldC.jar`); `arnoldc --std=t1` accepts exactly it |
+| ArnoldC 2 | the language this document specifies: 1.x plus everything new since the rewrite |
+| specification 2.0 | this document, frozen |
+| `arnoldc` 2.0.0 | the compiler release that implements specification 2.0 (`arnoldc --version`, git tag `v2.0.0`) |
+
+The rewrite plan ([REWRITE_PLAN.md](REWRITE_PLAN.md), milestone M9) calls
+this release "1.0": it is the first stable release of the new compiler,
+numbered 2.0.0 so that it follows the 1.x jar. A 2.x compiler implements
+specification 2.x; a patch release (2.0.1) fixes bugs and changes no part
+of the language.
+
+**The promise.** For every 2.x release:
+
+- **No keyword phrase is removed or changes meaning.** A phrase keeps its
+  exact spelling, its syntactic role (block opener, statement, operator,
+  type alias, ...), its dialect, and its meaning: the operator it is, with
+  its symbol, precedence and associativity, or the type it names. The same
+  holds for the intrinsics (`@name`) and for the diagnostic codes: a code's
+  number, its severity, its `-W` flag and its meaning never change (its
+  wording may improve), and a number is never reused.
+- **No accepted program changes meaning.** A program that a 2.x compiler
+  accepts is accepted by every later 2.x compiler, prints the same output
+  and exits with the same status. The one exception is a compiler bug,
+  where the compiler disagreed with this specification: it is fixed to
+  follow the specification and listed in the changelog.
+- **New things arrive only additively:** new phrases, intrinsics, types,
+  diagnostic codes, compiler options and standard-library functions. A new
+  phrase never changes how an accepted program lexes (no new single-word
+  keywords, and no phrase that extends or shadows an existing one; the
+  lexer's phrase-prefix tests check every pair).
+- **Deprecation happens only through warnings.** Something may become a
+  warning in 2.x, and can only go away in a 3.0. New warnings may appear in
+  any release, so a build with `-Werror` opts into failing on them.
+- **`--std=t1` is frozen too**: it keeps accepting exactly the 1.x
+  language, with the 1.x behaviour it reproduces today.
+
+Not covered by the promise: the exact text of messages, the generated C and
+its symbol names (only `@export`ed names are stable), the `--emit=tokens`,
+`ast` and `lir` dumps, the speed of the compiler, and the names of
+standard-library members that start with `_`.
+
+**How it is enforced.** `tools/keywords.lock` records every phrase
+(`THERE IS NO BATHROOM` included) with its exact spelling, role and
+dialect; for the operator and type phrases also their meaning (the symbol,
+precedence and associativity of an operator, the type an alias names);
+every contextual word (`FROM`, `UNTIL`, `BY`, `IN`, `AS`, `const`,
+`volatile`, `fn`) with the construct that reads it; every intrinsic with
+its role; and every code with its severity and `-W` flag. `make test` runs
+`make check-keyword-freeze`, which fails when `keywords.def`,
+`operators.def`, `codes.def` or the contextual-word table of
+`tools/gen_docs.c` removes or changes anything the lock records. An
+addition passes the check, and `make freeze-keywords` records it in the
+lock. A new statement- or block-level phrase (any class other than the
+operators, types, `@` literals and comments, which are grouped by their
+class) must also be given its concept group in `GROUP_OF` in
+`tools/gen_docs.c`, the table KEYWORDS.md is generated from; until it is,
+the check fails with "has no concept group". What a statement or block phrase does is not a field of the lock: it
+is fixed by this specification and checked by the test suite (`tests/`,
+the doc tests and the 89 legacy programs), which every 2.x release passes.
 
 ## Contents
 
@@ -112,7 +183,9 @@ is `I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM
 ANSWERED IMMEDIATELY`. The rules:
 
 - The words are separated by any run of spaces and tabs, but must be on one
-  line, in exact upper case.
+  line, in exact upper case. A carriage return, vertical tab or form feed
+  between them does not separate them (error E0110); between other tokens
+  it counts as a blank.
 - An apostrophe between letters belongs to its word (`I'LL`, `DON'T`); a
   word with an apostrophe is never an identifier.
 - The comma of `HASTA LA VISTA, BABY` and the `!` of `DILLON! YOU SON OF A
@@ -295,7 +368,7 @@ legacy_header = EOL { "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE"
 param         = name [ ':' type ] ;
 
 global        = var_decl ;                                                (*t2*)
-constant      = "ICE TO SEE YOU" name [ ':' type ]                         (*t2*)
+constant      = "IT CAN'T BE BARGAINED WITH" name [ ':' type ]                         (*t2*)
                 ( "YOU SET US UP" expr EOL | EOL "YOU SET US UP" expr EOL ) ;
 var_decl      = [ align_line ] "HEY CHRISTMAS TREE" name [ ':' type (*t2*) ]
                 ( "YOU SET US UP" expr EOL                                (*t2*)
@@ -357,7 +430,7 @@ for_in        = "TWO WEEKS" [ name ',' ] [ '&' | "SARAH CONNOR" ] name
 do_while      = "COME ON DO IT" EOL { statement } "DO IT AGAIN" expr EOL ;
 switch        = "WHO IS YOUR DADDY AND WHAT DOES HE DO" expr EOL
                 { case } "STOP WHINING" EOL ;
-case          = "MY DADDY IS" expr { ',' expr } EOL { statement }
+case          = "MY DAD IS" expr { ',' expr } EOL { statement }
               | "YOU LACK DISCIPLINE" EOL { statement } ;
 loop_label    = "LET'S PARTY" name EOL { EOL } ( while | for | for_in | do_while ) ;
 label         = "LET'S PARTY" name EOL ;     (* not followed by a loop *)
@@ -455,13 +528,13 @@ never followed by an optional part that could swallow an expression.
 
 ```ebnf
 record        = struct_open name EOL { member_line } "LIVING TISSUE OVER A METAL ENDOSKELETON" EOL
-              | "WE'RE TWINS" name EOL { member_line } "SEPARATED AT BIRTH" EOL ;
-struct_open   = "I'M A CYBERNETIC ORGANISM" | "I'M CYBERNETIC ORGANISM" ;
+              | "WE'RE TWINS" name EOL { member_line } "WE'RE BASICALLY THE SAME" EOL ;
+struct_open   = "I'M A CYBERNETIC ORGANISM" ;
 member_line   = EOL | [ align_line ] "HEY CHRISTMAS TREE" name ':' type EOL
               | ( struct_open | "WE'RE TWINS" ) EOL { member_line } closer EOL ;
                                                (* nameless: an anonymous member *)
 closer        = "LIVING TISSUE OVER A METAL ENDOSKELETON"   (* after struct_open *)
-              | "SEPARATED AT BIRTH" ;                    (* after "WE'RE TWINS" *)
+              | "WE'RE BASICALLY THE SAME" ;                    (* after "WE'RE TWINS" *)
 opaque_record = "I'M A FRIEND OF SARAH CONNOR" ( struct_open | "WE'RE TWINS" ) name EOL ;
 enum          = "CRUSH YOUR ENEMIES" name [ ':' type ] EOL
                 { EOL | member_word [ "YOU SET US UP" expr ] EOL }
@@ -477,7 +550,7 @@ extern_fn     = "I'M A FRIEND OF SARAH CONNOR" name
 extern_var    = "I'M A FRIEND OF SARAH CONNOR" name ':' type EOL ;
 
 attribute_line = ( '@packed' | align_line | '@export' [ '(' STRING ')' ]
-                 | '@link' '(' STRING ')' ) EOL ;
+                 | '@link' '(' STRING ')' | '@inline' | '@noreturn' ) EOL ;
                  (* each on its own line before the declaration it applies to;
                     only blank and comment lines may come between *)
 align_line    = '@align' '(' expr ')' EOL ;
@@ -489,9 +562,57 @@ comptime_if   = "BECAUSE I'M GOING TO SAY PLEASE" expr EOL { top_item }
 ```
 
 `@packed` applies to a record; `@align(n)` to a record, a member line, a
-global or a local; `@export` to a function; `@link` to an extern. Anything
-else after an attribute is E0127 (layout), E0618 (`@export`) or E0624
-(`@link`).
+global or a local; `@export` and `@inline` to a function; `@noreturn` to a
+function or an extern function; `@link` to an extern. Anything else after
+an attribute is E0127 (layout), E0618 (`@export`), E0133 (`@inline`),
+E0134 (`@noreturn`) or E0624 (`@link`); an attribute written twice is the
+same error. `IT'S SHOWTIME` takes no attribute.
+
+<!-- function attributes (M9): the semantics of @inline and @noreturn -->
+**Function attributes.** `@inline` is a hint and never changes what a
+program does: the function becomes a C `static inline` function (an
+`@export`ed one keeps a real exported symbol that calls the inline body;
+a variadic one stays an ordinary exported function). `@noreturn` promises
+that the function never returns to its caller:
+
+- its body may not contain `I'LL BE BACK` (E0518), and no path may reach
+  its closing line (E0517): every path ends in `I WON'T BE BACK`, a panic,
+  a call statement to a `@noreturn` function, or a loop that never ends;
+- a call STATEMENT to it by name (`DO IT NOW die(...)`, also qualified
+  `DO IT NOW os.exit(1)` and with `GET YOUR ASS TO MARS`) ends the path
+  like `I WON'T BE BACK`: no E0501 after it, W0507 for a statement after
+  it. A call inside an expression, or through a `fn` value, is an
+  ordinary call;
+- the defers pending around such a call do not run (the callee leaves the
+  process, as `I WON'T BE BACK` does);
+- the generated C declares it `_Noreturn`. `std/os.exit` and
+  `std/libc/stdlib`'s `exit` and `abort` are `@noreturn`.
+
+```arnoldc
+@noreturn
+LISTEN TO ME VERY CAREFULLY die(msg: str)
+    DILLON! YOU SON OF A BITCH msg
+    I WON'T BE BACK 2
+HASTA LA VISTA, BABY
+
+@inline
+LISTEN TO ME VERY CAREFULLY half(n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n % 2 == 0
+        I'LL BE BACK n / 2
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW die("odd")
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND half(84)
+    TALK TO THE HAND half(3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 42
+// EXPECT-STDERR: odd
+// EXPECT-EXIT 2
+// EXPECT-NO-OTHER-WARNINGS
+```
+<!-- end of the function attributes (M9) -->
 
 ## 4. Types
 
@@ -546,7 +667,7 @@ YOU HAVE BEEN TERMINATED
 Without `: T` the type is inferred from `e`, except that untyped integer
 constants and `@NO PROBLEMO` / `@I LIED` give `int` (the 1.x rule; a typed
 expression is never narrowed). With neither type nor initialiser, the
-variable is an `int`. Every variable starts zeroed. `ICE TO SEE YOU` declares
+variable is an `int`. Every variable starts zeroed. `IT CAN'T BE BARGAINED WITH` declares
 a constant of a `bool`, integer or float type (a `str` constant is E0199 for
 now: use a global); its initialiser must be a constant expression, and a
 constant may be used wherever one is required (array sizes, case labels,
@@ -856,7 +977,7 @@ YOU HAVE BEEN TERMINATED
 
 ### 6.5 Switch
 
-`WHO IS YOUR DADDY AND WHAT DOES HE DO expr` / `MY DADDY IS c1, c2` /
+`WHO IS YOUR DADDY AND WHAT DOES HE DO expr` / `MY DAD IS c1, c2` /
 `YOU LACK DISCIPLINE` / `STOP WHINING`. The labels are constants
 (duplicates are E0415), there is no fallthrough and no break: each case
 ends at the next case. Every case is a scope.
@@ -864,9 +985,9 @@ ends at the next case. Every case is a scope.
 ```arnoldc
 LISTEN TO ME VERY CAREFULLY describe(n: i32) GIVE THESE PEOPLE AIR str
     WHO IS YOUR DADDY AND WHAT DOES HE DO n
-    MY DADDY IS 1, 2
+    MY DAD IS 1, 2
         I'LL BE BACK "a few"
-    MY DADDY IS 3
+    MY DAD IS 3
         I'LL BE BACK "three"
     YOU LACK DISCIPLINE
         I'LL BE BACK "lots"
@@ -1047,7 +1168,7 @@ LIVING TISSUE OVER A METAL ENDOSKELETON
 WE'RE TWINS Bits
     HEY CHRISTMAS TREE f: f32
     HEY CHRISTMAS TREE u: u32
-SEPARATED AT BIRTH
+WE'RE BASICALLY THE SAME
 
 CRUSH YOUR ENEMIES Mood: u8
     CALM
@@ -1205,9 +1326,9 @@ BULLSHIT
 YOU HAVE NO RESPECT FOR LOGIC
 
 BECAUSE I'M GOING TO SAY PLEASE @has_flag("LOUD")
-    ICE TO SEE YOU VOLUME: i32 YOU SET US UP 11
+    IT CAN'T BE BARGAINED WITH VOLUME: i32 YOU SET US UP 11
 BULLSHIT
-    ICE TO SEE YOU VOLUME: i32 YOU SET US UP 1
+    IT CAN'T BE BARGAINED WITH VOLUME: i32 YOU SET US UP 1
 YOU HAVE NO RESPECT FOR LOGIC
 
 IT'S SHOWTIME
@@ -1318,7 +1439,12 @@ reference follows the parser:
   block, not only before a loop; before a loop it also names the loop.
 - The for-in loop also takes the element by pointer (`TWO WEEKS &x IN xs`,
   or `SARAH CONNOR x`).
-- `@inline` and `@noreturn` are listed among the intrinsics but are error
-  E0199 ("planned for M9").
-- `I'M CYBERNETIC ORGANISM` (the film's words, without `A`) opens a struct
-  too.
+- `@inline` and `@noreturn` (in no milestone's deliverables in the plan;
+  error E0199 through M8) are function attribute lines since M9 (§3.6).
+- The M9 quote audit ([QUOTES.md](QUOTES.md)) renamed three phrases of the
+  plan's §5 before the freeze, each to a line the film really has:
+  `ICE TO SEE YOU` (constant) is `IT CAN'T BE BARGAINED WITH`,
+  `SEPARATED AT BIRTH` (end of a union) is `WE'RE BASICALLY THE SAME`, and
+  `MY DADDY IS` (switch case) is `MY DAD IS`. The M5 alias
+  `I'M CYBERNETIC ORGANISM` was removed: the film says
+  `I'M A CYBERNETIC ORGANISM`, the only struct opener.

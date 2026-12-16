@@ -1,0 +1,212 @@
+// calc_compiler - the self-hosting checklist of M9 (decision (c),
+// docs/CHECKLIST.md) in one program: a compiler for a small arithmetic
+// language that is also an interpreter of it, and checks one against the
+// other.
+//
+//   calc_compiler OUTDIR FILE.calc...
+//
+// For every FILE it reads the source (std/fs), lexes it into a std/vec of
+// tokens (calc/lexer), parses those into a tagged-union syntax tree
+// allocated in a std/arena, its variables numbered through a std/map
+// (calc/parser, calc/ast), evaluates the tree recursively (calc/eval),
+// emits an equivalent C program with a str.Builder (calc/cgen), writes it
+// to OUTDIR/NAME.c, compiles it with $CC (default cc) through std/os.run,
+// runs the binary (which writes its results to OUTDIR/NAME.txt) and
+// compares those results and its exit status with the evaluator's. Errors
+// in a source file are `FILE:LINE:COL: error: ...` on stderr; the program
+// goes on with the next file. Exit status: 0 when every file compiled and
+// agreed, 1 otherwise (an error, a division by zero, a disagreement), 2 for
+// a usage error.
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/fs"
+COME WITH ME IF YOU WANT TO LIVE "std/os"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "calc/lexer"
+COME WITH ME IF YOU WANT TO LIVE "calc/ast"
+COME WITH ME IF YOU WANT TO LIVE "calc/parser"
+COME WITH ME IF YOU WANT TO LIVE "calc/eval"
+COME WITH ME IF YOU WANT TO LIVE "calc/cgen"
+// MODE good:
+// MODE errors:
+// [good] ARGS: $TMP $TESTDIR/calc/programs/basics.calc $TESTDIR/calc/programs/wrap.calc $TESTDIR/calc/programs/fold.calc $TESTDIR/calc/programs/limits.calc
+// [good] EXPECT-STDOUT: == basics.calc: 9 statements, 28 nodes, 4 variables
+// [good] EXPECT-STDOUT: 42
+// [good] EXPECT-STDOUT: 9
+// [good] EXPECT-STDOUT: -7
+// [good] EXPECT-STDOUT: 1
+// [good] EXPECT-STDOUT: -1
+// [good] EXPECT-STDOUT: compiled: 5 lines, exit status 0: the same
+// [good] EXPECT-STDOUT: == wrap.calc: 9 statements, 24 nodes, 3 variables
+// [good] EXPECT-STDOUT: 9223372036854775807
+// [good] EXPECT-STDOUT: -9223372036854775808
+// [good] EXPECT-STDOUT: -9223372036854775808
+// [good] EXPECT-STDOUT: 0
+// [good] EXPECT-STDOUT: -9223372036854775807
+// [good] EXPECT-STDOUT: 1
+// [good] EXPECT-STDOUT: compiled: 6 lines, exit status 0: the same
+// [good] EXPECT-STDOUT: == fold.calc: 37 statements, 105 nodes, 3 variables
+// [good] EXPECT-STDOUT: 3628800
+// [good] EXPECT-STDOUT: 89
+// [good] EXPECT-STDOUT: 1
+// [good] EXPECT-STDOUT: compiled: 3 lines, exit status 0: the same
+// [good] EXPECT-STDOUT: == limits.calc: 2 statements, 2000 nodes, 0 variables
+// [good] EXPECT-STDOUT: 1
+// [good] EXPECT-STDOUT: 1000
+// [good] EXPECT-STDOUT: compiled: 2 lines, exit status 0: the same
+// [errors] ARGS: $TMP $TESTDIR/calc/programs/divzero.calc $TESTDIR/calc/programs/bad_char.calc $TESTDIR/calc/programs/undefined.calc $TESTDIR/calc/programs/syntax.calc $TESTDIR/calc/programs/deep_parens.calc $TESTDIR/calc/programs/deep_chain.calc $TESTDIR/calc/programs/missing.calc
+// [errors] EXPECT-EXIT 1
+// [errors] EXPECT-STDOUT: == divzero.calc: 4 statements, 14 nodes, 1 variables
+// [errors] EXPECT-STDOUT: 6
+// [errors] EXPECT-STDOUT: error at 4:11: division by zero
+// [errors] EXPECT-STDOUT: compiled: 2 lines, exit status 1: the same
+// [errors] EXPECT-STDERR-CONTAINS: bad_char.calc:3:11: error: unexpected character `$`
+// [errors] EXPECT-STDERR-CONTAINS: undefined.calc:2:13: error: undefined variable y
+// [errors] EXPECT-STDERR-CONTAINS: syntax.calc:3:1: error: expected `;`, found `print`
+// [errors] EXPECT-STDERR-CONTAINS: deep_parens.calc:2:1007: error: expression nested too deeply (more than 1000 levels)
+// [errors] EXPECT-STDERR-CONTAINS: deep_chain.calc:2:4005: error: expression nested too deeply (more than 1000 levels)
+// [errors] EXPECT-STDERR-CONTAINS: calc_compiler: cannot read
+// EXPECT-NO-OTHER-WARNINGS
+
+// the file name without its directory and without .calc
+LISTEN TO ME VERY CAREFULLY base_name(path: str) GIVE THESE PEOPLE AIR str
+    HEY CHRISTMAS TREE s: str YOU SET US UP path
+    HEY CHRISTMAS TREE slash: isize YOU SET US UP str.find_byte(s, '/')
+    STICK AROUND slash >= 0
+        GET TO THE CHOPPER s HERE IS MY INVITATION s[I'M A COP YOU IDIOT(usize, slash) + 1:]
+        GET TO THE CHOPPER slash HERE IS MY INVITATION str.find_byte(s, '/')
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE str.ends_with(s, ".calc")
+        GET TO THE CHOPPER s HERE IS MY INVITATION s[0:s.len - 5]
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+// dir/name + ext, in b (cleared first)
+LISTEN TO ME VERY CAREFULLY path_in(b: *str.Builder, dir: str, name: str, ext: str) GIVE THESE PEOPLE AIR str
+    DO IT NOW str.clear(b)
+    DO IT NOW str.append(b, dir)
+    DO IT NOW str.append_byte(b, '/')
+    DO IT NOW str.append(b, name)
+    DO IT NOW str.append(b, ext)
+    I'LL BE BACK str.to_str(b)
+HASTA LA VISTA, BABY
+
+// compile c_file into exe with $CC (several words allowed) or cc
+LISTEN TO ME VERY CAREFULLY compile(c_file: str, exe: str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE cc: str YOU SET US UP "cc"
+    HEY CHRISTMAS TREE env: str
+    BECAUSE I'M GOING TO SAY PLEASE os.env("CC", &env) && str.trim(env).len > 0
+        GET TO THE CHOPPER cc HERE IS MY INVITATION env
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE argv: vec.Vec YOU SET US UP vec.init(PUMPING IRON(str))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(&argv)
+    HEY CHRISTMAS TREE words: []str YOU SET US UP str.split(cc, " ")
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED words
+    TWO WEEKS &w IN words
+        BECAUSE I'M GOING TO SAY PLEASE w.len > 0
+            DO IT NOW vec.push(&argv, w)
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE flags: [9]str YOU SET US UP {"-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-O1", "-o", exe, c_file}
+    TWO WEEKS &f IN flags
+        DO IT NOW vec.push(&argv, f)
+    CHILL
+    I'LL BE BACK os.run(I'M A COP YOU IDIOT(*str, argv.data)[0:argv.len]) == 0
+HASTA LA VISTA, BABY
+
+// the number of lines of a text
+LISTEN TO ME VERY CAREFULLY lines(s: str) GIVE THESE PEOPLE AIR i64
+    HEY CHRISTMAS TREE n: i64 YOU SET US UP 0
+    TWO WEEKS c IN s
+        BECAUSE I'M GOING TO SAY PLEASE c == '\n'
+            IT'S TURBO TIME n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+// interpret, compile and run one file; true when it ran cleanly and the
+// compiled program agreed
+LISTEN TO ME VERY CAREFULLY one(file: str, outdir: str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE src: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.read_all(file, &src)
+        DO IT NOW io.ewrite("calc_compiler: cannot read ")
+        DO IT NOW io.ewriteln(file)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED src
+    HEY CHRISTMAS TREE toks: vec.Vec YOU SET US UP vec.init(PUMPING IRON(lexer.Token))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(&toks)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE lexer.lex(file, I'M A COP YOU IDIOT(str, src), &toks)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE prog: ast.Program YOU SET US UP ast.new_program(file)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW ast.free_program(&prog)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE parser.parse(&toks, &prog)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+
+    HEY CHRISTMAS TREE name: str YOU SET US UP base_name(file)
+    HEY CHRISTMAS TREE nodes: i32 YOU SET US UP 0
+    TWO WEEKS s IN ast.stmts(&prog)
+        GET TO THE CHOPPER nodes GET UP ast.size(s.value)
+    CHILL
+    TALK TO THE HAND "== ", name, ".calc: ", prog.stmts.len, " statements, ", nodes, " nodes, ", prog.vars, " variables"
+    HEY CHRISTMAS TREE want: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&want)
+    HEY CHRISTMAS TREE status: i32 YOU SET US UP eval.run(&prog, &want)
+    DO IT NOW io.write(str.to_str(&want))
+
+    HEY CHRISTMAS TREE c: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&c)
+    DO IT NOW cgen.program(&prog, &c)
+    HEY CHRISTMAS TREE b1: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b1)
+    HEY CHRISTMAS TREE b2: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b2)
+    HEY CHRISTMAS TREE b3: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b3)
+    HEY CHRISTMAS TREE c_file: str YOU SET US UP path_in(&b1, outdir, name, ".c")
+    HEY CHRISTMAS TREE exe: str YOU SET US UP path_in(&b2, outdir, name, "")
+    HEY CHRISTMAS TREE results: str YOU SET US UP path_in(&b3, outdir, name, ".txt")
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.write_str(c_file, str.to_str(&c))
+        DO IT NOW io.ewrite("calc_compiler: cannot write ")
+        DO IT NOW io.ewriteln(c_file)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE compile(c_file, exe)
+        DO IT NOW io.ewrite("calc_compiler: the C compiler failed on ")
+        DO IT NOW io.ewriteln(c_file)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE run: [2]str YOU SET US UP {exe, results}
+    HEY CHRISTMAS TREE got_status: i32 YOU SET US UP os.run(run)
+    HEY CHRISTMAS TREE got: []u8
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE fs.read_all(results, &got)
+        DO IT NOW io.ewrite("calc_compiler: no results from ")
+        DO IT NOW io.ewriteln(exe)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED got
+    HEY CHRISTMAS TREE same: bool YOU SET US UP got_status == status && str.eq(I'M A COP YOU IDIOT(str, got), str.to_str(&want))
+    WHISPER TO THE HAND "compiled: ", lines(I'M A COP YOU IDIOT(str, got)), " lines, exit status ", got_status, ": "
+    TALK TO THE HAND IF IT BLEEDS same WE CAN KILL IT "the same" BULLSHIT "DIFFERENT"
+    I'LL BE BACK same && status == 0
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE args: []str
+    GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE args.len < 3
+        DO IT NOW io.ewriteln("usage: calc_compiler OUTDIR FILE.calc...")
+        I'LL BE BACK 2
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE failed: i32 YOU SET US UP 0
+    TWO WEEKS file IN args[2:]
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE one(file, args[1])
+            IT'S TURBO TIME failed
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK IF IT BLEEDS failed == 0 WE CAN KILL IT 0 BULLSHIT 1
+YOU HAVE BEEN TERMINATED

@@ -3,13 +3,13 @@
 // lowest first), with a nested switch on the event, GET OUT to stop at the
 // end marker and DON'T DISTURB ... to skip noise events.
 //   states: LOCKED, UNLOCKED, ALARM      events: 0 coin, 1 push, 2 reset, 3 noise
-ICE TO SEE YOU LOCKED: u8 YOU SET US UP 0
-ICE TO SEE YOU UNLOCKED: u8 YOU SET US UP 1
-ICE TO SEE YOU ALARM: u8 YOU SET US UP 2
-ICE TO SEE YOU COIN YOU SET US UP 0
-ICE TO SEE YOU PUSH YOU SET US UP 1
-ICE TO SEE YOU RESET YOU SET US UP 2
-ICE TO SEE YOU NOISE YOU SET US UP 3
+IT CAN'T BE BARGAINED WITH LOCKED: u8 YOU SET US UP 0
+IT CAN'T BE BARGAINED WITH UNLOCKED: u8 YOU SET US UP 1
+IT CAN'T BE BARGAINED WITH ALARM: u8 YOU SET US UP 2
+IT CAN'T BE BARGAINED WITH COIN YOU SET US UP 0
+IT CAN'T BE BARGAINED WITH PUSH YOU SET US UP 1
+IT CAN'T BE BARGAINED WITH RESET YOU SET US UP 2
+IT CAN'T BE BARGAINED WITH NOISE YOU SET US UP 3
 HEY CHRISTMAS TREE coins: i32
 HEY CHRISTMAS TREE passes: i32
 HEY CHRISTMAS TREE alarms: i32
@@ -32,11 +32,11 @@ IT'S SHOWTIME
         YOU HAVE NO RESPECT FOR LOGIC
         GET TO THE CHOPPER state HERE IS MY INVITATION next(state, event)
         WHO IS YOUR DADDY AND WHAT DOES HE DO state
-            MY DADDY IS LOCKED
+            MY DAD IS LOCKED
                 WHISPER TO THE HAND "L"
-            MY DADDY IS UNLOCKED
+            MY DAD IS UNLOCKED
                 WHISPER TO THE HAND "U"
-            MY DADDY IS ALARM
+            MY DAD IS ALARM
                 WHISPER TO THE HAND "!"
         STOP WHINING
     CHILL
@@ -46,24 +46,24 @@ YOU HAVE BEEN TERMINATED
 
 LISTEN TO ME VERY CAREFULLY next(state: u8, event: i32) GIVE THESE PEOPLE AIR u8
     WHO IS YOUR DADDY AND WHAT DOES HE DO state
-        MY DADDY IS LOCKED
+        MY DAD IS LOCKED
             WHO IS YOUR DADDY AND WHAT DOES HE DO event
-                MY DADDY IS COIN
+                MY DAD IS COIN
                     IT'S TURBO TIME coins
                     I'LL BE BACK UNLOCKED
-                MY DADDY IS PUSH
+                MY DAD IS PUSH
                     IT'S TURBO TIME alarms
                     I'LL BE BACK ALARM
             STOP WHINING
-        MY DADDY IS UNLOCKED
+        MY DAD IS UNLOCKED
             WHO IS YOUR DADDY AND WHAT DOES HE DO event
-                MY DADDY IS COIN
+                MY DAD IS COIN
                     IT'S TURBO TIME coins
-                MY DADDY IS PUSH
+                MY DAD IS PUSH
                     IT'S TURBO TIME passes
                     I'LL BE BACK LOCKED
             STOP WHINING
-        MY DADDY IS ALARM
+        MY DAD IS ALARM
             BECAUSE I'M GOING TO SAY PLEASE event == RESET
                 I'LL BE BACK LOCKED
             YOU HAVE NO RESPECT FOR LOGIC

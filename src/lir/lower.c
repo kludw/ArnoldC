@@ -212,7 +212,7 @@ static void lower_decl(Lowerer *L, const Stmt *s) {
     const Symbol *sym = s->decl.sym;
     LType t;
     LExpr *v;
-    if (s->decl.is_const) return; /* ICE TO SEE YOU: every use is folded (S17) */
+    if (s->decl.is_const) return; /* IT CAN'T BE BARGAINED WITH: every use is folded (S17) */
     /* M7: a STAY HERE static is initialised once, before main (its LVar's
      * constant init, lower_body): nothing happens at the declaration */
     if (s->decl.is_static) return;
@@ -1132,6 +1132,10 @@ static LFunc *declare_func(Lowerer *L, const Decl *d, bool is_main) {
         f->linkage = LLINK_EXPORT;
         f->c_name = d->ffi.c_name ? d->ffi.c_name : d->ffi.export_name ? d->ffi.export_name : fd->name.name;
     }
+    if (d->kind == DECL_FUNC) { /* M9 */
+        f->inline_ = d->ffi.inline_;
+        f->noreturn = d->ffi.noreturn;
+    }
     if (fd->sig && fd->sig->nparams != vec_len(fd->params))
         lower_ice(L, fd->open_span, "signature does not match the parameters (sema guarantee S14)");
     for (i = 0; i < vec_len(fd->locals); i++) {
@@ -1237,8 +1241,18 @@ static void lower_body(Lowerer *L, const Decl *d, LFunc *f) {
     /* Fallthrough return, emitted even after an explicit return (dead code
      * is harmless in C). */
     if (f->uses_va) lir_stmt(&L->c->arena, f, LS_VA_END, end);
-    ret = lir_stmt(&L->c->arena, f, LS_RETURN, end);
-    ret->ret.value = fall_off_value(L, fd, f);
+    if (f->noreturn) {
+        /* M9 (S75): the end of a @noreturn body is unreachable, and C
+         * `_Noreturn` forbids `return`: a panic keeps the promise even where
+         * the C compiler cannot prove the end dead */
+        ret = lir_stmt(&L->c->arena, f, LS_PANIC, end);
+        ret->panic.kind = LIR_PANIC_EXPLICIT;
+        ret->panic.msg = compiler_intern(L->c, "a @noreturn function reached its end", 36);
+        ret->panic.value = NULL;
+    } else {
+        ret = lir_stmt(&L->c->arena, f, LS_RETURN, end);
+        ret->ret.value = fall_off_value(L, fd, f);
+    }
     L->fn = NULL;
     L->decl = NULL;
 }
@@ -1371,6 +1385,7 @@ static void declare_extern_funcs(Lowerer *L) {
     for (i = 0; i < n; i++) {
         const Decl *d = L->ap->externs[i];
         size_t k;
+        if (L->by_extern[i] && d->ffi.noreturn) L->by_extern[i]->noreturn = true; /* M9: any declaration */
         if (!L->by_extern[i] || !vec_len(d->ffi.links)) continue;
         for (k = 0; k < vec_len(d->ffi.links); k++) vec_push(a, L->by_extern[i]->links, d->ffi.links[k]);
     }

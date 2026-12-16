@@ -2,10 +2,9 @@
 // composite literal's field is a readable rvalue, its array fields can be
 // indexed; I'M A COP YOU IDIOT(T, T{...}) is an identity cast (the M5 AST
 // golden shape); fields named len and ptr are ordinary fields of a record;
-// the film's own words I'M CYBERNETIC ORGANISM (without A) open a struct
-// too; field names that are C keywords or libc names are fine (fields
-// are emitted as f_<name>).
-I'M CYBERNETIC ORGANISM Buffer
+// field names that are C keywords or libc names are fine (fields are
+// emitted as f_<name>).
+I'M A CYBERNETIC ORGANISM Buffer
     HEY CHRISTMAS TREE ptr: *u8
     HEY CHRISTMAS TREE len: usize
     HEY CHRISTMAS TREE data: [4]u8

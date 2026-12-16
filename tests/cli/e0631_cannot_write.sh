@@ -28,11 +28,17 @@ expect_diag error E0631 'cannot write `nodir/ok.h`'
 
 [ -e nodir ] && fail "nodir was created"
 
-# fmt never rewrites a read-only file (root can write anything: skipped)
-if [ "$(id -u)" != 0 ]; then
-    printf "IT'S SHOWTIME\n        TALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n" > ro.arnoldc
-    cp ro.arnoldc ro.orig
-    chmod 444 ro.arnoldc
+# fmt never rewrites a read-only file. Whether mode 444 makes it read-only
+# is probed, not assumed from the uid: root can write anything, and some file
+# systems ignore modes (a docker virtiofs bind mount); fmt asks access(2)
+# too, so where the file is still writable that part is skipped.
+printf "IT'S SHOWTIME\n        TALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n" > ro.arnoldc
+cp ro.arnoldc ro.orig
+chmod 444 ro.arnoldc
+if [ -w ro.arnoldc ]; then
+    echo "note: ro.arnoldc is still writable after chmod 444 (root, or modes not enforced): read-only part skipped"
+    chmod 644 ro.arnoldc
+else
     ac --plain fmt ro.arnoldc
     expect_status 1
 

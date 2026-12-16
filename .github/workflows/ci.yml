@@ -17,6 +17,21 @@
 #               test corpus; crashing inputs are uploaded as artifacts.
 #               Apple clang ships without libFuzzer: locally, `make fuzz`
 #               falls back to tests/fuzz/standalone.c.
+#   release     M9, on a pushed tag v*: make distcheck on Ubuntu (the
+#               tarball from `make dist`, built, tested, installed and
+#               uninstalled from a temp dir), then the GitHub release with
+#               dist/arnoldc-VERSION.tar.gz, its .sha256 and arnoldc.rb,
+#               the Homebrew formula with the release's url and sha256
+#               filled in (README "Install"). The only job with write
+#               access. tools/release.sh prepares a release and prints the
+#               tag commands; `make dist` writes the same bytes on every
+#               machine, so the tarball uploaded here is the one whose
+#               sha256 release.sh put into the Homebrew formula.
+#
+# M9: make test includes the dogfood programs (dogfood/, built with -O2
+# -Wall -Werror and run against their test suites) and the keyword freeze
+# check; build-test also runs the front-end performance gate (make bench,
+# with a 2.0 s limit for slow runners) on Ubuntu/gcc and macOS.
 #
 # CC is exported to every step, so it also selects the C compiler that
 # arnoldc itself drives for generated code (it probes --cc, $CC, cc, clang, gcc).
@@ -26,6 +41,7 @@ name: CI
 on:
   push:
     branches: [master, "rewrite/**"]
+    tags: ["v*"]
   pull_request:
   schedule:
     - cron: "17 3 * * *" # nightly, 03:17 UTC
@@ -44,7 +60,7 @@ jobs:
     # the nightly schedule only fuzzes (the fuzz job below)
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -107,6 +123,12 @@ jobs:
           make gen-defer CC="$CC" JOBS="$JOBS" N=200
           make gen-migrate CC="$CC" JOBS="$JOBS" N=300
 
+      - name: Front end + C emission of 100k lines (make bench)
+        # M9 exit: under 1 s on a developer machine; 2 s here to absorb slow
+        # shared runners. Ubuntu/gcc and macOS only (one Linux timing is enough).
+        if: matrix.cc == 'gcc' || runner.os == 'macOS'
+        run: make bench CC="$CC" BENCH_LIMIT=2.0
+
       - name: Debuggers see .arnoldc lines (make test-debug)
         # gdb on Ubuntu, lldb on macOS (skipped with a reason if the runner
         # cannot attach), the DWARF line table on both.
@@ -129,7 +151,7 @@ jobs:
     name: ${{ matrix.os }} / ${{ matrix.target }}
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -187,3 +209,82 @@ jobs:
           path: fuzz-artifacts/
           if-no-files-found: ignore
           retention-days: 30
+
+  release:
+    name: release tarball
+    # M9 decision (h): only for a pushed version tag. It needs no other job:
+    # make distcheck runs the whole make test from the unpacked tarball.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      CC: gcc
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches src/compiler.h
+        run: |
+          v=$(sed -n 's/^#define ARNOLDC_VERSION "\([^"]*\)".*/\1/p' src/compiler.h)
+          if [ "v$v" != "$TAG" ]; then
+            echo "::error::tag $TAG, but src/compiler.h says ARNOLDC_VERSION \"$v\""
+            exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "JOBS=$(getconf _NPROCESSORS_ONLN)" >> "$GITHUB_ENV"
+
+      - name: Build and check the tarball (make distcheck)
+        # SOURCE_DATE_EPOCH unset: the tag's commit time, as in tools/release.sh
+        run: make distcheck CC="$CC" JOBS="$JOBS"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '/^## / { if (on) exit; on = ($2 == v || $2 == "[" v "]"); next } on { print }' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || echo "ArnoldC $VERSION" > "$RUNNER_TEMP/notes.md"
+
+      - name: The Homebrew formula with this release's url and sha256
+        # the formula at the tag has the previous release's sha256 (for
+        # 2.0.0 the all-zero placeholder): the tarball cannot contain its
+        # own checksum. The same sed as
+        # tools/release.sh, so the asset equals the formula committed after
+        # the tag
+        run: |
+          sha=$(cut -d ' ' -f 1 "dist/arnoldc-$VERSION.tar.gz.sha256")
+          url="https://github.com/$GH_REPO/releases/download/$TAG/arnoldc-$VERSION.tar.gz"
+          f="$RUNNER_TEMP/formula/arnoldc.rb"
+          mkdir -p "$(dirname "$f")"
+          sed -e "s|^  url \".*\"$|  url \"$url\"|" -e "s|^  sha256 \"[0-9a-f]*\"$|  sha256 \"$sha\"|" \
+            packaging/homebrew/arnoldc.rb > "$f"
+          grep -q "^  url \"$url\"$" "$f"
+          grep -q "^  sha256 \"$sha\"$" "$f"
+          ruby -c "$f"
+          echo "FORMULA=$f" >> "$GITHUB_ENV"
+
+      - name: Upload to the GitHub release
+        run: |
+          t="dist/arnoldc-$VERSION.tar.gz"
+          cat "$t.sha256"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # created by hand (tools/release.sh prints how): never replace
+            # its tarball, only check it or add the missing files
+            if gh release download "$TAG" -p "arnoldc-$VERSION.tar.gz.sha256" -O "$RUNNER_TEMP/uploaded.sha256"; then
+              if ! diff "$RUNNER_TEMP/uploaded.sha256" "$t.sha256"; then
+                echo "::error::the release already has a different arnoldc-$VERSION.tar.gz"
+                exit 1
+              fi
+              echo "the release already has this tarball"
+            else
+              gh release upload "$TAG" "$t" "$t.sha256"
+            fi
+            # the formula is derived from the tarball checked above, so
+            # replacing it changes nothing but a stale or missing copy
+            gh release upload "$TAG" "$FORMULA" --clobber
+          else
+            gh release create "$TAG" "$t" "$t.sha256" "$FORMULA" --verify-tag --title "ArnoldC $VERSION" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi

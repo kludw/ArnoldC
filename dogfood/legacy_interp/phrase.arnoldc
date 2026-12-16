@@ -1,0 +1,302 @@
+// phrase - the 32 keyword phrases of ArnoldC 1.x and the longest-match
+// recogniser over the lexer's words (legacy_interp).
+//
+// A phrase is matched word by word over the WORD tokens of one line, with
+// a run of blanks (spaces and tabs, Token.gap) between the words, greedily:
+// the longest phrase that is complete wins, so `GET TO THE CHOPPER x` is
+// the assignment phrase while a lone `GET` is a name. The comma of `HASTA
+// LA VISTA, BABY` is a token of its own, with or without blanks around it,
+// and may be left out (the compiler warns, W0002; we accept it).
+// `@NO PROBLEMO` and `@I LIED` are the `@` token directly followed by the
+// words of TRUE / FALSE (at_literal), so those two only count after an `@`.
+// A phrase whose words are separated by a lone CR, VT or FF at the start of
+// a line is reported like the compiler's misspelt phrase and then read as
+// the phrase (check_broken_phrases).
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "lexer"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+// In the order of the Scala parser's vals (ArnoldParser.scala).
+CRUSH YOUR ENEMIES Ph: u8
+    DECLARE_INT
+    SET_INITIAL_VALUE
+    BEGIN_MAIN
+    PLUS
+    MINUS
+    MULTIPLY
+    DIVIDE
+    END_MAIN
+    PRINT
+    READ
+    ASSIGN
+    SET_VALUE
+    END_ASSIGN
+    FALSE
+    TRUE
+    EQUAL_TO
+    GREATER_THAN
+    OR
+    AND
+    IF
+    ELSE
+    END_IF
+    WHILE
+    END_WHILE
+    DECLARE_METHOD
+    METHOD_ARGUMENT
+    RETURN
+    END_METHOD
+    CALL_METHOD
+    NON_VOID
+    ASSIGN_FROM_CALL
+    MODULO
+    NONE
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+HEY CHRISTMAS TREE _TEXT: [32]str YOU SET US UP {
+    "HEY CHRISTMAS TREE",
+    "YOU SET US UP",
+    "IT'S SHOWTIME",
+    "GET UP",
+    "GET DOWN",
+    "YOU'RE FIRED",
+    "HE HAD TO SPLIT",
+    "YOU HAVE BEEN TERMINATED",
+    "TALK TO THE HAND",
+    "I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY",
+    "GET TO THE CHOPPER",
+    "HERE IS MY INVITATION",
+    "ENOUGH TALK",
+    "I LIED",
+    "NO PROBLEMO",
+    "YOU ARE NOT YOU YOU ARE ME",
+    "LET OFF SOME STEAM BENNET",
+    "CONSIDER THAT A DIVORCE",
+    "KNOCK KNOCK",
+    "BECAUSE I'M GOING TO SAY PLEASE",
+    "BULLSHIT",
+    "YOU HAVE NO RESPECT FOR LOGIC",
+    "STICK AROUND",
+    "CHILL",
+    "LISTEN TO ME VERY CAREFULLY",
+    "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE",
+    "I'LL BE BACK",
+    "HASTA LA VISTA, BABY",
+    "DO IT NOW",
+    "GIVE THESE PEOPLE AIR",
+    "GET YOUR ASS TO MARS",
+    "I LET HIM GO",
+}
+
+// The canonical spelling of p.
+LISTEN TO ME VERY CAREFULLY text(p: Ph) GIVE THESE PEOPLE AIR str
+    BECAUSE I'M GOING TO SAY PLEASE p YOU ARE NOT YOU YOU ARE ME Ph.NONE
+        I'LL BE BACK "(no phrase)"
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK _TEXT[I'M A COP YOU IDIOT(usize, p)]
+HASTA LA VISTA, BABY
+
+// How many tokens from toks[at] spell phrase p (0: they do not). The words
+// after the first must follow a run of blanks (a comma and the word after
+// it: blanks or nothing), unless relaxed (any gap on the line).
+LISTEN TO ME VERY CAREFULLY _spells(toks: *vec.Vec, at: usize, p: Ph, relaxed: bool) GIVE THESE PEOPLE AIR usize
+    HEY CHRISTMAS TREE words: str YOU SET US UP _TEXT[I'M A COP YOU IDIOT(usize, p)]
+    HEY CHRISTMAS TREE k: usize YOU SET US UP at
+    HEY CHRISTMAS TREE w: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE after_comma: bool YOU SET US UP @I LIED
+    STICK AROUND w YOU HIT LIKE A VEGETARIAN words.len
+        // the next word of the phrase: words[w:e]
+        HEY CHRISTMAS TREE e: usize YOU SET US UP w
+        STICK AROUND e YOU HIT LIKE A VEGETARIAN words.len KNOCK KNOCK words[e] IT'S NOT A TUMOR ' ' KNOCK KNOCK words[e] IT'S NOT A TUMOR ','
+            IT'S TURBO TIME e
+        CHILL
+        HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP lexer.token(toks, k)
+        BECAUSE I'M GOING TO SAY PLEASE t.kind IT'S NOT A TUMOR lexer.Tok.WORD CONSIDER THAT A DIVORCE NOT TO BE str.eq(t.text, words[w:e])
+            I'LL BE BACK 0
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE k LET OFF SOME STEAM BENNET at KNOCK KNOCK NOT TO BE relaxed KNOCK KNOCK NOT TO BE lexer.gap_is_blank(t) KNOCK KNOCK NOT TO BE (after_comma KNOCK KNOCK t.gap.len YOU ARE NOT YOU YOU ARE ME 0)
+            I'LL BE BACK 0
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME k
+        GET TO THE CHOPPER after_comma HERE IS MY INVITATION @I LIED
+        // an optional comma (HASTA LA VISTA, BABY)
+        BECAUSE I'M GOING TO SAY PLEASE e YOU HIT LIKE A VEGETARIAN words.len KNOCK KNOCK words[e] YOU ARE NOT YOU YOU ARE ME ','
+            HEY CHRISTMAS TREE comma: *lexer.Token YOU SET US UP lexer.token(toks, k)
+            BECAUSE I'M GOING TO SAY PLEASE comma.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.COMMA KNOCK KNOCK (relaxed CONSIDER THAT A DIVORCE comma.gap.len YOU ARE NOT YOU YOU ARE ME 0 CONSIDER THAT A DIVORCE lexer.gap_is_blank(comma))
+                IT'S TURBO TIME k
+                GET TO THE CHOPPER after_comma HERE IS MY INVITATION @NO PROBLEMO
+            YOU HAVE NO RESPECT FOR LOGIC
+            IT'S TURBO TIME e
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER w HERE IS MY INVITATION e
+        STICK AROUND w YOU HIT LIKE A VEGETARIAN words.len KNOCK KNOCK words[w] YOU ARE NOT YOU YOU ARE ME ' '
+            IT'S TURBO TIME w
+        CHILL
+    CHILL
+    I'LL BE BACK k GET DOWN at
+HASTA LA VISTA, BABY
+
+// The longest phrase starting at toks[at] (TRUE and FALSE only when
+// literal is set: after an `@`), or Ph.NONE; *len = its token count.
+LISTEN TO ME VERY CAREFULLY match(toks: *vec.Vec, at: usize, literal: bool, len: *usize) GIVE THESE PEOPLE AIR Ph
+    I'LL BE BACK _match(toks, at, literal, @I LIED, len)
+HASTA LA VISTA, BABY
+
+// The literal phrase of the `@` token at toks[at] (Ph.TRUE / Ph.FALSE), or
+// Ph.NONE: its first word must follow the `@` directly (`@ NO PROBLEMO` is
+// E0009, as in 1.x); *len = the token count after the `@`.
+LISTEN TO ME VERY CAREFULLY at_literal(toks: *vec.Vec, at: usize, len: *usize) GIVE THESE PEOPLE AIR Ph
+    GET TO THE CHOPPER OPEN YOUR MIND len HERE IS MY INVITATION 0
+    HEY CHRISTMAS TREE w: *lexer.Token YOU SET US UP lexer.token(toks, at GET UP 1)
+    BECAUSE I'M GOING TO SAY PLEASE w.kind IT'S NOT A TUMOR lexer.Tok.WORD CONSIDER THAT A DIVORCE w.gap.len IT'S NOT A TUMOR 0
+        I'LL BE BACK Ph.NONE
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK _match(toks, at GET UP 1, @NO PROBLEMO, @I LIED, len)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _match(toks: *vec.Vec, at: usize, literal: bool, relaxed: bool, len: *usize) GIVE THESE PEOPLE AIR Ph
+    HEY CHRISTMAS TREE best: Ph YOU SET US UP Ph.NONE
+    GET TO THE CHOPPER OPEN YOUR MIND len HERE IS MY INVITATION 0
+    BECAUSE I'M GOING TO SAY PLEASE lexer.token(toks, at).kind IT'S NOT A TUMOR lexer.Tok.WORD
+        I'LL BE BACK best
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS i: u8 FROM 0 UNTIL 32
+        HEY CHRISTMAS TREE p: Ph YOU SET US UP I'M A COP YOU IDIOT(Ph, i)
+        BECAUSE I'M GOING TO SAY PLEASE (p YOU ARE NOT YOU YOU ARE ME Ph.TRUE CONSIDER THAT A DIVORCE p YOU ARE NOT YOU YOU ARE ME Ph.FALSE) IT'S NOT A TUMOR literal
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE n: usize YOU SET US UP _spells(toks, at, p, relaxed)
+        BECAUSE I'M GOING TO SAY PLEASE n LET OFF SOME STEAM BENNET OPEN YOUR MIND len
+            GET TO THE CHOPPER best HERE IS MY INVITATION p
+            GET TO THE CHOPPER OPEN YOUR MIND len HERE IS MY INVITATION n
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK best
+HASTA LA VISTA, BABY
+
+// Does p start a statement?
+LISTEN TO ME VERY CAREFULLY starts_statement(p: Ph) GIVE THESE PEOPLE AIR bool
+    WHO IS YOUR DADDY AND WHAT DOES HE DO p
+        MY DAD IS Ph.DECLARE_INT, Ph.PRINT, Ph.ASSIGN, Ph.IF, Ph.WHILE, Ph.ASSIGN_FROM_CALL, Ph.CALL_METHOD, Ph.RETURN
+            I'LL BE BACK @NO PROBLEMO
+    STOP WHINING
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// Does p close a block?
+LISTEN TO ME VERY CAREFULLY is_closer(p: Ph) GIVE THESE PEOPLE AIR bool
+    WHO IS YOUR DADDY AND WHAT DOES HE DO p
+        MY DAD IS Ph.END_MAIN, Ph.END_METHOD, Ph.ELSE, Ph.END_IF, Ph.END_WHILE
+            I'LL BE BACK @NO PROBLEMO
+    STOP WHINING
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// Does p open a method (IT'S SHOWTIME or LISTEN TO ME VERY CAREFULLY)?
+LISTEN TO ME VERY CAREFULLY is_top(p: Ph) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK p YOU ARE NOT YOU YOU ARE ME Ph.BEGIN_MAIN CONSIDER THAT A DIVORCE p YOU ARE NOT YOU YOU ARE ME Ph.DECLARE_METHOD
+HASTA LA VISTA, BABY
+
+// Is p one of the nine operators of a GET TO THE CHOPPER chain?
+LISTEN TO ME VERY CAREFULLY is_operator(p: Ph) GIVE THESE PEOPLE AIR bool
+    WHO IS YOUR DADDY AND WHAT DOES HE DO p
+        MY DAD IS Ph.PLUS, Ph.MINUS, Ph.MULTIPLY, Ph.DIVIDE, Ph.MODULO, Ph.EQUAL_TO, Ph.GREATER_THAN, Ph.OR, Ph.AND
+            I'LL BE BACK @NO PROBLEMO
+    STOP WHINING
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// A word with an apostrophe (`IT'S`, `I'LL`) is never a name: outside the
+// phrases it belongs to it is a lexical error, E0006 at the apostrophe, as
+// the compiler's lexer reports it. Marks such a word BAD (the parser then
+// skips its line silently).
+LISTEN TO ME VERY CAREFULLY check_apostrophes(toks: *vec.Vec, d: *diag.Diag)
+    HEY CHRISTMAS TREE i: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE n: usize
+    STICK AROUND i YOU HIT LIKE A VEGETARIAN toks.len
+        HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP lexer.token(toks, i)
+        BECAUSE I'M GOING TO SAY PLEASE t.kind IT'S NOT A TUMOR lexer.Tok.WORD
+            IT'S TURBO TIME i
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE match(toks, i, @I LIED, SARAH CONNOR n) IT'S NOT A TUMOR Ph.NONE
+            GET TO THE CHOPPER i GET UP n
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE q: isize YOU SET US UP str.find_byte(t.text, '\'')
+        BECAUSE I'M GOING TO SAY PLEASE q I'M OLD NOT OBSOLETE 0
+            HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP diag.pos(t.at.line, t.at.col GET UP I'M A COP YOU IDIOT(i32, q))
+            DO IT NOW diag.error(d, "E0006", at, "unexpected character `'` in `", t.text, "`")
+            GET TO THE CHOPPER t.kind HERE IS MY INVITATION lexer.Tok.BAD
+            // the rest of its line is not looked at
+            STICK AROUND i YOU HIT LIKE A VEGETARIAN toks.len KNOCK KNOCK lexer.token(toks, i).kind IT'S NOT A TUMOR lexer.Tok.EOL
+                IT'S TURBO TIME i
+            CHILL
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME i
+    CHILL
+HASTA LA VISTA, BABY
+
+// Appends bytes to b with its control bytes as \xHH, as the compiler
+// quotes a misspelt phrase.
+LISTEN TO ME VERY CAREFULLY _append_escaped(b: *str.Builder, bytes: str)
+    HEY CHRISTMAS TREE hex: str YOU SET US UP "0123456789ABCDEF"
+    TWO WEEKS c IN bytes
+        BECAUSE I'M GOING TO SAY PLEASE c YOU HIT LIKE A VEGETARIAN 0x20 CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME 0x7F
+            DO IT NOW str.append(b, "\\x")
+            DO IT NOW str.append_byte(b, hex[c EVERYBODY CHILL 4])
+            DO IT NOW str.append_byte(b, hex[c THEY WERE ALL BAD 15])
+        BULLSHIT
+            DO IT NOW str.append_byte(b, c)
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY
+
+// A phrase at the start of a line whose words are separated by something
+// other than blanks (`TALK<CR>TO THE HAND`, `HEY<FF>CHRISTMAS TREE`): the
+// compiler reports it as a misspelt phrase, E0110 at its first word (E0006
+// at the apostrophe when one of its words has one: `IT'S<CR>SHOWTIME`), and
+// then reads the line as that phrase. So do we: the gaps inside the phrase
+// become a blank. Runs before check_apostrophes.
+LISTEN TO ME VERY CAREFULLY check_broken_phrases(toks: *vec.Vec, d: *diag.Diag)
+    HEY CHRISTMAS TREE i: usize YOU SET US UP 0
+    HEY CHRISTMAS TREE strict: usize
+    HEY CHRISTMAS TREE loose: usize
+    STICK AROUND i YOU HIT LIKE A VEGETARIAN toks.len
+        HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP lexer.token(toks, i)
+        HEY CHRISTMAS TREE line_start: bool YOU SET US UP i YOU ARE NOT YOU YOU ARE ME 0 CONSIDER THAT A DIVORCE lexer.token(toks, i GET DOWN 1).kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL
+        BECAUSE I'M GOING TO SAY PLEASE line_start KNOCK KNOCK t.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD
+            DO IT NOW _match(toks, i, @I LIED, @I LIED, SARAH CONNOR strict)
+            DO IT NOW _match(toks, i, @I LIED, @NO PROBLEMO, SARAH CONNOR loose)
+            BECAUSE I'M GOING TO SAY PLEASE loose LET OFF SOME STEAM BENNET strict
+                HEY CHRISTMAS TREE apostrophe: isize YOU SET US UP -1
+                HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+                DO IT NOW str.append(SARAH CONNOR b, "unknown phrase `")
+                TWO WEEKS k FROM i UNTIL i GET UP loose
+                    HEY CHRISTMAS TREE w: *lexer.Token YOU SET US UP lexer.token(toks, k)
+                    BECAUSE I'M GOING TO SAY PLEASE k LET OFF SOME STEAM BENNET i
+                        DO IT NOW _append_escaped(SARAH CONNOR b, w.gap)
+                        GET TO THE CHOPPER w.gap HERE IS MY INVITATION IF IT BLEEDS w.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.COMMA WE CAN KILL IT "" BULLSHIT " "
+                    YOU HAVE NO RESPECT FOR LOGIC
+                    DO IT NOW str.append(SARAH CONNOR b, w.text)
+                    BECAUSE I'M GOING TO SAY PLEASE apostrophe YOU HIT LIKE A VEGETARIAN 0 KNOCK KNOCK str.find_byte(w.text, '\'') I'M OLD NOT OBSOLETE 0
+                        GET TO THE CHOPPER apostrophe HERE IS MY INVITATION I'M A COP YOU IDIOT(isize, k)
+                    YOU HAVE NO RESPECT FOR LOGIC
+                CHILL
+                DO IT NOW str.append(SARAH CONNOR b, "`")
+                BECAUSE I'M GOING TO SAY PLEASE apostrophe I'M OLD NOT OBSOLETE 0
+                    HEY CHRISTMAS TREE w: *lexer.Token YOU SET US UP lexer.token(toks, I'M A COP YOU IDIOT(usize, apostrophe))
+                    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP diag.pos(w.at.line, w.at.col GET UP I'M A COP YOU IDIOT(i32, str.find_byte(w.text, '\'')))
+                    DO IT NOW diag.error(d, "E0006", at, "unexpected character `'` in `", w.text, "`")
+                    DO IT NOW str.free(SARAH CONNOR b)
+                BULLSHIT
+                    DO IT NOW diag.error_b(d, "E0110", t.at, SARAH CONNOR b)
+                YOU HAVE NO RESPECT FOR LOGIC
+                GET TO THE CHOPPER i GET UP loose
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME i
+    CHILL
+HASTA LA VISTA, BABY

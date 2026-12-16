@@ -95,6 +95,9 @@
  *                                        `PATH [NAME]`. A directive written
  *              // [NAME] DIRECTIVE...    applies only in mode NAME (e.g.
  *                                        `// [unchecked] EXPECT-STDERR: ...`;
+ *                                        a prefixed ...-BEGIN block's END
+ *                                        may be written bare or with the
+ *                                        same prefix (M9);
  *                                        DIRECTIVE: EXPECT-*, STDIN*, ARGS:,
  *                                        FLAGS:, NO-SANITIZE, XFAIL, ENV:; its MODE
  *                                        line must come first); unprefixed
@@ -131,7 +134,13 @@
  *                                        (default: its own file name)
  *              // MKDIR: rel/path        an (empty) directory
  *              // SYMLINK: rel/link -> target    a symbolic link
- *              // CHMOD: OCTAL rel/path  permissions (restored afterwards)
+ *              // CHMOD: OCTAL rel/path  permissions (restored afterwards);
+ *                                        a mode without the owner's read bit
+ *                                        on a regular file is probed: when
+ *                                        the file is still readable (root,
+ *                                        or a file system that ignores
+ *                                        modes, e.g. a docker virtiofs bind
+ *                                        mount) the test is skipped
  *     With any of these the test is MATERIALISED: the test file is copied
  *     to TMP/src/<ROOT> and every other file is written below TMP/src, and
  *     that copy is compiled (the .tokens / .ast goldens still use the
@@ -1497,9 +1506,20 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
             size_t k = 0;
             while (k < bl && (b[k] == ' ' || b[k] == '\t')) k++;
             if (in_block) {
-                if (bl - k >= strlen(block_end) && memcmp(b + k, block_end, strlen(block_end)) == 0) {
+                /* M9: the END may carry the BEGIN's `[NAME] ` mode prefix */
+                size_t m = k;
+                if (m < bl && b[m] == '[') {
+                    size_t e = m + 1;
+                    while (e < bl && is_mode_char(b[e])) e++;
+                    if (e > m + 1 && e < bl && b[e] == ']') {
+                        e++;
+                        while (e < bl && (b[e] == ' ' || b[e] == '\t')) e++;
+                        if (bl - e >= strlen(block_end) && memcmp(b + e, block_end, strlen(block_end)) == 0) m = e;
+                    }
+                }
+                if (bl - m >= strlen(block_end) && memcmp(b + m, block_end, strlen(block_end)) == 0) {
                     in_block = false;
-                } else {
+                } else if (block_buf) { /* NULL: the block of another mode */
                     rest_text(b, bl, 0, &t, &tl);
                     buf_add(block_buf, t, tl);
                     buf_addc(block_buf, '\n');
@@ -1524,7 +1544,20 @@ static void parse_directives(const char *src, size_t len, Spec *sp, const char *
                                (int)(e - 1), b + 1, (int)(e - 1), b + 1);
                     continue;
                 }
-                if (!active) continue;
+                if (!active) {
+                    /* M9: `// [NAME] EXPECT-STDOUT-BEGIN` of another mode:
+                     * skip its block, up to its END (bare or prefixed) */
+                    size_t e2 = e + 1, a2;
+                    while (e2 < bl && (b[e2] == ' ' || b[e2] == '\t')) e2++;
+                    if (starts_with_word(b + e2, bl - e2, "EXPECT-STDOUT-BEGIN", &a2) ||
+                        starts_with_word(b + e2, bl - e2, "EXPECT-STDERR-BEGIN", &a2)) {
+                        in_block = true;
+                        block_line = lineno;
+                        block_buf = NULL;
+                        block_end = b[e2 + 10] == 'O' ? "EXPECT-STDOUT-END" : "EXPECT-STDERR-END";
+                    }
+                    continue;
+                }
             }
             e++;
             while (e < bl && (b[e] == ' ' || b[e] == '\t')) e++;
@@ -2296,6 +2329,7 @@ static bool known_requirement(const char *w) {
 /* Write the MODULE / MKDIR / SYMLINK / CHMOD layout below src and copy the
  * test itself to src/<ROOT>. */
 static bool materialise(const Spec *sp, const Buf *src_text, const char *test_path, const char *src, char **root_out,
+                        char **unenforced_out,
                         Buf *msg) {
     size_t i;
     const char *rootrel = sp->root ? sp->root : base_name(test_path);
@@ -2376,6 +2410,18 @@ static bool materialise(const Spec *sp, const Buf *src_text, const char *test_pa
             buf_printf(msg, "cannot chmod %s: %s\n", p, strerror(errno));
             free(p);
             return false;
+        }
+        /* The mode is meant to lock the file: check that it does. Keying on
+         * the uid alone is not enough (some file systems ignore modes). */
+        if (!(mode & 0400) && !*unenforced_out) {
+            struct stat st;
+            if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) {
+                FILE *probe = fopen(p, "rb");
+                if (probe) {
+                    fclose(probe);
+                    *unenforced_out = xstrdup(end);
+                }
+            }
         }
         free(p);
     }
@@ -2758,7 +2804,18 @@ static Verdict run_test(const Runner *r, const Test *t, const char *dir, bool *x
     materialised = sp.nfiles || sp.nmkdirs || sp.nsymlinks || sp.nchmods || sp.root;
     if (materialised) {
         srcdir = path_join2(dir, "src");
-        if (!materialise(&sp, &src, path, srcdir, &root, msg)) return V_FAIL;
+        char *unenforced = NULL;
+        if (!materialise(&sp, &src, path, srcdir, &root, &unenforced, msg)) {
+            free(unenforced);
+            return V_FAIL;
+        }
+        if (unenforced) {
+            restore_modes(&sp, srcdir);
+            buf_printf(msg, "skipped: CHMOD did not make %s unreadable here (root, or a file system that ignores modes)\n",
+                       unenforced);
+            free(unenforced);
+            return V_OK;
+        }
     } else {
         srcdir = xstrdup(testdir);
         root = xstrdup(path);

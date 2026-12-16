@@ -1,0 +1,550 @@
+// parse - a strict RFC 8259 JSON parser for dogfood/json ("TRUE LIES").
+//
+//   HEY CHRISTMAS TREE err: parse.Error
+//   HEY CHRISTMAS TREE root: *dom.Node YOU SET US UP parse.parse(text, &mem, &err)
+//
+// parse returns the root of the DOM (allocated in the arena mem, with views
+// into text: keep text alive as long as the DOM) or null on the first error,
+// with err filled in: the 1-based line and the 1-based byte column of the
+// offending byte, and a message (in the arena too).
+//
+// Exactly RFC 8259 is accepted: one value surrounded by optional whitespace
+// (space, tab, LF, CR); the literals true, false and null; numbers of the
+// grammar -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)? of any length (kept
+// as text, never converted, so nothing overflows or rounds); strings of
+// well-formed UTF-8 without unescaped control characters (U+0000..U+001F),
+// with the escapes \" \\ \/ \b \f \n \r \t and \uXXXX, where a surrogate
+// pair becomes the one code point it encodes and a lone surrogate is an
+// error (it has no UTF-8 form); arrays and objects nested at most MAX_DEPTH
+// deep; duplicate object keys are kept in input order. A byte order mark,
+// comments, trailing commas, single quotes, NaN / Infinity, leading zeros,
+// leading '+' and any other extension are errors.
+//
+// The parser is a recursive descent over the bytes, one function per
+// grammar rule. The elements of the arrays and objects being parsed are
+// collected on two shared std/vec stacks and copied into the arena when
+// their closing bracket is reached, so every DOM slice is allocated once,
+// with its exact size.
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "dom"
+COME WITH ME IF YOU WANT TO LIVE "utf8"
+
+// how deeply arrays and objects may nest (the 513th level is an error)
+IT CAN'T BE BARGAINED WITH MAX_DEPTH: i32 YOU SET US UP 512
+
+// how much of a bad word an error message quotes
+IT CAN'T BE BARGAINED WITH _QUOTE_MAX: usize YOU SET US UP 32
+
+I'M A CYBERNETIC ORGANISM Error
+    HEY CHRISTMAS TREE line: usize
+    HEY CHRISTMAS TREE col: usize
+    HEY CHRISTMAS TREE message: str
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM _Parser
+    HEY CHRISTMAS TREE src: str
+    HEY CHRISTMAS TREE pos: usize
+    HEY CHRISTMAS TREE line: usize
+    HEY CHRISTMAS TREE line_start: usize
+    HEY CHRISTMAS TREE depth: i32
+    HEY CHRISTMAS TREE mem: *arena.Arena
+    // the elements (*dom.Node) and members (dom.Member) of the open arrays
+    // and objects, innermost last
+    HEY CHRISTMAS TREE items: vec.Vec
+    HEY CHRISTMAS TREE members: vec.Vec
+    // the bytes of a string with escapes, while it is decoded
+    HEY CHRISTMAS TREE buf: str.Builder
+    // the first error
+    HEY CHRISTMAS TREE failed: bool
+    HEY CHRISTMAS TREE err_line: usize
+    HEY CHRISTMAS TREE err_col: usize
+    HEY CHRISTMAS TREE err: str.Builder
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY parse(text: str, mem: *arena.Arena, err: *Error) GIVE THESE PEOPLE AIR *dom.Node
+    HEY CHRISTMAS TREE p: _Parser
+    GET TO THE CHOPPER p.src HERE IS MY INVITATION text
+    GET TO THE CHOPPER p.line HERE IS MY INVITATION 1
+    GET TO THE CHOPPER p.mem HERE IS MY INVITATION mem
+    GET TO THE CHOPPER p.items HERE IS MY INVITATION vec.init(PUMPING IRON(*dom.Node))
+    GET TO THE CHOPPER p.members HERE IS MY INVITATION vec.init(PUMPING IRON(dom.Member))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW _release(SARAH CONNOR p)
+    HEY CHRISTMAS TREE root: *dom.Node YOU SET US UP @PLAIN ZERO
+    BECAUSE I'M GOING TO SAY PLEASE str.starts_with(text, "\xEF\xBB\xBF")
+        DO IT NOW _fail(SARAH CONNOR p, 0, "a byte order mark (U+FEFF) is not allowed")
+    BULLSHIT
+        GET TO THE CHOPPER root HERE IS MY INVITATION _value(SARAH CONNOR p)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE root IT'S NOT A TUMOR @PLAIN ZERO
+        DO IT NOW _skip_ws(SARAH CONNOR p)
+        BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len
+            DO IT NOW _fail_found(SARAH CONNOR p, p.pos, "unexpected data after the JSON value: ")
+            GET TO THE CHOPPER root HERE IS MY INVITATION @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.failed
+        GET TO THE CHOPPER err.line HERE IS MY INVITATION p.err_line
+        GET TO THE CHOPPER err.col HERE IS MY INVITATION p.err_col
+        GET TO THE CHOPPER err.message HERE IS MY INVITATION arena.alloc_str(mem, str.to_str(SARAH CONNOR p.err))
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK root
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _release(p: *_Parser)
+    DO IT NOW vec.free(SARAH CONNOR p.items)
+    DO IT NOW vec.free(SARAH CONNOR p.members)
+    DO IT NOW str.free(SARAH CONNOR p.buf)
+    DO IT NOW str.free(SARAH CONNOR p.err)
+HASTA LA VISTA, BABY
+
+// ---- errors ----------------------------------------------------------------
+
+// record an error at byte offset at (on the current line: errors are always
+// found on the line being read) unless one was recorded already; the message
+// is msg; _fail_found and _fail_escape append more to it
+LISTEN TO ME VERY CAREFULLY _fail(p: *_Parser, at: usize, msg: str)
+    BECAUSE I'M GOING TO SAY PLEASE p.failed
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER p.failed HERE IS MY INVITATION @NO PROBLEMO
+    GET TO THE CHOPPER p.err_line HERE IS MY INVITATION p.line
+    GET TO THE CHOPPER p.err_col HERE IS MY INVITATION at GET DOWN p.line_start GET UP 1
+    DO IT NOW str.append(SARAH CONNOR p.err, msg)
+HASTA LA VISTA, BABY
+
+// the error for the ill-formed UTF-8 sequence at p.pos, at the byte that
+// breaks it: a byte that cannot start a sequence, a byte that cannot come
+// next (a truncated sequence, an overlong form, a surrogate, a code point
+// above U+10FFFF), or the end of the input inside a sequence
+LISTEN TO ME VERY CAREFULLY _bad_utf8(p: *_Parser)
+    HEY CHRISTMAS TREE lo: u8
+    HEY CHRISTMAS TREE hi: u8
+    HEY CHRISTMAS TREE k: isize YOU SET US UP utf8.bad_byte(p.src, p.pos, SARAH CONNOR lo, SARAH CONNOR hi)
+    HEY CHRISTMAS TREE lead: u8 YOU SET US UP p.src[p.pos]
+    BECAUSE I'M GOING TO SAY PLEASE k YOU ARE NOT YOU YOU ARE ME 0
+        DO IT NOW _fail(p, p.pos, "invalid UTF-8 in a string: byte 0x")
+        DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, lead, @I LIED)
+        DO IT NOW str.append(SARAH CONNOR p.err, " does not start a well-formed sequence")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE at: usize YOU SET US UP p.pos GET UP I'M A COP YOU IDIOT(usize, k)
+    BECAUSE I'M GOING TO SAY PLEASE at I'M OLD NOT OBSOLETE p.src.len
+        DO IT NOW _fail(p, at, "invalid UTF-8 in a string: the input ends inside the sequence that starts with byte 0x")
+        DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, lead, @I LIED)
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _fail(p, at, "invalid UTF-8 in a string: byte 0x")
+    DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, p.src[at], @I LIED)
+    DO IT NOW str.append(SARAH CONNOR p.err, " cannot follow byte 0x")
+    DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, p.src[at GET DOWN 1], @I LIED)
+    DO IT NOW str.append(SARAH CONNOR p.err, " (expected 0x")
+    DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, lo, @I LIED)
+    DO IT NOW str.append(SARAH CONNOR p.err, "..0x")
+    DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, hi, @I LIED)
+    DO IT NOW str.append(SARAH CONNOR p.err, ")")
+HASTA LA VISTA, BABY
+
+// _fail with msg followed by a description of what is at offset at
+LISTEN TO ME VERY CAREFULLY _fail_found(p: *_Parser, at: usize, msg: str)
+    DO IT NOW _fail(p, at, msg)
+    BECAUSE I'M GOING TO SAY PLEASE at I'M OLD NOT OBSOLETE p.src.len
+        DO IT NOW str.append(SARAH CONNOR p.err, "end of input")
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE c: u8 YOU SET US UP p.src[at]
+    BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE ' ' KNOCK KNOCK c YOU HIT LIKE A VEGETARIAN 0x7F
+        DO IT NOW str.append_byte(SARAH CONNOR p.err, '\'')
+        DO IT NOW str.append_byte(SARAH CONNOR p.err, c)
+        DO IT NOW str.append_byte(SARAH CONNOR p.err, '\'')
+    BULLSHIT
+        DO IT NOW str.append(SARAH CONNOR p.err, "byte 0x")
+        DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, c, @I LIED)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// _fail at the escape that starts at offset at: msg, its n bytes quoted,
+// then more
+LISTEN TO ME VERY CAREFULLY _fail_escape(p: *_Parser, at: usize, n: usize, msg: str, more: str)
+    DO IT NOW _fail(p, at, msg)
+    DO IT NOW str.append(SARAH CONNOR p.err, " '")
+    DO IT NOW str.append(SARAH CONNOR p.err, p.src[at:at GET UP n])
+    DO IT NOW str.append_byte(SARAH CONNOR p.err, '\'')
+    DO IT NOW str.append(SARAH CONNOR p.err, more)
+HASTA LA VISTA, BABY
+
+// ---- whitespace and values -------------------------------------------------
+
+// skip JSON whitespace, counting lines
+LISTEN TO ME VERY CAREFULLY _skip_ws(p: *_Parser)
+    STICK AROUND p.pos YOU HIT LIKE A VEGETARIAN p.src.len
+        HEY CHRISTMAS TREE c: u8 YOU SET US UP p.src[p.pos]
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\n'
+            IT'S TURBO TIME p.line
+            GET TO THE CHOPPER p.line_start HERE IS MY INVITATION p.pos GET UP 1
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c IT'S NOT A TUMOR ' ' KNOCK KNOCK c IT'S NOT A TUMOR '\t' KNOCK KNOCK c IT'S NOT A TUMOR '\r'
+            I'LL BE BACK
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME p.pos
+    CHILL
+HASTA LA VISTA, BABY
+
+// value = ws ( object | array | string | number | literal )
+LISTEN TO ME VERY CAREFULLY _value(p: *_Parser) GIVE THESE PEOPLE AIR *dom.Node
+    DO IT NOW _skip_ws(p)
+    BECAUSE I'M GOING TO SAY PLEASE p.pos I'M OLD NOT OBSOLETE p.src.len
+        DO IT NOW _fail(p, p.pos, "unexpected end of input: expected a JSON value")
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHO IS YOUR DADDY AND WHAT DOES HE DO p.src[p.pos]
+        MY DAD IS '{'
+            I'LL BE BACK _object(p)
+        MY DAD IS '['
+            I'LL BE BACK _array(p)
+        MY DAD IS '"'
+            HEY CHRISTMAS TREE s: str
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _string(p, SARAH CONNOR s)
+                I'LL BE BACK @PLAIN ZERO
+            YOU HAVE NO RESPECT FOR LOGIC
+            I'LL BE BACK dom.new_text(p.mem, dom.Kind.STRING, s)
+        MY DAD IS '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
+            I'LL BE BACK _number(p)
+        YOU LACK DISCIPLINE
+            BECAUSE I'M GOING TO SAY PLEASE _is_word_byte(p.src[p.pos])
+                I'LL BE BACK _literal(p)
+            YOU HAVE NO RESPECT FOR LOGIC
+            DO IT NOW _fail_found(p, p.pos, "expected a JSON value, found ")
+            I'LL BE BACK @PLAIN ZERO
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+// a literal: true, false or null; any other word (True, NaN, nulls, abc)
+// is an error that quotes it
+LISTEN TO ME VERY CAREFULLY _literal(p: *_Parser) GIVE THESE PEOPLE AIR *dom.Node
+    HEY CHRISTMAS TREE start: usize YOU SET US UP p.pos
+    STICK AROUND p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK _is_word_byte(p.src[p.pos])
+        IT'S TURBO TIME p.pos
+    CHILL
+    HEY CHRISTMAS TREE word: str YOU SET US UP p.src[start:p.pos]
+    BECAUSE I'M GOING TO SAY PLEASE str.eq(word, "null")
+        I'LL BE BACK dom.new_node(p.mem, dom.Kind.NULL)
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE str.eq(word, "true") CONSIDER THAT A DIVORCE str.eq(word, "false")
+        I'LL BE BACK dom.new_bool(p.mem, word[0] YOU ARE NOT YOU YOU ARE ME 't')
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _fail(p, start, "invalid literal '")
+    BECAUSE I'M GOING TO SAY PLEASE word.len LET OFF SOME STEAM BENNET _QUOTE_MAX
+        DO IT NOW str.append(SARAH CONNOR p.err, word[0:_QUOTE_MAX])
+        DO IT NOW str.append(SARAH CONNOR p.err, "...")
+    BULLSHIT
+        DO IT NOW str.append(SARAH CONNOR p.err, word)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW str.append(SARAH CONNOR p.err, "' (the JSON literals are true, false and null)")
+    I'LL BE BACK @PLAIN ZERO
+HASTA LA VISTA, BABY
+
+// the bytes a misspelt literal is made of, so that "nulls" and "True" are
+// reported as one bad word
+LISTEN TO ME VERY CAREFULLY _is_word_byte(c: u8) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK (c I'M OLD NOT OBSOLETE 'a' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'z') CONSIDER THAT A DIVORCE (c I'M OLD NOT OBSOLETE 'A' KNOCK KNOCK c I'M AN OBSOLETE DESIGN 'Z') CONSIDER THAT A DIVORCE (c I'M OLD NOT OBSOLETE '0' KNOCK KNOCK c I'M AN OBSOLETE DESIGN '9') CONSIDER THAT A DIVORCE c YOU ARE NOT YOU YOU ARE ME '_'
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _is_digit(p: *const _Parser, at: usize) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK at YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[at] I'M OLD NOT OBSOLETE '0' KNOCK KNOCK p.src[at] I'M AN OBSOLETE DESIGN '9'
+HASTA LA VISTA, BABY
+
+// skip the digits at p.pos; false (and the error what, followed by what was
+// found instead) when there is not at least one
+LISTEN TO ME VERY CAREFULLY _digits(p: *_Parser, what: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _is_digit(p, p.pos)
+        DO IT NOW _fail_found(p, p.pos, what)
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND _is_digit(p, p.pos)
+        IT'S TURBO TIME p.pos
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// number = [ '-' ] int [ frac ] [ exp ], kept as its text
+LISTEN TO ME VERY CAREFULLY _number(p: *_Parser) GIVE THESE PEOPLE AIR *dom.Node
+    HEY CHRISTMAS TREE start: usize YOU SET US UP p.pos
+    BECAUSE I'M GOING TO SAY PLEASE p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '-'
+        IT'S TURBO TIME p.pos
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE _is_digit(p, p.pos) KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '0'
+        IT'S TURBO TIME p.pos
+        BECAUSE I'M GOING TO SAY PLEASE _is_digit(p, p.pos)
+            DO IT NOW _fail(p, p.pos GET DOWN 1, "a number must not have a leading zero")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _digits(p, "expected a digit after '-', found ")
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '.'
+        IT'S TURBO TIME p.pos
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _digits(p, "expected a digit after the decimal point, found ")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK (p.src[p.pos] YOU ARE NOT YOU YOU ARE ME 'e' CONSIDER THAT A DIVORCE p.src[p.pos] YOU ARE NOT YOU YOU ARE ME 'E')
+        IT'S TURBO TIME p.pos
+        BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK (p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '+' CONSIDER THAT A DIVORCE p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '-')
+            IT'S TURBO TIME p.pos
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _digits(p, "expected a digit in the exponent, found ")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK dom.new_text(p.mem, dom.Kind.NUMBER, p.src[start:p.pos])
+HASTA LA VISTA, BABY
+
+// ---- strings ---------------------------------------------------------------
+
+// string = '"' { char | escape } '"' at p.pos; *out = its decoded bytes (a
+// view of the input when there is no escape, else a copy in the arena)
+LISTEN TO ME VERY CAREFULLY _string(p: *_Parser, out: *str) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE quote: usize YOU SET US UP p.pos
+    IT'S TURBO TIME p.pos
+    // the bytes from run up to p.pos are plain and not yet in buf
+    HEY CHRISTMAS TREE run: usize YOU SET US UP p.pos
+    HEY CHRISTMAS TREE escaped: bool YOU SET US UP @I LIED
+    STICK AROUND @NO PROBLEMO
+        BECAUSE I'M GOING TO SAY PLEASE p.pos I'M OLD NOT OBSOLETE p.src.len
+            DO IT NOW _fail(p, quote, "unterminated string")
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE c: u8 YOU SET US UP p.src[p.pos]
+        BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '"'
+            GET OUT
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU ARE NOT YOU YOU ARE ME '\\'
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE escaped
+                DO IT NOW str.clear(SARAH CONNOR p.buf)
+                GET TO THE CHOPPER escaped HERE IS MY INVITATION @NO PROBLEMO
+            YOU HAVE NO RESPECT FOR LOGIC
+            DO IT NOW str.append(SARAH CONNOR p.buf, p.src[run:p.pos])
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _escape(p)
+                I'LL BE BACK @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER run HERE IS MY INVITATION p.pos
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c YOU HIT LIKE A VEGETARIAN 0x20
+            DO IT NOW _fail(p, p.pos, "control character U+00")
+            DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, c, @NO PROBLEMO)
+            DO IT NOW str.append(SARAH CONNOR p.err, " in a string (write it as an escape such as \\u00")
+            DO IT NOW utf8.append_hex2(SARAH CONNOR p.err, c, @I LIED)
+            DO IT NOW str.append(SARAH CONNOR p.err, ")")
+            I'LL BE BACK @I LIED
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE c I'M OLD NOT OBSOLETE 0x80
+            HEY CHRISTMAS TREE n: usize YOU SET US UP utf8.seq_len(p.src, p.pos)
+            BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 0
+                DO IT NOW _bad_utf8(p)
+                I'LL BE BACK @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER p.pos GET UP n
+        BULLSHIT
+            IT'S TURBO TIME p.pos
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE escaped
+        DO IT NOW str.append(SARAH CONNOR p.buf, p.src[run:p.pos])
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION arena.alloc_str(p.mem, str.to_str(SARAH CONNOR p.buf))
+    BULLSHIT
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION p.src[run:p.pos]
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME p.pos
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// the escape at p.pos (a backslash): append its bytes to p.buf, step over it
+LISTEN TO ME VERY CAREFULLY _escape(p: *_Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE at: usize YOU SET US UP p.pos
+    BECAUSE I'M GOING TO SAY PLEASE at GET UP 1 I'M OLD NOT OBSOLETE p.src.len
+        DO IT NOW _fail(p, at, "unterminated string: end of input in an escape")
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE c: u8 YOU SET US UP 0
+    WHO IS YOUR DADDY AND WHAT DOES HE DO p.src[at GET UP 1]
+        MY DAD IS '"', '\\', '/'
+            GET TO THE CHOPPER c HERE IS MY INVITATION p.src[at GET UP 1]
+        MY DAD IS 'b'
+            GET TO THE CHOPPER c HERE IS MY INVITATION 0x08
+        MY DAD IS 'f'
+            GET TO THE CHOPPER c HERE IS MY INVITATION 0x0C
+        MY DAD IS 'n'
+            GET TO THE CHOPPER c HERE IS MY INVITATION '\n'
+        MY DAD IS 'r'
+            GET TO THE CHOPPER c HERE IS MY INVITATION '\r'
+        MY DAD IS 't'
+            GET TO THE CHOPPER c HERE IS MY INVITATION '\t'
+        MY DAD IS 'u'
+            I'LL BE BACK _unicode_escape(p)
+        YOU LACK DISCIPLINE
+            HEY CHRISTMAS TREE e: u8 YOU SET US UP p.src[at GET UP 1]
+            BECAUSE I'M GOING TO SAY PLEASE e LET OFF SOME STEAM BENNET ' ' KNOCK KNOCK e YOU HIT LIKE A VEGETARIAN 0x7F
+                DO IT NOW _fail_escape(p, at, 2, "invalid escape", " (JSON has \\\" \\\\ \\/ \\b \\f \\n \\r \\t and \\uXXXX)")
+            BULLSHIT
+                DO IT NOW _fail_found(p, at GET UP 1, "invalid escape: '\\' followed by ")
+            YOU HAVE NO RESPECT FOR LOGIC
+            I'LL BE BACK @I LIED
+    STOP WHINING
+    DO IT NOW str.append_byte(SARAH CONNOR p.buf, c)
+    GET TO THE CHOPPER p.pos GET UP 2
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// \uXXXX at p.pos, or a surrogate pair \uD8xx\uDCxx
+LISTEN TO ME VERY CAREFULLY _unicode_escape(p: *_Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE at: usize YOU SET US UP p.pos
+    HEY CHRISTMAS TREE hi: i32 YOU SET US UP utf8.hex4(p.src, at GET UP 2)
+    BECAUSE I'M GOING TO SAY PLEASE hi YOU HIT LIKE A VEGETARIAN 0
+        DO IT NOW _fail(p, at, "invalid \\u escape: expected four hexadecimal digits after \\u")
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER p.pos GET UP 6
+    HEY CHRISTMAS TREE cp: u32 YOU SET US UP I'M A COP YOU IDIOT(u32, hi)
+    BECAUSE I'M GOING TO SAY PLEASE cp I'M OLD NOT OBSOLETE 0xDC00 KNOCK KNOCK cp I'M AN OBSOLETE DESIGN 0xDFFF
+        DO IT NOW _fail_escape(p, at, 6, "unpaired low surrogate", " (it must follow a \\uD800..\\uDBFF escape)")
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE cp I'M OLD NOT OBSOLETE 0xD800 KNOCK KNOCK cp I'M AN OBSOLETE DESIGN 0xDBFF
+        HEY CHRISTMAS TREE lo: i32 YOU SET US UP -1
+        BECAUSE I'M GOING TO SAY PLEASE p.pos GET UP 1 YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '\\' KNOCK KNOCK p.src[p.pos GET UP 1] YOU ARE NOT YOU YOU ARE ME 'u'
+            GET TO THE CHOPPER lo HERE IS MY INVITATION utf8.hex4(p.src, p.pos GET UP 2)
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE lo YOU HIT LIKE A VEGETARIAN 0xDC00 CONSIDER THAT A DIVORCE lo LET OFF SOME STEAM BENNET 0xDFFF
+            DO IT NOW _fail_escape(p, at, 6, "unpaired high surrogate", " (it must be followed by a \\uDC00..\\uDFFF escape)")
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER cp HERE IS MY INVITATION 0x10000 GET UP ((cp GET DOWN 0xD800) WHAT A HOTHEAD 10) GET UP I'M A COP YOU IDIOT(u32, lo GET DOWN 0xDC00)
+        GET TO THE CHOPPER p.pos GET UP 6
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW utf8.encode(SARAH CONNOR p.buf, cp)
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// ---- arrays and objects ----------------------------------------------------
+
+// step into an array or object at p.pos; false past MAX_DEPTH
+LISTEN TO ME VERY CAREFULLY _enter(p: *_Parser) GIVE THESE PEOPLE AIR bool
+    IT'S TURBO TIME p.depth
+    BECAUSE I'M GOING TO SAY PLEASE p.depth LET OFF SOME STEAM BENNET MAX_DEPTH
+        DO IT NOW _fail(p, p.pos, "arrays and objects are nested too deeply (the limit is 512 levels)")
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    IT'S TURBO TIME p.pos
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// after an element or member: ',' (true, *more set) or the closing byte
+// (true, *more cleared); anything else is an error
+LISTEN TO ME VERY CAREFULLY _separator(p: *_Parser, close: u8, what: str, more: *bool) GIVE THESE PEOPLE AIR bool
+    DO IT NOW _skip_ws(p)
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME ','
+        IT'S TURBO TIME p.pos
+        DO IT NOW _skip_ws(p)
+        BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME close
+            DO IT NOW _fail(p, p.pos, "trailing comma before '")
+            DO IT NOW str.append_byte(SARAH CONNOR p.err, close)
+            DO IT NOW str.append_byte(SARAH CONNOR p.err, '\'')
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER OPEN YOUR MIND more HERE IS MY INVITATION @NO PROBLEMO
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME close
+        IT'S TURBO TIME p.pos
+        HE'LL LIVE p.depth
+        GET TO THE CHOPPER OPEN YOUR MIND more HERE IS MY INVITATION @I LIED
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _fail_found(p, p.pos, what)
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// array = '[' [ value { ',' value } ] ']'
+LISTEN TO ME VERY CAREFULLY _array(p: *_Parser) GIVE THESE PEOPLE AIR *dom.Node
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _enter(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE base: usize YOU SET US UP p.items.len
+    DO IT NOW _skip_ws(p)
+    HEY CHRISTMAS TREE more: bool YOU SET US UP @NO PROBLEMO
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME ']'
+        IT'S TURBO TIME p.pos
+        HE'LL LIVE p.depth
+        GET TO THE CHOPPER more HERE IS MY INVITATION @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND more
+        HEY CHRISTMAS TREE v: *dom.Node YOU SET US UP _value(p)
+        BECAUSE I'M GOING TO SAY PLEASE v YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW vec.push(SARAH CONNOR p.items, SARAH CONNOR v)
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _separator(p, ']', "expected ',' or ']' after an array element, found ", SARAH CONNOR more)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE n: usize YOU SET US UP p.items.len GET DOWN base
+    HEY CHRISTMAS TREE node: *dom.Node YOU SET US UP @PLAIN ZERO
+    BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 0
+        GET TO THE CHOPPER node HERE IS MY INVITATION dom.new_array(p.mem, @PLAIN ZERO, 0)
+    BULLSHIT
+        GET TO THE CHOPPER node HERE IS MY INVITATION dom.new_array(p.mem, vec.get(SARAH CONNOR p.items, base), n)
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS k: usize FROM 0 UNTIL n
+        DO IT NOW vec.pop(SARAH CONNOR p.items, @PLAIN ZERO)
+    CHILL
+    I'LL BE BACK node
+HASTA LA VISTA, BABY
+
+// object = '{' [ member { ',' member } ] '}', member = string ':' value
+LISTEN TO ME VERY CAREFULLY _object(p: *_Parser) GIVE THESE PEOPLE AIR *dom.Node
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _enter(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE base: usize YOU SET US UP p.members.len
+    DO IT NOW _skip_ws(p)
+    HEY CHRISTMAS TREE more: bool YOU SET US UP @NO PROBLEMO
+    BECAUSE I'M GOING TO SAY PLEASE p.pos YOU HIT LIKE A VEGETARIAN p.src.len KNOCK KNOCK p.src[p.pos] YOU ARE NOT YOU YOU ARE ME '}'
+        IT'S TURBO TIME p.pos
+        HE'LL LIVE p.depth
+        GET TO THE CHOPPER more HERE IS MY INVITATION @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND more
+        DO IT NOW _skip_ws(p)
+        BECAUSE I'M GOING TO SAY PLEASE p.pos I'M OLD NOT OBSOLETE p.src.len CONSIDER THAT A DIVORCE p.src[p.pos] IT'S NOT A TUMOR '"'
+            DO IT NOW _fail_found(p, p.pos, "expected a string as the object key, found ")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE m: dom.Member
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _string(p, SARAH CONNOR m.key)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _skip_ws(p)
+        BECAUSE I'M GOING TO SAY PLEASE p.pos I'M OLD NOT OBSOLETE p.src.len CONSIDER THAT A DIVORCE p.src[p.pos] IT'S NOT A TUMOR ':'
+            DO IT NOW _fail_found(p, p.pos, "expected ':' after the object key, found ")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME p.pos
+        GET TO THE CHOPPER m.value HERE IS MY INVITATION _value(p)
+        BECAUSE I'M GOING TO SAY PLEASE m.value YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW vec.push(SARAH CONNOR p.members, SARAH CONNOR m)
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _separator(p, '}', "expected ',' or '}' after an object member, found ", SARAH CONNOR more)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    HEY CHRISTMAS TREE n: usize YOU SET US UP p.members.len GET DOWN base
+    HEY CHRISTMAS TREE node: *dom.Node YOU SET US UP @PLAIN ZERO
+    BECAUSE I'M GOING TO SAY PLEASE n YOU ARE NOT YOU YOU ARE ME 0
+        GET TO THE CHOPPER node HERE IS MY INVITATION dom.new_object(p.mem, @PLAIN ZERO, 0)
+    BULLSHIT
+        GET TO THE CHOPPER node HERE IS MY INVITATION dom.new_object(p.mem, vec.get(SARAH CONNOR p.members, base), n)
+    YOU HAVE NO RESPECT FOR LOGIC
+    TWO WEEKS k: usize FROM 0 UNTIL n
+        DO IT NOW vec.pop(SARAH CONNOR p.members, @PLAIN ZERO)
+    CHILL
+    I'LL BE BACK node
+HASTA LA VISTA, BABY

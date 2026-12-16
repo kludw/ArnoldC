@@ -8,7 +8,7 @@
  *                       IT'S SHOWTIME is not in it (it has no name).
  *   VALUE namespace     a chain of Scopes: module scope (empty in M1/M2; M3:
  *                       every top-level HEY CHRISTMAS TREE (SYM_GLOBAL) and
- *                       ICE TO SEE YOU (SYM_CONST), entered by the collection
+ *                       IT CAN'T BE BARGAINED WITH (SYM_CONST), entered by the collection
  *                       pass BEFORE any body or initialiser is checked, so
  *                       top-level names are order-independent) -> function
  *                       scope (params, and in the
@@ -18,7 +18,7 @@
  *                       uses the function scope). M3 adds block scopes for
  *                       counting-loop bodies (inside a loop scope holding
  *                       the loop variable), do-while bodies and case bodies;
- *                       a local ICE TO SEE YOU is a SYM_CONST in its block.
+ *                       a local IT CAN'T BE BARGAINED WITH is a SYM_CONST in its block.
  *
  * Lookup rules (M1):
  *   operand / assignment target / MARS target    value namespace, innermost
@@ -114,7 +114,7 @@ typedef enum SymbolKind {
     SYM_FUNC,   /* LISTEN TO ME VERY CAREFULLY f */
     /* M3 */
     SYM_GLOBAL, /* top-level HEY CHRISTMAS TREE g (module scope) */
-    SYM_CONST,  /* ICE TO SEE YOU K, top level (module scope) or local (block
+    SYM_CONST,  /* IT CAN'T BE BARGAINED WITH K, top level (module scope) or local (block
                    scope). Never assignable (E0210), never in FuncDecl.locals,
                    never stored at run time: every use is folded (S17) */
     /* M5 */

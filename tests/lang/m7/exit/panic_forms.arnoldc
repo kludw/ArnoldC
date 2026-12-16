@@ -4,9 +4,9 @@
 // typed function may end in it (no E0501).
 LISTEN TO ME VERY CAREFULLY pick(n: i32) GIVE THESE PEOPLE AIR str
     WHO IS YOUR DADDY AND WHAT DOES HE DO n
-    MY DADDY IS 1
+    MY DAD IS 1
         I'LL BE BACK "one"
-    MY DADDY IS 2
+    MY DAD IS 2
         I'LL BE BACK "two"
     STOP WHINING
     WHAT THE FUCK DID I DO WRONG

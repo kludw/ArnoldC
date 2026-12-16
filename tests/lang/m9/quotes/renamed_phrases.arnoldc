@@ -1,0 +1,31 @@
+// The M9 quote audit (docs/QUOTES.md) renamed three phrases before the
+// keyword freeze and removed one alias. The new spellings work; the old
+// ones are errors with no compatibility alias (old_spellings.arnoldc).
+IT CAN'T BE BARGAINED WITH LIVES: i32 YOU SET US UP 3
+
+WE'RE TWINS Bits
+    HEY CHRISTMAS TREE u: u32
+    HEY CHRISTMAS TREE b: [4]u8
+WE'RE BASICALLY THE SAME
+
+I'M A CYBERNETIC ORGANISM T800
+    HEY CHRISTMAS TREE model: u16
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+IT'S SHOWTIME
+HEY CHRISTMAS TREE t: T800 YOU SET US UP {800}
+WHO IS YOUR DADDY AND WHAT DOES HE DO LIVES
+MY DAD IS 1, 2
+    TALK TO THE HAND "few"
+MY DAD IS 3
+    TALK TO THE HAND "three lives, model ", t.model
+YOU LACK DISCIPLINE
+    TALK TO THE HAND "many"
+STOP WHINING
+TALK TO THE HAND PUMPING IRON(Bits)
+YOU HAVE BEEN TERMINATED
+// EXPECT-NO-OTHER-WARNINGS
+// EXPECT-STDOUT-BEGIN
+// three lives, model 800
+// 4
+// EXPECT-STDOUT-END

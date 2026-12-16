@@ -1,0 +1,15 @@
+// M9 dogfood finding (legacy_interp): `buf[n]` with buf a pointer to an
+// array indexes the POINTER, as in C, and names a whole `[24]u8`. E0302
+// now carries a help naming `(OPEN YOUR MIND buf)[n]` (checked by
+// tests/unit/test_sema_m7.c); ptr_array_index.arnoldc runs the fix.
+// EXPECT-ERROR E0302 @12:23 "cannot assign an untyped integer constant to `[24]u8`"
+// EXPECT-ERROR E0302 @14:49 "cannot assign `u8` to `[24]u8`"
+LISTEN TO ME VERY CAREFULLY g
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE buf: *[24]u8
+I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE n: i32
+HEY CHRISTMAS TREE c: u8 YOU SET US UP 65
+GET TO THE CHOPPER buf[n]
+HERE IS MY INVITATION 65
+ENOUGH TALK
+GET TO THE CHOPPER buf[n] HERE IS MY INVITATION c
+HASTA LA VISTA, BABY

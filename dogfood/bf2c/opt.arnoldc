@@ -1,0 +1,130 @@
+// opt - loop idioms of bf2c (dogfood/bf2c).
+//
+// optimise copies a program, replacing each innermost loop that is one of
+// these idioms by a single op:
+//
+//   CLEAR  [-] [+] [---] ...     a loop whose body is one ADD of an odd n:
+//                                it ends with the cell 0 whatever its value
+//                                (an even n could loop forever: kept)
+//   SCAN   [>] [<] [>>] ...      a loop whose body is one MOVE
+//   MULT   [->+<] [->++>+++<<]   a body of ADDs and MOVEs only, whose moves
+//                                add up to 0 and whose ADDs change the loop
+//                                cell by exactly -1 or +1: it runs `count`
+//                                times (the cell, or 256 - the cell), adding
+//                                factor * count to every other cell it
+//                                touches, then clears the loop cell
+//
+// The meaning is unchanged, run-time errors included: a MULT keeps every
+// move of its body as a Check, in order, so when the loop runs at all the
+// first move that would leave the tape is reported at its own position,
+// exactly as the unoptimised loop would report it in its first iteration.
+
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "ir"
+
+// is body (the ops between a '[' and its ']') a multiply loop? if so append
+// the MULT op (and its terms and checks) to out
+LISTEN TO ME VERY CAREFULLY _mult(out: *ir.Program, body: []ir.Op, pos: ir.Pos) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE off: i32 YOU SET US UP 0
+    // the net change per offset, in the order the offsets are first touched
+    HEY CHRISTMAS TREE sums: vec.Vec YOU SET US UP vec.init(PUMPING IRON(ir.Term))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR sums)
+    HEY CHRISTMAS TREE moves: vec.Vec YOU SET US UP vec.init(PUMPING IRON(ir.Check))
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW vec.free(SARAH CONNOR moves)
+    TWO WEEKS op IN body
+        BECAUSE I'M GOING TO SAY PLEASE op.kind YOU ARE NOT YOU YOU ARE ME ir.Kind.MOVE
+            GET TO THE CHOPPER off GET UP op.n
+            HEY CHRISTMAS TREE c: ir.Check YOU SET US UP ir.Check{off, op.at}
+            DO IT NOW vec.push(SARAH CONNOR moves, SARAH CONNOR c)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE op.kind YOU ARE NOT YOU YOU ARE ME ir.Kind.ADD
+            HEY CHRISTMAS TREE found: bool YOU SET US UP @I LIED
+            TWO WEEKS k: usize FROM 0 UNTIL sums.len
+                HEY CHRISTMAS TREE t: *ir.Term YOU SET US UP vec.get(SARAH CONNOR sums, k)
+                BECAUSE I'M GOING TO SAY PLEASE t.off YOU ARE NOT YOU YOU ARE ME off
+                    GET TO THE CHOPPER t.factor HERE IS MY INVITATION (t.factor GET UP op.n) I LET HIM GO 256
+                    GET TO THE CHOPPER found HERE IS MY INVITATION @NO PROBLEMO
+                    GET OUT
+                YOU HAVE NO RESPECT FOR LOGIC
+            CHILL
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE found
+                HEY CHRISTMAS TREE t: ir.Term YOU SET US UP ir.Term{off, op.n}
+                DO IT NOW vec.push(SARAH CONNOR sums, SARAH CONNOR t)
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE off IT'S NOT A TUMOR 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE step: i32 YOU SET US UP 0
+    TWO WEEKS k: usize FROM 0 UNTIL sums.len
+        HEY CHRISTMAS TREE t: *ir.Term YOU SET US UP vec.get(SARAH CONNOR sums, k)
+        BECAUSE I'M GOING TO SAY PLEASE t.off YOU ARE NOT YOU YOU ARE ME 0
+            BECAUSE I'M GOING TO SAY PLEASE t.factor YOU ARE NOT YOU YOU ARE ME 255
+                GET TO THE CHOPPER step HERE IS MY INVITATION -1
+            BULLSHIT BECAUSE I'M GOING TO SAY PLEASE t.factor YOU ARE NOT YOU YOU ARE ME 1
+                GET TO THE CHOPPER step HERE IS MY INVITATION 1
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE step YOU ARE NOT YOU YOU ARE ME 0
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE m: ir.Mult
+    GET TO THE CHOPPER m.step HERE IS MY INVITATION step
+    GET TO THE CHOPPER m.first_term HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, out.terms.len)
+    GET TO THE CHOPPER m.first_check HERE IS MY INVITATION I'M A COP YOU IDIOT(i32, out.checks.len)
+    TWO WEEKS k: usize FROM 0 UNTIL sums.len
+        HEY CHRISTMAS TREE t: *ir.Term YOU SET US UP vec.get(SARAH CONNOR sums, k)
+        BECAUSE I'M GOING TO SAY PLEASE t.off IT'S NOT A TUMOR 0 KNOCK KNOCK t.factor IT'S NOT A TUMOR 0
+            DO IT NOW ir.push_term(out, OPEN YOUR MIND t)
+            IT'S TURBO TIME m.terms
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    TWO WEEKS k: usize FROM 0 UNTIL moves.len
+        HEY CHRISTMAS TREE c: *ir.Check YOU SET US UP vec.get(SARAH CONNOR moves, k)
+        // the move back to the loop cell can never leave the tape
+        BECAUSE I'M GOING TO SAY PLEASE c.off IT'S NOT A TUMOR 0
+            DO IT NOW ir.push_check(out, OPEN YOUR MIND c)
+            IT'S TURBO TIME m.checks
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    DO IT NOW ir.push(out, ir.Op{kind: ir.Kind.MULT, at: pos, mult: m})
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY
+
+// one idiom op for the loop at pos with this body, appended to out; false
+// when the loop is not an idiom
+LISTEN TO ME VERY CAREFULLY _idiom(out: *ir.Program, body: []ir.Op, pos: ir.Pos) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE body.len YOU ARE NOT YOU YOU ARE ME 1 KNOCK KNOCK body[0].kind YOU ARE NOT YOU YOU ARE ME ir.Kind.ADD KNOCK KNOCK body[0].n I LET HIM GO 2 YOU ARE NOT YOU YOU ARE ME 1
+        DO IT NOW ir.push(out, ir.Op{kind: ir.Kind.CLEAR, at: pos})
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE body.len YOU ARE NOT YOU YOU ARE ME 1 KNOCK KNOCK body[0].kind YOU ARE NOT YOU YOU ARE ME ir.Kind.MOVE
+        DO IT NOW ir.push(out, ir.Op{kind: ir.Kind.SCAN, at: body[0].at, n: body[0].n})
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK _mult(out, body, pos)
+HASTA LA VISTA, BABY
+
+// a copy of p with its innermost idiom loops replaced (p is unchanged)
+LISTEN TO ME VERY CAREFULLY optimise(p: *ir.Program) GIVE THESE PEOPLE AIR ir.Program
+    HEY CHRISTMAS TREE out: ir.Program YOU SET US UP ir.new_program(p.name)
+    HEY CHRISTMAS TREE all: []ir.Op YOU SET US UP ir.ops(p)
+    HEY CHRISTMAS TREE i: usize YOU SET US UP 0
+    STICK AROUND i YOU HIT LIKE A VEGETARIAN all.len
+        HEY CHRISTMAS TREE op: ir.Op YOU SET US UP all[i]
+        BECAUSE I'M GOING TO SAY PLEASE op.kind YOU ARE NOT YOU YOU ARE ME ir.Kind.OPEN
+            HEY CHRISTMAS TREE close: usize YOU SET US UP I'M A COP YOU IDIOT(usize, op.jump)
+            BECAUSE I'M GOING TO SAY PLEASE _idiom(SARAH CONNOR out, all[i GET UP 1:close], op.at)
+                GET TO THE CHOPPER i HERE IS MY INVITATION close GET UP 1
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW ir.push(SARAH CONNOR out, op)
+        IT'S TURBO TIME i
+    CHILL
+    DO IT NOW ir.link(SARAH CONNOR out)
+    I'LL BE BACK out
+HASTA LA VISTA, BABY

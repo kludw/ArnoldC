@@ -1,0 +1,175 @@
+// NOT-A-TEST: a module of tests/selfhost/calc_compiler.arnoldc
+// calc/parser - recursive descent from tokens (calc/lexer) to an AST
+// (calc/ast). A variable must be assigned by a `let` before it is used.
+// The first error is reported (`FILE:LINE:COL: error: ...`) and parse
+// returns false. Parentheses and unary minus nest at most ast.MAX_HEIGHT
+// deep, and so does the tree a chain builds (`1 + 1 + ... + 1` is a tree
+// as deep as it is long): beyond that, "expression nested too deeply",
+// so neither the parser nor the recursions over the tree (calc/eval,
+// calc/cgen, ast.size) can run out of stack.
+
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "lexer"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+I'M A CYBERNETIC ORGANISM Parser
+    HEY CHRISTMAS TREE toks: []lexer.Token
+    HEY CHRISTMAS TREE i: usize
+    HEY CHRISTMAS TREE prog: *ast.Program
+    HEY CHRISTMAS TREE failed: bool
+    // the parentheses and unary minus open around the current token
+    HEY CHRISTMAS TREE depth: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// n, or null after "expression nested too deeply" at t (n deeper than
+// ast.MAX_HEIGHT)
+LISTEN TO ME VERY CAREFULLY _shallow(p: *Parser, n: *ast.Node, t: *const lexer.Token) GIVE THESE PEOPLE AIR *ast.Node
+    BECAUSE I'M GOING TO SAY PLEASE n != @PLAIN ZERO && n.height > ast.MAX_HEIGHT
+        DO IT NOW _fail(p, t, "expression nested too deeply (more than 1000 levels)", "")
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK n
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _peek(p: *Parser) GIVE THESE PEOPLE AIR *lexer.Token
+    I'LL BE BACK &p.toks[p.i]
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _next(p: *Parser) GIVE THESE PEOPLE AIR *lexer.Token
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _peek(p)
+    BECAUSE I'M GOING TO SAY PLEASE t.kind != lexer.Tok.END
+        IT'S TURBO TIME p.i
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK t
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _fail(p: *Parser, t: *const lexer.Token, a: str, b: str)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE p.failed
+        DO IT NOW diag.error(p.prog.file, t.at, a, b, "")
+        GET TO THE CHOPPER p.failed HERE IS MY INVITATION @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// consume a token of kind k, or report "expected ..., found ..."
+LISTEN TO ME VERY CAREFULLY _expect(p: *Parser, k: lexer.Tok) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _peek(p)
+    BECAUSE I'M GOING TO SAY PLEASE t.kind == k
+        DO IT NOW _next(p)
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&b)
+    DO IT NOW str.append(&b, lexer.spell(k))
+    DO IT NOW str.append(&b, ", found ")
+    DO IT NOW str.append(&b, lexer.spell(t.kind))
+    DO IT NOW _fail(p, t, "expected ", str.to_str(&b))
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _unary(p: *Parser) GIVE THESE PEOPLE AIR *ast.Node
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _next(p)
+    BECAUSE I'M GOING TO SAY PLEASE (t.kind == lexer.Tok.MINUS || t.kind == lexer.Tok.LPAREN) && p.depth >= ast.MAX_HEIGHT
+        DO IT NOW _fail(p, t, "expression nested too deeply (more than 1000 levels)", "")
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHO IS YOUR DADDY AND WHAT DOES HE DO t.kind
+        MY DAD IS lexer.Tok.MINUS
+            IT'S TURBO TIME p.depth
+            HEY CHRISTMAS TREE x: *ast.Node YOU SET US UP _unary(p)
+            HE'LL LIVE p.depth
+            BECAUSE I'M GOING TO SAY PLEASE x == @PLAIN ZERO
+                I'LL BE BACK @PLAIN ZERO
+            YOU HAVE NO RESPECT FOR LOGIC
+            I'LL BE BACK _shallow(p, ast.neg(p.prog, x, t.at), t)
+        MY DAD IS lexer.Tok.NUM
+            I'LL BE BACK ast.num(p.prog, t.num, t.at)
+        MY DAD IS lexer.Tok.NAME
+            HEY CHRISTMAS TREE slot: i32 YOU SET US UP ast.lookup(p.prog, t.text)
+            BECAUSE I'M GOING TO SAY PLEASE slot < 0
+                DO IT NOW _fail(p, t, "undefined variable ", t.text)
+                I'LL BE BACK @PLAIN ZERO
+            YOU HAVE NO RESPECT FOR LOGIC
+            I'LL BE BACK ast.var(p.prog, slot, t.at)
+        MY DAD IS lexer.Tok.LPAREN
+            IT'S TURBO TIME p.depth
+            HEY CHRISTMAS TREE e: *ast.Node YOU SET US UP expr(p)
+            HE'LL LIVE p.depth
+            BECAUSE I'M GOING TO SAY PLEASE e == @PLAIN ZERO || NOT TO BE _expect(p, lexer.Tok.RPAREN)
+                I'LL BE BACK @PLAIN ZERO
+            YOU HAVE NO RESPECT FOR LOGIC
+            I'LL BE BACK e
+        YOU LACK DISCIPLINE
+            DO IT NOW _fail(p, t, "expected an expression, found ", lexer.spell(t.kind))
+            I'LL BE BACK @PLAIN ZERO
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+// a left-associative chain of operands from `operand` joined by the
+// operators in ops
+LISTEN TO ME VERY CAREFULLY _chain(p: *Parser, operand: fn(*Parser) *ast.Node, ops: str) GIVE THESE PEOPLE AIR *ast.Node
+    HEY CHRISTMAS TREE lhs: *ast.Node YOU SET US UP operand(p)
+    STICK AROUND lhs != @PLAIN ZERO
+        HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _peek(p)
+        BECAUSE I'M GOING TO SAY PLEASE t.text.len != 1 || t.kind == lexer.Tok.NAME || t.kind == lexer.Tok.NUM || str.find_byte(ops, t.text[0]) < 0
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _next(p)
+        HEY CHRISTMAS TREE rhs: *ast.Node YOU SET US UP operand(p)
+        BECAUSE I'M GOING TO SAY PLEASE rhs == @PLAIN ZERO
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER lhs HERE IS MY INVITATION _shallow(p, ast.bin(p.prog, t.text[0], lhs, rhs, t.at), t)
+    CHILL
+    I'LL BE BACK lhs
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _term(p: *Parser) GIVE THESE PEOPLE AIR *ast.Node
+    I'LL BE BACK _chain(p, _unary, "*/%")
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY expr(p: *Parser) GIVE THESE PEOPLE AIR *ast.Node
+    I'LL BE BACK _chain(p, _term, "+-")
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _stmt(p: *Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _next(p)
+    HEY CHRISTMAS TREE s: ast.Stmt YOU SET US UP ast.Stmt{at: t.at}
+    BECAUSE I'M GOING TO SAY PLEASE t.kind == lexer.Tok.PRINT
+        GET TO THE CHOPPER s.is_print HERE IS MY INVITATION @NO PROBLEMO
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE t.kind == lexer.Tok.LET
+        HEY CHRISTMAS TREE name: *lexer.Token YOU SET US UP _peek(p)
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect(p, lexer.Tok.NAME) || NOT TO BE _expect(p, lexer.Tok.ASSIGN)
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        // the value is parsed first: `let x = x + 1` needs an earlier x
+        GET TO THE CHOPPER s.value HERE IS MY INVITATION expr(p)
+        BECAUSE I'M GOING TO SAY PLEASE s.value == @PLAIN ZERO
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER s.slot HERE IS MY INVITATION ast.define(p.prog, name.text)
+        DO IT NOW ast.add_stmt(p.prog, s)
+        I'LL BE BACK _expect(p, lexer.Tok.SEMI)
+    BULLSHIT
+        DO IT NOW _fail(p, t, "expected `let` or `print`, found ", lexer.spell(t.kind))
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER s.value HERE IS MY INVITATION expr(p)
+    BECAUSE I'M GOING TO SAY PLEASE s.value == @PLAIN ZERO
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW ast.add_stmt(p.prog, s)
+    I'LL BE BACK _expect(p, lexer.Tok.SEMI)
+HASTA LA VISTA, BABY
+
+// parse the tokens into prog; false after reporting the first error
+LISTEN TO ME VERY CAREFULLY parse(toks: *vec.Vec, prog: *ast.Program) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE p: Parser YOU SET US UP Parser{toks: I'M A COP YOU IDIOT(*lexer.Token, toks.data)[0:toks.len], prog: prog}
+    STICK AROUND _peek(&p).kind != lexer.Tok.END
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _stmt(&p)
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK @NO PROBLEMO
+HASTA LA VISTA, BABY

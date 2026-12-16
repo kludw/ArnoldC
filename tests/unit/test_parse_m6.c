@@ -17,7 +17,8 @@
  *     phrase, initialiser, header lines after it), E0616, E0126 in a body;
  *   - attribute lines: @export / @export("c") / @link("m") stacking with
  *     @packed / @align; E0618 / E0624 for every misplaced or malformed one,
- *     E0199 for @inline / @noreturn, the expression forms;
+ *     (M9: @inline / @noreturn, E0133 / E0134; E0199 through M8), the
+ *     expression forms;
  *   - variadic compact headers and fn types (E0616 / E0113), legacy headers
  *     never variadic;
  *   - qualified type names `q.T` in every type position, `q.T{...}`
@@ -33,8 +34,9 @@
  *     BULLSHIT), E0104 (stray closer), E0103 (unclosed), E0110 recovery,
  *     inner record / function frames ended by the compile-time if's closer;
  *   - --std=t1: every M6 form is one E0109 and parsing goes on;
- *   - E0199 for later syntax (@inline / @noreturn; the M7 forms that were
- *     E0199 here parse since M7, test_parse_m7.c);
+ *   - E0199 for later syntax (none left: the M7 forms that were E0199
+ *     here parse since M7, test_parse_m7.c; @inline / @noreturn since M9,
+ *     test_parse_m9.c);
  *   - depth: 10^4 nested compile-time ifs give one E0111 and no deep
  *     recursion; 10^4 variadic fn result chains parse;
  *   - ast_dump and declaim of every new node.
@@ -344,18 +346,18 @@ static void test_goldens(TestState *ts) {
     CHECK_STR(ts,
               module_of(ts, &fx,
                         "BECAUSE I'M GOING TO SAY PLEASE @os == \"macos\"\n"
-                        "    ICE TO SEE YOU OS YOU SET US UP 1\n"
+                        "    IT CAN'T BE BARGAINED WITH OS YOU SET US UP 1\n"
                         "    BECAUSE I'M GOING TO SAY PLEASE @arch == \"arm64\"\n"
-                        "        ICE TO SEE YOU CPU YOU SET US UP 1\n"
+                        "        IT CAN'T BE BARGAINED WITH CPU YOU SET US UP 1\n"
                         "    BULLSHIT\n"
-                        "        ICE TO SEE YOU CPU YOU SET US UP 2\n"
+                        "        IT CAN'T BE BARGAINED WITH CPU YOU SET US UP 2\n"
                         "    YOU HAVE NO RESPECT FOR LOGIC\n"
                         "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE @has_flag(\"LINUX\") KNOCK KNOCK NOT TO BE @debug\n"
-                        "    ICE TO SEE YOU OS YOU SET US UP 2\n"
-                        "    ICE TO SEE YOU CPU YOU SET US UP @flag(\"LINUX\")\n"
+                        "    IT CAN'T BE BARGAINED WITH OS YOU SET US UP 2\n"
+                        "    IT CAN'T BE BARGAINED WITH CPU YOU SET US UP @flag(\"LINUX\")\n"
                         "BULLSHIT\n"
-                        "    ICE TO SEE YOU OS YOU SET US UP 3\n"
-                        "    ICE TO SEE YOU CPU YOU SET US UP 3\n"
+                        "    IT CAN'T BE BARGAINED WITH OS YOU SET US UP 3\n"
+                        "    IT CAN'T BE BARGAINED WITH CPU YOU SET US UP 3\n"
                         "YOU HAVE NO RESPECT FOR LOGIC\n"
                         "IT'S SHOWTIME\n"
                         "TALK TO THE HAND OS, \" \", CPU\n"
@@ -699,8 +701,8 @@ static void test_attrs(TestState *ts) {
                   "I'M A FRIEND OF SARAH CONNOR l(a: i32)\n"
                   "@export\n"                                 /* 32: E0618 before an import */
                   "COME WITH ME IF YOU WANT TO LIVE \"x\"\n"
-                  "@inline\n"                                 /* 34: E0199 */
-                  "@noreturn\n"                               /* 35: E0199 */
+                  "@inline\n"                                 /* 34: M9, kept */
+                  "@inline\n"                                 /* 35: E0133 twice (M9; E0199 before) */
                   "LISTEN TO ME VERY CAREFULLY n\n"
                   "HASTA LA VISTA, BABY\n"
                   "@export\n"                                 /* 38: E0618 before a compile-time if */
@@ -714,14 +716,15 @@ static void test_attrs(TestState *ts) {
     EXPECT(ts, &fx, "attribute errors", {DIAG_E0127, 2, 1}, {DIAG_E0618, 5, 1}, {DIAG_E0618, 7, 1},
            {DIAG_E0624, 9, 1}, {DIAG_E0618, 12, 1}, {DIAG_E0618, 14, 1}, {DIAG_E0624, 16, 1}, {DIAG_E0624, 19, 1},
            {DIAG_E0618, 22, 1}, {DIAG_E0618, 25, 9}, {DIAG_E0618, 26, 9}, {DIAG_E0113, 27, 12}, {DIAG_E0624, 28, 1},
-           {DIAG_E0624, 29, 7}, {DIAG_E0624, 30, 7}, {DIAG_E0618, 32, 1}, {DIAG_E0199, 34, 1}, {DIAG_E0199, 35, 1},
+           {DIAG_E0624, 29, 7}, {DIAG_E0624, 30, 7}, {DIAG_E0618, 32, 1}, {DIAG_E0133, 35, 1},
            {DIAG_E0618, 38, 1}, {DIAG_E0618, 42, 5}, {DIAG_E0624, 45, 1});
-    if (ndiags(&fx) == 21) {
+    if (ndiags(&fx) == 20) {
         CHECK(ts, diag_mentions(&fx, 1, "entry point"));
         CHECK(ts, diag_mentions(&fx, 4, "an extern is defined in C"));
         CHECK(ts, diag_mentions(&fx, 8, "written twice") && has_fixit(&fx, 8, ""));
         CHECK(ts, diag_mentions(&fx, 9, "empty"));
-        CHECK(ts, diag_mentions(&fx, 20, "end of file"));
+        CHECK(ts, diag_mentions(&fx, 16, "written twice") && has_fixit(&fx, 16, ""));
+        CHECK(ts, diag_mentions(&fx, 19, "end of file"));
     }
     /* f keeps its @export; k keeps the first @export only; the declarations
      * after rejected attributes are all stored */
@@ -734,6 +737,8 @@ static void test_attrs(TestState *ts) {
                 CHECK(ts, d->ffi.export_ && d->ffi.export_name == NULL);
             if (d->kind == DECL_FUNC && d->func.name.name && strcmp(d->func.name.name, "h") == 0)
                 CHECK(ts, !d->ffi.export_ && vec_len(d->ffi.links) == 0);
+            if (d->kind == DECL_FUNC && d->func.name.name && strcmp(d->func.name.name, "n") == 0) /* M9 */
+                CHECK(ts, d->ffi.inline_ && !d->ffi.noreturn && !d->ffi.export_);
         }
         CHECK(ts, nexp == 2 && vec_len(fx.m->decls) == 5);
         CHECK(ts, vec_len(fx.m->externs) == 2 && vec_len(fx.m->externs[0]->ffi.links) == 0);
@@ -747,10 +752,10 @@ static void test_attrs(TestState *ts) {
     parse_t2(&fx, "IT'S SHOWTIME\n"
                   "TALK TO THE HAND @export\n"   /* 2: E0618 */
                   "TALK TO THE HAND @link(\"m\")\n" /* 3: E0624 */
-                  "TALK TO THE HAND @noreturn\n" /* 4: E0199 */
+                  "TALK TO THE HAND @noreturn\n" /* 4: E0134 (M9; E0199 before) */
                   "TALK TO THE HAND 1\n"
                   "YOU HAVE BEEN TERMINATED\n");
-    EXPECT(ts, &fx, "attributes in expressions", {DIAG_E0618, 2, 18}, {DIAG_E0624, 3, 18}, {DIAG_E0199, 4, 18});
+    EXPECT(ts, &fx, "attributes in expressions", {DIAG_E0618, 2, 18}, {DIAG_E0624, 3, 18}, {DIAG_E0134, 4, 18});
     CHECK(ts, main_len(&fx) == 4);
     compiler_free(&fx.c);
 }
@@ -1062,7 +1067,7 @@ static void test_comptime_if(TestState *ts) {
         "HASTA LA VISTA, BABY\n"                                                  /* 10 */
         "@align(16)\n"
         "HEY CHRISTMAS TREE g: i32\n"                                             /* 12 */
-        "ICE TO SEE YOU K YOU SET US UP 1\n"
+        "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"
         "@packed\n"
         "I'M A CYBERNETIC ORGANISM P\n"                                           /* 15 */
         "    HEY CHRISTMAS TREE a: u8\n"
@@ -1118,12 +1123,12 @@ static void test_comptime_if(TestState *ts) {
     /* nested, with else-ifs; misspelt BULLSHIT and else-if recovered */
     parse_t2(&fx, "BECAUSE I'M GOING TO SAY PLEASE 1\n"
                   "BECAUSE I'M GOING TO SAY PLEASE 2\n"
-                  "ICE TO SEE YOU A YOU SET US UP 1\n"
+                  "IT CAN'T BE BARGAINED WITH A YOU SET US UP 1\n"
                   "BULLSHT\n"                                        /* 4: E0110 */
-                  "ICE TO SEE YOU B YOU SET US UP 2\n"
+                  "IT CAN'T BE BARGAINED WITH B YOU SET US UP 2\n"
                   "YOU HAVE NO RESPECT FOR LOGIC\n"
                   "BULLSHIT BECAUSE I'M GOING TO SAY PLEAZE 3\n"     /* 7: E0110 */
-                  "ICE TO SEE YOU C YOU SET US UP 3\n"
+                  "IT CAN'T BE BARGAINED WITH C YOU SET US UP 3\n"
                   "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE 4\n"
                   "BULLSHIT\n"
                   "YOU HAVE NO RESPECT FOR LOGICK\n"                 /* 11: E0110 */
@@ -1160,7 +1165,7 @@ static void test_comptime_if(TestState *ts) {
                   "BULLSHIT\n"
                   "BULLSHIT\n"                                        /* 15: E0101 second */
                   "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE 2\n"      /* 16: E0101 after else */
-                  "ICE TO SEE YOU K YOU SET US UP 1\n"
+                  "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n"
                   "YOU HAVE NO RESPECT FOR LOGIC\n"
                   "YOU HAVE NO RESPECT FOR LOGIC\n"                   /* 19: E0104 none open */
                   "BECAUSE I'M GOING TO SAY PLEASE 1\n"
@@ -1202,13 +1207,13 @@ static void test_comptime_if(TestState *ts) {
      * merged declarations are printed once, inside the compile-time if;
      * declarations before, between and after the compile-time ifs stay */
     {
-        static const char merged_src[] = "ICE TO SEE YOU A YOU SET US UP 1\n"
+        static const char merged_src[] = "IT CAN'T BE BARGAINED WITH A YOU SET US UP 1\n"
                                          "BECAUSE I'M GOING TO SAY PLEASE 1\n"
-                                         "ICE TO SEE YOU B YOU SET US UP 2\n"
+                                         "IT CAN'T BE BARGAINED WITH B YOU SET US UP 2\n"
                                          "LISTEN TO ME VERY CAREFULLY f\n"
                                          "HASTA LA VISTA, BABY\n"
                                          "YOU HAVE NO RESPECT FOR LOGIC\n"
-                                         "ICE TO SEE YOU C YOU SET US UP 3\n"
+                                         "IT CAN'T BE BARGAINED WITH C YOU SET US UP 3\n"
                                          "BECAUSE I'M GOING TO SAY PLEASE 0\n"
                                          "COME WITH ME IF YOU WANT TO LIVE \"x\"\n"
                                          "YOU HAVE NO RESPECT FOR LOGIC\n"
@@ -1325,9 +1330,9 @@ static void test_later(TestState *ts) {
         {"IT'S SHOWTIME\nLET'S PARTY here\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0, NULL},
         {"IT'S SHOWTIME\nWHAT THE FUCK DID I DO WRONG \"x\"\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 0, 0,
          NULL},
-        {"@inline\nLISTEN TO ME VERY CAREFULLY f\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 1, 1, "planned for M9"},
-        {"IT'S SHOWTIME\nTALK TO THE HAND @noreturn\nTALK TO THE HAND \"a\"\nYOU HAVE BEEN TERMINATED\n", 2, 18,
-         "planned for M9"},
+        /* the M6 E0199 attribute lines @inline / @noreturn parse since M9 */
+        {"@inline\nLISTEN TO ME VERY CAREFULLY f\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 0, 0, NULL},
+        {"@noreturn\nLISTEN TO ME VERY CAREFULLY f\nTALK TO THE HAND \"a\"\nHASTA LA VISTA, BABY\n", 0, 0, NULL},
         /* in a compile-time if: a static assertion of the arm (M7), no E0626 */
         {"BECAUSE I'M GOING TO SAY PLEASE 1\nTRUST ME 1\nYOU HAVE NO RESPECT FOR LOGIC\nIT'S SHOWTIME\nTALK TO THE HAND "
          "\"a\"\nYOU HAVE BEEN TERMINATED\n",
@@ -1393,7 +1398,7 @@ static void test_depth(TestState *ts) {
     arena_init(&a, 0);
     strbuf_init(&sb, &a);
     for (i = 0; i < 10000; i++) strbuf_puts(&sb, "BECAUSE I'M GOING TO SAY PLEASE 1\n");
-    strbuf_puts(&sb, "ICE TO SEE YOU K YOU SET US UP 1\n");
+    strbuf_puts(&sb, "IT CAN'T BE BARGAINED WITH K YOU SET US UP 1\n");
     for (i = 0; i < 10000; i++) strbuf_puts(&sb, "YOU HAVE NO RESPECT FOR LOGIC\n");
     strbuf_puts(&sb, "IT'S SHOWTIME\nTALK TO THE HAND 1\nYOU HAVE BEEN TERMINATED\n");
     parse_t2(&fx, strbuf_cstr(&sb));
@@ -1457,9 +1462,9 @@ static void test_declaim_m6(TestState *ts) {
                   "I'M A FRIEND OF SARAH CONNOR printf(fmt: *const c_char, ...) GIVE THESE PEOPLE AIR c_int\n"
                   "I'M A FRIEND OF SARAH CONNOR errno: c_int\n"
                   "BECAUSE I'M GOING TO SAY PLEASE @os == \"macos\"\n"
-                  "ICE TO SEE YOU K YOU SET US UP @flag(\"K\")\n"
+                  "IT CAN'T BE BARGAINED WITH K YOU SET US UP @flag(\"K\")\n"
                   "BULLSHIT\n"
-                  "ICE TO SEE YOU K YOU SET US UP 2\n"
+                  "IT CAN'T BE BARGAINED WITH K YOU SET US UP 2\n"
                   "YOU HAVE NO RESPECT FOR LOGIC\n"
                   "@export(\"c_f\")\n"
                   "LISTEN TO ME VERY CAREFULLY f(a: io.T, ...)\n"
@@ -1475,7 +1480,7 @@ static void test_declaim_m6(TestState *ts) {
                           "c_char!\nAND THE REST!\nGIVE THESE PEOPLE AIR!\nc_int!\n") != NULL);
     CHECK(ts, strstr(out, "I'M A FRIEND OF SARAH CONNOR errno!\nc_int!\n") != NULL);
     CHECK(ts, strstr(out, "BECAUSE I'M GOING TO SAY PLEASE!\nOS!\nYOU ARE NOT YOU YOU ARE ME!\nmacos!\n"
-                          "ICE TO SEE YOU K!\nYOU SET US UP!\nFLAG!\nK!\nBULLSHIT!\nICE TO SEE YOU K!\nYOU SET US UP!\n2!\n"
+                          "IT CAN'T BE BARGAINED WITH K!\nYOU SET US UP!\nFLAG!\nK!\nBULLSHIT!\nIT CAN'T BE BARGAINED WITH K!\nYOU SET US UP!\n2!\n"
                           "YOU HAVE NO RESPECT FOR LOGIC!\n") != NULL);
     CHECK(ts, strstr(out, "EXPORT!\nc_f!\nLISTEN TO ME VERY CAREFULLY f!\n"
                           "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE a!\nio!\nT!\nAND THE REST!\n") != NULL);

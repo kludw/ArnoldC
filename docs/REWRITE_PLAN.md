@@ -500,6 +500,14 @@ LISTEN TO ME VERY CAREFULLY score(x: i32) GIVE THESE PEOPLE AIR i32 ...
 
 Confidence values: **V** = verified line from the film; **L** = likely real, needs a clip check; **P** = paraphrase or excerpt, or spoken by a character other than Arnold; **I** = invented in the spirit of the films, a movie title, or an in-joke. Status values: legacy, new, or alias (optional sugar, never needed).
 
+> **Note (M9).** This section is the plan as written. The M9 quote audit
+> ([QUOTES.md](QUOTES.md)) renamed three of the new phrases before the
+> keyword freeze: `ICE TO SEE YOU` is `IT CAN'T BE BARGAINED WITH`,
+> `SEPARATED AT BIRTH` is `WE'RE BASICALLY THE SAME` and `MY DADDY IS` is
+> `MY DAD IS` (the old spellings below and in the examples of §4 are
+> history, not ArnoldC 2). The implemented phrase list is
+> [KEYWORDS.md](KEYWORDS.md).
+
 ### 5.1 Legacy (all 32 phrases plus the error banner, kept exactly)
 | Concept | Keyword | Source | Status |
 |---|---|---|---|

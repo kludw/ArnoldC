@@ -1117,8 +1117,8 @@ static void write_program(const Prog *p, Buf *arn, Buf *c, Buf *expected, unsign
         bputs(arn, "LIVING TISSUE OVER A METAL ENDOSKELETON\n\n");
     }
     bputs(arn,
-          "WE'RE TWINS Bits32\n    HEY CHRISTMAS TREE f: f32\n    HEY CHRISTMAS TREE u: u32\nSEPARATED AT BIRTH\n\n"
-          "WE'RE TWINS Bits64\n    HEY CHRISTMAS TREE f: f64\n    HEY CHRISTMAS TREE u: u64\nSEPARATED AT BIRTH\n\n"
+          "WE'RE TWINS Bits32\n    HEY CHRISTMAS TREE f: f32\n    HEY CHRISTMAS TREE u: u32\nWE'RE BASICALLY THE SAME\n\n"
+          "WE'RE TWINS Bits64\n    HEY CHRISTMAS TREE f: f64\n    HEY CHRISTMAS TREE u: u64\nWE'RE BASICALLY THE SAME\n\n"
           "LISTEN TO ME VERY CAREFULLY mix(h: u64, v: u64) GIVE THESE PEOPLE AIR u64\n"
           "    I'LL BE BACK (h ^ v) * 1099511628211\nHASTA LA VISTA, BABY\n\n"
           "LISTEN TO ME VERY CAREFULLY fb32(x: f32) GIVE THESE PEOPLE AIR u64\n"

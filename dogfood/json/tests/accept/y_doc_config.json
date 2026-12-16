@@ -1,0 +1,4 @@
+{"compiler":{"name":"arnoldc","version":"2.0.0","flags":["-O2","-Wall","-Werror"],
+"std":{"modules":["io","str","mem","math","os","fs","vec","map","arena"],"embedded":true}},
+"targets":[{"os":"macos","arch":"arm64"},{"os":"linux","arch":"arm64"},{"os":"linux","arch":"x86-64"}],
+"limits":{"depth":512,"indent":[0,64]},"escapes":"\b\f\n\r\t\"\\\/"}

@@ -337,10 +337,10 @@ static void test_trace(TestState *ts) {
     FmtTrace tr;
     const char *src = "IT'S SHOWTIME\n"                               /* 0 */
                       "WHO IS YOUR DADDY AND WHAT DOES HE DO 1\n"     /* 14 */
-                      "MY DADDY IS 1\n"                               /* 54 */
-                      "TALK TO THE HAND 1\n"                          /* 68 */
-                      "STOP WHINING\n"                                /* 87 */
-                      "YOU HAVE BEEN TERMINATED\n";                   /* 100 */
+                      "MY DAD IS 1\n"                                 /* 54 */
+                      "TALK TO THE HAND 1\n"                          /* 66 */
+                      "STOP WHINING\n"                                /* 85 */
+                      "YOU HAVE BEEN TERMINATED\n";                   /* 98 */
     const SourceFile *s;
     options_init(&o);
     compiler_init(&c, &o);
@@ -351,9 +351,9 @@ static void test_trace(TestState *ts) {
     CHECK(ts, line_depth(&tr, 0) == 0);
     CHECK(ts, line_depth(&tr, 14) == 1);
     CHECK(ts, line_depth(&tr, 54) == 2);
-    CHECK(ts, line_depth(&tr, 68) == 3);
-    CHECK(ts, line_depth(&tr, 87) == 1);
-    CHECK(ts, line_depth(&tr, 100) == 0);
+    CHECK(ts, line_depth(&tr, 66) == 3);
+    CHECK(ts, line_depth(&tr, 85) == 1);
+    CHECK(ts, line_depth(&tr, 98) == 0);
     compiler_free(&c);
 }
 

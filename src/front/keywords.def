@@ -18,9 +18,16 @@
  *             with W0001 in both, §4.1); the parser rejects them under
  *             --std=t1 with E0109 wherever they would act as a keyword
  *             (Dialect.new_syntax, compiler.h).
- * confidence  CONF_V verified line, CONF_L likely, CONF_P paraphrase,
- *             CONF_I invented (§5). Legacy phrases are kept verbatim from
- *             1.x whatever their confidence; the quote audit is M9.
+ * confidence  the verdict of the M9 quote audit (docs/QUOTES.md, which
+ *             defines them and records the film, speaker and sources of
+ *             every phrase): CONF_V VERIFIED (the words are spoken in the
+ *             film in this order, possibly inside a longer line, by any
+ *             character), CONF_L CLOSE (a real line with a small change in
+ *             wording), CONF_P PARAPHRASE (the idea, not the words; a
+ *             tagline counts), CONF_I INVENTED (no line matches: titles,
+ *             puns). The audit is done; QUOTES.md's summary counts must
+ *             match these fields. Legacy phrases are kept verbatim from 1.x
+ *             whatever their confidence.
  * "doc"       one-line description (docs, --list-keywords, typo suggestions).
  *             For KC_TYPE entries the doc is EXACTLY the canonical type name
  *             the alias stands for ("i64"): the parser maps the alias token
@@ -90,7 +97,9 @@
  *     ONLY), COME (COME ON DO IT; M6 adds COME WITH ME IF YOU WANT TO LIVE,
  *     disjoint after COME), DON'T, LET'S (LET OFF SOME STEAM BENNET starts
  *     with LET: the apostrophe belongs to the word, so LET'S is a different
- *     edge), WHO, MY, STOP, ICE, THE.
+ *     edge), WHO, MY, STOP, IT (IT CAN'T BE BARGAINED WITH, the M9 rename
+ *     of ICE TO SEE YOU; IT'S is another word: the apostrophe belongs to
+ *     the word), THE.
  *   - Shared first words, disjoint after the shared prefix (longest match
  *     unambiguous, partial matches back off to identifiers as before):
  *       GET OUT        vs GET UP / GET DOWN / GET TO THE CHOPPER /
@@ -119,10 +128,12 @@
  *     TREE GET`) a lone word never forms a phrase. In a legacy atom list
  *     (`DO IT NOW f GET OUT`, `DO IT NOW f TWO WEEKS`) the phrase is re-split
  *     into identifiers with W0001 exactly like `GET UP` (§4.1), in both
- *     dialects. None of the words of an M3 phrase is in gen_legacy's
+ *     dialects. Of the words of an M3 phrase only IT is in gen_legacy's
  *     upper_names list (GET UP DOWN CHILL BULLSHIT IT NOW TALK HAND KNOCK
- *     ENOUGH DO ME YOU), and no line of tests/legacy (jar goldens included)
- *     contains an M3 phrase, so legacy token streams are unchanged.
+ *     ENOUGH DO ME YOU), and IT forms a phrase only when the apostrophe
+ *     word CAN'T follows (E0006 in any 1.x program); no line of
+ *     tests/legacy (jar goldens included) contains an M3 phrase, so legacy
+ *     token streams are unchanged.
  *   - Line starts: KC_OPEN / KC_MID / KC_CLOSE / KC_STMT phrases end any
  *     unclosed bracket when they start a line (lexer.c starts_logical_line),
  *     exactly like the legacy statement phrases. ONE MORE REP (KC_CLAUSE,
@@ -193,7 +204,7 @@
 
 /* ---- program structure -------------------------------------------------- */
 X(ITS_SHOWTIME,              "IT'S SHOWTIME",                    KC_OPEN,    SINCE_T1, CONF_V, "begin main")
-X(YOU_HAVE_BEEN_TERMINATED,  "YOU HAVE BEEN TERMINATED",         KC_CLOSE,   SINCE_T1, CONF_V, "end main")
+X(YOU_HAVE_BEEN_TERMINATED,  "YOU HAVE BEEN TERMINATED",         KC_CLOSE,   SINCE_T1, CONF_L, "end main")
 X(LISTEN_TO_ME_VERY_CAREFULLY, "LISTEN TO ME VERY CAREFULLY",    KC_OPEN,    SINCE_T1, CONF_V, "declare method")
 X(I_NEED_YOUR_CLOTHES_YOUR_BOOTS_AND_YOUR_MOTORCYCLE,
                              "I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE",
@@ -213,7 +224,7 @@ X(DO_IT_NOW,                 "DO IT NOW",                        KC_STMT,    SIN
 X(GET_YOUR_ASS_TO_MARS,      "GET YOUR ASS TO MARS",             KC_STMT,    SINCE_T1, CONF_V, "assign the result of the following call")
 X(I_WANT_TO_ASK_YOU_A_BUNCH_OF_QUESTIONS_AND_I_WANT_TO_HAVE_THEM_ANSWERED_IMMEDIATELY,
                              "I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY",
-                                                                 KC_STMT,    SINCE_T1, CONF_V, "read an integer from stdin")
+                                                                 KC_STMT,    SINCE_T1, CONF_L, "read an integer from stdin")
 
 /* ---- control flow ---------------------------------------------------------- */
 X(BECAUSE_IM_GOING_TO_SAY_PLEASE, "BECAUSE I'M GOING TO SAY PLEASE", KC_OPEN, SINCE_T1, CONF_V, "if")
@@ -223,13 +234,13 @@ X(STICK_AROUND,              "STICK AROUND",                     KC_OPEN,    SIN
 X(CHILL,                     "CHILL",                            KC_CLOSE,   SINCE_T1, CONF_V, "end while (soft keyword)")
 
 /* ---- operators (legacy chain steps; infix from 2.0) ------------------------ */
-X(GET_UP,                    "GET UP",                           KC_BINOP,   SINCE_T1, CONF_L, "+")
+X(GET_UP,                    "GET UP",                           KC_BINOP,   SINCE_T1, CONF_V, "+")
 X(GET_DOWN,                  "GET DOWN",                         KC_BINOP,   SINCE_T1, CONF_V, "- (also prefix negate from 2.0)")
 X(YOURE_FIRED,               "YOU'RE FIRED",                     KC_BINOP,   SINCE_T1, CONF_V, "*")
 X(HE_HAD_TO_SPLIT,           "HE HAD TO SPLIT",                  KC_BINOP,   SINCE_T1, CONF_V, "/")
 X(I_LET_HIM_GO,              "I LET HIM GO",                     KC_BINOP,   SINCE_T1, CONF_V, "% (sign of the dividend)")
 X(YOU_ARE_NOT_YOU_YOU_ARE_ME, "YOU ARE NOT YOU YOU ARE ME",      KC_BINOP,   SINCE_T1, CONF_V, "==")
-X(LET_OFF_SOME_STEAM_BENNET, "LET OFF SOME STEAM BENNET",        KC_BINOP,   SINCE_T1, CONF_V, ">")
+X(LET_OFF_SOME_STEAM_BENNET, "LET OFF SOME STEAM BENNET",        KC_BINOP,   SINCE_T1, CONF_L, ">")
 X(KNOCK_KNOCK,               "KNOCK KNOCK",                      KC_BINOP,   SINCE_T1, CONF_V, "&& (short-circuit)")
 X(CONSIDER_THAT_A_DIVORCE,   "CONSIDER THAT A DIVORCE",          KC_BINOP,   SINCE_T1, CONF_V, "|| (short-circuit)")
 
@@ -244,7 +255,7 @@ X(WHAT_THE_FUCK_DID_I_DO_WRONG, "WHAT THE FUCK DID I DO WRONG",  KC_BANNER,  SIN
 
 /* ---- M2 statements ---------------------------------------------------------- */
 X(BULLSHIT_BECAUSE_IM_GOING_TO_SAY_PLEASE, "BULLSHIT BECAUSE I'M GOING TO SAY PLEASE",
-                                                                 KC_MID,     SINCE_T2, CONF_V, "else-if (one line; the chain ends at YOU HAVE NO RESPECT FOR LOGIC)")
+                                                                 KC_MID,     SINCE_T2, CONF_L, "else-if (one line; the chain ends at YOU HAVE NO RESPECT FOR LOGIC)")
 X(ITS_TURBO_TIME,            "IT'S TURBO TIME",                  KC_STMT,    SINCE_T2, CONF_V, "increment statement (x++)")
 X(HELL_LIVE,                 "HE'LL LIVE",                       KC_STMT,    SINCE_T2, CONF_V, "decrement statement (x--)")
 X(WHISPER_TO_THE_HAND,       "WHISPER TO THE HAND",              KC_STMT,    SINCE_T2, CONF_I, "print without a newline")
@@ -261,7 +272,7 @@ X(COOL_PARTY,                "COOL PARTY",                       KC_BINOP,   SIN
 X(ONLY_THEIR_MOTHER_CAN_TELL_THEM_APART, "ONLY THEIR MOTHER CAN TELL THEM APART",
                                                                  KC_BINOP,   SINCE_T2, CONF_P, "^ (bitwise xor)")
 X(WHAT_A_HOTHEAD,            "WHAT A HOTHEAD",                   KC_BINOP,   SINCE_T2, CONF_V, "<< (count masked to the width)")
-X(EVERYBODY_CHILL,           "EVERYBODY CHILL",                  KC_BINOP,   SINCE_T2, CONF_P, ">> (arithmetic on signed types)")
+X(EVERYBODY_CHILL,           "EVERYBODY CHILL",                  KC_BINOP,   SINCE_T2, CONF_L, ">> (arithmetic on signed types)")
 
 /* ---- M2 prefix operators ------------------------------------------------------ */
 X(NOT_TO_BE,                 "NOT TO BE",                        KC_UNOP,    SINCE_T2, CONF_V, "! (logical not)")
@@ -281,11 +292,11 @@ X(TRUE_LIES,                 "TRUE LIES",                        KC_TYPE,    SIN
 /* ======================== M3 "TWO WEEKS" ===================================== */
 
 /* ---- M3 loops ----------------------------------------------------------------- */
-X(TWO_WEEKS,                 "TWO WEEKS",                        KC_OPEN,    SINCE_T2, CONF_P, "counting loop: TWO WEEKS i [: T] FROM a UNTIL b [BY s] ... CHILL (FROM UNTIL BY IN are contextual identifiers)")
+X(TWO_WEEKS,                 "TWO WEEKS",                        KC_OPEN,    SINCE_T2, CONF_V, "counting loop: TWO WEEKS i [: T] FROM a UNTIL b [BY s] ... CHILL (FROM UNTIL BY IN are contextual identifiers)")
 X(ONE_MORE_REP,              "ONE MORE REP",                     KC_CLAUSE,  SINCE_T2, CONF_I, "while step: STICK AROUND cond ONE MORE REP <assignment tail> (also runs on continue)")
-X(COME_ON_DO_IT,             "COME ON DO IT",                    KC_OPEN,    SINCE_T2, CONF_P, "do-while: begins the body")
-X(DO_IT_AGAIN,               "DO IT AGAIN",                      KC_CLOSE,   SINCE_T2, CONF_I, "do-while: DO IT AGAIN cond ends the body and loops while cond holds")
-X(GET_OUT,                   "GET OUT",                          KC_STMT,    SINCE_T2, CONF_P, "break [label] (always leaves a loop, never a switch)")
+X(COME_ON_DO_IT,             "COME ON DO IT",                    KC_OPEN,    SINCE_T2, CONF_V, "do-while: begins the body")
+X(DO_IT_AGAIN,               "DO IT AGAIN",                      KC_CLOSE,   SINCE_T2, CONF_V, "do-while: DO IT AGAIN cond ends the body and loops while cond holds")
+X(GET_OUT,                   "GET OUT",                          KC_STMT,    SINCE_T2, CONF_V, "break [label] (always leaves a loop, never a switch)")
 X(DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED",
                                                                  KC_STMT,    SINCE_T2, CONF_V, "continue [label] (always a loop, never a switch)")
 X(LETS_PARTY,                "LET'S PARTY",                      KC_STMT,    SINCE_T2, CONF_V, "label: LET'S PARTY name, a goto target (M7); on the line before a loop it also names the loop")
@@ -293,13 +304,13 @@ X(LETS_PARTY,                "LET'S PARTY",                      KC_STMT,    SIN
 /* ---- M3 switch ---------------------------------------------------------------- */
 X(WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO, "WHO IS YOUR DADDY AND WHAT DOES HE DO",
                                                                  KC_OPEN,    SINCE_T2, CONF_V, "switch (no fallthrough)")
-X(MY_DADDY_IS,               "MY DADDY IS",                      KC_MID,     SINCE_T2, CONF_P, "case: MY DADDY IS c1, c2 (constants; duplicates rejected)")
-X(YOU_LACK_DISCIPLINE,       "YOU LACK DISCIPLINE",              KC_MID,     SINCE_T2, CONF_L, "default case")
+X(MY_DAD_IS,                 "MY DAD IS",                        KC_MID,     SINCE_T2, CONF_V, "case: MY DAD IS c1, c2 (constants; duplicates rejected)")
+X(YOU_LACK_DISCIPLINE,       "YOU LACK DISCIPLINE",              KC_MID,     SINCE_T2, CONF_V, "default case")
 X(STOP_WHINING,              "STOP WHINING",                     KC_CLOSE,   SINCE_T2, CONF_V, "end switch")
 
 /* ---- M3 statements and declarations ------------------------------------------- */
-X(I_WONT_BE_BACK,            "I WON'T BE BACK",                  KC_STMT,    SINCE_T2, CONF_L, "exit the process: I WON'T BE BACK [code] (stdout flushed)")
-X(ICE_TO_SEE_YOU,            "ICE TO SEE YOU",                   KC_STMT,    SINCE_T2, CONF_L, "constant: ICE TO SEE YOU K[: T] YOU SET US UP const-expr")
+X(I_WONT_BE_BACK,            "I WON'T BE BACK",                  KC_STMT,    SINCE_T2, CONF_V, "exit the process: I WON'T BE BACK [code] (stdout flushed)")
+X(IT_CANT_BE_BARGAINED_WITH, "IT CAN'T BE BARGAINED WITH",       KC_STMT,    SINCE_T2, CONF_V, "constant: IT CAN'T BE BARGAINED WITH K[: T] YOU SET US UP const-expr")
 
 /* ---- M3 type aliases ---------------------------------------------------------- */
 X(THE_ICE_AGE,               "THE ICE AGE",                      KC_TYPE,    SINCE_T2, CONF_V, "f64")
@@ -314,33 +325,32 @@ X(WATT_RANGE,                "WATT RANGE",                       KC_TYPEOP,  SIN
 
 /* ---- M4 prefix operators (operators.def rows UN_ADDR / UN_DEREF) ------------ */
 X(SARAH_CONNOR,              "SARAH CONNOR",                     KC_UNOP,    SINCE_T2, CONF_V, "& (address-of, prefix only)")
-X(OPEN_YOUR_MIND,            "OPEN YOUR MIND",                   KC_UNOP,    SINCE_T2, CONF_P, "* (dereference, prefix only; also an lvalue)")
+X(OPEN_YOUR_MIND,            "OPEN YOUR MIND",                   KC_UNOP,    SINCE_T2, CONF_V, "* (dereference, prefix only; also an lvalue)")
 
 /* ---- M4 delimited expressions ------------------------------------------------- */
 X(PUMPING_IRON,              "PUMPING IRON",                     KC_EXPR,    SINCE_T2, CONF_I, "sizeof: PUMPING IRON(T) is a usize constant")
-X(REMEMBER_IT_FOR_YOU_WHOLESALE, "REMEMBER IT FOR YOU WHOLESALE", KC_EXPR,   SINCE_T2, CONF_P, "zeroed heap allocation: (T) gives *T, (T, n) gives []T; out of memory panics")
+X(REMEMBER_IT_FOR_YOU_WHOLESALE, "REMEMBER IT FOR YOU WHOLESALE", KC_EXPR,   SINCE_T2, CONF_I, "zeroed heap allocation: (T) gives *T, (T, n) gives []T; out of memory panics")
 
 /* ---- M4 statements -------------------------------------------------------------- */
 X(YOUVE_JUST_BEEN_ERASED,    "YOU'VE JUST BEEN ERASED",          KC_STMT,    SINCE_T2, CONF_V, "free: YOU'VE JUST BEEN ERASED lv frees a pointer or a slice's buffer, then sets lv to @PLAIN ZERO")
 
 /* ---- M4 @-literal ----------------------------------------------------------------- */
-X(AT_PLAIN_ZERO,             "@PLAIN ZERO",                      KC_ATLIT,   SINCE_T2, CONF_P, "the zero value of the target type: null pointer, empty slice / str, all-zero array")
+X(AT_PLAIN_ZERO,             "@PLAIN ZERO",                      KC_ATLIT,   SINCE_T2, CONF_V, "the zero value of the target type: null pointer, empty slice / str, all-zero array")
 
 /* ======================== M5 "I'M A CYBERNETIC ORGANISM" ===================== */
 
 /* ---- M5 type declarations (top level only; grammar in parse_expr.h "M5
  * GRAMMAR"; audit in the M5 PHRASES comment below) ----------------------- */
 X(IM_A_CYBERNETIC_ORGANISM,  "I'M A CYBERNETIC ORGANISM",        KC_OPEN,    SINCE_T2, CONF_V, "struct: I'M A CYBERNETIC ORGANISM Name ... LIVING TISSUE OVER A METAL ENDOSKELETON (nameless inside a body: anonymous member)")
-X(IM_CYBERNETIC_ORGANISM,    "I'M CYBERNETIC ORGANISM",          KC_OPEN,    SINCE_T2, CONF_V, "struct (the film's exact words, without A; same as I'M A CYBERNETIC ORGANISM)")
 X(LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON, "LIVING TISSUE OVER A METAL ENDOSKELETON",
                                                                  KC_CLOSE,   SINCE_T2, CONF_V, "end struct")
-X(WERE_TWINS,                "WE'RE TWINS",                      KC_OPEN,    SINCE_T2, CONF_P, "union: WE'RE TWINS Name ... SEPARATED AT BIRTH (nameless inside a body: anonymous member)")
-X(SEPARATED_AT_BIRTH,        "SEPARATED AT BIRTH",               KC_CLOSE,   SINCE_T2, CONF_I, "end union")
+X(WERE_TWINS,                "WE'RE TWINS",                      KC_OPEN,    SINCE_T2, CONF_V, "union: WE'RE TWINS Name ... WE'RE BASICALLY THE SAME (nameless inside a body: anonymous member)")
+X(WERE_BASICALLY_THE_SAME,   "WE'RE BASICALLY THE SAME",         KC_CLOSE,   SINCE_T2, CONF_V, "end union")
 X(CRUSH_YOUR_ENEMIES,        "CRUSH YOUR ENEMIES",               KC_OPEN,    SINCE_T2, CONF_V, "enum: CRUSH YOUR ENEMIES Name[: base] / one member per line: NAME [YOU SET US UP const] / HEAR THE LAMENTATION OF THEIR WOMEN")
 X(HEAR_THE_LAMENTATION_OF_THEIR_WOMEN, "HEAR THE LAMENTATION OF THEIR WOMEN",
                                                                  KC_CLOSE,   SINCE_T2, CONF_V, "end enum")
 X(IF_IM_NOT_ME_THEN_WHO_THE_HELL_AM_I, "IF I'M NOT ME THEN WHO THE HELL AM I",
-                                                                 KC_STMT,    SINCE_T2, CONF_V, "typedef (transparent alias): IF I'M NOT ME THEN WHO THE HELL AM I Name: T")
+                                                                 KC_STMT,    SINCE_T2, CONF_L, "typedef (transparent alias): IF I'M NOT ME THEN WHO THE HELL AM I Name: T")
 /* M5 accepts exactly one form after it: the opaque record line
  * `I'M A FRIEND OF SARAH CONNOR I'M A CYBERNETIC ORGANISM Name` (or WE'RE
  * TWINS Name). Every other form (extern functions and variables) is M6:
@@ -392,10 +402,10 @@ X(COME_WITH_ME_IF_YOU_WANT_TO_LIVE, "COME WITH ME IF YOU WANT TO LIVE",
  * (KC_BANNER above), and the for-in loop reuses TWO WEEKS with the
  * contextual IN, so neither needs a new phrase. ---------------------------- */
 X(TRUST_ME,                  "TRUST ME",                         KC_STMT,    SINCE_T2, CONF_V, "assert: TRUST ME cond [, msg] (always evaluated; at the top level a static assertion checked after layout)")
-X(STAY_HERE,                 "STAY HERE",                        KC_STMT,    SINCE_T2, CONF_P, "static local: STAY HERE HEY CHRISTMAS TREE name[: T] [YOU SET US UP const-expr] (one object for the whole program run)")
-X(SEE_YOU_AT_THE_PARTY,      "SEE YOU AT THE PARTY",             KC_STMT,    SINCE_T2, CONF_P, "goto: SEE YOU AT THE PARTY name jumps to LET'S PARTY name in the same or an enclosing block")
+X(STAY_HERE,                 "STAY HERE",                        KC_STMT,    SINCE_T2, CONF_V, "static local: STAY HERE HEY CHRISTMAS TREE name[: T] [YOU SET US UP const-expr] (one object for the whole program run)")
+X(SEE_YOU_AT_THE_PARTY,      "SEE YOU AT THE PARTY",             KC_STMT,    SINCE_T2, CONF_V, "goto: SEE YOU AT THE PARTY name jumps to LET'S PARTY name in the same or an enclosing block")
 X(REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, "REMEMBER WHEN I SAID I'D KILL YOU LAST",
-                                                                 KC_STMT,    SINCE_T2, CONF_V, "defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <one simple statement> runs it at every exit of the block, last registered first")
+                                                                 KC_STMT,    SINCE_T2, CONF_L, "defer: REMEMBER WHEN I SAID I'D KILL YOU LAST <one simple statement> runs it at every exit of the block, last registered first")
 /* M7 PHRASES. Every M7 phrase was checked against every legacy and M2-M6
  * phrase, the planned M8 alias phrases of §5.2, legacy identifier slots,
  * legacy atom lists and the legacy corpus (tests/unit/test_lexer.c lexes
@@ -460,16 +470,17 @@ X(REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, "REMEMBER WHEN I SAID I'D KILL YOU LAST
  * M4 phrase for trie prefix conflicts, against the later planned phrases of
  * §5.2, and against legacy identifier slots (tests/unit/test_lexer.c lexes
  * every phrase alone and followed by a word):
- *   - New first words: LIVING, WE'RE (an apostrophe word), SEPARATED,
- *     CRUSH, HEAR. Nothing that lexed before changes unless the WHOLE new
+ *   - New first words: LIVING, WE'RE (an apostrophe word: WE'RE TWINS and
+ *     the M9 closer WE'RE BASICALLY THE SAME are disjoint after it), CRUSH,
+ *     HEAR. Nothing that lexed before changes unless the WHOLE new
  *     phrase is on one line.
  *   - Shared first words, disjoint after the shared prefix (longest match
  *     unambiguous; a partial match backs off to identifiers as before):
  *       I'M A CYBERNETIC ORGANISM   vs I'M A COP YOU IDIOT /
  *         I'M A FRIEND OF SARAH CONNOR   (third word CYBERNETIC / COP /
  *         FRIEND), I'M AN OBSOLETE DESIGN (AN is another word than A),
- *         I'M OLD NOT OBSOLETE, I'M CYBERNETIC ORGANISM (second word A /
- *         CYBERNETIC / AN / OLD)
+ *         I'M OLD NOT OBSOLETE (second word A / AN / OLD; the M5 alias
+ *         I'M CYBERNETIC ORGANISM was removed by the M9 quote audit)
  *       IF I'M NOT ME THEN WHO THE HELL AM I vs IF IT BLEEDS (second word
  *         I'M vs IT)
  *     None of these is a prefix of another phrase, and no existing phrase
@@ -486,7 +497,7 @@ X(REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, "REMEMBER WHEN I SAID I'D KILL YOU LAST
  *     phrase), so no legacy program contains them outside a phrase; in a
  *     legacy atom list (`DO IT NOW f WE'RE TWINS`) the re-split is E0011,
  *     exactly as the apostrophe word was an error in 1.x. Phrases starting
- *     with an identifier word (LIVING, SEPARATED, CRUSH, HEAR, IF) re-split
+ *     with an identifier word (LIVING, CRUSH, HEAR, IF) re-split
  *     into identifiers with W0001 like every SINCE_T2 phrase.
  *   - Legacy identifier slots: every M5 phrase has at least two words, so
  *     there is no new soft keyword. None of their words is in gen_legacy's
@@ -525,7 +536,7 @@ X(REMEMBER_WHEN_I_SAID_ID_KILL_YOU_LAST, "REMEMBER WHEN I SAID I'D KILL YOU LAST
  * name       the spelling without `@` (an identifier, not a string)
  * role       IR_EXPR  an expression (EXPR_INTRINSIC, ast.h IntrinsicKind)
  *            IR_ATTR  an attribute line before a declaration (M5: @packed,
- *                     @align; M6: @export, @link; later: @inline,
+ *                     @align; M6: @export, @link; M9: @inline,
  *                     @noreturn)
  *            IR_COMPTIME  M6: a build-configuration constant (@os @arch
  *                     @debug @flag @has_flag): allowed in the condition of
@@ -551,10 +562,15 @@ INTRINSIC(flag,      IR_COMPTIME, 6, "@flag(\"NAME\"): the value of -D NAME[=VAL
 INTRINSIC(has_flag,  IR_COMPTIME, 6, "@has_flag(\"NAME\"): true iff -D NAME was given (a bool constant)")
 INTRINSIC(export,    IR_ATTR,     6, "@export / @export(\"cname\"): the next function gets an external C symbol (default: its own name)")
 INTRINSIC(link,      IR_ATTR,     6, "@link(\"lib\"): link -llib when the next extern's module is part of the program")
-/* @inline / @noreturn: in no milestone's deliverables (§8). M6 decision:
- * they stay E0199 (not a no-op), because @noreturn would change flow
- * analysis (E0501 / W0507) and accepting it silently now would change the
- * meaning of accepted programs later. Milestone 9: E0199 "planned for M9". */
-INTRINSIC(inline,    IR_ATTR,     9, "@inline: inline hint for the next function (not supported yet)")
-INTRINSIC(noreturn,  IR_ATTR,     9, "@noreturn: the next function never returns (not supported yet)")
+/* @inline / @noreturn (M9, decision (b); M6-M8 rejected them with E0199,
+ * because @noreturn changes flow analysis): function attribute lines,
+ * combinable with @export. @inline before LISTEN TO ME VERY CAREFULLY only
+ * (E0133 elsewhere): C `inline`, a hint with no semantic change.
+ * @noreturn before a function or an extern function (E0134 elsewhere):
+ * the body must never reach its end (E0517) nor return (E0518), a direct
+ * call statement to it ends flow (no E0501 after it, W0507 for what
+ * follows), C `_Noreturn`. Neither applies to IT'S SHOWTIME; --std=t1:
+ * E0109 like every attribute line. */
+INTRINSIC(inline,    IR_ATTR,     9, "@inline: the next function (LISTEN TO ME VERY CAREFULLY) is a C `inline` function: a hint only, behaviour unchanged")
+INTRINSIC(noreturn,  IR_ATTR,     9, "@noreturn: the next function or extern function never returns (its body cannot reach its end; a call statement to it ends flow; C `_Noreturn`)")
 #endif

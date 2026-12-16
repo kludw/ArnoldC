@@ -1,0 +1,1092 @@
+// parser - ArnoldC 1.x source to the tree of ast.arnoldc (legacy_interp).
+//
+// A recursive-descent parser over the lexer's tokens, one line at a time,
+// following the parboiled grammar of 1.x (legacy-jvm/.../ArnoldParser.scala)
+// with the error codes, positions and recovery of `arnoldc --std=t1`:
+//
+//   program   = { method | main }                          (E0108 if empty)
+//   main      = IT'S SHOWTIME EOL { statement } YOU HAVE BEEN TERMINATED
+//   method    = LISTEN TO ME VERY CAREFULLY name EOL
+//               { I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE name EOL }
+//               [ GIVE THESE PEOPLE AIR EOL ] { statement } HASTA LA VISTA, BABY
+//   statement = HEY CHRISTMAS TREE name EOL YOU SET US UP operand EOL
+//             | TALK TO THE HAND ( STRING | operand ) EOL
+//             | GET TO THE CHOPPER name EOL HERE IS MY INVITATION operand EOL
+//               { operator operand EOL } ENOUGH TALK EOL
+//             | BECAUSE I'M GOING TO SAY PLEASE operand EOL { statement }
+//               [ BULLSHIT EOL { statement } ] YOU HAVE NO RESPECT FOR LOGIC EOL
+//             | STICK AROUND operand EOL { statement } CHILL EOL
+//             | [ GET YOUR ASS TO MARS name EOL ] DO IT NOW name { operand } EOL
+//             | [ GET YOUR ASS TO MARS name EOL ] DO IT NOW EOL
+//               I WANT TO ASK YOU ... ANSWERED IMMEDIATELY EOL
+//             | I'LL BE BACK [ operand ] EOL
+//   operand   = INT | name | @NO PROBLEMO | @I LIED
+//
+// Integer literals are truncated to 16 bits here, exactly as 1.x's SIPUSH
+// did: (int16_t)(value & 0xFFFF); -2147483648 (which crashed 1.x) is kept.
+//
+// Recovery: after an error the rest of the statement is skipped up to the
+// next line that starts a statement, closes a block or opens a method, so
+// one mistake is one error; a block that a later closer or the end of the
+// file leaves open is E0103 at its opening phrase (once per open block).
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "lexer"
+COME WITH ME IF YOU WANT TO LIVE "phrase"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "std/vec"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+
+// More nested blocks than this in one method is E0111 (the method's own
+// body is depth 0, its outermost if or while depth 1, as in the compiler's
+// MAX_BLOCK_DEPTH).
+IT CAN'T BE BARGAINED WITH MAX_DEPTH: i32 YOU SET US UP 1000
+
+CRUSH YOUR ENEMIES Block: u8
+    MAIN
+    METHOD
+    THEN
+    ELSE
+    WHILE
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// The blocks open around the statement being parsed (innermost first).
+I'M A CYBERNETIC ORGANISM Open
+    HEY CHRISTMAS TREE kind: Block
+    HEY CHRISTMAS TREE at: diag.Pos
+    HEY CHRISTMAS TREE depth: i32
+    HEY CHRISTMAS TREE up: *const Open
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Parser
+    HEY CHRISTMAS TREE toks: *vec.Vec
+    HEY CHRISTMAS TREE i: usize
+    HEY CHRISTMAS TREE a: *arena.Arena
+    HEY CHRISTMAS TREE d: *diag.Diag
+    // set after E0111: everything else is skipped
+    HEY CHRISTMAS TREE fatal: bool
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY _tok(p: *Parser) GIVE THESE PEOPLE AIR *lexer.Token
+    I'LL BE BACK lexer.token(p.toks, p.i)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _kind(p: *Parser) GIVE THESE PEOPLE AIR lexer.Tok
+    I'LL BE BACK _tok(p).kind
+HASTA LA VISTA, BABY
+
+// The phrase at the current token (Ph.NONE if there is none); *len = its
+// token count.
+LISTEN TO ME VERY CAREFULLY _phrase(p: *Parser, len: *usize) GIVE THESE PEOPLE AIR phrase.Ph
+    I'LL BE BACK phrase.match(p.toks, p.i, @I LIED, len)
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _at_eol(p: *Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE k: lexer.Tok YOU SET US UP _kind(p)
+    I'LL BE BACK k YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL CONSIDER THAT A DIVORCE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _skip_eols(p: *Parser)
+    STICK AROUND _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL
+        IT'S TURBO TIME p.i
+    CHILL
+HASTA LA VISTA, BABY
+
+// To the start of the next line.
+LISTEN TO ME VERY CAREFULLY _skip_line(p: *Parser)
+    STICK AROUND NOT TO BE _at_eol(p)
+        IT'S TURBO TIME p.i
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL
+        IT'S TURBO TIME p.i
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+// Is the current token the first of its line? (An error that already
+// skipped the rest of its line leaves us there.)
+LISTEN TO ME VERY CAREFULLY _at_line_start(p: *Parser) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK p.i YOU ARE NOT YOU YOU ARE ME 0 CONSIDER THAT A DIVORCE lexer.token(p.toks, p.i GET DOWN 1).kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL
+HASTA LA VISTA, BABY
+
+// Does the rest of the line hold a lexical error? (A line that does not
+// lex is skipped without a second error: `RIGHT? WRONG! VAR` is one E0006.)
+LISTEN TO ME VERY CAREFULLY _line_bad(p: *Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE k: usize YOU SET US UP p.i
+    STICK AROUND @NO PROBLEMO
+        HEY CHRISTMAS TREE kind: lexer.Tok YOU SET US UP lexer.token(p.toks, k).kind
+        BECAUSE I'M GOING TO SAY PLEASE kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.BAD
+            I'LL BE BACK @NO PROBLEMO
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL CONSIDER THAT A DIVORCE kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME k
+    CHILL
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// Does the current line start a construct (a statement, a block closer,
+// IT'S SHOWTIME / LISTEN TO ME VERY CAREFULLY) or is it a line of its own
+// (a name, a number, a lexical error)? Recovery stops there; it skips the
+// continuation lines of a broken construct (chain steps, ENOUGH TALK, YOU
+// SET US UP, a read, ...), as the compiler's p_skip_orphans does.
+LISTEN TO ME VERY CAREFULLY _resumes(p: *Parser) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE k: lexer.Tok YOU SET US UP _kind(p)
+    HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+    // a line that starts with `-5` continues an expression for the
+    // compiler (a `-` at the start of a line is an operator, the minus
+    // rule of LANGUAGE.md §2.9), so it is skipped like a chain step
+    BECAUSE I'M GOING TO SAY PLEASE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.INT KNOCK KNOCK _tok(p).text[0] YOU ARE NOT YOU YOU ARE ME '-'
+        I'LL BE BACK @I LIED
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF CONSIDER THAT A DIVORCE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.INT CONSIDER THAT A DIVORCE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.BAD
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE k YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD KNOCK KNOCK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.NONE
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK phrase.starts_statement(m) CONSIDER THAT A DIVORCE phrase.is_closer(m) CONSIDER THAT A DIVORCE phrase.is_top(m)
+HASTA LA VISTA, BABY
+
+// After an error: skips the rest of the current line, then every line up
+// to one where parsing resumes (_resumes).
+LISTEN TO ME VERY CAREFULLY _recover(p: *Parser)
+    DO IT NOW _skip_line(p)
+    DO IT NOW _skip_eols(p)
+    STICK AROUND NOT TO BE _resumes(p)
+        DO IT NOW _skip_line(p)
+        DO IT NOW _skip_eols(p)
+    CHILL
+HASTA LA VISTA, BABY
+
+// Skips the current line and every line up to the next IT'S SHOWTIME /
+// LISTEN TO ME VERY CAREFULLY.
+LISTEN TO ME VERY CAREFULLY _recover_top(p: *Parser)
+    HEY CHRISTMAS TREE n: usize
+    DO IT NOW _skip_line(p)
+    DO IT NOW _skip_eols(p)
+    STICK AROUND _kind(p) IT'S NOT A TUMOR lexer.Tok.EOF KNOCK KNOCK NOT TO BE phrase.is_top(_phrase(p, SARAH CONNOR n))
+        DO IT NOW _skip_line(p)
+        DO IT NOW _skip_eols(p)
+    CHILL
+HASTA LA VISTA, BABY
+
+// Consumes the phrase at the current token (a closer the caller has seen).
+LISTEN TO ME VERY CAREFULLY _take_phrase(p: *Parser)
+    HEY CHRISTMAS TREE n: usize
+    DO IT NOW _phrase(p, SARAH CONNOR n)
+    GET TO THE CHOPPER p.i GET UP n
+HASTA LA VISTA, BABY
+
+// Describes the current token for a message ("identifier `y`", "end of
+// line", "`TALK TO THE HAND`", ...).
+LISTEN TO ME VERY CAREFULLY _describe(p: *Parser, b: *str.Builder)
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _tok(p)
+    HEY CHRISTMAS TREE n: usize
+    WHO IS YOUR DADDY AND WHAT DOES HE DO t.kind
+        MY DAD IS lexer.Tok.EOL
+            DO IT NOW str.append(b, "end of line")
+        MY DAD IS lexer.Tok.EOF
+            DO IT NOW str.append(b, "end of file")
+        MY DAD IS lexer.Tok.INT
+            DO IT NOW str.append(b, "integer `")
+            DO IT NOW str.append(b, t.text)
+            DO IT NOW str.append(b, "`")
+        MY DAD IS lexer.Tok.STRING
+            DO IT NOW str.append(b, "a string literal")
+        MY DAD IS lexer.Tok.AT
+            HEY CHRISTMAS TREE lit: phrase.Ph YOU SET US UP phrase.at_literal(p.toks, p.i, SARAH CONNOR n)
+            DO IT NOW str.append(b, "`@")
+            BECAUSE I'M GOING TO SAY PLEASE lit IT'S NOT A TUMOR phrase.Ph.NONE
+                DO IT NOW str.append(b, phrase.text(lit))
+            YOU HAVE NO RESPECT FOR LOGIC
+            DO IT NOW str.append(b, "`")
+        MY DAD IS lexer.Tok.WORD
+            HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+            BECAUSE I'M GOING TO SAY PLEASE m IT'S NOT A TUMOR phrase.Ph.NONE
+                DO IT NOW str.append(b, "`")
+                DO IT NOW str.append(b, phrase.text(m))
+                DO IT NOW str.append(b, "`")
+            BULLSHIT
+                DO IT NOW str.append(b, "identifier `")
+                DO IT NOW str.append(b, t.text)
+                DO IT NOW str.append(b, "`")
+            YOU HAVE NO RESPECT FOR LOGIC
+        YOU LACK DISCIPLINE
+            DO IT NOW str.append(b, "`")
+            DO IT NOW str.append(b, t.text)
+            DO IT NOW str.append(b, "`")
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+// Where an error about the current token goes: the token itself, or, when
+// the line ends there (`TALK TO THE HAND` with nothing after it, trailing
+// blanks or a comment), right after the last token before it, as the
+// compiler reports "found end of line".
+LISTEN TO ME VERY CAREFULLY _error_pos(p: *Parser) GIVE THESE PEOPLE AIR diag.Pos
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _tok(p)
+    BECAUSE I'M GOING TO SAY PLEASE (t.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL CONSIDER THAT A DIVORCE t.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF) KNOCK KNOCK NOT TO BE _at_line_start(p)
+        HEY CHRISTMAS TREE before: *lexer.Token YOU SET US UP lexer.token(p.toks, p.i GET DOWN 1)
+        BECAUSE I'M GOING TO SAY PLEASE before.kind IT'S NOT A TUMOR lexer.Tok.STRING KNOCK KNOCK before.kind IT'S NOT A TUMOR lexer.Tok.BAD
+            I'LL BE BACK lexer.end_of(before)
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK t.at
+HASTA LA VISTA, BABY
+
+// error CODE at the current token: "<a><the current token><c>"
+LISTEN TO ME VERY CAREFULLY _error_here(p: *Parser, code: str, a: str, c: str)
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    DO IT NOW str.append(SARAH CONNOR b, a)
+    DO IT NOW _describe(p, SARAH CONNOR b)
+    DO IT NOW str.append(SARAH CONNOR b, c)
+    DO IT NOW diag.error_b(p.d, code, _tok(p).at, SARAH CONNOR b)
+HASTA LA VISTA, BABY
+
+// The end of a line after `after`: E0102 if something else follows; the
+// rest of the line is then skipped up to (not including) its end, so the
+// caller decides what comes next. A lexical error there was reported
+// already.
+LISTEN TO ME VERY CAREFULLY _expect_eol(p: *Parser, after: str) GIVE THESE PEOPLE AIR bool
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL
+        IT'S TURBO TIME p.i
+        I'LL BE BACK @NO PROBLEMO
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+        I'LL BE BACK @NO PROBLEMO
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE _kind(p) IT'S NOT A TUMOR lexer.Tok.BAD
+        HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+        DO IT NOW str.append(SARAH CONNOR b, "expected end of line after ")
+        DO IT NOW str.append(SARAH CONNOR b, after)
+        DO IT NOW str.append(SARAH CONNOR b, ", found ")
+        DO IT NOW _describe(p, SARAH CONNOR b)
+        DO IT NOW diag.error_b(p.d, "E0102", _tok(p).at, SARAH CONNOR b)
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND NOT TO BE _at_eol(p)
+        IT'S TURBO TIME p.i
+    CHILL
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// SIPUSH: the low 16 bits, sign-extended.
+LISTEN TO ME VERY CAREFULLY truncate(v: i64) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE v YOU ARE NOT YOU YOU ARE ME -2147483648
+        I'LL BE BACK I'M A COP YOU IDIOT(i32, v)
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE low: i64 YOU SET US UP v THEY WERE ALL BAD 0xFFFF
+    BECAUSE I'M GOING TO SAY PLEASE low I'M OLD NOT OBSOLETE 32768
+        GET TO THE CHOPPER low GET DOWN 65536
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK I'M A COP YOU IDIOT(i32, low)
+HASTA LA VISTA, BABY
+
+// An operand after the phrase `after`: a number, a name, @NO PROBLEMO or
+// @I LIED. false after an error (reported, nothing skipped).
+LISTEN TO ME VERY CAREFULLY _operand(p: *Parser, after: str, out: *ast.Atom) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _tok(p)
+    HEY CHRISTMAS TREE n: usize
+    WHO IS YOUR DADDY AND WHAT DOES HE DO t.kind
+        MY DAD IS lexer.Tok.INT
+            BECAUSE I'M GOING TO SAY PLEASE t.big
+                DO IT NOW diag.error(p.d, "E0008", t.at, "integer literal ", t.text, " is out of range for `int` (32-bit)")
+                I'LL BE BACK @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ast.num(truncate(t.value))
+            IT'S TURBO TIME p.i
+            I'LL BE BACK @NO PROBLEMO
+        MY DAD IS lexer.Tok.AT
+            HEY CHRISTMAS TREE lit: phrase.Ph YOU SET US UP phrase.at_literal(p.toks, p.i, SARAH CONNOR n)
+            BECAUSE I'M GOING TO SAY PLEASE lit YOU ARE NOT YOU YOU ARE ME phrase.Ph.NONE
+                HEY CHRISTMAS TREE w: *lexer.Token YOU SET US UP lexer.token(p.toks, p.i GET UP 1)
+                BECAUSE I'M GOING TO SAY PLEASE w.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD KNOCK KNOCK w.gap.len YOU ARE NOT YOU YOU ARE ME 0
+                    DO IT NOW diag.error(p.d, "E0009", t.at, "unknown @-literal `@", w.text, "`: expected `@NO PROBLEMO` or `@I LIED`")
+                BULLSHIT
+                    DO IT NOW diag.error(p.d, "E0009", t.at, "expected an @-literal after `@`: `@NO PROBLEMO` or `@I LIED`, with no blank after the `@`", "", "")
+                YOU HAVE NO RESPECT FOR LOGIC
+                I'LL BE BACK @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ast.num(IF IT BLEEDS lit YOU ARE NOT YOU YOU ARE ME phrase.Ph.TRUE WE CAN KILL IT 1 BULLSHIT 0)
+            GET TO THE CHOPPER p.i GET UP n GET UP 1
+            I'LL BE BACK @NO PROBLEMO
+        MY DAD IS lexer.Tok.WORD
+            HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+            // BULLSHIT and CHILL are keywords only at the start of a line
+            HEY CHRISTMAS TREE soft: bool YOU SET US UP m YOU ARE NOT YOU YOU ARE ME phrase.Ph.ELSE CONSIDER THAT A DIVORCE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_WHILE
+            BECAUSE I'M GOING TO SAY PLEASE lexer.is_name(t.text) KNOCK KNOCK (m YOU ARE NOT YOU YOU ARE ME phrase.Ph.NONE CONSIDER THAT A DIVORCE soft)
+                GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ast.var(t.text, t.at)
+                IT'S TURBO TIME p.i
+                I'LL BE BACK @NO PROBLEMO
+            YOU HAVE NO RESPECT FOR LOGIC
+        MY DAD IS lexer.Tok.BAD
+            I'LL BE BACK @I LIED
+    STOP WHINING
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    DO IT NOW str.append(SARAH CONNOR b, "expected an operand after ")
+    DO IT NOW str.append(SARAH CONNOR b, after)
+    DO IT NOW str.append(SARAH CONNOR b, ", found ")
+    DO IT NOW _describe(p, SARAH CONNOR b)
+    DO IT NOW diag.error_b(p.d, "E0106", _error_pos(p), SARAH CONNOR b)
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// The name in a single-name slot (after HEY CHRISTMAS TREE, GET TO THE
+// CHOPPER, GET YOUR ASS TO MARS, LISTEN TO ME VERY CAREFULLY, I NEED YOUR
+// CLOTHES ...): any one word, even one that starts a phrase.
+LISTEN TO ME VERY CAREFULLY _name(p: *Parser, after: str, out: *ast.Name) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _tok(p)
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+    // one word, even the first word of a phrase, but not a whole phrase
+    // (the soft keywords BULLSHIT and CHILL are names here)
+    HEY CHRISTMAS TREE whole: bool YOU SET US UP n LET OFF SOME STEAM BENNET 1
+    BECAUSE I'M GOING TO SAY PLEASE t.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD KNOCK KNOCK lexer.is_name(t.text) KNOCK KNOCK NOT TO BE whole
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ast.Name{t.text, t.at, -1}
+        IT'S TURBO TIME p.i
+        I'LL BE BACK @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE t.kind IT'S NOT A TUMOR lexer.Tok.BAD
+        HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+        DO IT NOW str.append(SARAH CONNOR b, "expected a name after ")
+        DO IT NOW str.append(SARAH CONNOR b, after)
+        DO IT NOW str.append(SARAH CONNOR b, ", found ")
+        DO IT NOW _describe(p, SARAH CONNOR b)
+        DO IT NOW diag.error_b(p.d, "E0107", _error_pos(p), SARAH CONNOR b)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK @I LIED
+HASTA LA VISTA, BABY
+
+// ---- statements --------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY _declaration(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _tok(p).at
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE var: ast.Name
+    GET TO THE CHOPPER p.i GET UP len
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _name(p, "`HEY CHRISTMAS TREE`", SARAH CONNOR var)
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) YOU ARE NOT YOU YOU ARE ME phrase.Ph.SET_INITIAL_VALUE
+        DO IT NOW diag.error(p.d, "E0109", _tok(p).at, "a declaration with `YOU SET US UP` on the same line is not part of ArnoldC 1.x (--std=t1)", "", "")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the declared name")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _skip_eols(p)
+    BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) IT'S NOT A TUMOR phrase.Ph.SET_INITIAL_VALUE
+        DO IT NOW diag.error(p.d, "E0109", at, "`HEY CHRISTMAS TREE ", var.text, "` needs `YOU SET US UP <value>` on the next line in ArnoldC 1.x (--std=t1)")
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER p.i GET UP n
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.DECL, at)
+    GET TO THE CHOPPER s.decl.var HERE IS MY INVITATION var
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, "`YOU SET US UP`", SARAH CONNOR s.decl.init) CONSIDER THAT A DIVORCE NOT TO BE _expect_eol(p, "the `YOU SET US UP` operand")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _print(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.PRINT, _tok(p).at)
+    GET TO THE CHOPPER p.i GET UP len
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.STRING
+        GET TO THE CHOPPER s.print.is_text HERE IS MY INVITATION @NO PROBLEMO
+        GET TO THE CHOPPER s.print.text HERE IS MY INVITATION _tok(p).text
+        IT'S TURBO TIME p.i
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.STRING
+            DO IT NOW diag.error(p.d, "E0109", _tok(p).at, "adjacent string literal concatenation is not part of ArnoldC 1.x (--std=t1)", "", "")
+            DO IT NOW _recover(p)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, "`TALK TO THE HAND`", SARAH CONNOR s.print.value)
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the `TALK TO THE HAND` operand")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+// After an error inside a chain: skip to its ENOUGH TALK (consumed) or to a
+// line that starts a statement, closes a block or opens a method.
+LISTEN TO ME VERY CAREFULLY _recover_chain(p: *Parser)
+    HEY CHRISTMAS TREE n: usize
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _at_line_start(p)
+        DO IT NOW _skip_line(p)
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND @NO PROBLEMO
+        DO IT NOW _skip_eols(p)
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+            I'LL BE BACK
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+        BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_ASSIGN
+            DO IT NOW _skip_line(p)
+            I'LL BE BACK
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE phrase.starts_statement(m) CONSIDER THAT A DIVORCE phrase.is_closer(m) CONSIDER THAT A DIVORCE phrase.is_top(m)
+            I'LL BE BACK
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _skip_line(p)
+    CHILL
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _op_of(m: phrase.Ph) GIVE THESE PEOPLE AIR ast.Op
+    WHO IS YOUR DADDY AND WHAT DOES HE DO m
+        MY DAD IS phrase.Ph.PLUS
+            I'LL BE BACK ast.Op.ADD
+        MY DAD IS phrase.Ph.MINUS
+            I'LL BE BACK ast.Op.SUB
+        MY DAD IS phrase.Ph.MULTIPLY
+            I'LL BE BACK ast.Op.MUL
+        MY DAD IS phrase.Ph.DIVIDE
+            I'LL BE BACK ast.Op.DIV
+        MY DAD IS phrase.Ph.MODULO
+            I'LL BE BACK ast.Op.MOD
+        MY DAD IS phrase.Ph.EQUAL_TO
+            I'LL BE BACK ast.Op.EQ
+        MY DAD IS phrase.Ph.GREATER_THAN
+            I'LL BE BACK ast.Op.GT
+        MY DAD IS phrase.Ph.OR
+            I'LL BE BACK ast.Op.OR
+    STOP WHINING
+    I'LL BE BACK ast.Op.AND
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _assignment(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _tok(p).at
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE target: ast.Name
+    GET TO THE CHOPPER p.i GET UP len
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _name(p, "`GET TO THE CHOPPER`", SARAH CONNOR target)
+        DO IT NOW _recover_chain(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+    BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.SET_VALUE CONSIDER THAT A DIVORCE phrase.is_operator(m)
+        DO IT NOW diag.error(p.d, "E0109", _tok(p).at, "a one-line assignment is not part of ArnoldC 1.x (--std=t1)", "", "")
+        DO IT NOW _recover_chain(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the assigned name")
+        DO IT NOW _recover_chain(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW _skip_eols(p)
+    BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) IT'S NOT A TUMOR phrase.Ph.SET_VALUE
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) IT'S NOT A TUMOR lexer.Tok.BAD
+            HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+            DO IT NOW str.append(SARAH CONNOR b, "expected `HERE IS MY INVITATION` on the line after `GET TO THE CHOPPER ")
+            DO IT NOW str.append(SARAH CONNOR b, target.text)
+            DO IT NOW str.append(SARAH CONNOR b, "`, found ")
+            DO IT NOW _describe(p, SARAH CONNOR b)
+            DO IT NOW diag.error_b(p.d, "E0101", _tok(p).at, SARAH CONNOR b)
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _recover_chain(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER p.i GET UP n
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.ASSIGN, at)
+    GET TO THE CHOPPER s.assign.target HERE IS MY INVITATION target
+    HEY CHRISTMAS TREE ok: bool YOU SET US UP _operand(p, "`HERE IS MY INVITATION`", SARAH CONNOR s.assign.first) KNOCK KNOCK _expect_eol(p, "the `HERE IS MY INVITATION` operand")
+    HEY CHRISTMAS TREE last: *ast.Step
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
+        DO IT NOW _skip_line(p)
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND @NO PROBLEMO
+        DO IT NOW _skip_eols(p)
+        GET TO THE CHOPPER m HERE IS MY INVITATION _phrase(p, SARAH CONNOR n)
+        BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_ASSIGN
+            GET TO THE CHOPPER p.i GET UP n
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "`ENOUGH TALK`")
+                GET TO THE CHOPPER ok HERE IS MY INVITATION @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET OUT
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE phrase.is_operator(m)
+            HEY CHRISTMAS TREE step_at: diag.Pos YOU SET US UP _tok(p).at
+            HEY CHRISTMAS TREE operand: ast.Atom
+            GET TO THE CHOPPER p.i GET UP n
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, phrase.text(m), SARAH CONNOR operand)
+                GET TO THE CHOPPER ok HERE IS MY INVITATION @I LIED
+                DO IT NOW _skip_line(p)
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+            HEY CHRISTMAS TREE step: *ast.Step YOU SET US UP ast.new_step(p.a, _op_of(m), operand, step_at)
+            BECAUSE I'M GOING TO SAY PLEASE last YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+                GET TO THE CHOPPER s.assign.steps HERE IS MY INVITATION step
+            BULLSHIT
+                GET TO THE CHOPPER last.next HERE IS MY INVITATION step
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER last HERE IS MY INVITATION step
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the operand")
+                GET TO THE CHOPPER ok HERE IS MY INVITATION @I LIED
+            YOU HAVE NO RESPECT FOR LOGIC
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF CONSIDER THAT A DIVORCE phrase.starts_statement(m) CONSIDER THAT A DIVORCE phrase.is_closer(m) CONSIDER THAT A DIVORCE phrase.is_top(m)
+            HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+            DO IT NOW str.append(SARAH CONNOR b, "`GET TO THE CHOPPER` opened at ")
+            DO IT NOW diag.append_pos(SARAH CONNOR b, at)
+            DO IT NOW str.append(SARAH CONNOR b, " was never closed: expected `ENOUGH TALK` before ")
+            DO IT NOW _describe(p, SARAH CONNOR b)
+            BECAUSE I'M GOING TO SAY PLEASE _kind(p) IT'S NOT A TUMOR lexer.Tok.EOF
+                DO IT NOW str.append(SARAH CONNOR b, " at ")
+                DO IT NOW diag.append_pos(SARAH CONNOR b, _tok(p).at)
+            YOU HAVE NO RESPECT FOR LOGIC
+            DO IT NOW diag.error_b(p.d, "E0103", at, SARAH CONNOR b)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.BAD
+            DO IT NOW _skip_line(p)
+            DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+        YOU HAVE NO RESPECT FOR LOGIC
+        // a line that is not a step: reported, and the chain goes on
+        DO IT NOW _error_here(p, "E0101", "expected an operator phrase (`GET UP`, `GET DOWN`, `YOU'RE FIRED`, ...) or `ENOUGH TALK`, found ", "")
+        GET TO THE CHOPPER ok HERE IS MY INVITATION @I LIED
+        DO IT NOW _skip_line(p)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE ok
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+// The condition of an if or a while; after an error it is 0 and the rest
+// of the line is skipped, so the block itself still parses.
+LISTEN TO ME VERY CAREFULLY _condition(p: *Parser, after: str, out: *ast.Atom)
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, after, out)
+        GET TO THE CHOPPER OPEN YOUR MIND out HERE IS MY INVITATION ast.num(0)
+        DO IT NOW _skip_line(p)
+    BULLSHIT
+        DO IT NOW _expect_eol(p, "the condition")
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _if(p: *Parser, len: usize, up: *const Open) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.IF, _tok(p).at)
+    HEY CHRISTMAS TREE closer: phrase.Ph
+    GET TO THE CHOPPER p.i GET UP len
+    DO IT NOW _condition(p, "`BECAUSE I'M GOING TO SAY PLEASE`", SARAH CONNOR s.branch.cond)
+    HEY CHRISTMAS TREE o: Open YOU SET US UP Open{Block.THEN, s.at, up.depth GET UP 1, up}
+    GET TO THE CHOPPER s.branch.then_body HERE IS MY INVITATION block(p, SARAH CONNOR o, SARAH CONNOR closer)
+    BECAUSE I'M GOING TO SAY PLEASE closer YOU ARE NOT YOU YOU ARE ME phrase.Ph.ELSE
+        GET TO THE CHOPPER s.branch.has_else HERE IS MY INVITATION @NO PROBLEMO
+        GET TO THE CHOPPER s.branch.else_at HERE IS MY INVITATION _tok(p).at
+        DO IT NOW _take_phrase(p)
+        DO IT NOW _expect_eol(p, "`BULLSHIT`")
+        GET TO THE CHOPPER o.kind HERE IS MY INVITATION Block.ELSE
+        GET TO THE CHOPPER s.branch.else_body HERE IS MY INVITATION block(p, SARAH CONNOR o, SARAH CONNOR closer)
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE closer IT'S NOT A TUMOR phrase.Ph.NONE
+        GET TO THE CHOPPER s.branch.end_at HERE IS MY INVITATION _tok(p).at
+        DO IT NOW _take_closer(p, closer)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _while(p: *Parser, len: usize, up: *const Open) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.WHILE, _tok(p).at)
+    HEY CHRISTMAS TREE closer: phrase.Ph
+    GET TO THE CHOPPER p.i GET UP len
+    DO IT NOW _condition(p, "`STICK AROUND`", SARAH CONNOR s.loop.cond)
+    HEY CHRISTMAS TREE o: Open YOU SET US UP Open{Block.WHILE, s.at, up.depth GET UP 1, up}
+    GET TO THE CHOPPER s.loop.body HERE IS MY INVITATION block(p, SARAH CONNOR o, SARAH CONNOR closer)
+    BECAUSE I'M GOING TO SAY PLEASE closer IT'S NOT A TUMOR phrase.Ph.NONE
+        GET TO THE CHOPPER s.loop.end_at HERE IS MY INVITATION _tok(p).at
+        DO IT NOW _take_closer(p, closer)
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+// [GET YOUR ASS TO MARS target] DO IT NOW: a call or a read.
+LISTEN TO ME VERY CAREFULLY _call(p: *Parser, first: phrase.Ph, len: usize) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _tok(p).at
+    HEY CHRISTMAS TREE n: usize YOU SET US UP len
+    HEY CHRISTMAS TREE has_target: bool YOU SET US UP first YOU ARE NOT YOU YOU ARE ME phrase.Ph.ASSIGN_FROM_CALL
+    HEY CHRISTMAS TREE target: ast.Name
+    BECAUSE I'M GOING TO SAY PLEASE has_target
+        GET TO THE CHOPPER p.i GET UP n
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _name(p, "`GET YOUR ASS TO MARS`", SARAH CONNOR target) CONSIDER THAT A DIVORCE NOT TO BE _expect_eol(p, "the name")
+            DO IT NOW _recover(p)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _skip_eols(p)
+        BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) IT'S NOT A TUMOR phrase.Ph.CALL_METHOD
+            HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+            DO IT NOW str.append(SARAH CONNOR b, "expected `DO IT NOW` on the line after `GET YOUR ASS TO MARS ")
+            DO IT NOW str.append(SARAH CONNOR b, target.text)
+            DO IT NOW str.append(SARAH CONNOR b, "`, found ")
+            DO IT NOW _describe(p, SARAH CONNOR b)
+            DO IT NOW diag.error_b(p.d, "E0101", _tok(p).at, SARAH CONNOR b)
+            // the line is left to the block: it gets its own error, if any
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER p.i GET UP n
+    BECAUSE I'M GOING TO SAY PLEASE _at_eol(p)
+        // `DO IT NOW` ends its line: a read when the next line (after blank
+        // and comment lines) is the read phrase; otherwise the method name
+        // is missing (E0107 at the end of `DO IT NOW`, as the compiler
+        // reports it), and the next line is left alone
+        HEY CHRISTMAS TREE missing: diag.Pos YOU SET US UP _error_pos(p)
+        DO IT NOW _skip_eols(p)
+        BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) IT'S NOT A TUMOR phrase.Ph.READ
+            DO IT NOW diag.error(p.d, "E0107", missing, "expected a method name after `DO IT NOW`, found end of line (a read needs `I WANT TO ASK YOU A BUNCH OF QUESTIONS AND I WANT TO HAVE THEM ANSWERED IMMEDIATELY` on the next line)", "", "")
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE r: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.READ, at)
+        GET TO THE CHOPPER r.read.has_target HERE IS MY INVITATION has_target
+        GET TO THE CHOPPER r.read.target HERE IS MY INVITATION target
+        GET TO THE CHOPPER r.read.read_at HERE IS MY INVITATION _tok(p).at
+        GET TO THE CHOPPER p.i GET UP n
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the read")
+            DO IT NOW _recover(p)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        I'LL BE BACK r
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.CALL, at)
+    GET TO THE CHOPPER s.call.has_target HERE IS MY INVITATION has_target
+    GET TO THE CHOPPER s.call.target HERE IS MY INVITATION target
+    // the method name is the first word of the atom list, so a phrase
+    // there is split like the arguments (`DO IT NOW GET UP` calls GET with
+    // the variable UP; the compiler warns, W0001)
+    HEY CHRISTMAS TREE word: *lexer.Token YOU SET US UP _tok(p)
+    BECAUSE I'M GOING TO SAY PLEASE word.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD KNOCK KNOCK lexer.is_name(word.text)
+        GET TO THE CHOPPER s.call.callee HERE IS MY INVITATION ast.Name{word.text, word.at, -1}
+        IT'S TURBO TIME p.i
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _name(p, "`DO IT NOW`", SARAH CONNOR s.call.callee)
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.LPAREN
+        DO IT NOW diag.error(p.d, "E0109", s.call.callee.at, "the parenthesised call `DO IT NOW ", s.call.callee.text, "(...)` is not part of ArnoldC 1.x (--std=t1)")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    // the arguments: every phrase here is split back into its words, as
+    // 1.x read them (`DO IT NOW f GET UP` passes GET and UP)
+    HEY CHRISTMAS TREE last: *ast.Atom
+    STICK AROUND NOT TO BE _at_eol(p)
+        HEY CHRISTMAS TREE arg: ast.Atom
+        HEY CHRISTMAS TREE t: *lexer.Token YOU SET US UP _tok(p)
+        BECAUSE I'M GOING TO SAY PLEASE t.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.WORD
+            BECAUSE I'M GOING TO SAY PLEASE NOT TO BE lexer.is_name(t.text)
+                DO IT NOW diag.error(p.d, "E0011", t.at, "`", t.text, "` cannot be used as an identifier in a legacy argument list")
+                DO IT NOW _recover(p)
+                I'LL BE BACK @PLAIN ZERO
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER arg HERE IS MY INVITATION ast.var(t.text, t.at)
+            IT'S TURBO TIME p.i
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, "the method name", SARAH CONNOR arg)
+            DO IT NOW _recover(p)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE node: *ast.Atom YOU SET US UP ast.new_atom(p.a, arg)
+        BECAUSE I'M GOING TO SAY PLEASE last YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+            GET TO THE CHOPPER s.call.args HERE IS MY INVITATION node
+        BULLSHIT
+            GET TO THE CHOPPER last.next HERE IS MY INVITATION node
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER last HERE IS MY INVITATION node
+        IT'S TURBO TIME s.call.nargs
+    CHILL
+    DO IT NOW _expect_eol(p, "the call")
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _return(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP ast.new_stmt(p.a, ast.Kind.RETURN, _tok(p).at)
+    GET TO THE CHOPPER p.i GET UP len
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _at_eol(p)
+        BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _operand(p, "`I'LL BE BACK`", SARAH CONNOR s.ret.value)
+            DO IT NOW _recover(p)
+            I'LL BE BACK @PLAIN ZERO
+        YOU HAVE NO RESPECT FOR LOGIC
+        GET TO THE CHOPPER s.ret.has_value HERE IS MY INVITATION @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    BECAUSE I'M GOING TO SAY PLEASE NOT TO BE _expect_eol(p, "the return value")
+        DO IT NOW _recover(p)
+        I'LL BE BACK @PLAIN ZERO
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _statement(p: *Parser, m: phrase.Ph, len: usize, up: *const Open) GIVE THESE PEOPLE AIR *ast.Stmt
+    WHO IS YOUR DADDY AND WHAT DOES HE DO m
+        MY DAD IS phrase.Ph.DECLARE_INT
+            I'LL BE BACK _declaration(p, len)
+        MY DAD IS phrase.Ph.PRINT
+            I'LL BE BACK _print(p, len)
+        MY DAD IS phrase.Ph.ASSIGN
+            I'LL BE BACK _assignment(p, len)
+        MY DAD IS phrase.Ph.IF
+            I'LL BE BACK _if(p, len, up)
+        MY DAD IS phrase.Ph.WHILE
+            I'LL BE BACK _while(p, len, up)
+        MY DAD IS phrase.Ph.RETURN
+            I'LL BE BACK _return(p, len)
+    STOP WHINING
+    I'LL BE BACK _call(p, m, len)
+HASTA LA VISTA, BABY
+
+// ---- blocks ------------------------------------------------------------
+
+LISTEN TO ME VERY CAREFULLY _closes(kind: Block, m: phrase.Ph) GIVE THESE PEOPLE AIR bool
+    WHO IS YOUR DADDY AND WHAT DOES HE DO kind
+        MY DAD IS Block.MAIN
+            I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_MAIN
+        MY DAD IS Block.METHOD
+            I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_METHOD
+        MY DAD IS Block.THEN
+            I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.ELSE CONSIDER THAT A DIVORCE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_IF
+        MY DAD IS Block.ELSE
+            I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_IF
+    STOP WHINING
+    I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_WHILE
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _opener(kind: Block) GIVE THESE PEOPLE AIR phrase.Ph
+    WHO IS YOUR DADDY AND WHAT DOES HE DO kind
+        MY DAD IS Block.MAIN
+            I'LL BE BACK phrase.Ph.BEGIN_MAIN
+        MY DAD IS Block.METHOD
+            I'LL BE BACK phrase.Ph.DECLARE_METHOD
+        MY DAD IS Block.WHILE
+            I'LL BE BACK phrase.Ph.WHILE
+    STOP WHINING
+    I'LL BE BACK phrase.Ph.IF
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _closer(kind: Block) GIVE THESE PEOPLE AIR phrase.Ph
+    WHO IS YOUR DADDY AND WHAT DOES HE DO kind
+        MY DAD IS Block.MAIN
+            I'LL BE BACK phrase.Ph.END_MAIN
+        MY DAD IS Block.METHOD
+            I'LL BE BACK phrase.Ph.END_METHOD
+        MY DAD IS Block.WHILE
+            I'LL BE BACK phrase.Ph.END_WHILE
+    STOP WHINING
+    I'LL BE BACK phrase.Ph.END_IF
+HASTA LA VISTA, BABY
+
+// E0103 for the block o, which the current token leaves open (not when an
+// unterminated string literal swallowed the rest of the file: E0007 said
+// it all).
+LISTEN TO ME VERY CAREFULLY _unclosed(p: *Parser, o: *const Open)
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF KNOCK KNOCK p.i LET OFF SOME STEAM BENNET 0 KNOCK KNOCK lexer.token(p.toks, p.i GET DOWN 1).kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.BAD
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+    DO IT NOW str.append(SARAH CONNOR b, "`")
+    DO IT NOW str.append(SARAH CONNOR b, phrase.text(_opener(o.kind)))
+    DO IT NOW str.append(SARAH CONNOR b, "` opened at ")
+    DO IT NOW diag.append_pos(SARAH CONNOR b, o.at)
+    DO IT NOW str.append(SARAH CONNOR b, " was never closed: expected `")
+    DO IT NOW str.append(SARAH CONNOR b, phrase.text(_closer(o.kind)))
+    DO IT NOW str.append(SARAH CONNOR b, "` before ")
+    DO IT NOW _describe(p, SARAH CONNOR b)
+    BECAUSE I'M GOING TO SAY PLEASE _kind(p) IT'S NOT A TUMOR lexer.Tok.EOF
+        DO IT NOW str.append(SARAH CONNOR b, " at ")
+        DO IT NOW diag.append_pos(SARAH CONNOR b, _tok(p).at)
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW diag.error_b(p.d, "E0103", o.at, SARAH CONNOR b)
+HASTA LA VISTA, BABY
+
+// A line that cannot start a statement (reported unless it holds a
+// lexical error, which was).
+LISTEN TO ME VERY CAREFULLY _stray_line(p: *Parser, m: phrase.Ph)
+    HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP _tok(p).at
+    BECAUSE I'M GOING TO SAY PLEASE _line_bad(p)
+        I'LL BE BACK
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHO IS YOUR DADDY AND WHAT DOES HE DO m
+        MY DAD IS phrase.Ph.READ
+            DO IT NOW diag.error(p.d, "E0101", at, "reading a number needs `DO IT NOW` on the line before", "", "")
+        MY DAD IS phrase.Ph.SET_INITIAL_VALUE
+            DO IT NOW diag.error(p.d, "E0101", at, "`YOU SET US UP` must be on the line right after `HEY CHRISTMAS TREE <name>`", "", "")
+        MY DAD IS phrase.Ph.METHOD_ARGUMENT, phrase.Ph.NON_VOID
+            DO IT NOW diag.error(p.d, "E0101", at, "`", phrase.text(m), "` is only valid in a method header, right after `LISTEN TO ME VERY CAREFULLY <name>`")
+        MY DAD IS phrase.Ph.SET_VALUE, phrase.Ph.PLUS, phrase.Ph.MINUS, phrase.Ph.MULTIPLY, phrase.Ph.DIVIDE, phrase.Ph.MODULO, phrase.Ph.EQUAL_TO, phrase.Ph.GREATER_THAN, phrase.Ph.OR, phrase.Ph.AND
+            DO IT NOW diag.error(p.d, "E0101", at, "`", phrase.text(m), "` is only valid inside a `GET TO THE CHOPPER` chain")
+        YOU LACK DISCIPLINE
+            DO IT NOW _error_here(p, "E0101", "expected a statement, found ", "")
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _is_method(kind: Block) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK kind YOU ARE NOT YOU YOU ARE ME Block.MAIN CONSIDER THAT A DIVORCE kind YOU ARE NOT YOU YOU ARE ME Block.METHOD
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _is_method_closer(m: phrase.Ph) GIVE THESE PEOPLE AIR bool
+    I'LL BE BACK m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_MAIN CONSIDER THAT A DIVORCE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_METHOD
+HASTA LA VISTA, BABY
+
+// After a closer of the wrong kind on the current line: does block o's own
+// closer still come, before anything that ends o otherwise? The lines
+// after the current one are scanned as the compiler's own_closer_follows
+// does: o's opener nests (depth + 1), o's closer at depth 0 says yes, a
+// method opener or the closer of a block around o says no.
+LISTEN TO ME VERY CAREFULLY _own_closer_follows(p: *Parser, o: *const Open) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE k: usize YOU SET US UP p.i
+    HEY CHRISTMAS TREE depth: i32 YOU SET US UP 0
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE opener: phrase.Ph YOU SET US UP _opener(o.kind)
+    HEY CHRISTMAS TREE own: phrase.Ph YOU SET US UP _closer(o.kind)
+    STICK AROUND @NO PROBLEMO
+        // to the first token of the next line
+        STICK AROUND lexer.token(p.toks, k).kind IT'S NOT A TUMOR lexer.Tok.EOL KNOCK KNOCK lexer.token(p.toks, k).kind IT'S NOT A TUMOR lexer.Tok.EOF
+            IT'S TURBO TIME k
+        CHILL
+        BECAUSE I'M GOING TO SAY PLEASE lexer.token(p.toks, k).kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+            I'LL BE BACK @I LIED
+        YOU HAVE NO RESPECT FOR LOGIC
+        IT'S TURBO TIME k
+        HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP phrase.match(p.toks, k, @I LIED, SARAH CONNOR n)
+        BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME opener
+            IT'S TURBO TIME depth
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME own
+            BECAUSE I'M GOING TO SAY PLEASE depth YOU ARE NOT YOU YOU ARE ME 0
+                I'LL BE BACK @NO PROBLEMO
+            YOU HAVE NO RESPECT FOR LOGIC
+            HE'LL LIVE depth
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE phrase.is_top(m)
+            I'LL BE BACK @I LIED
+        BULLSHIT
+            HEY CHRISTMAS TREE up: *const Open YOU SET US UP o.up
+            STICK AROUND up IT'S NOT A TUMOR @PLAIN ZERO
+                BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME _closer(up.kind)
+                    I'LL BE BACK @I LIED
+                YOU HAVE NO RESPECT FOR LOGIC
+                GET TO THE CHOPPER up HERE IS MY INVITATION up.up
+            CHILL
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+HASTA LA VISTA, BABY
+
+// Consumes the closer that ended a block (its own, or one of the wrong
+// kind that E0104 reported and read as its own) and the end of its line.
+LISTEN TO ME VERY CAREFULLY _take_closer(p: *Parser, closer: phrase.Ph)
+    DO IT NOW _take_phrase(p)
+    WHO IS YOUR DADDY AND WHAT DOES HE DO closer
+        MY DAD IS phrase.Ph.END_MAIN
+            DO IT NOW _expect_eol(p, "`YOU HAVE BEEN TERMINATED`")
+        MY DAD IS phrase.Ph.END_METHOD
+            DO IT NOW _expect_eol(p, "`HASTA LA VISTA, BABY`")
+        MY DAD IS phrase.Ph.END_WHILE
+            DO IT NOW _expect_eol(p, "`CHILL`")
+        YOU LACK DISCIPLINE
+            DO IT NOW _expect_eol(p, "`YOU HAVE NO RESPECT FOR LOGIC`")
+    STOP WHINING
+HASTA LA VISTA, BABY
+
+// The statements of block o up to its closer, which is left unconsumed
+// (*closer = the closer, or Ph.NONE when the block was left open). A
+// closer of the wrong kind that E0104 reads as o's own closer is returned
+// too (callers consume it with _take_closer).
+LISTEN TO ME VERY CAREFULLY block(p: *Parser, o: *const Open, closer: *phrase.Ph) GIVE THESE PEOPLE AIR *ast.Stmt
+    HEY CHRISTMAS TREE list: ast.StmtList
+    HEY CHRISTMAS TREE n: usize
+    GET TO THE CHOPPER OPEN YOUR MIND closer HERE IS MY INVITATION phrase.Ph.NONE
+    BECAUSE I'M GOING TO SAY PLEASE o.depth LET OFF SOME STEAM BENNET MAX_DEPTH
+        DO IT NOW diag.error(p.d, "E0111", o.at, "nested too deeply: more than 1000 blocks in one method", "", "")
+        GET TO THE CHOPPER p.fatal HERE IS MY INVITATION @NO PROBLEMO
+    YOU HAVE NO RESPECT FOR LOGIC
+    STICK AROUND NOT TO BE p.fatal
+        DO IT NOW _skip_eols(p)
+        BECAUSE I'M GOING TO SAY PLEASE _kind(p) YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOF
+            DO IT NOW _unclosed(p, o)
+            I'LL BE BACK list.first
+        YOU HAVE NO RESPECT FOR LOGIC
+        HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(p, SARAH CONNOR n)
+        BECAUSE I'M GOING TO SAY PLEASE phrase.is_closer(m)
+            BECAUSE I'M GOING TO SAY PLEASE _closes(o.kind, m)
+                GET TO THE CHOPPER OPEN YOUR MIND closer HERE IS MY INVITATION m
+                I'LL BE BACK list.first
+            YOU HAVE NO RESPECT FOR LOGIC
+            // the closer of an enclosing block (either method closer for
+            // the method around it): this block was left open
+            HEY CHRISTMAS TREE up: *const Open YOU SET US UP o.up
+            STICK AROUND up IT'S NOT A TUMOR @PLAIN ZERO
+                BECAUSE I'M GOING TO SAY PLEASE _closes(up.kind, m) CONSIDER THAT A DIVORCE (_is_method(up.kind) KNOCK KNOCK _is_method_closer(m))
+                    DO IT NOW _unclosed(p, o)
+                    I'LL BE BACK list.first
+                YOU HAVE NO RESPECT FOR LOGIC
+                GET TO THE CHOPPER up HERE IS MY INVITATION up.up
+            CHILL
+            BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.ELSE
+                BECAUSE I'M GOING TO SAY PLEASE o.kind YOU ARE NOT YOU YOU ARE ME Block.ELSE
+                    HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+                    DO IT NOW str.append(SARAH CONNOR b, "a second `BULLSHIT` for the `BECAUSE I'M GOING TO SAY PLEASE` opened at ")
+                    DO IT NOW diag.append_pos(SARAH CONNOR b, o.at)
+                    DO IT NOW diag.error_b(p.d, "E0101", _tok(p).at, SARAH CONNOR b)
+                BULLSHIT
+                    DO IT NOW diag.error(p.d, "E0101", _tok(p).at, "unexpected `BULLSHIT`: no `BECAUSE I'M GOING TO SAY PLEASE` is open", "", "")
+                YOU HAVE NO RESPECT FOR LOGIC
+                DO IT NOW _skip_line(p)
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+            // a closer of another kind: as the compiler does, it ends this
+            // block (one mistake, one error) unless the block's own closer
+            // still follows, which makes it a stray line
+            HEY CHRISTMAS TREE b: str.Builder YOU SET US UP str.new()
+            DO IT NOW str.append(SARAH CONNOR b, "`")
+            DO IT NOW str.append(SARAH CONNOR b, phrase.text(m))
+            DO IT NOW str.append(SARAH CONNOR b, "` cannot close `")
+            DO IT NOW str.append(SARAH CONNOR b, phrase.text(_opener(o.kind)))
+            DO IT NOW str.append(SARAH CONNOR b, "` (opened at ")
+            DO IT NOW diag.append_pos(SARAH CONNOR b, o.at)
+            DO IT NOW str.append(SARAH CONNOR b, "): expected `")
+            DO IT NOW str.append(SARAH CONNOR b, phrase.text(_closer(o.kind)))
+            DO IT NOW str.append(SARAH CONNOR b, "`")
+            DO IT NOW diag.error_b(p.d, "E0104", _tok(p).at, SARAH CONNOR b)
+            BECAUSE I'M GOING TO SAY PLEASE _own_closer_follows(p, o)
+                DO IT NOW _skip_line(p)
+                DON'T DISTURB MY FRIEND HE'S DEAD TIRED
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER OPEN YOUR MIND closer HERE IS MY INVITATION m
+            I'LL BE BACK list.first
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE phrase.is_top(m)
+            DO IT NOW _unclosed(p, o)
+            I'LL BE BACK list.first
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE phrase.starts_statement(m)
+            HEY CHRISTMAS TREE s: *ast.Stmt YOU SET US UP _statement(p, m, n, o)
+            BECAUSE I'M GOING TO SAY PLEASE s IT'S NOT A TUMOR @PLAIN ZERO
+                DO IT NOW ast.append(SARAH CONNOR list, s)
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_ASSIGN
+            DO IT NOW diag.error(p.d, "E0104", _tok(p).at, "`ENOUGH TALK` does not close any open block", "", "")
+            DO IT NOW _skip_line(p)
+        BULLSHIT
+            DO IT NOW _stray_line(p, m)
+            DO IT NOW _recover(p)
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK list.first
+HASTA LA VISTA, BABY
+
+// ---- methods -----------------------------------------------------------
+
+// Consumes the closer of a method body when it is there.
+LISTEN TO ME VERY CAREFULLY _end_method(p: *Parser, m: *ast.Method, closer: phrase.Ph)
+    GET TO THE CHOPPER m.close_at HERE IS MY INVITATION _tok(p).at
+    BECAUSE I'M GOING TO SAY PLEASE closer IT'S NOT A TUMOR phrase.Ph.NONE
+        DO IT NOW _take_closer(p, closer)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _main(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Method
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP ast.new_method(p.a, @NO PROBLEMO, _tok(p).at)
+    HEY CHRISTMAS TREE closer: phrase.Ph
+    GET TO THE CHOPPER m.name HERE IS MY INVITATION ast.Name{"IT'S SHOWTIME", m.open_at, -1}
+    GET TO THE CHOPPER p.i GET UP len
+    DO IT NOW _expect_eol(p, "`IT'S SHOWTIME`")
+    HEY CHRISTMAS TREE o: Open YOU SET US UP Open{Block.MAIN, m.open_at, 0, @PLAIN ZERO}
+    GET TO THE CHOPPER m.body HERE IS MY INVITATION block(p, SARAH CONNOR o, SARAH CONNOR closer)
+    DO IT NOW _end_method(p, m, closer)
+    I'LL BE BACK m
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY _method(p: *Parser, len: usize) GIVE THESE PEOPLE AIR *ast.Method
+    HEY CHRISTMAS TREE m: *ast.Method YOU SET US UP ast.new_method(p.a, @I LIED, _tok(p).at)
+    HEY CHRISTMAS TREE closer: phrase.Ph
+    HEY CHRISTMAS TREE n: usize
+    GET TO THE CHOPPER p.i GET UP len
+    // after a bad header line the method is still parsed (its body, its
+    // closer, the E0103 when it has none), as the compiler does, but it is
+    // not kept
+    HEY CHRISTMAS TREE broken: bool YOU SET US UP NOT TO BE _name(p, "`LISTEN TO ME VERY CAREFULLY`", SARAH CONNOR m.name) CONSIDER THAT A DIVORCE NOT TO BE _expect_eol(p, "the method name")
+    BECAUSE I'M GOING TO SAY PLEASE broken
+        DO IT NOW _skip_line(p)
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE last: *ast.Param
+    DO IT NOW _skip_eols(p)
+    STICK AROUND _phrase(p, SARAH CONNOR n) YOU ARE NOT YOU YOU ARE ME phrase.Ph.METHOD_ARGUMENT
+        HEY CHRISTMAS TREE name: ast.Name
+        GET TO THE CHOPPER p.i GET UP n
+        BECAUSE I'M GOING TO SAY PLEASE _name(p, "`I NEED YOUR CLOTHES YOUR BOOTS AND YOUR MOTORCYCLE`", SARAH CONNOR name)
+            HEY CHRISTMAS TREE param: *ast.Param YOU SET US UP ast.new_param(p.a, name)
+            BECAUSE I'M GOING TO SAY PLEASE last YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+                GET TO THE CHOPPER m.params HERE IS MY INVITATION param
+            BULLSHIT
+                GET TO THE CHOPPER last.next HERE IS MY INVITATION param
+            YOU HAVE NO RESPECT FOR LOGIC
+            GET TO THE CHOPPER last HERE IS MY INVITATION param
+            IT'S TURBO TIME m.nparams
+            DO IT NOW _expect_eol(p, "the parameter name")
+        BULLSHIT
+            DO IT NOW _skip_line(p)
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _skip_eols(p)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE _phrase(p, SARAH CONNOR n) YOU ARE NOT YOU YOU ARE ME phrase.Ph.NON_VOID
+        GET TO THE CHOPPER m.returns_value HERE IS MY INVITATION @NO PROBLEMO
+        GET TO THE CHOPPER m.returns_at HERE IS MY INVITATION _tok(p).at
+        GET TO THE CHOPPER p.i GET UP n
+        DO IT NOW _expect_eol(p, "`GIVE THESE PEOPLE AIR`")
+    YOU HAVE NO RESPECT FOR LOGIC
+    HEY CHRISTMAS TREE o: Open YOU SET US UP Open{Block.METHOD, m.open_at, 0, @PLAIN ZERO}
+    GET TO THE CHOPPER m.body HERE IS MY INVITATION block(p, SARAH CONNOR o, SARAH CONNOR closer)
+    DO IT NOW _end_method(p, m, closer)
+    I'LL BE BACK IF IT BLEEDS broken WE CAN KILL IT @PLAIN ZERO BULLSHIT m
+HASTA LA VISTA, BABY
+
+// Parses the tokens of a whole file into prog; false after any error.
+LISTEN TO ME VERY CAREFULLY parse(toks: *vec.Vec, a: *arena.Arena, d: *diag.Diag, prog: *ast.Program) GIVE THESE PEOPLE AIR bool
+    HEY CHRISTMAS TREE p: Parser YOU SET US UP Parser{toks, 0, a, d, @I LIED}
+    HEY CHRISTMAS TREE n: usize
+    HEY CHRISTMAS TREE errors: i32 YOU SET US UP d.errors
+    DO IT NOW _skip_eols(SARAH CONNOR p)
+    STICK AROUND _kind(SARAH CONNOR p) IT'S NOT A TUMOR lexer.Tok.EOF KNOCK KNOCK NOT TO BE p.fatal
+        HEY CHRISTMAS TREE m: phrase.Ph YOU SET US UP _phrase(SARAH CONNOR p, SARAH CONNOR n)
+        HEY CHRISTMAS TREE method: *ast.Method
+        BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.BEGIN_MAIN
+            GET TO THE CHOPPER method HERE IS MY INVITATION _main(SARAH CONNOR p, n)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.DECLARE_METHOD
+            GET TO THE CHOPPER method HERE IS MY INVITATION _method(SARAH CONNOR p, n)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m IT'S NOT A TUMOR phrase.Ph.NONE KNOCK KNOCK NOT TO BE phrase.is_closer(m) KNOCK KNOCK m IT'S NOT A TUMOR phrase.Ph.DECLARE_INT KNOCK KNOCK m IT'S NOT A TUMOR phrase.Ph.END_ASSIGN
+            // reported even when the rest of the line does not lex, as the
+            // compiler does
+            DO IT NOW diag.error(p.d, "E0105", _tok(SARAH CONNOR p).at, "`", phrase.text(m), "` outside of `IT'S SHOWTIME` or a method")
+            DO IT NOW _recover_top(SARAH CONNOR p)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE _line_bad(SARAH CONNOR p)
+            DO IT NOW _recover_top(SARAH CONNOR p)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.END_ASSIGN
+            // a stray closer is one line: the next one is looked at again
+            DO IT NOW diag.error(p.d, "E0104", _tok(SARAH CONNOR p).at, "`ENOUGH TALK` does not close any open block", "", "")
+            DO IT NOW _skip_line(SARAH CONNOR p)
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE m YOU ARE NOT YOU YOU ARE ME phrase.Ph.DECLARE_INT
+            // with its YOU SET US UP line, if it has one
+            DO IT NOW diag.error(p.d, "E0109", _tok(SARAH CONNOR p).at, "a global variable (`HEY CHRISTMAS TREE` outside a method) is not part of ArnoldC 1.x (--std=t1)", "", "")
+            DO IT NOW _skip_line(SARAH CONNOR p)
+            DO IT NOW _skip_eols(SARAH CONNOR p)
+            BECAUSE I'M GOING TO SAY PLEASE _phrase(SARAH CONNOR p, SARAH CONNOR n) YOU ARE NOT YOU YOU ARE ME phrase.Ph.SET_INITIAL_VALUE
+                DO IT NOW _skip_line(SARAH CONNOR p)
+            YOU HAVE NO RESPECT FOR LOGIC
+        BULLSHIT BECAUSE I'M GOING TO SAY PLEASE phrase.is_closer(m)
+            DO IT NOW diag.error(p.d, "E0104", _tok(SARAH CONNOR p).at, "`", phrase.text(m), "` does not close any open block")
+            DO IT NOW _skip_line(SARAH CONNOR p)
+        BULLSHIT
+            DO IT NOW _error_here(SARAH CONNOR p, "E0101", "expected `IT'S SHOWTIME` or `LISTEN TO ME VERY CAREFULLY`, found ", "")
+            DO IT NOW _recover_top(SARAH CONNOR p)
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE method IT'S NOT A TUMOR @PLAIN ZERO
+            DO IT NOW ast.add_method(prog, method)
+        YOU HAVE NO RESPECT FOR LOGIC
+        DO IT NOW _skip_eols(SARAH CONNOR p)
+    CHILL
+    BECAUSE I'M GOING TO SAY PLEASE prog.first YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO KNOCK KNOCK d.errors YOU ARE NOT YOU YOU ARE ME 0
+        // at the end of a leading comment, as the compiler reports it
+        HEY CHRISTMAS TREE first: *lexer.Token YOU SET US UP lexer.token(toks, 0)
+        HEY CHRISTMAS TREE at: diag.Pos YOU SET US UP IF IT BLEEDS first.kind YOU ARE NOT YOU YOU ARE ME lexer.Tok.EOL WE CAN KILL IT first.at BULLSHIT diag.pos(1, 1)
+        DO IT NOW diag.error(d, "E0108", at, "empty program: expected `IT'S SHOWTIME` or `LISTEN TO ME VERY CAREFULLY`", "", "")
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK d.errors YOU ARE NOT YOU YOU ARE ME errors
+HASTA LA VISTA, BABY

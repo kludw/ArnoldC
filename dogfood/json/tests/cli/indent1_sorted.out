@@ -1,0 +1,47 @@
+{
+ "compiler": {
+  "flags": [
+   "-O2",
+   "-Wall",
+   "-Werror"
+  ],
+  "name": "arnoldc",
+  "std": {
+   "embedded": true,
+   "modules": [
+    "io",
+    "str",
+    "mem",
+    "math",
+    "os",
+    "fs",
+    "vec",
+    "map",
+    "arena"
+   ]
+  },
+  "version": "2.0.0"
+ },
+ "escapes": "\b\f\n\r\t\"\\/",
+ "limits": {
+  "depth": 512,
+  "indent": [
+   0,
+   64
+  ]
+ },
+ "targets": [
+  {
+   "arch": "arm64",
+   "os": "macos"
+  },
+  {
+   "arch": "arm64",
+   "os": "linux"
+  },
+  {
+   "arch": "x86-64",
+   "os": "linux"
+  }
+ ]
+}

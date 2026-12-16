@@ -1,0 +1,26 @@
+// NOT-A-TEST: a module of tests/selfhost/calc_compiler.arnoldc
+// calc/diag - positions and error messages: `FILE:LINE:COL: error: TEXT`
+// on stderr (TEXT is the concatenation of three parts).
+
+COME WITH ME IF YOU WANT TO LIVE "std/io"
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+
+I'M A CYBERNETIC ORGANISM Pos
+    HEY CHRISTMAS TREE line: i32
+    HEY CHRISTMAS TREE col: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY error(file: str, at: Pos, a: str, b: str, c: str)
+    HEY CHRISTMAS TREE m: str.Builder YOU SET US UP str.new()
+    REMEMBER WHEN I SAID I'D KILL YOU LAST DO IT NOW str.free(&m)
+    DO IT NOW str.append(&m, file)
+    DO IT NOW str.append_byte(&m, ':')
+    DO IT NOW str.append_int(&m, at.line)
+    DO IT NOW str.append_byte(&m, ':')
+    DO IT NOW str.append_int(&m, at.col)
+    DO IT NOW str.append(&m, ": error: ")
+    DO IT NOW str.append(&m, a)
+    DO IT NOW str.append(&m, b)
+    DO IT NOW str.append(&m, c)
+    DO IT NOW io.ewriteln(str.to_str(&m))
+HASTA LA VISTA, BABY

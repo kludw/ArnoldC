@@ -1,0 +1,240 @@
+// ast - the tree of an ArnoldC 1.x program (legacy_interp).
+//
+// A tagged union: every statement is a Stmt record whose `kind` (an enum)
+// says which member of its anonymous union is live. Statements of a block
+// are chained through `next`; operands are Atoms (1.x had no expressions,
+// only numbers, variables and @NO PROBLEMO / @I LIED). Every node lives in
+// the program's arena (std/arena) and is released with it at once.
+//
+// The resolver fills in the `slot` of every name (the JVM local variable
+// index 1.x gave it) and the `method` of every call; the evaluator and the
+// class-load replay read them.
+COME WITH ME IF YOU WANT TO LIVE "diag"
+COME WITH ME IF YOU WANT TO LIVE "std/arena"
+
+CRUSH YOUR ENEMIES AtomKind: u8
+    NUM
+    VAR
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// A variable reference or a declaration's name.
+I'M A CYBERNETIC ORGANISM Name
+    HEY CHRISTMAS TREE text: str
+    HEY CHRISTMAS TREE at: diag.Pos
+    HEY CHRISTMAS TREE slot: i32
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// An operand: a number (already truncated as 1.x did) or a variable.
+I'M A CYBERNETIC ORGANISM Atom
+    HEY CHRISTMAS TREE kind: AtomKind
+    HEY CHRISTMAS TREE value: i32
+    HEY CHRISTMAS TREE var: Name
+    // the next argument of a call
+    HEY CHRISTMAS TREE next: *Atom
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// The operators of a GET TO THE CHOPPER chain.
+CRUSH YOUR ENEMIES Op: u8
+    ADD
+    SUB
+    MUL
+    DIV
+    MOD
+    EQ
+    GT
+    OR
+    AND
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+I'M A CYBERNETIC ORGANISM Step
+    HEY CHRISTMAS TREE op: Op
+    HEY CHRISTMAS TREE operand: Atom
+    HEY CHRISTMAS TREE at: diag.Pos
+    HEY CHRISTMAS TREE next: *Step
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+CRUSH YOUR ENEMIES Kind: u8
+    DECL
+    PRINT
+    ASSIGN
+    IF
+    WHILE
+    CALL
+    READ
+    RETURN
+HEAR THE LAMENTATION OF THEIR WOMEN
+
+// HEY CHRISTMAS TREE var / YOU SET US UP init
+I'M A CYBERNETIC ORGANISM DeclStmt
+    HEY CHRISTMAS TREE var: Name
+    HEY CHRISTMAS TREE init: Atom
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// TALK TO THE HAND "text" / TALK TO THE HAND value
+I'M A CYBERNETIC ORGANISM PrintStmt
+    HEY CHRISTMAS TREE is_text: bool
+    HEY CHRISTMAS TREE text: str
+    HEY CHRISTMAS TREE value: Atom
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// GET TO THE CHOPPER target / HERE IS MY INVITATION first / steps /
+// ENOUGH TALK
+I'M A CYBERNETIC ORGANISM AssignStmt
+    HEY CHRISTMAS TREE target: Name
+    HEY CHRISTMAS TREE first: Atom
+    HEY CHRISTMAS TREE steps: *Step
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// BECAUSE I'M GOING TO SAY PLEASE cond / then / [BULLSHIT / otherwise] /
+// YOU HAVE NO RESPECT FOR LOGIC
+I'M A CYBERNETIC ORGANISM IfStmt
+    HEY CHRISTMAS TREE cond: Atom
+    HEY CHRISTMAS TREE then_body: *Stmt
+    HEY CHRISTMAS TREE else_body: *Stmt
+    HEY CHRISTMAS TREE has_else: bool
+    HEY CHRISTMAS TREE else_at: diag.Pos
+    HEY CHRISTMAS TREE end_at: diag.Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// STICK AROUND cond / body / CHILL
+I'M A CYBERNETIC ORGANISM WhileStmt
+    HEY CHRISTMAS TREE cond: Atom
+    HEY CHRISTMAS TREE body: *Stmt
+    HEY CHRISTMAS TREE end_at: diag.Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// [GET YOUR ASS TO MARS target] / DO IT NOW callee args...
+I'M A CYBERNETIC ORGANISM CallStmt
+    HEY CHRISTMAS TREE has_target: bool
+    HEY CHRISTMAS TREE target: Name
+    HEY CHRISTMAS TREE callee: Name
+    HEY CHRISTMAS TREE args: *Atom
+    HEY CHRISTMAS TREE nargs: i32
+    HEY CHRISTMAS TREE method: *Method
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// [GET YOUR ASS TO MARS target] / DO IT NOW / I WANT TO ASK YOU ...
+I'M A CYBERNETIC ORGANISM ReadStmt
+    HEY CHRISTMAS TREE has_target: bool
+    HEY CHRISTMAS TREE target: Name
+    // the position of the I WANT TO ASK YOU ... phrase (bad input)
+    HEY CHRISTMAS TREE read_at: diag.Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// I'LL BE BACK [value]
+I'M A CYBERNETIC ORGANISM ReturnStmt
+    HEY CHRISTMAS TREE has_value: bool
+    HEY CHRISTMAS TREE value: Atom
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Stmt
+    HEY CHRISTMAS TREE kind: Kind
+    HEY CHRISTMAS TREE at: diag.Pos
+    HEY CHRISTMAS TREE next: *Stmt
+    WE'RE TWINS
+        HEY CHRISTMAS TREE decl: DeclStmt
+        HEY CHRISTMAS TREE print: PrintStmt
+        HEY CHRISTMAS TREE assign: AssignStmt
+        HEY CHRISTMAS TREE branch: IfStmt
+        HEY CHRISTMAS TREE loop: WhileStmt
+        HEY CHRISTMAS TREE call: CallStmt
+        HEY CHRISTMAS TREE read: ReadStmt
+        HEY CHRISTMAS TREE ret: ReturnStmt
+    WE'RE BASICALLY THE SAME
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Param
+    HEY CHRISTMAS TREE name: Name
+    HEY CHRISTMAS TREE next: *Param
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// IT'S SHOWTIME ... YOU HAVE BEEN TERMINATED (is_main) or LISTEN TO ME
+// VERY CAREFULLY name ... HASTA LA VISTA, BABY.
+I'M A CYBERNETIC ORGANISM Method
+    HEY CHRISTMAS TREE is_main: bool
+    HEY CHRISTMAS TREE name: Name
+    // the opening phrase
+    HEY CHRISTMAS TREE open_at: diag.Pos
+    HEY CHRISTMAS TREE returns_value: bool
+    HEY CHRISTMAS TREE returns_at: diag.Pos
+    HEY CHRISTMAS TREE params: *Param
+    HEY CHRISTMAS TREE nparams: i32
+    HEY CHRISTMAS TREE body: *Stmt
+    // the closing phrase
+    HEY CHRISTMAS TREE close_at: diag.Pos
+    // local variable slots, parameters included (resolver)
+    HEY CHRISTMAS TREE nslots: i32
+    HEY CHRISTMAS TREE next: *Method
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+I'M A CYBERNETIC ORGANISM Program
+    // every method in source order, IT'S SHOWTIME included
+    HEY CHRISTMAS TREE first: *Method
+    HEY CHRISTMAS TREE last: *Method
+    // the entry point (resolver): IT'S SHOWTIME, or a void method `main`
+    HEY CHRISTMAS TREE entry: *Method
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY new_stmt(a: *arena.Arena, kind: Kind, at: diag.Pos) GIVE THESE PEOPLE AIR *Stmt
+    HEY CHRISTMAS TREE s: *Stmt YOU SET US UP arena.alloc(a, PUMPING IRON(Stmt), @align_of(Stmt))
+    GET TO THE CHOPPER s.kind HERE IS MY INVITATION kind
+    GET TO THE CHOPPER s.at HERE IS MY INVITATION at
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY new_step(a: *arena.Arena, op: Op, operand: Atom, at: diag.Pos) GIVE THESE PEOPLE AIR *Step
+    HEY CHRISTMAS TREE s: *Step YOU SET US UP arena.alloc(a, PUMPING IRON(Step), @align_of(Step))
+    GET TO THE CHOPPER OPEN YOUR MIND s HERE IS MY INVITATION Step{op, operand, at, @PLAIN ZERO}
+    I'LL BE BACK s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY new_atom(a: *arena.Arena, value: Atom) GIVE THESE PEOPLE AIR *Atom
+    HEY CHRISTMAS TREE p: *Atom YOU SET US UP arena.alloc(a, PUMPING IRON(Atom), @align_of(Atom))
+    GET TO THE CHOPPER OPEN YOUR MIND p HERE IS MY INVITATION value
+    I'LL BE BACK p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY new_param(a: *arena.Arena, name: Name) GIVE THESE PEOPLE AIR *Param
+    HEY CHRISTMAS TREE p: *Param YOU SET US UP arena.alloc(a, PUMPING IRON(Param), @align_of(Param))
+    GET TO THE CHOPPER p.name HERE IS MY INVITATION name
+    I'LL BE BACK p
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY new_method(a: *arena.Arena, is_main: bool, at: diag.Pos) GIVE THESE PEOPLE AIR *Method
+    HEY CHRISTMAS TREE m: *Method YOU SET US UP arena.alloc(a, PUMPING IRON(Method), @align_of(Method))
+    GET TO THE CHOPPER m.is_main HERE IS MY INVITATION is_main
+    GET TO THE CHOPPER m.open_at HERE IS MY INVITATION at
+    I'LL BE BACK m
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY num(value: i32) GIVE THESE PEOPLE AIR Atom
+    I'LL BE BACK Atom{kind: AtomKind.NUM, value: value}
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY var(text: str, at: diag.Pos) GIVE THESE PEOPLE AIR Atom
+    I'LL BE BACK Atom{kind: AtomKind.VAR, var: Name{text, at, -1}}
+HASTA LA VISTA, BABY
+
+// A list builder for statements: append in O(1).
+I'M A CYBERNETIC ORGANISM StmtList
+    HEY CHRISTMAS TREE first: *Stmt
+    HEY CHRISTMAS TREE last: *Stmt
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+LISTEN TO ME VERY CAREFULLY append(l: *StmtList, s: *Stmt)
+    BECAUSE I'M GOING TO SAY PLEASE l.last YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        GET TO THE CHOPPER l.first HERE IS MY INVITATION s
+    BULLSHIT
+        GET TO THE CHOPPER l.last.next HERE IS MY INVITATION s
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER l.last HERE IS MY INVITATION s
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY add_method(prog: *Program, m: *Method)
+    BECAUSE I'M GOING TO SAY PLEASE prog.last YOU ARE NOT YOU YOU ARE ME @PLAIN ZERO
+        GET TO THE CHOPPER prog.first HERE IS MY INVITATION m
+    BULLSHIT
+        GET TO THE CHOPPER prog.last.next HERE IS MY INVITATION m
+    YOU HAVE NO RESPECT FOR LOGIC
+    GET TO THE CHOPPER prog.last HERE IS MY INVITATION m
+HASTA LA VISTA, BABY

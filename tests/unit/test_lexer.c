@@ -170,11 +170,12 @@ static void test_keyword_table(TestState *ts) {
         if (ki->since == SINCE_T1) n_t1++;
     }
     CHECK(ts, n_t1 == 33);
-    CHECK(ts, n == 95); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
+    CHECK(ts, n == 94); /* M2: 24 new phrases; M3 contract: 14 more; M4 contract: 10 more;
                            M5 contract: 9 more; M6 contract: 1 more (COME WITH ME IF YOU
                            WANT TO LIVE); M7 contract: 4 more (TRUST ME, STAY HERE, SEE
-                           YOU AT THE PARTY, REMEMBER WHEN I SAID I'D KILL YOU LAST) */
-    CHECK(ts, TK_KEYWORD_COUNT == 95);
+                           YOU AT THE PARTY, REMEMBER WHEN I SAID I'D KILL YOU LAST); M9
+                           quote audit: the M5 alias I'M CYBERNETIC ORGANISM removed */
+    CHECK(ts, TK_KEYWORD_COUNT == 94);
     CHECK(ts, keyword_info(TK_IDENT) == NULL);
     CHECK(ts, keyword_is_soft(TK_BULLSHIT));
     CHECK(ts, keyword_is_soft(TK_CHILL));
@@ -872,11 +873,11 @@ static void test_m3_phrases(TestState *ts) {
     CHECK_STR(ts, lex_kinds(&c, "COME ON DO IT NOW"), "COME_ON_DO_IT IDENT NEWLINE EOF");
     CHECK_STR(ts, lex_kinds(&c, "COME ON DO IT AGAIN"), "COME_ON_DO_IT IDENT NEWLINE EOF");
     CHECK_STR(ts, lex_kinds(&c, "x: THE ICE AGE"), "IDENT COLON THE_ICE_AGE NEWLINE EOF");
-    CHECK_STR(ts, lex_kinds(&c, "THE ICE x ONE MORE x ICE TO SEE"), "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF");
+    CHECK_STR(ts, lex_kinds(&c, "THE ICE x ONE MORE x MY DAD x"), "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF");
     CHECK_STR(ts, lex_kinds(&c, "STICK AROUND x ONE MORE REP x GET UP 1"),
               "STICK_AROUND IDENT ONE_MORE_REP IDENT GET_UP INT NEWLINE EOF");
-    CHECK_STR(ts, lex_kinds(&c, "WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DADDY IS 1, 2\nSTOP WHINING"),
-              "WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO IDENT NEWLINE MY_DADDY_IS INT COMMA INT NEWLINE STOP_WHINING "
+    CHECK_STR(ts, lex_kinds(&c, "WHO IS YOUR DADDY AND WHAT DOES HE DO x\nMY DAD IS 1, 2\nSTOP WHINING"),
+              "WHO_IS_YOUR_DADDY_AND_WHAT_DOES_HE_DO IDENT NEWLINE MY_DAD_IS INT COMMA INT NEWLINE STOP_WHINING "
               "NEWLINE EOF");
     CHECK_STR(ts, lex_kinds(&c, "DON'T DISTURB MY FRIEND HE'S DEAD TIRED outer"),
               "DONT_DISTURB_MY_FRIEND_HES_DEAD_TIRED IDENT NEWLINE EOF");
@@ -1357,11 +1358,10 @@ static void test_m5_phrases(TestState *ts) {
         const char *src, *kinds;
     } cases[] = {
         {"I'M A CYBERNETIC ORGANISM Point", "IM_A_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
-        {"I'M CYBERNETIC ORGANISM Point", "IM_CYBERNETIC_ORGANISM IDENT NEWLINE EOF"},
         {"I'M A CYBERNETIC ORGANISM", "IM_A_CYBERNETIC_ORGANISM NEWLINE EOF"},
         {"LIVING TISSUE OVER A METAL ENDOSKELETON", "LIVING_TISSUE_OVER_A_METAL_ENDOSKELETON NEWLINE EOF"},
         {"WE'RE TWINS U", "WERE_TWINS IDENT NEWLINE EOF"},
-        {"SEPARATED AT BIRTH x", "SEPARATED_AT_BIRTH IDENT NEWLINE EOF"},
+        {"WE'RE BASICALLY THE SAME x", "WERE_BASICALLY_THE_SAME IDENT NEWLINE EOF"},
         {"CRUSH YOUR ENEMIES Mood: u8", "CRUSH_YOUR_ENEMIES IDENT COLON IDENT NEWLINE EOF"},
         {"HEAR THE LAMENTATION OF THEIR WOMEN", "HEAR_THE_LAMENTATION_OF_THEIR_WOMEN NEWLINE EOF"},
         {"IF I'M NOT ME THEN WHO THE HELL AM I Cb: fn(i32) void",
@@ -1377,7 +1377,7 @@ static void test_m5_phrases(TestState *ts) {
         {"a I'M AN OBSOLETE DESIGN b I'M OLD NOT OBSOLETE c", "IDENT IM_AN_OBSOLETE_DESIGN IDENT IM_OLD_NOT_OBSOLETE IDENT NEWLINE EOF"},
         {"IF IT BLEEDS c WE CAN KILL IT a BULLSHIT b", "IF_IT_BLEEDS IDENT WE_CAN_KILL_IT IDENT BULLSHIT IDENT NEWLINE EOF"},
         /* partial phrases are identifiers (legacy names keep working) */
-        {"LIVING TISSUE SEPARATED AT CRUSH YOUR HEAR THE IF fn ME",
+        {"LIVING TISSUE MY DAD CRUSH YOUR HEAR THE IF fn ME",
          "IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT IDENT NEWLINE EOF"},
         /* attributes and the M5 intrinsics are TK_INTRINSIC; `...` one token */
         {"@packed\n@align(8)\n@align_of(T) @offset_of(T, a.b)",

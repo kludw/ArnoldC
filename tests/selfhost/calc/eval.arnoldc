@@ -1,0 +1,73 @@
+// NOT-A-TEST: a module of tests/selfhost/calc_compiler.arnoldc
+// calc/eval - the tree-walking evaluator: i64 arithmetic that wraps around,
+// `/` and `%` truncating toward zero (MIN / -1 is MIN, MIN % -1 is 0), and a
+// division or modulo by zero stops the program. The results are text, one
+// line per `print` ("%lld\n"), then "error at LINE:COL: division by zero\n"
+// when a division failed, exactly what the generated C writes (calc/cgen).
+
+COME WITH ME IF YOU WANT TO LIVE "std/str"
+COME WITH ME IF YOU WANT TO LIVE "ast"
+COME WITH ME IF YOU WANT TO LIVE "diag"
+
+I'M A CYBERNETIC ORGANISM Machine
+    HEY CHRISTMAS TREE vars: []i64
+    HEY CHRISTMAS TREE failed: bool
+    HEY CHRISTMAS TREE at: diag.Pos
+LIVING TISSUE OVER A METAL ENDOSKELETON
+
+// the value of n, left operand first; 0 once m.failed
+LISTEN TO ME VERY CAREFULLY value(m: *Machine, n: *const ast.Node) GIVE THESE PEOPLE AIR i64
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n.kind
+        MY DAD IS ast.Kind.NUM
+            I'LL BE BACK n.num
+        MY DAD IS ast.Kind.VAR
+            I'LL BE BACK m.vars[n.slot]
+        MY DAD IS ast.Kind.NEG
+            I'LL BE BACK -value(m, n.operand)
+    STOP WHINING
+    HEY CHRISTMAS TREE a: i64 YOU SET US UP value(m, n.bin.lhs)
+    HEY CHRISTMAS TREE b: i64 YOU SET US UP value(m, n.bin.rhs)
+    BECAUSE I'M GOING TO SAY PLEASE m.failed
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    WHO IS YOUR DADDY AND WHAT DOES HE DO n.bin.op
+        MY DAD IS '+'
+            I'LL BE BACK a + b
+        MY DAD IS '-'
+            I'LL BE BACK a - b
+        MY DAD IS '*'
+            I'LL BE BACK a * b
+    STOP WHINING
+    BECAUSE I'M GOING TO SAY PLEASE b == 0
+        GET TO THE CHOPPER m.failed HERE IS MY INVITATION @NO PROBLEMO
+        GET TO THE CHOPPER m.at HERE IS MY INVITATION n.at
+        I'LL BE BACK 0
+    YOU HAVE NO RESPECT FOR LOGIC
+    I'LL BE BACK IF IT BLEEDS n.bin.op == '/' WE CAN KILL IT a / b BULLSHIT a % b
+HASTA LA VISTA, BABY
+
+// run p, appending its output text to out; the exit status (0, or 1 after
+// a division by zero)
+LISTEN TO ME VERY CAREFULLY run(p: *ast.Program, out: *str.Builder) GIVE THESE PEOPLE AIR i32
+    HEY CHRISTMAS TREE m: Machine
+    GET TO THE CHOPPER m.vars HERE IS MY INVITATION REMEMBER IT FOR YOU WHOLESALE(i64, I'M A COP YOU IDIOT(usize, p.vars) + 1)
+    REMEMBER WHEN I SAID I'D KILL YOU LAST YOU'VE JUST BEEN ERASED m.vars
+    TWO WEEKS s IN ast.stmts(p)
+        HEY CHRISTMAS TREE v: i64 YOU SET US UP value(&m, s.value)
+        BECAUSE I'M GOING TO SAY PLEASE m.failed
+            DO IT NOW str.append(out, "error at ")
+            DO IT NOW str.append_int(out, m.at.line)
+            DO IT NOW str.append_byte(out, ':')
+            DO IT NOW str.append_int(out, m.at.col)
+            DO IT NOW str.append(out, ": division by zero\n")
+            I'LL BE BACK 1
+        YOU HAVE NO RESPECT FOR LOGIC
+        BECAUSE I'M GOING TO SAY PLEASE s.is_print
+            DO IT NOW str.append_int(out, v)
+            DO IT NOW str.append_byte(out, '\n')
+        BULLSHIT
+            GET TO THE CHOPPER m.vars[s.slot] HERE IS MY INVITATION v
+        YOU HAVE NO RESPECT FOR LOGIC
+    CHILL
+    I'LL BE BACK 0
+HASTA LA VISTA, BABY

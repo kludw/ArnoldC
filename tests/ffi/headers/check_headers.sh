@@ -139,10 +139,10 @@ for m in stdio stdlib string math errno posix; do
         fail=1
         continue
     fi
-    # bound function names, constants (c_int ICE TO SEE YOU lines)
+    # bound function names, constants (c_int IT CAN'T BE BARGAINED WITH lines)
     funs=$(sed -n "s/^[[:space:]]*I'M A FRIEND OF SARAH CONNOR \([A-Za-z_][A-Za-z0-9_]*\)(.*/\1/p" "$src")
     cons=$(for ty in $(const_types_for $m); do
-        sed -n "s/^[[:space:]]*ICE TO SEE YOU \([A-Za-z_][A-Za-z0-9_]*\): $ty .*/\1/p" "$src"
+        sed -n "s/^[[:space:]]*IT CAN'T BE BARGAINED WITH \([A-Za-z_][A-Za-z0-9_]*\): $ty .*/\1/p" "$src"
     done | sort -u)
     vfuns=$(sed -n "s/^[[:space:]]*I'M A FRIEND OF SARAH CONNOR \([A-Za-z_][A-Za-z0-9_]*\)(.*c_va_list.*/\1/p" "$src")
     prog=$OUT/use_$m.arnoldc
@@ -338,6 +338,8 @@ fi
 # with the C++ compiler ($HEADERS_CXX, else derived from CC: clang ->
 # clang++, gcc -> g++, cc -> c++); cxx_host.cpp, a C++ host, links with the
 # object and the runtime and must print what the ArnoldC side computed.
+# c_host.c (M9 review), a C host in each C standard, ends non-void
+# functions with calls to the @noreturn exports under -Wreturn-type.
 hx=$OUT/header-langs
 mkdir -p "$hx"
 cp "$HERE/cxx_api.arnoldc" "$hx/api.arnoldc"
@@ -357,6 +359,7 @@ if ! "$ARNOLDC" -c --cc="$cc1" "$hx/api.arnoldc" -o "$hx/api.o" --emit-header="$
     fail=1
 else
     nlang=0
+    rt=$("$ARNOLDC" --cc="$cc1" --print-runtime)
     : > "$hx/empty.c"
     for std in c11 c17 c2x c23; do
         # shellcheck disable=SC2086
@@ -366,13 +369,29 @@ else
             echo "test-headers: FAIL header languages: the header is not valid -std=$std"
             sed 's/^/  | /' "$hx/c_$std.log" | head -20
             fail=1
+        # M9 review: a C host whose non-void functions end in a call to a
+        # @noreturn export (-Wreturn-type), linked and run: it prints "C 1"
+        # and exits 3 through api_die's exported wrapper
+        # shellcheck disable=SC2086
+        elif ! $CC -std=$std -Wall -Wextra -Wpedantic -Werror -I "$hx" "$HERE/c_host.c" "$hx/api.o" "$rt" -lm \
+            -o "$hx/c_host_$std" > "$hx/c_host_$std.log" 2>&1; then
+            echo "test-headers: FAIL header languages: the C host does not compile as -std=$std (noreturn exports)"
+            sed 's/^/  | /' "$hx/c_host_$std.log" | head -20
+            fail=1
+        else
+            "$hx/c_host_$std" > "$hx/c_host_$std.out" 2>&1
+            st=$?
+            if [ $st -ne 3 ] || [ "$(cat "$hx/c_host_$std.out")" != "C 1" ]; then
+                echo "test-headers: FAIL header languages: the -std=$std C host exited $st (want 3) and printed:"
+                sed 's/^/  | /' "$hx/c_host_$std.out" | head -5
+                fail=1
+            fi
         fi
         nlang=$((nlang + 1))
     done
     if ! command -v "$CXX" > /dev/null 2>&1; then
         echo "test-headers: note: no C++ compiler ($CXX): the C++ header checks are skipped"
     else
-        rt=$("$ARNOLDC" --cc="$cc1" --print-runtime)
         : > "$hx/empty.cpp"
         for std in c++11 c++14 c++17 c++20; do
             "$CXX" -std=$std -fsyntax-only "$hx/empty.cpp" > /dev/null 2>&1 || continue

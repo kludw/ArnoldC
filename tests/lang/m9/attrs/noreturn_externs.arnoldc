@@ -1,0 +1,49 @@
+// @noreturn on extern functions: std/libc/stdlib's exit and abort carry
+// it since M9 (as std/os.exit does), so a typed function may end in a call
+// to them; a program's own extern may say it too (here C's _Exit). Two declarations
+// of one C symbol may differ in @noreturn: each module's flow follows its
+// own declaration, and the one C prototype says `_Noreturn` when any
+// declaration does (here the module's `_Exit`). The generated C passes the
+// strict compile with the system headers' own declarations of the same
+// functions in scope.
+COME WITH ME IF YOU WANT TO LIVE "std/libc/stdlib"
+COME WITH ME IF YOU WANT TO LIVE "quitter"
+
+@noreturn
+I'M A FRIEND OF SARAH CONNOR _Exit(status: c_int)
+
+LISTEN TO ME VERY CAREFULLY checked(n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n >= 0
+        I'LL BE BACK n
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW stdlib.abort()
+HASTA LA VISTA, BABY
+
+LISTEN TO ME VERY CAREFULLY finish(code: c_int) GIVE THESE PEOPLE AIR i32
+    DO IT NOW stdlib.exit(code)
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND checked(7)
+    TALK TO THE HAND quitter.later()
+    BECAUSE I'M GOING TO SAY PLEASE checked(1) == 2
+        DO IT NOW _Exit(1)
+    YOU HAVE NO RESPECT FOR LOGIC
+    TALK TO THE HAND finish(6)
+YOU HAVE BEEN TERMINATED
+// MODULE: quitter.arnoldc
+// // NOT-A-TEST: a module of noreturn_externs.arnoldc
+// I'M A FRIEND OF SARAH CONNOR _Exit(status: c_int)
+//
+// LISTEN TO ME VERY CAREFULLY later() GIVE THESE PEOPLE AIR i32
+//     BECAUSE I'M GOING TO SAY PLEASE @I LIED
+//         DO IT NOW _Exit(3)
+//         TALK TO THE HAND "not dead code: this declaration is not @noreturn"
+//     YOU HAVE NO RESPECT FOR LOGIC
+//     I'LL BE BACK 8
+// HASTA LA VISTA, BABY
+// END-MODULE
+// EXPECT-STDOUT: 7
+// EXPECT-STDOUT: 8
+// EXPECT-EXIT 6
+// EXPECT-NO-OTHER-WARNINGS

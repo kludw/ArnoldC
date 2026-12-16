@@ -1,10 +1,10 @@
 // PUMPING IRON(T) is a usize constant for every M4 type (M4 decision (j),
 // LP64 layout of both supported targets, types.h): scalars, pointers 8,
 // slices and str 16, [N]T = N * size(T), aliases; it is usable in constant
-// contexts (ICE TO SEE YOU, global initialisers, array sizes, case labels)
+// contexts (IT CAN'T BE BARGAINED WITH, global initialisers, array sizes, case labels)
 // and is a usize in expressions. emit_types.c checks every array size
 // against C's sizeof with a _Static_assert in the generated C.
-ICE TO SEE YOU WORD YOU SET US UP PUMPING IRON(*void)
+IT CAN'T BE BARGAINED WITH WORD YOU SET US UP PUMPING IRON(*void)
 HEY CHRISTMAS TREE gsize: usize YOU SET US UP PUMPING IRON([3][5]i16) + 1
 
 IT'S SHOWTIME
@@ -21,9 +21,9 @@ HEY CHRISTMAS TREE buf: [PUMPING IRON(u64) * 2]u8
 TALK TO THE HAND "buf.len ", buf.len
 HEY CHRISTMAS TREE k: usize YOU SET US UP 8
 WHO IS YOUR DADDY AND WHAT DOES HE DO k
-MY DADDY IS PUMPING IRON(i32)
+MY DAD IS PUMPING IRON(i32)
     TALK TO THE HAND "case 4"
-MY DADDY IS PUMPING IRON(i64)
+MY DAD IS PUMPING IRON(i64)
     TALK TO THE HAND "case 8"
 STOP WHINING
 HEY CHRISTMAS TREE total: u64 YOU SET US UP PUMPING IRON(i32) GET UP 1

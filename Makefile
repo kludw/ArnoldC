@@ -4,6 +4,7 @@
 #   make unit       build and run every tests/unit/test_*.c
 #   make test       unit tests + test-lex + the end-to-end runner over tests/ and examples/
 #                   + (M8) $(M8_TEST_TARGETS): mk/m8-tests.mk
+#                   + (M9) $(M9_TEST_TARGETS): mk/m9-tests.mk (make dogfood ...)
 #   make test-legacy  runner over tests/legacy only
 #   make test-lex   --emit=tokens over every tests/legacy file (M0 exit criterion)
 #   make asan|ubsan build into build-asan/ or build-ubsan/ and run the suite
@@ -37,7 +38,9 @@
 #                   under tests/ from the current compiler (review the diff!)
 #   make install    install arnoldc into $(DESTDIR)$(PREFIX)/bin and the runtime
 #                   archive libarnold_rt.a into $(DESTDIR)$(PREFIX)/lib (M6: C hosts
-#                   link -c objects with `-larnold_rt -lm`)
+#                   link -c objects with `-larnold_rt -lm`); make uninstall removes them
+#   make dist       (M9) dist/arnoldc-VERSION.tar.gz + .sha256 from a git checkout;
+#                   make distcheck builds, tests and installs it in a temp dir
 #   make runtime-archive  build $(BUILD)/lib/libarnold_rt.a only
 #   make clean
 #
@@ -120,7 +123,7 @@ GEN_DIR := $(BUILD)/gen-test
 
 DEPS := $(OBJS:.o=.d) $(GEN_EMBED_O:.o=.d) $(UNIT_BINS:=.d) $(RUNNER).d $(GEN_LEGACY).d
 
-.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install clean gen-test gen-test-t1 runtime-archive FORCE
+.PHONY: all unit test test-legacy test-lex asan ubsan fuzz install uninstall clean gen-test gen-test-t1 runtime-archive FORCE
 
 all: $(BIN)
 
@@ -167,9 +170,12 @@ $(RUNNER): tests/runner.c
 
 # M8: `make test` also runs $(M8_TEST_TARGETS) (mk/m8-tests.mk: doc tests,
 # check-codes, check-docs, fmt, CLI tests, fuzz regressions ...).
+# M9: then $(M9_TEST_TARGETS) (mk/m9-tests.mk: the dogfood programs, the
+# keyword freeze ...).
 test: $(BIN) unit test-lex $(RUNNER)
 	$(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests examples
 	$(MAKE) $(M8_TEST_TARGETS)
+	$(MAKE) $(M9_TEST_TARGETS)
 
 test-legacy: $(BIN) $(RUNNER)
 	$(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests/legacy
@@ -262,15 +268,25 @@ $(RT_ARCHIVE): $(BUILD)/lib/arnold_rt.o
 
 runtime-archive: $(RT_ARCHIVE)
 
-# ---- install / clean --------------------------------------------------------------
+# ---- install / uninstall / clean -------------------------------------------------
+# Two files are installed; nothing else is needed at run time: the std
+# library, the runtime source (compiled into the per-user runtime cache on
+# first use) and the `arnoldc explain` texts are embedded in the binary.
+# libarnold_rt.a is for C hosts linking -c objects (`-larnold_rt -lm`).
+# M9: `make uninstall` removes exactly these two files (PREFIX and DESTDIR
+# as for install; the directories stay). make dist / distcheck:
+# mk/m9-tests.mk.
 install: $(BIN) $(RT_ARCHIVE)
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 "$(BIN)" "$(DESTDIR)$(PREFIX)/bin/arnoldc"
 	install -d "$(DESTDIR)$(PREFIX)/lib"
 	install -m 644 "$(RT_ARCHIVE)" "$(DESTDIR)$(PREFIX)/lib/libarnold_rt.a"
 
+uninstall:
+	rm -f "$(DESTDIR)$(PREFIX)/bin/arnoldc" "$(DESTDIR)$(PREFIX)/lib/libarnold_rt.a"
+
 clean:
-	rm -rf build build-asan build-ubsan arnoldc arnoldc.dSYM
+	rm -rf build build-asan build-ubsan arnoldc arnoldc.dSYM dist
 
 # ---- M2: differential expression testing and front-end goldens -----------------
 # tests/gen/gen_expr.c generates N random typed expressions (PER_PROG per
@@ -397,8 +413,10 @@ PROG_SANITIZE ?= address
 PROG_SAN_ENV = ARNOLDC_SANITIZE='$(PROG_SANITIZE)' ASAN_OPTIONS=detect_leaks=0 \
   UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 
+# M9: the dogfood programs too, under ASan + UBSan (mk/m9-tests.mk).
 test-asan-programs: $(BIN) $(RUNNER)
 	$(PROG_SAN_ENV) $(ABS_RUNNER) --timeout $(TIMEOUT) --arnoldc $(ABS_BIN) --jobs $(JOBS) $(RUNNER_ARGS) tests examples
+	$(MAKE) dogfood DOGFOOD_SAN=$(DOGFOOD_SAN_ALL)
 
 .PHONY: gen-expr gen-expr-self update-goldens gen-conv-check gen-assign gen-assign-self test-asan-programs
 
@@ -409,6 +427,9 @@ include mk/m7-tests.mk
 # M8: doc tests, check-codes, docs generation, fmt, explain, CLI, fuzz and
 # debugger targets (one section per package; see the file's header).
 include mk/m8-tests.mk
+# M9: the dogfood programs, @inline / @noreturn, bench, keyword freeze and
+# release targets (one section per package; see the file's header).
+include mk/m9-tests.mk
 
 # An always-out-of-date prerequisite (the embed list, written through a
 # per-process temp file so concurrent make runs in one tree, e.g. several

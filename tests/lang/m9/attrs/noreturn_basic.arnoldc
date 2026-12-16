@@ -1,0 +1,78 @@
+// @noreturn (M9, decision (b)): a call statement to a @noreturn function
+// ends flow, so a typed function that ends in one needs no I'LL BE BACK
+// (no E0501), and an if whose branches end in such calls ends the path.
+// The @noreturn functions themselves end in an exit, a panic, a call to
+// another @noreturn function (also recursively) or an endless loop.
+@noreturn
+LISTEN TO ME VERY CAREFULLY die(msg: str, code: i32)
+    DILLON! YOU SON OF A BITCH msg
+    I WON'T BE BACK code
+HASTA LA VISTA, BABY
+
+// recursion: both branches end in a @noreturn call or an exit
+@noreturn
+LISTEN TO ME VERY CAREFULLY countdown(n: i32)
+    BECAUSE I'M GOING TO SAY PLEASE n == 0
+        DO IT NOW die("liftoff", 3)
+    BULLSHIT
+        WHISPER TO THE HAND n, " "
+        DO IT NOW countdown(n - 1)
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY spin()
+    STICK AROUND @NO PROBLEMO
+        TALK TO THE HAND "spinning"
+        I WON'T BE BACK 9
+    CHILL
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY loop_forever()
+    LET'S PARTY again
+    TALK TO THE HAND "again"
+    SEE YOU AT THE PARTY again
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY broken(what: str)
+    WHAT THE FUCK DID I DO WRONG what
+HASTA LA VISTA, BABY
+
+@noreturn
+LISTEN TO ME VERY CAREFULLY never()
+    TRUST ME @I LIED, "never"
+HASTA LA VISTA, BABY
+
+// a typed function: the last path ends in a @noreturn call (no E0501)
+LISTEN TO ME VERY CAREFULLY pick(n: i32) GIVE THESE PEOPLE AIR i32
+    BECAUSE I'M GOING TO SAY PLEASE n > 0
+        I'LL BE BACK n
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW die("not positive", 2)
+HASTA LA VISTA, BABY
+
+// both branches of an if end in @noreturn calls: so does the if
+LISTEN TO ME VERY CAREFULLY classify(n: i32) GIVE THESE PEOPLE AIR str
+    BECAUSE I'M GOING TO SAY PLEASE n > 100
+        DO IT NOW broken("too big")
+    BULLSHIT BECAUSE I'M GOING TO SAY PLEASE n > 10
+        I'LL BE BACK "big"
+    BULLSHIT
+        DO IT NOW never()
+    YOU HAVE NO RESPECT FOR LOGIC
+HASTA LA VISTA, BABY
+
+IT'S SHOWTIME
+    TALK TO THE HAND pick(5), " ", classify(50)
+    BECAUSE I'M GOING TO SAY PLEASE pick(1) == 2
+        DO IT NOW loop_forever()
+    YOU HAVE NO RESPECT FOR LOGIC
+    DO IT NOW countdown(3)
+YOU HAVE BEEN TERMINATED
+// EXPECT-STDOUT: 5 big
+// EXPECT-STDOUT-NO-EOL: 3 2 1 
+// EXPECT-STDERR: liftoff
+// EXPECT-EXIT 3
+// EXPECT-NO-OTHER-WARNINGS
